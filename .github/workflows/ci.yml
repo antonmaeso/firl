@@ -1,0 +1,56 @@
+# CI for firl. Runs on every push and pull request.
+# Levels per docs/PLAN.md 19.5: unit + integration + lint + docs + boundaries now;
+# Android instrumented + Maestro e2e jobs are added in Phase 3.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests, audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-audit
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo nextest run --workspace
+      - run: cargo audit
+
+  docs:
+    name: Docs and module boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 scripts/check-docs.py
+      - run: python3 scripts/check-deps.py
+      - run: python3 scripts/gen-deps.py --check
+      - run: python3 scripts/check-flows.py
+      - name: Broken links (local files only)
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress './**/*.md'
+          fail: true
+      - name: Mermaid diagrams render
+        run: |
+          for f in docs/architecture/flows/*.md docs/architecture/dependencies.md; do
+            grep -q '```mermaid' "$f" || continue
+            npx -y @mermaid-js/mermaid-cli -i "$f" -o "/tmp/$(basename "$f")"
+          done

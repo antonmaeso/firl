@@ -1,0 +1,16 @@
+[package]
+name = "firl-prototype"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Chat core where you can only talk to people you have met in person"
+
+[dependencies]
+ed25519-dalek = { version = "2", features = ["rand_core", "serde"] }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+blake3 = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+# Ports
+
+Interfaces the core uses for everything outside it. Each port has a **contract
+test suite** that every adapter must pass (`docs/PLAN.md` 19.2).
+
+| Port | Purpose | Adapters (planned) | Contract tests |
+|---|---|---|---|
+| `DeviceSigner` | Sign with the phone's hardware identity key (P-256); may show a biometric prompt | Android Keystore/StrongBox (Kotlin), Secure Enclave (Swift), `SoftwareSigner` (tests, dev builds) | signatures verify; wrong key fails; locked key returns `NeedsAuth` |
+| `Store` | Persist the record log, sessions and settings | `firl-store-sqlcipher`, in-memory | write/read/restart; atomic batches; ordering preserved |
+| `Transport` | Send/receive bytes to a peer | `firl-net-iroh`, Bluetooth (Kotlin/Swift), in-memory pipe | delivery, peer identity, disconnect handling |
+| `Discovery` | Publish/look up "how to reach me" records (incl. recovery "I moved") | `firl-net-iroh` (iroh address lookup), in-memory | publish → lookup round-trip; signature checked |
+| `WakeSender` | Ask the wake-up server to wake a peer via its sealed token | HTTP client, in-memory | sealed token sent unchanged; rate-limit errors surfaced |
+| `Clock` | Current time | system clock, fake clock (tests) | monotonic within a run |
+| `Rng` | Randomness | OS randomness, seeded (tests) | seeded runs reproduce exactly |
+
+Status: **design**. Implemented in Phase 1 (`firl-ports`) and Phase 2 (adapters).

@@ -1,0 +1,62 @@
+# Architecture overview
+
+firl is a Rust core shared by thin apps (Android first, iPhone later). This
+page is the map; the reasoning is in `docs/PLAN.md` section 17 and the ADRs.
+
+## Principles
+1. **Ports and adapters**: the core defines interfaces (ports); swappable adapters implement them.
+2. **Sans-IO engine**: rules, sync, handshake and recovery are pure state machines.
+3. **Dependencies point inward only**: enforced by `scripts/check-deps` using `allowed-deps.json`.
+4. **Policies are plug-ins**: each rule set implements one `Policy` interface (ADR 0014).
+5. **Event sourcing**: the ordered log of signed records is the source of truth (ADR 0015).
+6. **Commands in, events out**: apps never reach into core internals.
+
+## Layers
+
+```
+App (Android / iPhone)
+  feature modules → :domain → :core-bridge        platform adapters (keys, BLE, camera, push)
+        │ commands ↓  events ↑  queries (UniFFI)
+Rust core
+  firl-ffi → firl-node (orchestrator)
+  adapters:   firl-store-sqlcipher, firl-net-iroh
+  engine:     firl-engine (sync, handshake, sessions, recovery)   ← sans-IO
+  rules:      firl-rules (policy engine + policies, group state)
+  foundation: firl-protocol, firl-crypto, firl-types
+  ports:      firl-ports (DeviceSigner, Store, Transport, Clock, Rng, Discovery, WakeSender)
+```
+
+## Module map
+
+| Module | Status | Consensus-critical | Purpose |
+|---|---|---|---|
+| `firl-prototype` | existing | no | Phase-0 reference prototype of the rules + simulator |
+| `firl-types` | planned | yes | ids, public keys, time, errors |
+| `firl-crypto` | planned | yes | P-256 verify, hashing, Noise wrapper |
+| `firl-protocol` | planned | yes | wire encoding, protocol versions, signed records |
+| `firl-ports` | planned | no | port traits + in-memory adapters |
+| `firl-rules` | planned | yes | policy engine, policies, group state |
+| `firl-engine` | planned | yes | sync, handshake, sessions (vodozemac), recovery |
+| `firl-store-sqlcipher` | planned | no | `Store` adapter |
+| `firl-net-iroh` | planned | no | `Transport` + `Discovery` adapters |
+| `firl-node` | planned | no | orchestrator, commands/events/queries |
+| `firl-ffi` | planned | no | UniFFI facade |
+| `firl-sim` | planned | no | simulator for tests |
+| `firl-cli` | planned | no | terminal client |
+| `firl-wake-server` | planned | no | stateless wake-up server |
+
+Android modules (planned, `docs/PLAN.md` 17.5): `:core-bridge`, `:domain`,
+`:platform-api`, `:platform-android`, `:designsystem`, `:feature-*`, `:app`.
+
+## Consensus-critical vs local
+Consensus-critical modules must behave identically on every phone. Changes need
+a protocol version, an ADR, property tests and user approval. Local modules can
+be swapped freely if their port contract tests pass.
+
+## Where things are documented
+- Each module: its `README.md`
+- Generated dependency graph: `dependencies.md`
+- Ports and their contracts: `ports.md`
+- How modules work together: `flows/`
+- Wire format and records: `../protocol/`
+- Decisions: `../adr/`

@@ -1,0 +1,9 @@
+target/
+build/
+.gradle/
+.kotlin/
+.idea/
+.DS_Store
+local.properties
+__pycache__/
+spikes/s1-uniffi/generated-kotlin/

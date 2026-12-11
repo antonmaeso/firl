@@ -1,0 +1,24 @@
+# Architecture decision records
+
+Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accepted ones.
+
+| # | Decision | Consensus-critical |
+|---|---|---|
+| [0001](0001-rust-core-kotlin-android-first.md) | Rust core, Kotlin/Compose, Android first | no |
+| [0002](0002-hardware-p256-keys.md) | Hardware-backed P-256 keys; refuse phones without a hardware keystore | yes |
+| [0003](0003-attestation-required-in-release.md) | Key attestation required in release builds | yes |
+| [0004](0004-vodozemac-encryption.md) | End-to-end encryption with vodozemac (Olm + Megolm) | yes |
+| [0005](0005-unfriend-one-sided-unfriender-leaves.md) | Unfriend is one-sided; the unfriender leaves shared groups | yes |
+| [0006](0006-one-device-per-person.md) | One device per person | yes |
+| [0007](0007-no-mailbox-stateless-wake-server.md) | No mailbox; stateless wake-up server with sealed tokens | no |
+| [0008](0008-recovery.md) | Recovery: recovery QR or 3-of-5 friends; parent for a child; fresh start | yes |
+| [0009](0009-guardian-mode.md) | Opt-in guardian mode with parent approvals | yes |
+| [0010](0010-majority-vote-removal.md) | Majority vote to remove a group member | yes |
+| [0011](0011-age-13-plus.md) | 13+ app with opt-in guardian mode | no |
+| [0012](0012-company-and-accounts.md) | Company firl; personal accounts first, organisation before launch | no |
+| [0013](0013-module-structure.md) | Highly modular structure (ports and adapters, sans-IO) | no |
+| [0014](0014-policies-as-plugins.md) | Rules as plug-in policies | yes |
+| [0015](0015-event-sourced-core.md) | Event-sourced core with commands, events and queries | yes |
+| [0016](0016-koin-di.md) | Koin for dependency injection | no |
+| [0017](0017-docs-and-tests-enforced.md) | Documentation and tests are mandatory and checked | no |
+| [0018](0018-first-responder-sync.md) | Version-vector sync asking the first responder | yes |

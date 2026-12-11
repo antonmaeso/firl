@@ -1,0 +1,21 @@
+# Threat model
+
+**Status:** first draft (from `docs/PLAN.md` section 1). Expanded in Phase 1 and before the audit.
+
+## Assets
+Identity keys · message content · who-talks-to-whom · group membership · guardian approvals · recovery secrets.
+
+## Attackers and defences
+| Attacker | Goal | Defences | Tests (to be linked) |
+|---|---|---|---|
+| Phone thief | read messages, impersonate | hardware keys + biometrics, encrypted DB, remote revocation | |
+| Network snooper | read/alter traffic | E2E encryption, authenticated QUIC | |
+| Relay / wake-server operator | read content, map relationships | E2E encryption, content-free pushes, sealed tokens, server stores nothing | |
+| Stranger | join a chat | in-person meeting bound to QR + Noise, attestation | |
+| Member with a hacked app | add someone who hasn't met everyone | every phone checks every policy | `every_phone_rejects_a_cheating_add` |
+| Child bypassing a parent | add unapproved contacts | every phone checks approvals; OS parental controls | `a_hacked_app_cannot_sneak_an_unapproved_person_in` |
+| Relaying phone | alter messages | author signatures | `tampered_messages_are_rejected_and_fetched_elsewhere` |
+| Backup thief | read history | no cloud backups, device-only keys | |
+
+## Out of scope
+Rooted/jailbroken phones, OS-level malware, a user forced to unlock their phone.

@@ -1,0 +1,30 @@
+[package]
+name = "firl-spike-s1"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Spike S1: prove the Rust core can be called from Kotlin (UniFFI), including async."
+
+# Standalone: not part of the core workspace (spikes are throwaway).
+[workspace]
+
+[lib]
+name = "firl_spike"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+uniffi = { version = "0.33", features = ["cli", "tokio"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread"] }
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["time", "rt-multi-thread", "macros"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

@@ -1,0 +1,144 @@
+{
+  "_comment": "Single source of truth for crate boundaries (PLAN.md 17.3). status: existing | planned. deps: firl crates this crate MAY depend on. Checked by scripts/check-deps.",
+  "crates": {
+    "firl-prototype": {
+      "status": "existing",
+      "consensus": false,
+      "deps": []
+    },
+    "firl-types": {
+      "status": "planned",
+      "consensus": true,
+      "deps": []
+    },
+    "firl-crypto": {
+      "status": "planned",
+      "consensus": true,
+      "deps": [
+        "firl-types"
+      ]
+    },
+    "firl-protocol": {
+      "status": "planned",
+      "consensus": true,
+      "deps": [
+        "firl-types",
+        "firl-crypto"
+      ]
+    },
+    "firl-ports": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-protocol"
+      ]
+    },
+    "firl-rules": {
+      "status": "planned",
+      "consensus": true,
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol"
+      ]
+    },
+    "firl-engine": {
+      "status": "planned",
+      "consensus": true,
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol",
+        "firl-rules",
+        "firl-ports"
+      ]
+    },
+    "firl-store-sqlcipher": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-protocol",
+        "firl-ports"
+      ]
+    },
+    "firl-net-iroh": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-protocol",
+        "firl-ports"
+      ]
+    },
+    "firl-node": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol",
+        "firl-ports",
+        "firl-rules",
+        "firl-engine",
+        "firl-store-sqlcipher",
+        "firl-net-iroh"
+      ]
+    },
+    "firl-ffi": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-node",
+        "firl-types"
+      ]
+    },
+    "firl-sim": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol",
+        "firl-ports",
+        "firl-rules",
+        "firl-engine",
+        "firl-node"
+      ]
+    },
+    "firl-cli": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-node",
+        "firl-types"
+      ]
+    },
+    "firl-wake-server": {
+      "status": "planned",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol"
+      ]
+    }
+  },
+  "android_modules": [
+    ":core-bridge",
+    ":domain",
+    ":platform-api",
+    ":platform-android",
+    ":designsystem",
+    ":feature-onboarding",
+    ":feature-meet",
+    ":feature-chat",
+    ":feature-groups",
+    ":feature-contacts",
+    ":feature-guardian",
+    ":feature-recovery",
+    ":feature-settings",
+    ":app"
+  ]
+}

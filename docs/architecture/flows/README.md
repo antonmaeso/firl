@@ -1,0 +1,14 @@
+# Flows
+
+One file per cross-module flow, each with a Mermaid sequence diagram and a
+step list naming the modules, commands, events and records involved.
+
+**Rule:** any change to how modules call each other, to commands/events or to
+records must update the affected flows in the same change (`CLAUDE.md`).
+
+| Flow | Status |
+|---|---|
+| `meeting.md` | design |
+| `send-message.md` | design |
+| `sync-catch-up.md` | design (planner implemented in `firl-prototype`) |
+| `receive-and-wake.md`, `create-group.md`, `add-member.md`, `removal-vote.md`, `unfriend.md`, `guardian-link.md`, `guardian-approve-revoke.md`, `recovery-qr.md`, `recovery-social.md`, `key-revocation.md`, `session-rotation.md` | to write in Phase 1–2 |
