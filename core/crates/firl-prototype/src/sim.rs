@@ -10,7 +10,7 @@ use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
-use crate::sync::{admit, respond, Fetch, Planner, Request, Response};
+use crate::sync::{admit, respond, Fetch, Planner, Refused, Request, Response};
 use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_engine::sessions::{Received, Sessions};
 use firl_ports::Store;
@@ -57,6 +57,10 @@ pub struct Phone {
     /// Where the phone keeps its state across restarts (roadmap 1.7). The
     /// simulator saves after every change.
     pub store: Option<Box<dyn Store>>,
+    /// How far this phone's clock is from the world's (`Sim::now`), in
+    /// seconds: negative when it's behind. Used for what it writes and to
+    /// judge how far ahead received messages are dated (K29).
+    pub clock_offset: i64,
     /// Key for the encryption sessions' saved form (on a real phone, kept
     /// with the database key, wrapped by secure hardware).
     pub pickle_key: [u8; 32],
@@ -87,6 +91,7 @@ impl Phone {
             crypto,
             device_keys,
             store: None,
+            clock_offset: 0,
             pickle_key: crate::identity::random_bytes(),
         }
     }
@@ -109,6 +114,9 @@ pub struct SyncReport {
     /// Messages left for a later sync because too many were already
     /// waiting for their dependencies (K4, `firl_engine::sync::admit`).
     pub turned_away: usize,
+    /// Messages left for later because they are dated more than
+    /// `firl_engine::sync::MAX_AHEAD_SECS` ahead of this phone's clock (K29).
+    pub too_early: usize,
 }
 
 pub struct Sim {
@@ -160,6 +168,11 @@ impl Sim {
         let (cert, words) = setup_recovery(&self.phones[i].identity, self.now);
         self.phones[i].recovery_cert = Some(cert);
         self.paper.insert(name.to_string(), words);
+    }
+
+    /// What phone `i`'s clock says now.
+    pub fn clock(&self, i: usize) -> u64 {
+        self.now.saturating_add_signed(self.phones[i].clock_offset)
     }
 
     pub fn idx(&self, name: &str) -> usize {
@@ -309,6 +322,7 @@ impl Sim {
         fresh.tamper = old.tamper;
         fresh.newer_protocol = old.newer_protocol;
         fresh.fetches_before_dropping = old.fetches_before_dropping;
+        fresh.clock_offset = old.clock_offset;
         let result = crate::persist::load(&mut fresh);
         self.phones[i] = fresh;
         result
@@ -464,7 +478,7 @@ impl Sim {
             .active_members()
             .into_iter()
             .collect();
-        let now = self.now;
+        let now = self.clock(i);
         let sealing = self.phones[i]
             .crypto
             .seal(group, &readers, now, text.as_bytes());
@@ -478,7 +492,7 @@ impl Sim {
     pub fn compose(&mut self, who: &str, group: GroupId, body: Body) -> Result<(), Reject> {
         let i = self.idx(who);
         let identity = self.phones[i].identity.clone();
-        let now = self.now;
+        let now = self.clock(i);
         self.phones[i]
             .groups
             .get_mut(&group)
@@ -517,7 +531,7 @@ impl Sim {
             .groups
             .get(&group)
             .map_or(0, |r| r.rules().latest_time());
-        let now = self.now.max(seen);
+        let now = self.clock(vi).max(seen);
         let vote = RemovalVote::sign(group, self.id(voter), target, now, |b| {
             self.phones[vi].identity.sign(b)
         })
@@ -823,6 +837,7 @@ impl Sim {
         report: &mut SyncReport,
     ) {
         let my_id = self.phones[me].identity.id();
+        let clock = self.clock(me);
         while let Some(f) = queue.pop_front() {
             let p = self
                 .phones
@@ -891,11 +906,19 @@ impl Sim {
                 };
                 let (author, seq) = (m.author, m.seq);
                 let replica = self.phones[me].groups.get_mut(&group).unwrap();
-                // Too many already waiting (K4): leave it missing; a later
-                // sync fetches it again. The peer did nothing wrong.
-                if admit(replica.rules(), &m).is_err() {
-                    report.turned_away += 1;
-                    continue;
+                // Dated too far ahead of this phone's clock (K29), or too
+                // many already waiting (K4): leave it missing; a later sync
+                // fetches it again. The peer did nothing wrong.
+                match admit(replica.rules(), &m, clock) {
+                    Ok(()) => {}
+                    Err(Refused::FromTheFuture) => {
+                        report.too_early += 1;
+                        continue;
+                    }
+                    Err(Refused::PendingFull) => {
+                        report.turned_away += 1;
+                        continue;
+                    }
                 }
                 let result = replica.insert(m);
                 // Stored (applied, void, or waiting for its dependencies):

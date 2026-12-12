@@ -81,6 +81,11 @@ pub const PENDING_PER_AUTHOR: usize = 1_000;
 /// At most this many messages may wait in one group, whoever wrote them.
 pub const PENDING_PER_GROUP: usize = 5_000;
 
+/// A received message dated more than this far ahead of the receiving
+/// phone's clock is held back until that time (K29): 5 minutes, enough
+/// for honest phones whose clocks differ a little.
+pub const MAX_AHEAD_SECS: u64 = 5 * 60;
+
 /// Why a received message was turned away before reaching the group log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -89,18 +94,33 @@ pub enum Refused {
     /// is lost: it stays missing and is fetched again by a later sync,
     /// once what it depends on has arrived.
     PendingFull,
+    /// It is dated more than [`MAX_AHEAD_SECS`] ahead of this phone's
+    /// clock. It isn't stored, so it doesn't spread and can't drag this
+    /// phone's later times forward (ADR 0027: times never go back along
+    /// causality); a sync after its date fetches it again.
+    FromTheFuture,
 }
 
 /// Checks a message received by sync before it is given to the group's
-/// [`insert`](Group::insert): limits how many correctly signed messages may
-/// wait for their dependencies, so a member (or a stranger's messages
-/// passed on by one) can't fill a phone's memory and storage (K4).
+/// [`insert`](Group::insert). `now` is this phone's clock.
 ///
-/// A local limit only: messages that would be stored or applied at once,
-/// and ones already held, always pass, so every phone still ends with the
-/// same log and state.
-pub fn admit(group: &Group, env: &Envelope) -> Result<(), Refused> {
-    if group.is_pending(env.author, env.seq) || !group.would_wait(env) {
+/// - A message dated more than [`MAX_AHEAD_SECS`] after `now` is held back
+///   until then (K29), so one member can't push everyone's clocks forward.
+/// - Limits how many correctly signed messages may wait for their
+///   dependencies, so a member (or a stranger's messages passed on by one)
+///   can't fill a phone's memory and storage (K4).
+///
+/// Local checks only: they delay a message, never refuse it for good, and
+/// messages already held always pass, so every phone ends with the same
+/// log and state once the time has come.
+pub fn admit(group: &Group, env: &Envelope, now: u64) -> Result<(), Refused> {
+    if group.has(env.author, env.seq) || group.is_pending(env.author, env.seq) {
+        return Ok(());
+    }
+    if env.sent_at > now.saturating_add(MAX_AHEAD_SECS) {
+        return Err(Refused::FromTheFuture);
+    }
+    if !group.would_wait(env) {
         return Ok(());
     }
     if group.pending_by(env.author) >= PENDING_PER_AUTHOR

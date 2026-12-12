@@ -350,7 +350,7 @@ fn a_phone_whose_clock_is_behind_still_sends() {
     let (mut sim, g) = four();
     sim.send("Alice", g, "from the future");
     sync_all(&mut sim, g, &FOUR);
-    sim.now -= 3600; // Bob's clock is an hour behind
+    sim.phone("Bob").clock_offset = -3600; // Bob's clock is an hour behind
     sim.send("Bob", g, "hello");
     sync_all(&mut sim, g, &FOUR);
     let texts = sim.texts("Carol", g);
@@ -361,7 +361,46 @@ fn a_phone_whose_clock_is_behind_still_sends() {
     sim.vote("Carol", "Dan", g).unwrap();
     sync_all(&mut sim, g, &FOUR);
     assert_eq!(status(&mut sim, "Alice", g, "Dan"), Some(Status::Removed));
+    // Bob's phone holds back what others date an hour ahead of its clock
+    // (K29) until its clock is right again.
+    assert_eq!(status(&mut sim, "Bob", g, "Dan"), Some(Status::Active));
+    sim.phone("Bob").clock_offset = 0;
+    sync_all(&mut sim, g, &FOUR);
     assert_agree(&mut sim, g, &["Alice", "Bob", "Carol"]);
+}
+
+#[test]
+fn a_message_dated_far_ahead_doesnt_spread_until_its_time() {
+    // K29: a member dates a message a day ahead. Honest phones hold it
+    // back, so it doesn't drag their own times forward; once the day has
+    // come, it arrives like any other message.
+    let (mut sim, g) = four();
+    let alice = sim.phone("Alice").identity.clone();
+    let day = 86_400;
+    let ahead = sim.now + day;
+    let rep = sim.phone("Alice").groups.get_mut(&g).unwrap();
+    let env = rep.forge(&alice, ahead, Body::Leave).unwrap();
+    rep.insert(env).unwrap();
+    let report = sim.sync("Bob", g);
+    assert_eq!(report.too_early, 1);
+    let alice_id = sim.id("Alice");
+    assert!(!sim.phone("Bob").groups[&g].has(alice_id, 2));
+    // Bob's next message is dated by his own clock, not a day ahead.
+    sim.send("Bob", g, "today");
+    let bob = sim.id("Bob");
+    let latest = sim.phone("Bob").groups[&g].rules().latest_time();
+    assert!(latest < ahead, "{latest} vs {ahead}");
+    // Carol can't get it from Bob either; only from Alice, and not yet.
+    sim.phone("Alice").online = false;
+    sim.sync("Carol", g);
+    assert!(!sim.phone("Carol").groups[&g].has(alice_id, 2));
+    assert!(sim.phone("Carol").groups[&g].has(bob, 1));
+    // A day later it is accepted everywhere.
+    sim.phone("Alice").online = true;
+    sim.now += day;
+    sync_all(&mut sim, g, &FOUR);
+    assert_eq!(status(&mut sim, "Bob", g, "Alice"), Some(Status::Left));
+    assert_agree(&mut sim, g, &FOUR);
 }
 
 #[test]

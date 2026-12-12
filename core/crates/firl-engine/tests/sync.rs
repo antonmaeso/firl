@@ -1,8 +1,8 @@
 //! The sync planner and responder (ADR 0018, roadmap 1.8).
 
 use firl_engine::sync::{
-    admit, respond, Fetch, Planner, Refused, Request, Response, VersionVector, PENDING_PER_AUTHOR,
-    PENDING_PER_GROUP,
+    admit, respond, Fetch, Planner, Refused, Request, Response, VersionVector, MAX_AHEAD_SECS,
+    PENDING_PER_AUTHOR, PENDING_PER_GROUP,
 };
 use firl_protocol::records::{Body, Envelope, GroupId};
 use firl_rules::Group;
@@ -159,7 +159,7 @@ fn chat_msg(sk: &SigningKey, author: PublicKey, group: GroupId, seq: u64) -> Env
 
 /// Inserts `env` the way sync does: through `admit` first.
 fn receive(g: &mut Group, env: Envelope) -> Result<(), Refused> {
-    admit(g, &env)?;
+    admit(g, &env, 200 + PENDING_PER_GROUP as u64)?;
     let _ = g.insert(env);
     Ok(())
 }
@@ -213,4 +213,23 @@ fn many_authors_cant_fill_the_waiting_list_either() {
     // The member's own next message is stored at once, so it still passes.
     receive(&mut g, chat_msg(&sk, a, id, 2)).unwrap();
     assert_eq!(g.last_seq(a), 2);
+}
+
+#[test]
+fn messages_dated_far_ahead_wait_for_their_time() {
+    let (sk, a) = key(1);
+    let (id, g) = solo_group(&sk, a);
+    let now = 1_000;
+    let at = |sent_at| {
+        Envelope::sign(a, id, 2, Default::default(), sent_at, Body::Seen, |b| {
+            sign(&sk, b)
+        })
+        .unwrap()
+    };
+    // A few minutes of clock difference is fine.
+    assert_eq!(admit(&g, &at(now + MAX_AHEAD_SECS), now), Ok(()));
+    // Further ahead waits until this phone's clock gets near it.
+    let far = at(now + 86_400);
+    assert_eq!(admit(&g, &far, now), Err(Refused::FromTheFuture));
+    assert_eq!(admit(&g, &far, now + 86_400 - MAX_AHEAD_SECS), Ok(()));
 }
