@@ -1,0 +1,92 @@
+//! # firl-ports
+//!
+//! The interfaces ("ports") the firl core uses to reach anything outside it,
+//! plus test/dev adapters. See `docs/architecture/ports.md`.
+//!
+//! Implemented so far:
+//! - [`DeviceSigner`]: sign with the phone's hardware identity key (P-256).
+//!   Adapters: Android Keystore (Kotlin, Phase 3), Secure Enclave (Swift,
+//!   Phase 9), and [`SoftwareSigner`] (feature `dev` only: tests, emulators).
+//!
+//! `Store`, `Transport`, `Discovery`, `WakeSender`, `Clock` and `Rng` arrive
+//! with the Phase 1–2 tasks that need them.
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+pub use firl_types::{PublicKey, Signature};
+
+#[cfg(feature = "dev")]
+mod software_signer;
+#[cfg(feature = "dev")]
+pub use software_signer::SoftwareSigner;
+
+/// The phone's identity key. The private key lives in secure hardware
+/// (StrongBox / TEE / Secure Enclave) and never leaves it; the core only asks
+/// for signatures.
+///
+/// Contract (checked by `tests/device_signer_contract.rs` for each adapter):
+/// - [`sign`](DeviceSigner::sign) returns an ECDSA P-256 signature over
+///   SHA-256 of `msg`, as raw `r ‖ s` with **low S** (ADR 0019), that
+///   verifies against [`public_key`](DeviceSigner::public_key) with
+///   `firl_crypto::verify`. Adapters whose hardware returns DER or high-S
+///   signatures convert them with `firl_crypto::signature_from_der` /
+///   `signature_from_raw` (in Kotlin/Swift: before handing them to Rust, or
+///   by passing DER through the FFI for Rust to convert).
+/// - `public_key` is the SEC1 compressed key and never changes for the
+///   lifetime of the signer.
+/// - If the user must authenticate first (biometric reuse window expired),
+///   `sign` returns [`SignError::NeedsAuth`] instead of blocking forever.
+pub trait DeviceSigner: Send + Sync {
+    /// This device's identity public key.
+    fn public_key(&self) -> PublicKey;
+
+    /// Signs `msg`. May show a biometric prompt on a real phone.
+    fn sign(&self, msg: &[u8]) -> Result<Signature, SignError>;
+}
+
+/// Why the device couldn't sign. None of these mean "the key is
+/// compromised"; the core reports them to the app, which can ask the user to
+/// try again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignError {
+    /// The user needs to authenticate (fingerprint / face / PIN) first.
+    NeedsAuth,
+    /// The user dismissed the authentication prompt.
+    Cancelled,
+    /// The hardware key no longer works, e.g. new biometrics were enrolled
+    /// (PLAN.md 3.2). The identity must be recovered (ADR 0008).
+    KeyInvalidated,
+    /// The keystore failed for another reason (busy, hardware error).
+    Unavailable,
+}
+
+impl std::fmt::Display for SignError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SignError::NeedsAuth => "user authentication needed",
+            SignError::Cancelled => "user cancelled",
+            SignError::KeyInvalidated => "identity key invalidated",
+            SignError::Unavailable => "keystore unavailable",
+        })
+    }
+}
+
+impl std::error::Error for SignError {}
+
+#[cfg(test)]
+mod tests {
+    use super::SignError;
+
+    #[test]
+    fn errors_display() {
+        for e in [
+            SignError::NeedsAuth,
+            SignError::Cancelled,
+            SignError::KeyInvalidated,
+            SignError::Unavailable,
+        ] {
+            assert!(!e.to_string().is_empty());
+        }
+    }
+}

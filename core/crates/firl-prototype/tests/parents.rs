@@ -76,7 +76,8 @@ fn a_hacked_app_cannot_sneak_an_unapproved_person_in() {
             guardians: vec![],
             approvals: vec![],
         },
-    );
+    )
+    .expect("software keys always sign");
 
     // The child's phone refuses it, because the group knows Kid is supervised.
     let kid = sim.id("Kid");
@@ -97,14 +98,16 @@ fn only_the_real_parent_can_approve() {
         &sim.phone("Stranger").identity.clone(),
         sim.id("Kid"),
         sim.id("Stranger"),
-    );
+    )
+    .expect("software keys always sign");
     sim.phone("Kid").approvals.push(fake.clone());
     // And the kid tries to approve their own contact.
     let selfie = Approval::new(
         &sim.phone("Kid").identity.clone(),
         sim.id("Kid"),
         sim.id("Stranger"),
-    );
+    )
+    .expect("software keys always sign");
     sim.phone("Kid").approvals.push(selfie);
 
     let err = sim

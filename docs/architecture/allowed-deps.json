@@ -4,15 +4,19 @@
     "firl-prototype": {
       "status": "existing",
       "consensus": false,
-      "deps": []
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-ports"
+      ]
     },
     "firl-types": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": []
     },
     "firl-crypto": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types"
@@ -27,7 +31,7 @@
       ]
     },
     "firl-ports": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",

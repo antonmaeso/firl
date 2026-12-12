@@ -18,7 +18,8 @@
 //! cooperate to cheat can still do it; no system can fully prevent that.
 
 use crate::identity::{Identity, PublicId};
-use ed25519_dalek::Signature;
+use firl_crypto::Signature;
+use firl_ports::SignError;
 use serde::{Deserialize, Serialize};
 
 /// How long a QR code stays valid, in seconds.
@@ -88,6 +89,8 @@ pub enum ExchangeError {
     TooFarApart,
     /// The other side's signature doesn't match.
     BadSignature,
+    /// This phone's key refused to sign (e.g. the user didn't authenticate).
+    SigningFailed(SignError),
 }
 
 /// One in-progress "add contact" session on one phone.
@@ -135,7 +138,8 @@ impl Exchange {
         if ble_rssi < MIN_BLE_RSSI {
             return Err(ExchangeError::TooFarApart);
         }
-        Ok(me.sign(&body.signing_bytes()))
+        me.sign(&body.signing_bytes())
+            .map_err(ExchangeError::SigningFailed)
     }
 
     /// Step 4: combine both signatures into the certificate.

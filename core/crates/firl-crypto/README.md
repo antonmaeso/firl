@@ -1,0 +1,56 @@
+# firl-crypto
+
+> Consensus-critical cryptography: P-256 ECDSA verification and canonical key/signature parsing.
+
+**Consensus-critical:** yes
+(Yes = every phone must run identical logic. Changes need a protocol version, an ADR and user approval.)
+
+## Purpose
+Every phone must accept and reject exactly the same signatures. This crate is
+the single place where that rule lives (ADR 0019).
+
+## Responsibilities
+- Verify ECDSA P-256 signatures over SHA-256, **low S only**.
+- Parse SEC1 public keys (standard prefixes only) into compressed form.
+- Convert hardware signatures (DER from Android, raw from iPhone) into the canonical low-S `r ‖ s`.
+
+**Not responsible for:**
+- Holding private keys or signing (`DeviceSigner` in `firl-ports`).
+- Hashing, Noise and encryption sessions (later Phase 1–2 tasks).
+
+## Public API
+- `verify(key, msg, sig) -> Result<(), VerifyError>`; `is_valid(...) -> bool`.
+- `parse_public_key(sec1) -> Result<PublicKey, ParseError>`.
+- `signature_from_der(der)`, `signature_from_raw(raw) -> Result<Signature, ParseError>`.
+- Re-exports `PublicKey`, `Signature` from `firl-types`.
+
+## Commands / events
+None.
+
+## Ports
+- **Uses:** none (pure functions).
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** `firl-types`. External: `p256` 0.14 (features `ecdsa`, `std`; RustCrypto, pure Rust). Dev: `proptest`.
+- **Used by:** `firl-prototype`; `firl-ports` (dev-dependency, contract tests).
+
+## Invariants & security guarantees
+- High-S twins of valid signatures are rejected (`rfc6979_vector_in_high_s_form_is_rejected`, property `the_high_s_twin_of_a_valid_signature_is_rejected`).
+- Non-standard key prefixes (e.g. `05` "compact") and off-curve points are rejected (`bad_key_encodings_are_rejected`, `point_not_on_curve_is_rejected`).
+- Any bit flip in message or signature fails; another key never verifies (properties `any_bit_flip_in_the_message_fails`, `any_bit_flip_in_the_signature_fails`, `another_key_never_verifies`).
+- Exact behaviour pinned by the RFC 6979 A.2.5 known-answer test (`rfc6979_vector_verifies_in_low_s_form`, `rfc_private_key_matches_rfc_public_key`).
+- No `unsafe` (`#![forbid(unsafe_code)]`).
+
+## Errors
+- `VerifyError` (`InvalidKey`, `MalformedSignature`, `HighS`, `BadSignature`): reject the record; the variant is only for tests and debug logs.
+- `ParseError` (`InvalidKey`, `InvalidSignature`): refuse the input (e.g. a bad QR code or a broken keystore result).
+
+## Testing
+- Unit tests and known-answer vectors in `src/lib.rs`.
+- Property tests in `tests/properties.rs` (256 random cases each).
+- Run: `cd core && cargo nextest run -p firl-crypto`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md` (MetCert signatures), `send-message.md`.
+- ADRs: 0002, 0019.

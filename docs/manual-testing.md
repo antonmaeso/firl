@@ -32,6 +32,7 @@ Edit `core/crates/firl-prototype/examples/demo.rs`, run
 | P4 | Set Bob offline (`sim.phone("Bob").online = false;`) right after Carol comes back | Replies are just `["Alice"]`; Carol sees only Alice's two messages, no `yes!` |
 | P5 🔒 | Create a group where two members never met (`create_group` with Eve and Bob before they meet) | Refused with `HaveNotMet` |
 | P6 🔒 | Make a guardian for a child (`make_guardian`) and add an unapproved friend to the child's group (see `tests/parents.rs` for the calls) | Refused with `NotApprovedByParent` |
+| P7 🔒 | Give Alice a lockable key before anyone meets (`let k = Arc::new(SoftwareSigner::generate()); sim.phone("Alice").identity = Identity::from_signer(k.clone());`, see `tests/signing.rs`), then `k.set_locked(true)` before `sim.send("Alice", …)` | Panics with `SigningFailed(NeedsAuth)`; nobody receives the message. With `set_locked(false)` it sends normally |
 
 If an experiment surprises you, turn it into a test in `tests/` before changing code.
 

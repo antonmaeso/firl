@@ -114,7 +114,8 @@ fn every_phone_rejects_a_cheating_add() {
             guardians: vec![],
             approvals: vec![],
         },
-    );
+    )
+    .expect("software keys always sign");
 
     let bob = sim.phone("Bob").groups.get_mut(&g).unwrap();
     let err = bob.insert(cheat).unwrap_err();
@@ -300,7 +301,8 @@ fn removed_member_is_cut_off() {
 
     // A message Carol writes after removal is refused by the others.
     let carol_id = sim.phone("Carol").identity.clone();
-    let late = Envelope::new(&carol_id, g, 2, Body::Text("still here".into()));
+    let late = Envelope::new(&carol_id, g, 2, Body::Text("still here".into()))
+        .expect("software keys always sign");
     let err = sim
         .phone("Bob")
         .groups
@@ -354,7 +356,8 @@ fn same_number_different_content_is_caught() {
     sim.sync("Bob", g);
     // Alice's phone signs a different message #2 (a buggy or dishonest client).
     let alice = sim.phone("Alice").identity.clone();
-    let other = Envelope::new(&alice, g, 2, Body::Text("meet at 9".into()));
+    let other = Envelope::new(&alice, g, 2, Body::Text("meet at 9".into()))
+        .expect("software keys always sign");
     let err = sim
         .phone("Bob")
         .groups

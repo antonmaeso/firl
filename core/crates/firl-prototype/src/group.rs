@@ -17,6 +17,7 @@ use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{missing_meeting, MetCert};
 use crate::sync::VersionVector;
+use firl_ports::SignError;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,8 @@ pub enum Reject {
         author: PublicId,
         seq: u64,
     },
+    /// Our own device refused to sign the message (nothing was sent).
+    SigningFailed(SignError),
 }
 
 #[derive(Debug, Clone)]
@@ -127,7 +130,8 @@ impl Replica {
                 guardians,
                 approvals,
             },
-        );
+        )
+        .map_err(Reject::SigningFailed)?;
         let mut replica = Replica::new(group);
         replica.insert(env)?;
         Ok(replica)
@@ -144,7 +148,7 @@ impl Replica {
             return Err(Reject::NotMember(me.id()));
         }
         let seq = self.last_seq(me.id()) + 1;
-        let env = Envelope::new(me, self.group, seq, body);
+        let env = Envelope::new(me, self.group, seq, body).map_err(Reject::SigningFailed)?;
         self.insert(env.clone())?;
         Ok(env)
     }

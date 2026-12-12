@@ -22,3 +22,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0016](0016-koin-di.md) | Koin for dependency injection | no |
 | [0017](0017-docs-and-tests-enforced.md) | Documentation and tests are mandatory and checked | no |
 | [0018](0018-first-responder-sync.md) | Version-vector sync asking the first responder | yes |
+| [0019](0019-p256-key-and-signature-encoding.md) | P-256 encoding: compressed keys, low-S raw `r ‖ s` signatures over SHA-256 | yes |

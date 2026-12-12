@@ -13,7 +13,8 @@ numbered messages, and first-responder catch-up sync.
 - MetCert exchange (QR + Bluetooth, simulated), group rules, guardian approvals.
 - Version-vector sync planner (sans-IO) and an in-memory phone simulator.
 
-**Not responsible for:** encryption, real networking, storage, hardware keys,
+**Not responsible for:** encryption, real networking, storage, real hardware
+keys (it signs through `DeviceSigner` with the dev-only `SoftwareSigner`),
 revocation, recovery. Those come in Phase 1–2 in the real crates.
 
 ## Public API
@@ -28,11 +29,11 @@ revocation, recovery. Those come in Phase 1–2 in the real crates.
 None (library API only).
 
 ## Ports
-- **Uses:** none (everything in memory).
+- **Uses:** `DeviceSigner` (through `Identity`; `SoftwareSigner` by default, any signer via `Identity::from_signer`).
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** no firl crates. External: ed25519-dalek 3, getrandom (OS randomness), serde, postcard (default features off, so no heapless), blake3.
+- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde, postcard (default features off, so no heapless), blake3.
 - **Used by:** nothing (reference only).
 
 ## Invariants & security guarantees
@@ -40,15 +41,17 @@ None (library API only).
 - A supervised child's pairs also need a parent approval (`tests/parents.rs`).
 - Messages with bad signatures, or a second different message with the same number, are rejected (`tampered_messages_are_rejected_and_fetched_elsewhere`, `same_number_different_content_is_caught`).
 - Removed members are cut off (`removed_member_is_cut_off`).
+- A message whose signature was swapped for its high-S twin is rejected (`high_s_copy_of_a_real_message_is_rejected`).
+- If the device refuses to sign, nothing is applied or sent (`locked_key_sends_nothing`, `locked_key_cannot_meet`).
 
 ## Errors
-`group::Reject` explains why a record was refused; `metcert::ExchangeError` why a meeting failed.
+`group::Reject` explains why a record was refused; `metcert::ExchangeError` why a meeting failed. Both have `SigningFailed(SignError)` for when the device won't sign.
 
 ## Testing
-- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10).
+- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected).
 - Run: `cargo nextest run -p firl-prototype` (or `cargo test -p firl-prototype`).
 - Demo: `cargo run -p firl-prototype --example demo`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `sync-catch-up.md`
-- ADRs: 0009 (guardian mode), 0013 (module structure), 0018 (first-responder sync)
+- ADRs: 0002 (P-256 keys), 0009 (guardian mode), 0013 (module structure), 0018 (first-responder sync), 0019 (key/signature encoding)

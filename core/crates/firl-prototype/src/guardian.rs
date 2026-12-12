@@ -13,7 +13,8 @@
 //! A child's own parent never needs approving.
 
 use crate::identity::{Identity, PublicId};
-use ed25519_dalek::Signature;
+use firl_crypto::Signature;
+use firl_ports::SignError;
 use serde::{Deserialize, Serialize};
 
 const GUARDIAN_DOMAIN: &[u8] = b"firl/guardian/v1";
@@ -36,18 +37,18 @@ pub struct GuardianCert {
 
 impl GuardianCert {
     /// Both phones sign. In the app this happens in person, like meeting.
-    pub fn create(parent: &Identity, child: &Identity, now: u64) -> Self {
+    pub fn create(parent: &Identity, child: &Identity, now: u64) -> Result<Self, SignError> {
         let body = GuardianBody {
             parent: parent.id(),
             child: child.id(),
             created_at: now,
         };
         let bytes = guardian_bytes(&body);
-        GuardianCert {
-            sig_parent: parent.sign(&bytes),
-            sig_child: child.sign(&bytes),
+        Ok(GuardianCert {
+            sig_parent: parent.sign(&bytes)?,
+            sig_child: child.sign(&bytes)?,
             body,
-        }
+        })
     }
 
     pub fn verify(&self) -> bool {
@@ -72,14 +73,14 @@ pub struct Approval {
 }
 
 impl Approval {
-    pub fn new(parent: &Identity, child: PublicId, contact: PublicId) -> Self {
-        let sig = parent.sign(&approval_bytes(parent.id(), child, contact));
-        Approval {
+    pub fn new(parent: &Identity, child: PublicId, contact: PublicId) -> Result<Self, SignError> {
+        let sig = parent.sign(&approval_bytes(parent.id(), child, contact))?;
+        Ok(Approval {
             parent: parent.id(),
             child,
             contact,
             sig,
-        }
+        })
     }
 
     pub fn verify(&self) -> bool {

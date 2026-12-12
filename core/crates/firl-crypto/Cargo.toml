@@ -1,0 +1,16 @@
+[package]
+name = "firl-crypto"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "firl's consensus-critical cryptography: P-256 ECDSA verification and key/signature parsing"
+
+[dependencies]
+firl-types = { path = "../firl-types" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true

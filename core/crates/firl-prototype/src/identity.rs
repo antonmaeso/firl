@@ -1,26 +1,32 @@
-//! Identity = an Ed25519 key pair generated on the phone.
+//! Identity = a P-256 key held by the phone's [`DeviceSigner`] (secure
+//! hardware on a real phone; a [`SoftwareSigner`] in this prototype).
 //! There are no usernames or phone numbers, so nobody can be looked up.
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use firl_crypto::{PublicKey, Signature};
+use firl_ports::{DeviceSigner, SignError, SoftwareSigner};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::sync::Arc;
 
 /// A public key. This is how everyone else knows you.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct PublicId(pub [u8; 32]);
+pub struct PublicId(pub PublicKey);
 
 impl PublicId {
-    /// Checks that `sig` is this key's signature over `msg`.
+    /// Checks that `sig` is this key's signature over `msg` (P-256, low S:
+    /// the rules in `firl-crypto`).
     pub fn verify(&self, msg: &[u8], sig: &Signature) -> bool {
-        match VerifyingKey::from_bytes(&self.0) {
-            Ok(key) => key.verify_strict(msg, sig).is_ok(),
-            Err(_) => false,
-        }
+        firl_crypto::is_valid(&self.0, msg, sig)
     }
 
-    /// First 4 bytes as hex, for display.
+    /// The raw key bytes (SEC1 compressed).
+    pub fn as_bytes(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+
+    /// Four bytes as hex, for display.
     pub fn short(&self) -> String {
-        self.0[..4].iter().map(|b| format!("{b:02x}")).collect()
+        self.0.short()
     }
 }
 
@@ -36,16 +42,17 @@ impl fmt::Display for PublicId {
     }
 }
 
-/// The private half. Never leaves the phone.
+/// The private half, reached only through the [`DeviceSigner`]: the key
+/// itself never leaves the signer.
 #[derive(Clone)]
 pub struct Identity {
-    key: SigningKey,
+    signer: Arc<dyn DeviceSigner>,
 }
 
 /// `N` random bytes from the operating system's secure random source.
 ///
 /// Panics if the OS cannot provide randomness: carrying on without it
-/// would create predictable keys, so stopping is the safe choice.
+/// would create predictable values, so stopping is the safe choice.
 pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     let mut out = [0u8; N];
     getrandom::fill(&mut out).expect("OS random number generator unavailable");
@@ -53,17 +60,24 @@ pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
 }
 
 impl Identity {
+    /// A new identity with a software key (prototype and tests only).
     pub fn generate() -> Self {
-        Identity {
-            key: SigningKey::from_bytes(&random_bytes::<32>()),
-        }
+        Self::from_signer(Arc::new(SoftwareSigner::generate()))
+    }
+
+    /// An identity backed by any [`DeviceSigner`], e.g. one whose
+    /// authentication can be switched off in a test.
+    pub fn from_signer(signer: Arc<dyn DeviceSigner>) -> Self {
+        Identity { signer }
     }
 
     pub fn id(&self) -> PublicId {
-        PublicId(self.key.verifying_key().to_bytes())
+        PublicId(self.signer.public_key())
     }
 
-    pub fn sign(&self, msg: &[u8]) -> Signature {
-        self.key.sign(msg)
+    /// Signs with the device key. Fails if the device refuses (e.g. the user
+    /// needs to authenticate first).
+    pub fn sign(&self, msg: &[u8]) -> Result<Signature, SignError> {
+        self.signer.sign(msg)
     }
 }

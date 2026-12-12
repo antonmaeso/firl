@@ -5,7 +5,8 @@
 use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::metcert::MetCert;
-use ed25519_dalek::Signature;
+use firl_crypto::Signature;
+use firl_ports::SignError;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -19,7 +20,7 @@ impl GroupId {
     pub fn derive(founder: PublicId, salt: &[u8; 16], name: &str) -> Self {
         let mut h = blake3::Hasher::new();
         h.update(b"firl/group/v1");
-        h.update(&founder.0);
+        h.update(founder.as_bytes());
         h.update(salt);
         h.update(name.as_bytes());
         GroupId(*h.finalize().as_bytes())
@@ -73,15 +74,16 @@ pub struct Envelope {
 }
 
 impl Envelope {
-    pub fn new(author: &Identity, group: GroupId, seq: u64, body: Body) -> Self {
-        let sig = author.sign(&signing_bytes(group, author.id(), seq, &body));
-        Envelope {
+    /// Signs a new message. Fails only if the author's device won't sign.
+    pub fn new(author: &Identity, group: GroupId, seq: u64, body: Body) -> Result<Self, SignError> {
+        let sig = author.sign(&signing_bytes(group, author.id(), seq, &body))?;
+        Ok(Envelope {
             group,
             author: author.id(),
             seq,
             body,
             sig,
-        }
+        })
     }
 
     /// The author really signed exactly this content.
