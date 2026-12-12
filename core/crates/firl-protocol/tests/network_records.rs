@@ -25,7 +25,10 @@ fn endpoint_cert_valid_and_round_trip() {
 fn endpoint_cert_forged_or_swapped_is_rejected() {
     let (a, eve) = (Key::new(1), Key::new(9));
     // Eve vouches for an endpoint in Alice's name.
-    assert_eq!(cert(&a, &eve, None).verify(), Err(RecordError::BadSignature));
+    assert_eq!(
+        cert(&a, &eve, None).verify(),
+        Err(RecordError::BadSignature)
+    );
     // Swapping in Eve's endpoint after signing breaks it.
     let mut c = cert(&a, &a, None);
     c.endpoint = [9; 32];

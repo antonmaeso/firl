@@ -1,0 +1,73 @@
+# firl-node
+
+> One phone's firl core: its state on a `Store`, driving the rules and the engine, talking to other phones through a `Transport`.
+
+**Consensus-critical:** no (it calls the consensus-critical crates but decides nothing they decide; local orchestration only)
+
+## Purpose
+The fast track (ROADMAP §1a, milestone A) needs real phones, not simulated
+ones. `firl-node` is what the simulator's `Phone` was, for one real device:
+identity, contacts, groups, encryption sessions and an outbox, saved so an
+app killed at any moment loses nothing, plus a driver that carries its
+packets over the network (ADR 0033).
+
+## Responsibilities
+- `Node` (sans-IO): commands return the packets to send; answers to other
+  phones come from `handle`. Contacts (MetCert, device keys, endpoint cert),
+  groups (`firl_rules::Group`), `Sessions`, own message numbers, outbox.
+- Saving: every change is written in one batch **before** what it produced
+  leaves the phone: Olm state before a sealed reply (K32), own numbers kept
+  and never lowered (K33), pairwise messages in a saved outbox (K28), only
+  what changed (K25).
+- Sync over the network: `begin_sync` / `SyncRun::next_request` /
+  `on_sync_reply` / `finish_sync`, the first-responder planner from
+  `firl-engine`, `admit` before insert (K4, K29), refusal proofs (K5).
+- `driver::Driver`: the async side over any `Transport`; implements
+  `Inbound`. Never holds the node's lock across a network wait.
+- `meet` (feature `dev` only): meeting with pasted codes plus a `Meet`
+  packet over the network (ADR 0033); replaced by the Bluetooth/Noise
+  handshake at roadmap 2.3.
+
+**Not responsible for:**
+- The rules (`firl-rules`), encryption and sync logic (`firl-engine`),
+  record formats (`firl-protocol`), the network itself (`firl-net-iroh`),
+  hardware keys (the app's `DeviceSigner`).
+- Not yet (fast track): guardians, recovery, unfriending, held revocations,
+  votes; the simulator still covers those (`firl-prototype`, K10).
+
+## Public API
+- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `tick(now)` (due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `outbox_peers`, `outbox_for`, `proofs_for`.
+- `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
+- `driver`: `Driver::new(node, transport, clock)`, `node()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
+- `meet` (dev): `Node::meet_code`, `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`.
+- `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
+
+## Commands / events
+Commands are the `Node` / `Driver` methods above; results are return values
+(events for the app arrive with the FFI, roadmap B.2).
+
+## Ports
+- **Uses:** `DeviceSigner` (through `Identity`), `Store`, `Transport`; time passed in (`Clock`).
+- **Implements:** `Inbound` (the `Driver`).
+
+## Depends on / used by
+- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`.
+- **Used by:** `firl-cli` (fast track A.4); `firl-ffi` later.
+
+## Invariants & security guarantees
+- Answers nothing to a stream whose cert isn't a valid cert of a contact naming the calling endpoint (`a_stranger_gets_no_answer`, `a_contacts_cert_from_another_endpoint_gets_no_answer`).
+- Only members are answered sync, sealed to the asker (`firl-engine`, ADR 0018/0030).
+- Saves before sending: `a_responder_restarted_after_answering_can_still_answer_k32`, `undelivered_keys_survive_a_restart_k28`, `own_numbers_never_go_back_k33`, `a_restarted_phone_keeps_contacts_groups_and_sessions`.
+- Never sends a message the rules would refuse (checked on a copy; `a_group_needs_everyone_to_have_met`).
+- Meeting codes expire (`a_stale_meeting_code_is_refused`).
+
+## Errors
+`NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
+
+## Testing
+- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, strangers and replayed certs.
+- Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/sync-catch-up.md`, `send-message.md`, `meeting.md`.
+- ADRs: 0018, 0024, 0028, 0030, 0033.

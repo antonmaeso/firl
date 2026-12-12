@@ -6,6 +6,7 @@
 |---|---|---|---|
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
+| `firl-node` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, serde |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
@@ -17,6 +18,7 @@
 graph TD
     firl_crypto["firl-crypto"]
     firl_engine["firl-engine"]
+    firl_node["firl-node"]
     firl_ports["firl-ports"]
     firl_protocol["firl-protocol"]
     firl_prototype["firl-prototype"]
@@ -28,6 +30,12 @@ graph TD
     firl_engine --> firl_protocol
     firl_engine --> firl_rules
     firl_engine --> firl_types
+    firl_node --> firl_crypto
+    firl_node --> firl_engine
+    firl_node --> firl_ports
+    firl_node --> firl_protocol
+    firl_node --> firl_rules
+    firl_node --> firl_types
     firl_ports --> firl_types
     firl_protocol --> firl_crypto
     firl_protocol --> firl_types

@@ -1,6 +1,6 @@
 # Flow: catching up after being offline
 
-**Status:** the planner and responder are implemented in `firl-engine` (`sync.rs`, since 1.8) and driven by the simulator in `firl-prototype`.
+**Status:** the planner and responder are implemented in `firl-engine` (`sync.rs`, since 1.8), driven by the simulator in `firl-prototype` and, over a real `Transport`, by `firl-node` (`Node::begin_sync` / `on_sync_reply`, `driver::Driver::sync`; fast track, ADR 0033).
 **Modules:** `firl-node`, `firl-engine` (sync planner), `firl-protocol` (frames), `firl-rules` (validation), `firl-ports` (Transport, Store).
 
 ```mermaid
@@ -28,3 +28,4 @@ sequenceDiagram
 6. A phone refused by a member (`Denied`) gets, if it was ever named in the group, the signed messages that put it out (ADR 0029). It inserts them like any message (`learn_exit`); if its own copy now shows it out, the app tells the user (K5). Strangers get nothing.
 7. Every reply (summary, messages, refusal) is sealed to Carol over her pairwise Olm session with the responder (`seal_reply` / `open_reply`, ADR 0030), so relays and passing phones see none of the group's log, membership included (K23). A member with no pairwise session can't answer; Carol uses the others.
 8. After each sync the phone re-posts any revocation it holds into groups where it now applies (e.g. someone it unfriended was just added).
+9. Over the network (`firl-node`, ADR 0033) every request is one stream to the member's certified endpoint: Carol's `EndpointCert`, then `Ask { group, request }`; the answer is `Reply { group, sealed }`. A member that posts something pokes the others (`Poke { group }`); a poked phone syncs that group with the poker and the members it knows (that is also how a newly added member first gets the group). The responder saves its moved Olm state before the reply leaves (K32), and Carol saves what she received in the same step.

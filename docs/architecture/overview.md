@@ -34,12 +34,12 @@ Rust core
 | `firl-types` | existing (keys, signatures) | yes | ids, public keys, time, errors |
 | `firl-crypto` | existing (P-256 verify, parsing) | yes | P-256 verify, hashing, Noise wrapper |
 | `firl-protocol` | existing (versions, frames, signing bytes, records) | yes | wire encoding, protocol versions, signed records |
-| `firl-ports` | existing (`DeviceSigner`) | no | port traits + in-memory adapters |
+| `firl-ports` | existing (`DeviceSigner`, `Store`, `Transport`/`Inbound`) | no | port traits + in-memory adapters |
 | `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | planned | no | `Transport` + `Discovery` adapters |
-| `firl-node` | planned | no | orchestrator, commands/events/queries |
+| `firl-node` | existing (one phone's state, sync over a `Transport`, dev meeting; fast track A.2) | no | orchestrator, commands/events/queries |
 | `firl-ffi` | planned | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
 | `firl-cli` | planned | no | terminal client |

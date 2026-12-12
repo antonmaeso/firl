@@ -105,9 +105,12 @@ pub struct ProofSet {
 /// the connection is authenticated by the endpoint key, the endpoint key by
 /// an [`EndpointCert`], and everything that matters inside is signed or
 /// sealed on its own.
+// Packets live only while one is sent or answered; boxing would change
+// nothing on the wire and add allocations.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Packet {
-    /// First packet on every connection: who is calling.
+    /// First packet on every stream: who is calling.
     Cert(EndpointCert),
     /// An Olm message (session setup, group key, refreshed cert).
     Direct(Direct),

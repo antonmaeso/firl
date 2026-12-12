@@ -1,0 +1,248 @@
+//! Meeting with pasted codes (dev builds only; ADR 0033). Stands in for the
+//! QR + Bluetooth + Noise handshake of roadmap 2.3.
+//!
+//! 1. Each phone shows a code ([`Node::meet_code`]): its key, a fresh
+//!    nonce, the time, its encryption keys and its endpoint cert.
+//! 2. Each pastes the other's ([`Node::scan`]), which returns a
+//!    `Packet::Meet` (its MetCert signature) to send to the other's
+//!    endpoint.
+//! 3. A phone that has scanned the sender's code answers a `Meet` with its
+//!    own (see [`Node::handle`]); one that hasn't refuses it. Either way,
+//!    whoever scans second completes both sides. Codes expire after
+//!    [`QR_LIFETIME_SECS`].
+
+use crate::node::{Contact, Node, NodeError, Outgoing};
+use crate::persist::Changes;
+use firl_protocol::records::{CertBody, DeviceKeys, EndpointCert, MetCert, Packet};
+use firl_protocol::{decode_canonical, encode, ProtocolVersion};
+use firl_types::{PublicKey, Signature};
+use serde::{Deserialize, Serialize};
+
+/// How long a code stays valid, in seconds (as for a scanned QR code).
+pub const QR_LIFETIME_SECS: u64 = 120;
+
+/// What a meeting code holds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MeetCode {
+    /// Format version of the code.
+    pub version: ProtocolVersion,
+    /// The shower's identity key.
+    pub key: PublicKey,
+    /// A one-time nonce.
+    pub nonce: [u8; 16],
+    /// When the code was made.
+    pub created_at: u64,
+    /// The shower's encryption keys.
+    pub device_keys: DeviceKeys,
+    /// The shower's endpoint cert.
+    pub cert: EndpointCert,
+}
+
+impl MeetCode {
+    /// The code as text to paste (hex).
+    pub fn to_text(&self) -> String {
+        encode(self).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Reads a pasted code.
+    pub fn from_text(text: &str) -> Option<MeetCode> {
+        let t = text.trim();
+        if !t.len().is_multiple_of(2) || t.len() > 8192 {
+            return None;
+        }
+        let bytes: Option<Vec<u8>> = (0..t.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok())
+            .collect();
+        decode_canonical(&bytes?).ok()
+    }
+
+    fn valid(&self) -> bool {
+        self.version.check().is_ok()
+            && self.device_keys.key == self.key
+            && self.cert.identity == self.key
+            && self.device_keys.verify().is_ok()
+            && self.cert.verify().is_ok()
+    }
+}
+
+/// A meeting in progress on this phone.
+pub(crate) struct Pending {
+    mine: MeetCode,
+    theirs: Option<MeetCode>,
+}
+
+fn fresh(code: &MeetCode, now: u64) -> bool {
+    now >= code.created_at && now - code.created_at <= QR_LIFETIME_SECS
+}
+
+impl Pending {
+    fn body(&self) -> Option<CertBody> {
+        let theirs = self.theirs.as_ref()?;
+        let mine = &self.mine;
+        let (first, second) = if mine.key < theirs.key {
+            (mine, theirs)
+        } else {
+            (theirs, mine)
+        };
+        Some(CertBody {
+            version: ProtocolVersion::CURRENT,
+            a: first.key,
+            b: second.key,
+            nonce_a: first.nonce,
+            nonce_b: second.nonce,
+            met_at: mine.created_at.max(theirs.created_at),
+        })
+    }
+}
+
+impl Node {
+    /// Starts a meeting: the code to show (set an endpoint first).
+    pub fn meet_code(&mut self, now: u64) -> Result<String, NodeError> {
+        let cert = self
+            .endpoint
+            .clone()
+            .ok_or(NodeError::Meet("no endpoint yet"))?;
+        let mine = MeetCode {
+            version: ProtocolVersion::CURRENT,
+            key: self.id(),
+            nonce: crate::identity::random_bytes(),
+            created_at: now,
+            device_keys: self.device_keys.clone(),
+            cert,
+        };
+        let text = mine.to_text();
+        self.meeting = Some(Pending { mine, theirs: None });
+        Ok(text)
+    }
+
+    /// Pastes the other phone's code. Returns their endpoint and the packet
+    /// to send there; hand the answer to [`Node::meet_answer`].
+    pub fn scan(&mut self, text: &str, now: u64) -> Result<(EndpointCert, Packet), NodeError> {
+        let theirs = MeetCode::from_text(text).ok_or(NodeError::Meet("not a meeting code"))?;
+        if !theirs.valid() {
+            return Err(NodeError::Meet("code doesn't check out"));
+        }
+        let me = self.id();
+        let p = self
+            .meeting
+            .as_mut()
+            .ok_or(NodeError::Meet("show your code first"))?;
+        if theirs.key == me {
+            return Err(NodeError::Meet("that's your own code"));
+        }
+        if !fresh(&theirs, now) || !fresh(&p.mine, now) {
+            return Err(NodeError::Meet("code expired"));
+        }
+        let cert = theirs.cert.clone();
+        p.theirs = Some(theirs);
+        Ok((cert, self.my_meet_packet()?))
+    }
+
+    fn my_meet_packet(&self) -> Result<Packet, NodeError> {
+        let p = self.meeting.as_ref().ok_or(NodeError::Meet("no meeting"))?;
+        let body = p.body().ok_or(NodeError::Meet("scan their code first"))?;
+        let sig = self
+            .identity
+            .sign(&body.signing_bytes())
+            .map_err(|_| NodeError::Meet("the device key didn't sign"))?;
+        Ok(Packet::Meet {
+            sig,
+            device_keys: p.mine.device_keys.clone(),
+            cert: p.mine.cert.clone(),
+        })
+    }
+
+    /// Is `cert` the endpoint of the code being met (dev)?
+    pub(crate) fn meeting_with(&self, cert: &EndpointCert) -> bool {
+        self.meeting
+            .as_ref()
+            .and_then(|p| p.theirs.as_ref())
+            .is_some_and(|t| t.cert == *cert)
+    }
+
+    /// The other phone's answer to the packet from [`Node::scan`]: a `Meet`
+    /// completes the meeting here; `Refused` means they haven't pasted this
+    /// phone's code yet (their own scan will complete it). Returns the new
+    /// contact, and what to deliver (the pairwise Hello).
+    pub fn meet_answer(
+        &mut self,
+        answer: Packet,
+        now: u64,
+    ) -> Result<Option<(Contact, Outgoing)>, NodeError> {
+        let Packet::Meet {
+            sig,
+            device_keys,
+            cert,
+        } = answer
+        else {
+            return Ok(None);
+        };
+        let mut out = Outgoing::default();
+        let (_, peer) = self.on_meet(sig, device_keys, cert, now, &mut out)?;
+        Ok(peer
+            .and_then(|p| self.contacts.get(&p).cloned())
+            .map(|c| (c, out)))
+    }
+
+    /// Receives the other side's `Meet`; answers with this phone's.
+    pub(crate) fn on_meet(
+        &mut self,
+        sig: Signature,
+        device_keys: DeviceKeys,
+        cert: EndpointCert,
+        now: u64,
+        out: &mut Outgoing,
+    ) -> Result<(Packet, Option<PublicKey>), NodeError> {
+        let refused = Ok((Packet::Refused, None));
+        let Some(p) = self.meeting.as_ref() else {
+            return refused;
+        };
+        let Some(theirs) = p.theirs.as_ref() else {
+            return refused;
+        };
+        if theirs.cert != cert || theirs.device_keys != device_keys || !fresh(theirs, now) {
+            return refused;
+        }
+        let body = p.body().expect("scanned");
+        let mine = self.my_meet_packet()?;
+        let Packet::Meet { sig: my_sig, .. } = mine.clone() else {
+            unreachable!()
+        };
+        let (sig_a, sig_b) = if body.a == self.id() {
+            (my_sig, sig)
+        } else {
+            (sig, my_sig)
+        };
+        let met = MetCert { body, sig_a, sig_b };
+        if !met.verify() {
+            return Err(NodeError::Meet("their signature doesn't match"));
+        }
+        let peer = theirs.key;
+        let contact = Contact {
+            name: format!("contact-{}", short(&peer)),
+            cert: met,
+            keys: theirs.device_keys.clone(),
+            endpoint: Some(theirs.cert.clone()),
+        };
+        self.crypto
+            .add_peer(contact.keys.clone())
+            .map_err(|_| NodeError::Meet("their encryption keys don't check out"))?;
+        self.contacts.insert(peer, contact);
+        self.meeting = None;
+        let mut c = Changes::default();
+        c.contacts.insert(peer);
+        c.sessions = true;
+        self.pair(peer, &mut c, out);
+        self.commit(c)?;
+        Ok((mine, Some(peer)))
+    }
+}
+
+/// The first bytes of a key, in hex, for display.
+pub fn short(k: &PublicKey) -> String {
+    k.as_bytes()[1..5]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}

@@ -1,0 +1,234 @@
+//! The node's tables in its [`Store`] (fast track A.2).
+//!
+//! | table | key | value |
+//! |---|---|---|
+//! | `me` | `device` / `sessions` / `endpoint` / `next_out` | frames, the sessions' encrypted pickle, a number |
+//! | `contacts` | identity key | [`SavedContact`] |
+//! | `messages` | group ‖ author ‖ seq (big-endian) | the envelope's frame |
+//! | `own_seq` | group | this phone's last number there (K33) |
+//! | `outbox` | peer ‖ number | an undelivered `Direct` (K28) |
+//!
+//! Only what a command changed is written (K25), in one batch, before the
+//! command's output leaves the phone (K32).
+
+use crate::identity::Identity;
+use crate::node::{Contact, Node};
+use firl_engine::sessions::Sessions;
+use firl_ports::{Batch, Store, StoreError};
+use firl_protocol::records::{DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert};
+use firl_protocol::{decode_canonical, encode, from_frame, to_frame};
+use firl_rules::Group;
+use firl_types::PublicKey;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What changed since the last write.
+#[derive(Default)]
+pub(crate) struct Changes {
+    pub device: bool,
+    pub sessions: bool,
+    pub endpoint: bool,
+    pub contacts: BTreeSet<PublicKey>,
+    pub messages: Vec<Envelope>,
+    pub own_seq: BTreeSet<GroupId>,
+    pub outbox_put: Vec<(PublicKey, u64)>,
+    pub outbox_delete: Vec<(PublicKey, u64)>,
+}
+
+/// A contact as saved.
+#[derive(Serialize, Deserialize)]
+struct SavedContact {
+    name: String,
+    cert: MetCert,
+    keys: DeviceKeys,
+    endpoint: Option<EndpointCert>,
+}
+
+/// Why a saved phone couldn't be loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadError {
+    /// The store failed (e.g. wrong database key).
+    Store(StoreError),
+    /// Something saved doesn't decode, or belongs to another identity.
+    Damaged(&'static str),
+    /// Nothing saved yet.
+    Empty,
+}
+
+impl From<StoreError> for LoadError {
+    fn from(e: StoreError) -> Self {
+        LoadError::Store(e)
+    }
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::Store(e) => write!(f, "{e}"),
+            LoadError::Damaged(what) => write!(f, "saved data damaged: {what}"),
+            LoadError::Empty => f.write_str("nothing saved yet"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+fn message_key(env: &Envelope) -> Vec<u8> {
+    let mut k = env.group.0.to_vec();
+    k.extend(env.author.as_bytes());
+    k.extend(env.seq.to_be_bytes());
+    k
+}
+
+fn outbox_key(peer: PublicKey, n: u64) -> Vec<u8> {
+    let mut k = peer.as_bytes().to_vec();
+    k.extend(n.to_be_bytes());
+    k
+}
+
+/// The batch that writes `changes`.
+pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
+    let mut b = Batch::new();
+    if changes.device {
+        b = b.put("me", *b"device", to_frame(&node.device_keys));
+    }
+    if changes.sessions {
+        b = b.put("me", *b"sessions", node.crypto.save(&node.pickle_key));
+    }
+    if changes.endpoint {
+        if let Some(e) = &node.endpoint {
+            b = b.put("me", *b"endpoint", to_frame(e));
+        }
+    }
+    for id in &changes.contacts {
+        if let Some(c) = node.contacts.get(id) {
+            let saved = SavedContact {
+                name: c.name.clone(),
+                cert: c.cert.clone(),
+                keys: c.keys.clone(),
+                endpoint: c.endpoint.clone(),
+            };
+            b = b.put("contacts", id.as_bytes().to_vec(), encode(&saved));
+        }
+    }
+    for env in &changes.messages {
+        b = b.put("messages", message_key(env), to_frame(env));
+    }
+    for g in &changes.own_seq {
+        if let Some(n) = node.own_seq.get(g) {
+            b = b.put("own_seq", g.0.to_vec(), n.to_be_bytes().to_vec());
+        }
+    }
+    for (peer, n) in &changes.outbox_put {
+        if let Some(d) = node.outbox.get(peer).and_then(|m| m.get(n)) {
+            b = b.put("outbox", outbox_key(*peer, *n), to_frame(d));
+        }
+    }
+    for (peer, n) in &changes.outbox_delete {
+        b = b.delete("outbox", outbox_key(*peer, *n));
+    }
+    if !changes.outbox_put.is_empty() {
+        b = b.put("me", *b"next_out", node.next_out.to_be_bytes().to_vec());
+    }
+    b
+}
+
+fn u64_of(v: &[u8]) -> Result<u64, LoadError> {
+    Ok(u64::from_be_bytes(
+        v.try_into().map_err(|_| LoadError::Damaged("number"))?,
+    ))
+}
+
+fn key_of(b: &[u8]) -> Result<PublicKey, LoadError> {
+    firl_crypto::parse_public_key(b).map_err(|_| LoadError::Damaged("key"))
+}
+
+/// Loads a saved phone.
+pub(crate) fn load(
+    identity: Identity,
+    store: Box<dyn Store>,
+    pickle_key: [u8; 32],
+) -> Result<Node, LoadError> {
+    let me = identity.id();
+    let device: DeviceKeys = store
+        .get("me", b"device")?
+        .ok_or(LoadError::Empty)
+        .and_then(|f| from_frame(&f).map_err(|_| LoadError::Damaged("device keys")))?;
+    if device.key != me {
+        return Err(LoadError::Damaged("another identity's data"));
+    }
+    let crypto_bytes = store
+        .get("me", b"sessions")?
+        .ok_or(LoadError::Damaged("no sessions"))?;
+    let crypto = Sessions::restore(me, &crypto_bytes, &pickle_key)
+        .map_err(|_| LoadError::Damaged("sessions"))?;
+    let endpoint = match store.get("me", b"endpoint")? {
+        Some(f) => Some(from_frame(&f).map_err(|_| LoadError::Damaged("endpoint"))?),
+        None => None,
+    };
+    let next_out = match store.get("me", b"next_out")? {
+        Some(v) => u64_of(&v)?,
+        None => 0,
+    };
+    let mut contacts = BTreeMap::new();
+    for (_, v) in store.scan("contacts", b"")? {
+        let s: SavedContact = decode_canonical(&v).map_err(|_| LoadError::Damaged("contact"))?;
+        contacts.insert(
+            s.keys.key,
+            Contact {
+                name: s.name,
+                cert: s.cert,
+                keys: s.keys,
+                endpoint: s.endpoint,
+            },
+        );
+    }
+    // Every group is rebuilt from its messages (the rules are
+    // deterministic). Each group is filled in one pass per group (K3).
+    let mut groups: BTreeMap<GroupId, Group> = BTreeMap::new();
+    for (_, v) in store.scan("messages", b"")? {
+        let env: Envelope = from_frame(&v).map_err(|_| LoadError::Damaged("message"))?;
+        let g = groups
+            .entry(env.group)
+            .or_insert_with(|| Group::new(env.group));
+        // Void messages were stored too; their `Err` only reports that.
+        let _ = g.insert(env);
+    }
+    let mut own_seq = BTreeMap::new();
+    for (k, v) in store.scan("own_seq", b"")? {
+        let g = GroupId(
+            k.as_slice()
+                .try_into()
+                .map_err(|_| LoadError::Damaged("group id"))?,
+        );
+        own_seq.insert(g, u64_of(&v)?);
+    }
+    let mut outbox: BTreeMap<PublicKey, BTreeMap<u64, Direct>> = BTreeMap::new();
+    for (k, v) in store.scan("outbox", b"")? {
+        if k.len() < 8 {
+            return Err(LoadError::Damaged("outbox key"));
+        }
+        let (peer, n) = k.split_at(k.len() - 8);
+        let d: Direct = from_frame(&v).map_err(|_| LoadError::Damaged("outbox"))?;
+        outbox
+            .entry(key_of(peer)?)
+            .or_default()
+            .insert(u64_of(n)?, d);
+    }
+    Ok(Node {
+        identity,
+        store,
+        pickle_key,
+        crypto,
+        device_keys: device,
+        endpoint,
+        contacts,
+        groups,
+        own_seq,
+        outbox,
+        next_out,
+        ack_owed: BTreeMap::new(),
+        #[cfg(feature = "dev")]
+        meeting: None,
+    })
+}

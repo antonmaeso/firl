@@ -73,11 +73,11 @@ So a signature for one record type or version can never be reused as another.
 
 ## Network packets (ADR 0033)
 Between two phones over iroh (ALPN `firl/1`): one QUIC bidirectional stream
-per exchange; each packet is `length (u32 big-endian, ≤ 1 MiB) ‖ frame`, the
-frame being kind 16 (`PacketFrame { version, packet }`). The first packet on
-a connection is `Cert(EndpointCert)`; the receiver closes the connection
-unless it is a valid cert from a contact whose `endpoint` is the
-QUIC-authenticated remote endpoint id.
+per exchange (the caller's `Cert`, one request, one answer); each packet is
+`length (u32 big-endian, ≤ 1 MiB) ‖ frame`, the frame being kind 16
+(`PacketFrame { version, packet }`). The receiver answers nothing unless the
+`Cert` is valid, from a contact (or the code being met, dev only), and names
+the QUIC-authenticated remote endpoint id.
 
 | packet | answer | meaning |
 |---|---|---|

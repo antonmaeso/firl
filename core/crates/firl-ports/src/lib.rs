@@ -11,8 +11,11 @@
 //! - [`Store`]: persistent key-value tables with atomic batches (roadmap
 //!   1.7). Adapters: [`MemoryStore`] and `firl-store-sqlcipher`.
 //!
-//! `Transport`, `Discovery`, `WakeSender`, `Clock` and `Rng` arrive with the
-//! Phase 1–2 tasks that need them.
+//! - [`Transport`] / [`Inbound`]: exchanging frames with other phones
+//!   (ADR 0033). Adapters: `firl-net-iroh`; an in-memory one in tests.
+//!
+//! `Discovery`, `WakeSender`, `Clock` and `Rng` arrive with the Phase 1–2
+//! tasks that need them.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -20,7 +23,9 @@
 pub use firl_types::{PublicKey, Signature};
 
 mod store;
+mod transport;
 pub use store::{Batch, Entries, MemoryStore, Op, Store, StoreError};
+pub use transport::{Address, BoxFuture, Inbound, Transport, TransportError, MAX_FRAME};
 /// Contract tests every `Store` adapter runs.
 #[cfg(feature = "contract")]
 pub mod store_contract;
