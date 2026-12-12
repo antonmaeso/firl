@@ -24,10 +24,16 @@ serde = { version = "1", features = ["derive"] }
 firl-ports = { path = "../firl-ports", features = ["dev"] }
 firl-store-sqlcipher = { path = "../firl-store-sqlcipher" }
 tempfile = "3"
+firl-net-iroh = { path = "../firl-net-iroh" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [lints]
 workspace = true
 
 [[test]]
 name = "node"
+required-features = ["dev"]
+
+[[test]]
+name = "iroh"
 required-features = ["dev"]

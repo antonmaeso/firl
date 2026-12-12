@@ -72,7 +72,7 @@
       ]
     },
     "firl-net-iroh": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",

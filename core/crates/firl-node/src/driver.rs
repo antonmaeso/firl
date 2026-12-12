@@ -65,6 +65,11 @@ impl<T: Transport> Driver<T> {
         self.node.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The transport.
+    pub fn net(&self) -> &T {
+        &self.net
+    }
+
     fn now(&self) -> u64 {
         (self.clock)()
     }
