@@ -1,6 +1,6 @@
 # ADR 0033: Phones talk over iroh: endpoint certificates and network packets
 
-- **Status:** proposed (needs the user's approval)
+- **Status:** accepted (the user approved it, 2026-12-12)
 - **Date:** 2026-12-12
 - **Consensus-critical:** no for the group rules and the group log (nothing they check changes); **yes for the wire** (a new signed record and a new packet layer every phone must read the same way)
 
