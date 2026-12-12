@@ -9,6 +9,7 @@ use firl_ports::{Address, Inbound, Transport};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
 use firl_types::PublicKey;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The time now, in unix seconds (a port: tests pass a fake clock).
@@ -24,6 +25,31 @@ pub fn system_clock() -> Clock {
     })
 }
 
+/// Shortest and longest wait between two tries to reach a phone.
+const RETRY_MIN_SECS: u64 = 2;
+const RETRY_MAX_SECS: u64 = 30;
+
+/// When to try something again: each failure doubles the wait.
+#[derive(Debug, Default, Clone, Copy)]
+struct Backoff {
+    due: u64,
+    wait: u64,
+}
+
+impl Backoff {
+    fn failed(&mut self, now: u64) {
+        self.wait = (self.wait * 2).clamp(RETRY_MIN_SECS, RETRY_MAX_SECS);
+        self.due = now + self.wait;
+    }
+}
+
+/// Groups a contact still has to be poked about.
+#[derive(Default)]
+struct Unpoked {
+    groups: BTreeSet<GroupId>,
+    backoff: Backoff,
+}
+
 /// A node with a transport.
 pub struct Driver<T: Transport> {
     node: Arc<Mutex<Node>>,
@@ -31,6 +57,15 @@ pub struct Driver<T: Transport> {
     clock: Clock,
     /// Groups to sync because a contact poked (group, who poked).
     poked: Mutex<Vec<(GroupId, PublicKey)>>,
+    /// Syncs a poke asked for that couldn't reach the poker yet (K36).
+    unsynced: Mutex<BTreeMap<(GroupId, PublicKey), Backoff>>,
+    /// Pokes that haven't got through yet (K36). Not saved: a restarted
+    /// phone pokes everyone once instead.
+    unpoked: Mutex<BTreeMap<PublicKey, Unpoked>>,
+}
+
+fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn address(cert: &EndpointCert) -> Address {
@@ -50,12 +85,23 @@ fn unframe(bytes: &[u8]) -> Option<Packet> {
 
 impl<T: Transport> Driver<T> {
     /// Wraps `node` (which must have an endpoint set) and `net`.
+    ///
+    /// Every contact is due a poke about every group shared with them: the
+    /// app may have been killed before an earlier one got through (K36).
     pub fn new(node: Node, net: T, clock: Clock) -> Self {
+        let mut unpoked: BTreeMap<PublicKey, Unpoked> = BTreeMap::new();
+        for (group, _) in node.groups() {
+            for (peer, _) in node.poke_all(*group).pokes {
+                unpoked.entry(peer).or_default().groups.insert(*group);
+            }
+        }
         Driver {
             node: Arc::new(Mutex::new(node)),
             net,
             clock,
             poked: Mutex::new(Vec::new()),
+            unsynced: Mutex::new(BTreeMap::new()),
+            unpoked: Mutex::new(unpoked),
         }
     }
 
@@ -110,7 +156,62 @@ impl<T: Transport> Driver<T> {
             self.deliver_outbox(*peer).await;
         }
         for (peer, group) in out.pokes {
-            let _ = self.ask(peer, Packet::Poke { group }).await;
+            if !self.poke(peer, group).await {
+                let now = self.now();
+                let mut unpoked = lock(&self.unpoked);
+                let u = unpoked.entry(peer).or_default();
+                u.groups.insert(group);
+                u.backoff.failed(now);
+            }
+        }
+    }
+
+    /// Tells `peer` there's something new in `group`. True if they heard.
+    async fn poke(&self, peer: PublicKey, group: GroupId) -> bool {
+        matches!(
+            self.ask(peer, Packet::Poke { group }).await,
+            Some(Packet::Ack)
+        )
+    }
+
+    /// Tries the pokes that didn't get through, where a try is due (K36).
+    /// Call it every few seconds, **apart from [`Driver::step`]**: a phone
+    /// out of reach takes a whole timeout, which mustn't delay messages
+    /// from the others.
+    pub async fn retry_pokes(&self) {
+        let now = self.now();
+        let due: Vec<(PublicKey, Vec<GroupId>)> = lock(&self.unpoked)
+            .iter()
+            .filter(|(_, u)| u.backoff.due <= now)
+            .map(|(p, u)| (*p, u.groups.iter().copied().collect()))
+            .collect();
+        for (peer, groups) in due {
+            let mut reached = true;
+            for group in groups {
+                // Someone who left since then isn't told of news anymore.
+                let wanted = self
+                    .node()
+                    .poke_all(group)
+                    .pokes
+                    .iter()
+                    .any(|(p, _)| *p == peer);
+                if wanted && !self.poke(peer, group).await {
+                    reached = false;
+                    break;
+                }
+                if let Some(u) = lock(&self.unpoked).get_mut(&peer) {
+                    u.groups.remove(&group);
+                }
+            }
+            let now = self.now();
+            let mut unpoked = lock(&self.unpoked);
+            if let Some(u) = unpoked.get_mut(&peer) {
+                if !reached {
+                    u.backoff.failed(now);
+                } else if u.groups.is_empty() {
+                    unpoked.remove(&peer);
+                }
+            }
         }
     }
 
@@ -205,19 +306,44 @@ impl<T: Transport> Driver<T> {
     }
 
     /// Background work, every few seconds: syncs groups contacts poked
-    /// about, retries the outbox, posts acknowledgements that came due.
+    /// about (again later if the poker couldn't be reached, K36), retries
+    /// the outbox, posts acknowledgements that came due.
     /// Returns the reports of the syncs it ran.
     pub async fn step(&self) -> Vec<(GroupId, SyncReport)> {
-        let poked: Vec<_> =
-            std::mem::take(&mut *self.poked.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut reports = Vec::new();
+        let mut poked: Vec<_> = std::mem::take(&mut *lock(&self.poked));
+        let now = self.now();
+        poked.extend(
+            lock(&self.unsynced)
+                .iter()
+                .filter(|(_, b)| b.due <= now)
+                .map(|(k, _)| *k),
+        );
+        let mut reports: Vec<(GroupId, SyncReport)> = Vec::new();
         let mut seen = Vec::new();
         for (group, via) in poked {
-            if seen.contains(&group) {
+            if seen.contains(&(group, via)) {
                 continue;
             }
-            seen.push(group);
-            reports.push((group, self.sync(group, Some(via)).await));
+            // One sync asks every member, so it serves every poke about
+            // the group; a poker it couldn't reach is asked again later.
+            let synced = reports.iter().find(|(g, _)| *g == group);
+            let unreachable = match synced {
+                Some((_, r)) => r.unreachable.contains(&via),
+                None => {
+                    let r = self.sync(group, Some(via)).await;
+                    let u = r.unreachable.contains(&via);
+                    reports.push((group, r));
+                    u
+                }
+            };
+            seen.push((group, via));
+            let now = self.now();
+            let mut unsynced = lock(&self.unsynced);
+            if unreachable {
+                unsynced.entry((group, via)).or_default().failed(now);
+            } else {
+                unsynced.remove(&(group, via));
+            }
         }
         let peers = self.node().outbox_peers();
         for peer in peers {
@@ -260,10 +386,25 @@ impl<T: Transport> Inbound for Driver<T> {
         let (answer, _out) = node.handle(from, request, now, &mut to_sync).ok()?;
         drop(node);
         // Pairwise replies wait in the outbox; `step` delivers them.
-        self.poked
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend(to_sync);
+        lock(&self.poked).extend(to_sync);
         Some(frame(answer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_failure_doubles_the_wait_up_to_a_limit() {
+        let mut b = Backoff::default();
+        assert_eq!(b.due, 0, "the first try is due at once");
+        let waits: Vec<u64> = (0..6)
+            .map(|_| {
+                b.failed(1000);
+                b.due - 1000
+            })
+            .collect();
+        assert_eq!(waits, [2, 4, 8, 16, 30, 30]);
     }
 }

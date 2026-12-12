@@ -123,6 +123,8 @@ pub struct SyncReport {
     pub turned_away: usize,
     /// Peers that refused, failed or couldn't be reached.
     pub failed: Vec<PublicKey>,
+    /// Of those, the ones that gave no answer at all: worth another try.
+    pub unreachable: Vec<PublicKey>,
     /// A refusal's proof showed this phone it's no longer a member (K5).
     pub out: bool,
 }
@@ -606,7 +608,7 @@ impl Node {
     }
 
     /// Pokes every other active member of `group` who is a contact.
-    fn poke_all(&self, group: GroupId) -> Outgoing {
+    pub(crate) fn poke_all(&self, group: GroupId) -> Outgoing {
         let me = self.id();
         let pokes = self
             .groups
@@ -711,8 +713,11 @@ impl Node {
         let group = run.group;
         let sealed = match answer {
             Some(Packet::Reply { group: g, sealed }) if g == group => sealed,
-            _ => {
+            other => {
                 run.report.failed.push(peer);
+                if other.is_none() {
+                    run.report.unreachable.push(peer);
+                }
                 if fetch.is_some() {
                     run.queue.extend(run.planner.on_peer_failed(peer));
                 }

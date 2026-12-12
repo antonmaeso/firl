@@ -28,6 +28,8 @@ fn block_on<F: Future>(f: F) -> F::Output {
 struct World {
     phones: BTreeMap<[u8; 32], Arc<dyn Inbound>>,
     offline: BTreeSet<[u8; 32]>,
+    /// Requests that reached nobody.
+    refused: usize,
 }
 
 /// An in-memory network shared by every phone.
@@ -45,8 +47,9 @@ impl Transport for Net {
         request: Vec<u8>,
     ) -> BoxFuture<'a, Result<Vec<u8>, TransportError>> {
         let target = {
-            let w = self.world.lock().unwrap();
+            let mut w = self.world.lock().unwrap();
             if w.offline.contains(&to.endpoint) || w.offline.contains(&self.me) {
+                w.refused += 1;
                 None
             } else {
                 w.phones.get(&to.endpoint).cloned()
@@ -170,6 +173,7 @@ impl Sim {
         for _ in 0..6 {
             for p in &self.phones {
                 block_on(p.driver.step());
+                block_on(p.driver.retry_pokes());
             }
         }
     }
@@ -428,4 +432,79 @@ fn a_group_needs_everyone_to_have_met() {
     // 1 and 2 never met.
     let r = block_on(sim.d(0).create_group("no", &[sim.id(1), sim.id(2)]));
     assert!(r.is_err(), "{r:?}");
+}
+
+/// Two phones in a group with nothing left to acknowledge, so no later
+/// `Seen` can wake the other phone by accident (which hides K36).
+fn quiet_pair() -> (Sim, GroupId) {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    for _ in 0..3 {
+        sim.settle();
+        sim.later(60);
+    }
+    sim.settle();
+    (sim, g)
+}
+
+/// K36: the poke failed because the other phone was out of reach. It must
+/// get the message once it's back, without anyone doing anything.
+#[test]
+fn a_missed_poke_is_retried_k36() {
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "are you there?")).unwrap();
+    sim.settle();
+    assert!(sim.texts(1, g).is_empty());
+
+    sim.set_online(1, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["are you there?"]);
+}
+
+/// K36: the sender is killed while the poke still waits.
+#[test]
+fn a_missed_poke_survives_a_restart_k36() {
+    let (mut sim, g) = quiet_pair();
+    sim.set_online(0, false);
+    block_on(sim.d(0).send(g, "sent in a tunnel")).unwrap();
+    sim.restart(0);
+    sim.set_online(0, true);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["sent in a tunnel"]);
+}
+
+/// K36: the poke arrived, but the connection broke before the receiver
+/// could fetch what it was about.
+#[test]
+fn a_sync_that_fails_after_a_poke_is_retried_k36() {
+    let (sim, g) = quiet_pair();
+    block_on(sim.d(0).send(g, "look at this")).unwrap();
+    sim.set_online(0, false);
+    sim.settle();
+    assert!(sim.texts(1, g).is_empty());
+
+    sim.set_online(0, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["look at this"]);
+}
+
+/// K36: a phone that stays away is tried less and less often, not on every
+/// round, and someone else's messages still get through meanwhile.
+#[test]
+fn a_phone_that_stays_away_is_not_hammered() {
+    let (sim, g) = group_of_three();
+    sim.set_online(2, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    let before = sim.net.world.lock().unwrap().refused;
+    for _ in 0..50 {
+        block_on(sim.d(0).retry_pokes()); // the clock stands still
+    }
+    let tries = sim.net.world.lock().unwrap().refused - before;
+    assert_eq!(tries, 0, "no try before its wait is over");
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["one"]);
 }
