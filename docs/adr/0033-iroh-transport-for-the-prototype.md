@@ -22,15 +22,19 @@ endpoint belongs to which contact, and how sync requests, sealed replies
    if lost. A newer cert from the same identity replaces an older one.
 2. **Exchanged at meeting.** The meeting payload carries both phones'
    `EndpointCert`s (in the dev pasted-QR exchange now; in the Noise handshake
-   at roadmap 2.3), and a cert may be refreshed later as a packet. A phone
-   connects only to endpoints certified by its contacts, and accepts a
-   connection only when the first packet is a cert from a contact whose
-   `endpoint` equals the QUIC-authenticated remote endpoint id. Anyone else
-   is closed at once: strangers can't even ask for a summary.
+   at roadmap 2.3), and a newer cert replaces an older one when a contact
+   presents it. A phone connects only to endpoints certified by its
+   contacts, and answers a stream only when its first packet is a cert from
+   a contact whose `endpoint` equals the QUIC-authenticated remote endpoint
+   id. Anyone else gets no answer: strangers can't even ask for a summary.
 3. **Packets.** ALPN `firl/1`. Each exchange uses one QUIC bidirectional
-   stream; each packet is `length (u32 big-endian, at most 1 MiB) ‖ frame`,
+   stream: the caller's `Cert`, then one request; the answer comes back on
+   the same stream. Sending the cert on every stream (not once per
+   connection) keeps both sides stateless across reconnects, for one
+   signature check per exchange. Each packet is
+   `length (u32 big-endian, at most 1 MiB) ‖ frame`,
    with a new frame kind **16** `Packet`:
-   - `Cert(EndpointCert)`: first packet on every connection;
+   - `Cert(EndpointCert)`: first packet on every stream;
    - `Direct(Direct)`: Olm messages (Hello, key shares, refreshed certs);
    - `Ask { group, request }`: a sync request (`Summary` or `Fetch`), as in
      ADR 0030 not sealed;
