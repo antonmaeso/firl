@@ -24,6 +24,17 @@ ADR 0022), even the order of concurrent messages could differ (K19).
   so that drawing one more key doesn't shift the schedule and vice versa.
 - Per thread rather than global, so tests running side by side don't
   disturb each other's streams.
+- **Faults** (`Sim::faults`, drawn from `Sim::world`): a sync request or
+  reply is lost with `loss_percent` (the asker fails over to another phone,
+  as for a phone that walks away); `jitter_ms` adds random answer time, so
+  "fastest first" varies; with `reboot_percent` the asking phone or the
+  phone asked is killed mid-sync and restarts from its store (what the
+  asker fetched and hadn't saved is gone, and its sync ends). Only phones
+  with a store reboot. `Sim::partition` splits the network until
+  `Sim::heal`. Pairwise (Olm) messages aren't lost: the transport retries
+  them, and they wait in `Sim::mail` while the receiver is unreachable.
+  A fault with chance 0 draws nothing, so turning one on doesn't shift the
+  others' draws.
 - vodozemac's own randomness (K19) is handled separately (roadmap 1.9,
   follow-up change), since it needs a hook into `getrandom` or a fork.
 
@@ -42,8 +53,8 @@ ADR 0022), even the order of concurrent messages could differ (K19).
   then makes an unseeded `Sim::new` on it gets deterministic keys (harmless
   in tests). The stream is predictable by design, so it must never reach a
   real phone: it lives only in the never-shipped prototype crate.
-- Follow-up work: faults (loss, partitions, reboots) and a random scenario
-  runner on top (roadmap 1.9); vodozemac's randomness (K19).
+- Follow-up work: a random scenario runner on top (roadmap 1.9);
+  vodozemac's randomness (K19).
 
 ## Affected modules, flows and docs
 - Modules: `firl-prototype` (`seed`, `sim`, `identity`)
