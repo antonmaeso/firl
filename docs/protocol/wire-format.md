@@ -26,6 +26,12 @@ frame = version (varint u16) ‖ kind (1 byte) ‖ record (postcard)
 | 8 | `ApprovalRevocation` |
 | 9 | `GuardianshipEnd` |
 | 10 | `RemovalVote` |
+| 11 | `RecoveryCert` |
+| 12 | `KeyChangeCancel` |
+| 13 | `DeviceKeys` |
+| 14 | `Direct` (Olm message) |
+| 15 | `EndpointCert` (ADR 0033) |
+| 16 | `PacketFrame`: a packet between two phones (ADR 0033) |
 
 A reader checks, in this order: header readable → **version supported** → kind known and the one expected → record parses → the record's own `version` equals the header's → canonical. A version newer than the reader's is refused **before the body is parsed**, so a newer phone's records are never misread. Errors: `FrameError::{Malformed, NonCanonical, Version, UnknownKind, WrongKind, VersionMismatch}`.
 
@@ -55,6 +61,7 @@ Every signature covers `encode((label, version, fields))`:
 | `firl/recovery-cert` | the key, and the recovery key if any | `RecoveryBody` |
 | `firl/key-change-cancel` | the key | `(key, created_at)` |
 | `firl/device-keys` | the identity key | `(key, curve25519, prekey, created_at)` |
+| `firl/endpoint` | the identity key | `(identity, endpoint, relay, created_at)` |
 
 So a signature for one record type or version can never be reused as another.
 
@@ -63,3 +70,20 @@ So a signature for one record type or version can never be reused as another.
   - signatures: raw **`r ‖ s`**, 64 bytes, **low S only** (high-S twins are rejected);
   - in postcard both are a length-prefixed byte string (1-byte length + 33 / 64 bytes).
   The prototype uses this too (via `DeviceSigner`).
+
+## Network packets (ADR 0033)
+Between two phones over iroh (ALPN `firl/1`): one QUIC bidirectional stream
+per exchange; each packet is `length (u32 big-endian, ≤ 1 MiB) ‖ frame`, the
+frame being kind 16 (`PacketFrame { version, packet }`). The first packet on
+a connection is `Cert(EndpointCert)`; the receiver closes the connection
+unless it is a valid cert from a contact whose `endpoint` is the
+QUIC-authenticated remote endpoint id.
+
+| packet | answer | meaning |
+|---|---|---|
+| `Cert(EndpointCert)` | `Ack` / `Refused` | who is calling |
+| `Direct(Direct)` | `Ack` | Olm message (Hello, group key) |
+| `Ask { group, request }` | `Reply { group, sealed }` / `Refused` | sync request (encoded `firl_engine::sync::Request`), answer sealed to the asker (ADR 0030) |
+| `Poke { group }` | `Ack` | "sync this group with me" |
+| `ProofsAsk { members }` | `Proofs(ProofSet)` / `Refused` | MetCerts and links with those people only |
+| `Meet { sig, device_keys, cert }` | `Meet { … }` / `Refused` | dev-only second half of a pasted-code meeting |

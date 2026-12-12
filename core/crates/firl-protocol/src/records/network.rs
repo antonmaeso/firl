@@ -1,0 +1,199 @@
+//! Talking over the network (ADR 0033, roadmap fast track A.3).
+//!
+//! - [`EndpointCert`]: "this iroh endpoint is mine", signed by the identity
+//!   key. The iroh endpoint key is a random Ed25519 key the phone holds in
+//!   its database; the identity key (P-256, in secure hardware) vouches for
+//!   it, so a contact only talks to endpoints certified by people it met.
+//! - [`Packet`]: what crosses a connection between two phones. Group
+//!   messages only ever travel inside sealed sync replies (ADR 0030); the
+//!   rest is Olm messages, sync requests, pokes and the proofs an adder
+//!   needs.
+
+use super::{Approval, CarriedMove, DeviceKeys, Direct, GroupId, GuardianCert, MetCert};
+use super::{RecordError, RecoveryCert};
+use crate::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
+use firl_types::{PublicKey, Signature};
+use serde::{Deserialize, Serialize};
+
+/// Longest relay URL an [`EndpointCert`] may name, in bytes.
+pub const MAX_RELAY_URL: usize = 256;
+
+/// "This network endpoint is mine", signed by the identity key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointCert {
+    /// Protocol version (signed).
+    pub version: ProtocolVersion,
+    /// The identity key the endpoint belongs to (and which signs).
+    pub identity: PublicKey,
+    /// The iroh endpoint id (an Ed25519 public key).
+    pub endpoint: [u8; 32],
+    /// The relay this endpoint is reachable through, if any.
+    pub relay: Option<String>,
+    /// When (unix seconds). A newer cert replaces an older one.
+    pub created_at: u64,
+    /// `identity`'s signature.
+    pub sig: Signature,
+}
+
+impl EndpointCert {
+    /// Builds and signs the cert with `identity`.
+    pub fn sign<E>(
+        identity: PublicKey,
+        endpoint: [u8; 32],
+        relay: Option<String>,
+        created_at: u64,
+        key_sign: impl FnOnce(&[u8]) -> Result<Signature, E>,
+    ) -> Result<Self, E> {
+        let mut c = EndpointCert {
+            version: ProtocolVersion::CURRENT,
+            identity,
+            endpoint,
+            relay,
+            created_at,
+            sig: Signature([0; 64]),
+        };
+        c.sig = key_sign(&c.signing_bytes())?;
+        Ok(c)
+    }
+
+    /// The bytes `identity` signs.
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        signing_bytes(
+            Domain::EndpointCert,
+            self.version,
+            &(self.identity, self.endpoint, &self.relay, self.created_at),
+        )
+    }
+
+    /// Version supported, relay URL short enough, signature valid.
+    pub fn verify(&self) -> Result<(), RecordError> {
+        self.version.check().map_err(RecordError::Version)?;
+        if self.relay.as_ref().is_some_and(|r| r.len() > MAX_RELAY_URL) {
+            return Err(RecordError::Malformed("relay URL too long"));
+        }
+        if !firl_crypto::is_valid(&self.identity, &self.signing_bytes(), &self.sig) {
+            return Err(RecordError::BadSignature);
+        }
+        Ok(())
+    }
+}
+
+impl Record for EndpointCert {
+    const KIND: RecordKind = RecordKind::EndpointCert;
+    fn version(&self) -> ProtocolVersion {
+        self.version
+    }
+}
+
+/// What a phone hands over so an adder can show the rules who met whom
+/// (ADR 0033): only records about the people asked for.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProofSet {
+    /// MetCerts between the sender and the people asked for.
+    pub certs: Vec<MetCert>,
+    /// Guardian links the sender is part of.
+    pub guardians: Vec<GuardianCert>,
+    /// Parent approvals involving the sender and the people asked for.
+    pub approvals: Vec<Approval>,
+    /// The sender's recovery cert, if it has one.
+    pub recovery: Vec<RecoveryCert>,
+    /// The sender's earlier key changes (K15, ADR 0031).
+    pub moves: Vec<CarriedMove>,
+}
+
+/// One packet on a connection between two phones (ADR 0033). Not signed:
+/// the connection is authenticated by the endpoint key, the endpoint key by
+/// an [`EndpointCert`], and everything that matters inside is signed or
+/// sealed on its own.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Packet {
+    /// First packet on every connection: who is calling.
+    Cert(EndpointCert),
+    /// An Olm message (session setup, group key, refreshed cert).
+    Direct(Direct),
+    /// A sync request about `group` (an encoded `firl_engine::sync::Request`).
+    Ask {
+        /// The group asked about.
+        group: GroupId,
+        /// The encoded request.
+        request: Vec<u8>,
+    },
+    /// The answer to an [`Packet::Ask`], sealed to the asker (ADR 0030).
+    Reply {
+        /// The group the answer is about.
+        group: GroupId,
+        /// The sealed answer.
+        sealed: Direct,
+    },
+    /// "I have something new in this group": sync it when you can.
+    Poke {
+        /// The group.
+        group: GroupId,
+    },
+    /// "Send me your MetCerts (and links) with these people."
+    ProofsAsk {
+        /// Whom the adder needs proofs about.
+        members: Vec<PublicKey>,
+    },
+    /// The answer to a [`Packet::ProofsAsk`].
+    Proofs(ProofSet),
+    /// The second half of a dev meeting (pasted codes, no Bluetooth): the
+    /// sender's MetCert signature, encryption keys and endpoint cert.
+    Meet {
+        /// The sender's signature over the shared `CertBody`.
+        sig: Signature,
+        /// The sender's encryption keys.
+        device_keys: DeviceKeys,
+        /// The sender's endpoint cert.
+        cert: EndpointCert,
+    },
+    /// Nothing to say (an answer to a poke or an Olm message).
+    Ack,
+    /// The other side won't answer this (not a contact, not a member).
+    Refused,
+}
+
+// Sync payloads may hold group content: never printed.
+impl std::fmt::Debug for Packet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Packet::Cert(c) => write!(f, "Cert({:?})", c.identity),
+            Packet::Direct(_) => f.write_str("Direct(..)"),
+            Packet::Ask { group, .. } => write!(f, "Ask({group:?}, ..)"),
+            Packet::Reply { group, .. } => write!(f, "Reply({group:?}, ..)"),
+            Packet::Poke { group } => write!(f, "Poke({group:?})"),
+            Packet::ProofsAsk { members } => write!(f, "ProofsAsk({} people)", members.len()),
+            Packet::Proofs(p) => write!(f, "Proofs({} certs)", p.certs.len()),
+            Packet::Meet { .. } => f.write_str("Meet(..)"),
+            Packet::Ack => f.write_str("Ack"),
+            Packet::Refused => f.write_str("Refused"),
+        }
+    }
+}
+
+/// A packet travels as a frame: version header, kind 16, then the packet.
+/// Wrapped so the frame carries a protocol version like every record.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PacketFrame {
+    /// Protocol version of the packet.
+    pub version: ProtocolVersion,
+    /// The packet.
+    pub packet: Packet,
+}
+
+impl PacketFrame {
+    /// A packet at the current protocol version.
+    pub fn new(packet: Packet) -> Self {
+        PacketFrame {
+            version: ProtocolVersion::CURRENT,
+            packet,
+        }
+    }
+}
+
+impl Record for PacketFrame {
+    const KIND: RecordKind = RecordKind::Packet;
+    fn version(&self) -> ProtocolVersion {
+        self.version
+    }
+}

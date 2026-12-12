@@ -62,11 +62,13 @@ pub enum Domain {
     KeyChangeCancel,
     /// `firl/device-keys`: identity key signs its encryption keys.
     DeviceKeys,
+    /// `firl/endpoint`: identity key vouches for its network endpoint (ADR 0033).
+    EndpointCert,
 }
 
 impl Domain {
     /// Every domain, for tests and docs.
-    pub const ALL: [Domain; 13] = [
+    pub const ALL: [Domain; 14] = [
         Domain::MetCert,
         Domain::Guardian,
         Domain::Approval,
@@ -80,6 +82,7 @@ impl Domain {
         Domain::RecoveryCert,
         Domain::KeyChangeCancel,
         Domain::DeviceKeys,
+        Domain::EndpointCert,
     ];
 
     /// The label signed first. Fixed forever: changing one breaks every
@@ -99,6 +102,7 @@ impl Domain {
             Domain::RecoveryCert => "firl/recovery-cert",
             Domain::KeyChangeCancel => "firl/key-change-cancel",
             Domain::DeviceKeys => "firl/device-keys",
+            Domain::EndpointCert => "firl/endpoint",
         }
     }
 }
@@ -147,11 +151,15 @@ pub enum RecordKind {
     DeviceKeys = 13,
     /// An Olm-encrypted message between two phones.
     Direct = 14,
+    /// "This network endpoint is mine" (ADR 0033).
+    EndpointCert = 15,
+    /// A packet between two phones (ADR 0033).
+    Packet = 16,
 }
 
 impl RecordKind {
     /// Every kind this build knows.
-    pub const ALL: [RecordKind; 14] = [
+    pub const ALL: [RecordKind; 16] = [
         RecordKind::MetCert,
         RecordKind::GuardianCert,
         RecordKind::Approval,
@@ -166,6 +174,8 @@ impl RecordKind {
         RecordKind::KeyChangeCancel,
         RecordKind::DeviceKeys,
         RecordKind::Direct,
+        RecordKind::EndpointCert,
+        RecordKind::Packet,
     ];
 
     /// The kind for a frame byte, if this build knows it.
