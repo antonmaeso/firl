@@ -16,7 +16,7 @@ endpoint belongs to which contact, and how sync requests, sealed replies
 ## Decision
 1. **Endpoint certificate.** A new signed record
    `EndpointCert { version, identity, endpoint: [u8; 32], relay: Option<String>, created_at, sig }`,
-   frame kind **11**, signed by the identity key under the label
+   frame kind **15**, signed by the identity key under the label
    `firl/endpoint` over `(identity, endpoint, relay, created_at)`. The iroh
    secret key is random, kept in the store, and re-created (with a new cert)
    if lost. A newer cert from the same identity replaces an older one.
@@ -29,7 +29,7 @@ endpoint belongs to which contact, and how sync requests, sealed replies
    is closed at once: strangers can't even ask for a summary.
 3. **Packets.** ALPN `firl/1`. Each exchange uses one QUIC bidirectional
    stream; each packet is `length (u32 big-endian, at most 1 MiB) ‖ frame`,
-   with a new frame kind **12** `Packet`:
+   with a new frame kind **16** `Packet`:
    - `Cert(EndpointCert)`: first packet on every connection;
    - `Direct(Direct)`: Olm messages (Hello, key shares, refreshed certs);
    - `Ask { group, request }`: a sync request (`Summary` or `Fetch`), as in
@@ -37,7 +37,20 @@ endpoint belongs to which contact, and how sync requests, sealed replies
    - `Reply { group, sealed: Direct }`: the answer, sealed to the asker
      (ADR 0030), on the same stream;
    - `Poke { group }`: "I have something new in this group"; the receiver
-     syncs that group when it can. Carries no content.
+     syncs that group when it can. Carries no content. This is also how a
+     new member learns a group exists: it syncs, and only members are
+     answered (ADR 0018), so a poke can't put anyone in a group.
+   - `ProofsAsk { members }` / `Proofs { certs, guardians, approvals, recovery, moves }`:
+     before creating a group or adding someone, the adder asks the people
+     concerned for the MetCerts (and links) **between them and the listed
+     members only**, which the rules need in `Create` / `Add`. Answered only
+     to a contact, never with certs about anyone not listed.
+   - `Meet { sig, device_keys, cert }`: the second half of a **dev** meeting
+     (pasted codes, no Bluetooth): after both codes were scanned, each phone
+     sends its MetCert signature over the network. Accepted only from the
+     endpoint certified in a code this phone scanned and only while that
+     code is fresh (`QR_LIFETIME_SECS`). Compiled only with the `dev`
+     feature; roadmap 2.3 replaces it with the Bluetooth/Noise handshake.
    The packet frame uses the same version header and the same "refuse newer
    before parsing" rule as every other frame (ADR 0020).
 4. **Relays and addresses.** The relay is configured (`RelayMode::Custom`;
@@ -73,4 +86,4 @@ endpoint belongs to which contact, and how sync requests, sealed replies
 - Modules: `firl-protocol` (EndpointCert, Packet), `firl-net-iroh` (new),
   `firl-node` (new), `firl-cli` (new).
 - Flows: `docs/architecture/flows/sync-catch-up.md`, `send-message.md`, `meeting.md`.
-- Protocol docs: `docs/protocol/wire-format.md` (kinds 11 and 12, label `firl/endpoint`), `docs/protocol/records.md`.
+- Protocol docs: `docs/protocol/wire-format.md` (kinds 15 and 16, label `firl/endpoint`), `docs/protocol/records.md`.
