@@ -38,7 +38,7 @@ packets over the network (ADR 0033).
 ## Public API
 - `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `tick(now)` (due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `outbox_peers`, `outbox_for`, `proofs_for`.
 - `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
-- `driver`: `Driver::new(node, transport, clock)`, `node()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
+- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 
@@ -66,6 +66,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 
 ## Testing
 - `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, strangers and replayed certs.
+- `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs

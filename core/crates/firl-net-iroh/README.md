@@ -1,0 +1,57 @@
+# firl-net-iroh
+
+> The iroh (QUIC) adapter for the `Transport` port: phones reach each other directly or through the user's own relay.
+
+**Consensus-critical:** no (carries opaque frames; what they mean and who may send them is checked by `firl-node` and the core crates)
+
+## Purpose
+Fast track A.3 (ADR 0033): two real devices must exchange firl packets
+across the internet. iroh gives QUIC with hole punching and a fallback relay
+(`iroh-relay`, self-hosted: the user's Raspberry Pi during the fast track).
+
+## Responsibilities
+- `IrohNet`: an iroh endpoint with ALPN `firl/1`, the configured relay only
+  (n0's public relays and address lookup off), a connection cache.
+- `Transport::request`: one bidirectional stream per exchange: caller's
+  cert frame, request frame, answer frame, each `u32` big-endian length
+  (≤ 1 MiB) then the bytes; 15 s timeout; one retry on a broken cached
+  connection.
+- Accepting: every stream's two frames go to the `Inbound` set in the
+  `InboundSlot`, with the endpoint id the QUIC handshake authenticated.
+
+**Not responsible for:** deciding whom to answer (the `Inbound`, i.e.
+`firl-node`), certifying the endpoint key (`EndpointCert`, signed by the
+identity key), storing the endpoint secret (the app keeps it with its data),
+Bluetooth (roadmap 2.2).
+
+## Public API
+- `IrohNet::bind(secret, relay, bind_addr) -> (IrohNet, InboundSlot)`, `IrohNet::new_secret()`, `endpoint_id()`, `local_addrs()`, `add_direct(endpoint, addr)`, `online()`, `close()`; implements `Transport`.
+- `InboundSlot::set(Arc<dyn Inbound>)`: start answering (set once the driver exists).
+- `ALPN`, `EXCHANGE_TIMEOUT`, `BindError`.
+
+## Commands / events
+None.
+
+## Ports
+- **Implements:** `Transport` (and calls an `Inbound`).
+
+## Depends on / used by
+- **Depends on:** `firl-ports`; external: `iroh` 1.7 (QUIC, relays), `tokio`.
+- **Used by:** `firl-cli` (through `firl-node`'s driver); `firl-node`'s tests.
+
+## Invariants & security guarantees
+- The endpoint id handed to `Inbound` is the QUIC-authenticated one, never a claimed one (`a_request_gets_its_answer_and_the_caller_is_authenticated`).
+- Frames over 1 MiB are refused before allocating.
+- No relay or lookup service other than the configured relay is contacted.
+
+## Errors
+`TransportError::Unreachable` (no address, relay down, timeout) or `Broken` (stream failed, no answer). `BindError` at start-up.
+
+## Testing
+- `tests/exchange.rs`: two endpoints on localhost: answers, authenticated caller, large frames, unanswered streams, unknown endpoints.
+- `firl-node/tests/iroh.rs`: two phones meet and chat over real iroh connections.
+- Run: `cd core && cargo nextest run -p firl-net-iroh` and `cargo nextest run -p firl-node --features dev`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/sync-catch-up.md`.
+- ADRs: 0033.
