@@ -598,3 +598,60 @@ fn without_a_chat_message_a_seen_goes_out_after_the_delay() {
     sim.tick(ACK_DELAY_SECS);
     assert_eq!(sim.phone("Carol").groups[&g].last_seq(carol), 1);
 }
+
+#[test]
+fn a_removed_member_learns_it_from_a_refusal() {
+    // K5: Dan is voted out while away. When he syncs, the others refuse
+    // him, with the signed messages that removed him; his own phone checks
+    // them and now agrees he is out.
+    let (mut sim, g) = four();
+    sync_all(&mut sim, g, &FOUR);
+    sim.phone("Dan").online = false;
+    sim.vote("Alice", "Dan", g).unwrap();
+    sim.sync("Bob", g);
+    sim.vote("Bob", "Dan", g).unwrap();
+    sync_all(&mut sim, g, &["Alice", "Bob", "Carol"]);
+    sim.send("Alice", g, "after Dan left");
+    sim.phone("Dan").online = true;
+    assert_eq!(status(&mut sim, "Dan", g, "Dan"), Some(Status::Active));
+
+    let report = sim.sync("Dan", g);
+    assert!(report.out);
+    assert_eq!(report.denied_by.len(), 3);
+    assert_eq!(status(&mut sim, "Dan", g, "Dan"), Some(Status::Removed));
+    // The proof is what removed him: nothing written after it.
+    let alice = sim.id("Alice");
+    assert!(sim
+        .texts("Alice", g)
+        .iter()
+        .any(|t| t.ends_with("after Dan left")));
+    let alices = sim.phone("Alice").groups[&g].last_seq(alice);
+    assert!(sim.phone("Dan").groups[&g].last_seq(alice) < alices);
+}
+
+#[test]
+fn the_loser_of_a_racing_add_learns_it() {
+    let all = ["Alice", "Bob", "Dan", "Erin"];
+    let mut sim = Sim::new(&all);
+    sim.all_meet(&["Alice", "Bob", "Dan"]);
+    sim.meet("Erin", "Alice");
+    sim.meet("Erin", "Bob");
+    let g = sim.create_group("Alice", "Pizza", &["Bob"]).unwrap();
+    sim.phone("Bob").online = false;
+    sim.add_member("Alice", "Dan", g).unwrap();
+    sim.phone("Bob").online = true;
+    sim.phone("Alice").online = false;
+    sim.add_member("Bob", "Erin", g).unwrap();
+    sim.phone("Alice").online = true;
+    sync_all(&mut sim, g, &["Alice", "Bob"]);
+    let loser = if status(&mut sim, "Alice", g, "Dan") == Some(Status::Active) {
+        "Erin"
+    } else {
+        "Dan"
+    };
+    // The loser's phone still thinks it's in, until it syncs.
+    assert_eq!(status(&mut sim, loser, g, loser), Some(Status::Active));
+    let report = sim.sync(loser, g);
+    assert!(report.out);
+    assert_ne!(status(&mut sim, loser, g, loser), Some(Status::Active));
+}

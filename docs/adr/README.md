@@ -32,3 +32,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0026](0026-incremental-group-state.md) | Apply a message on top of the group state when it had seen everything | yes |
 | [0027](0027-message-times-never-go-back.md) | Message times never go back along causality; votes judged at their message's time | yes |
 | [0028](0028-sync-membership-first-and-before-sending.md) | Sync fetches membership changes first, and phones sync before sending | yes |
+| [0029](0029-refusals-carry-the-proof.md) | A sync refusal carries the signed messages that put the requester out | yes |
