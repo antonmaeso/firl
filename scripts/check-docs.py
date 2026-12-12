@@ -14,7 +14,7 @@ REQUIRED_HEADINGS = [
 ]
 REQUIRED_FILES = [
     "CLAUDE.md", "docs/PLAN.md", "docs/ROADMAP.md", "docs/testing.md",
-    "docs/running.md", "docs/manual-testing.md",
+    "docs/running.md", "docs/manual-testing.md", "docs/known-issues.md",
     "docs/architecture/overview.md", "docs/architecture/ports.md",
     "docs/architecture/dependencies.md", "docs/architecture/allowed-deps.json",
     "docs/architecture/flows/README.md", "docs/protocol/wire-format.md",

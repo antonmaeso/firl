@@ -45,7 +45,7 @@ Every signature covers `encode((label, version, fields))`:
 | `firl/metcert` | both people | `CertBody` |
 | `firl/guardian` | parent and child | `GuardianBody` |
 | `firl/approval` | parent | `(parent, child, contact, created_at)` |
-| `firl/msg` | author | `(group, author, seq, body)` |
+| `firl/msg` | author | `(group, author, seq, deps, sent_at, body)` |
 | `firl/key-rotation` | each authority key, then the new key | `RotationBody` |
 | `firl/key-revocation` | each authority key | `RevocationBody` |
 | `firl/unfriend` | `by` | `(by, other, created_at)` |

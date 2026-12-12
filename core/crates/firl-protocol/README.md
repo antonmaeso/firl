@@ -27,7 +27,7 @@ or behind (ADR 0020, `docs/protocol/wire-format.md`).
 - `to_frame`, `from_frame`, `read_header` / `Header`, `FrameError`.
 - `encode`, `decode_canonical`.
 - `signing_bytes(domain, version, fields)`, `Domain`.
-- `records`: `CertBody`/`MetCert` (`verify`, `connects`), `GuardianBody`/`GuardianCert` (`sign`, `verify`), `Approval` (`sign`, `verify`), `Envelope` (`sign`, `verify_sig`, `signing_bytes`), `Body`, `GroupId` (`derive`).
+- `records`: `CertBody`/`MetCert` (`verify`, `connects`), `GuardianBody`/`GuardianCert` (`sign`, `verify`), `Approval` (`sign`, `verify`), `Envelope` (`sign`, `verify_sig`, `signing_bytes`; signed `deps` and `sent_at` since 1.4), `Body` (`Create`, `Text`, `Add`, `Leave`, `Vote`, `Revoke`), `GroupRevocation`, `GroupId` (`derive`).
 - `records` (1.3): `KeyRotation`/`RotationBody` and `KeyRevocation`/`RevocationBody` (`sign`, `verify`, `effective_at`, `is_effective_at`), `Authority`; `ContactRevocation` (`revokes`), `ApprovalRevocation` (`revokes`), `GuardianshipEnd` (`ends`), `RemovalVote` (`expires_at`, `is_live_at`); `GuardianCert::is_active_at`; `RecordError`; constants `SOCIAL_RECOVERY_DELAY_SECS`, `MIN_RECOVERY_FRIENDS`, `VOTE_LIFETIME_SECS`.
 
 ## Commands / events

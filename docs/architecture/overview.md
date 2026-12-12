@@ -35,7 +35,7 @@ Rust core
 | `firl-crypto` | existing (P-256 verify, parsing) | yes | P-256 verify, hashing, Noise wrapper |
 | `firl-protocol` | existing (versions, frames, signing bytes, records) | yes | wire encoding, protocol versions, signed records |
 | `firl-ports` | existing (`DeviceSigner`) | no | port traits + in-memory adapters |
-| `firl-rules` | planned | yes | policy engine, policies, group state |
+| `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
 | `firl-engine` | planned | yes | sync, handshake, sessions (vodozemac), recovery |
 | `firl-store-sqlcipher` | planned | no | `Store` adapter |
 | `firl-net-iroh` | planned | no | `Transport` + `Discovery` adapters |

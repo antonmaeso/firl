@@ -1,0 +1,18 @@
+[package]
+name = "firl-rules"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "firl's group rules: deterministic group state from the signed log, and the policies every phone enforces"
+
+[dependencies]
+firl-types = { path = "../firl-types" }
+firl-crypto = { path = "../firl-crypto" }
+firl-protocol = { path = "../firl-protocol" }
+
+[dev-dependencies]
+proptest = "1"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+
+[lints]
+workspace = true

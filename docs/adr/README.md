@@ -25,3 +25,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0019](0019-p256-key-and-signature-encoding.md) | P-256 encoding: compressed keys, low-S raw `r ‖ s` signatures over SHA-256 | yes |
 | [0020](0020-wire-format-postcard-versioned-frames.md) | Wire format: canonical postcard in versioned frames | yes |
 | [0021](0021-revocation-and-key-change-records.md) | Revocation, key-change and vote records | yes |
+| [0022](0022-deterministic-group-rules.md) | Deterministic group rules: causal log, ordered replay, revocations win | yes |

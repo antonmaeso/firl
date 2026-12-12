@@ -27,10 +27,11 @@ cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets 
 python3 scripts/check-docs.py && python3 scripts/check-deps.py && python3 scripts/gen-deps.py --check && python3 scripts/check-flows.py
 ```
 
-Expected: no clippy warnings, **143 tests passed**, and four lines starting
-with ✓. The tests by crate: `firl-prototype` 37 (16 `scenarios`, 10 `parents`,
-4 `signing`, 7 `wire`), `firl-crypto` 23 (16 unit incl. RFC 6979 vectors,
-7 property tests that take ~10 s), `firl-protocol` 68 (3 unit, 20 wire incl.
+Expected: no clippy warnings, **177 tests passed**, and four lines starting
+with ✓. The tests by crate: `firl-prototype` 53 (16 `scenarios`, 10 `parents`,
+4 `signing`, 7 `wire`, 16 `rules`), `firl-rules` 18 (17 `group`, 1 convergence
+property test over 256 random concurrent histories, ~10 s), `firl-crypto` 23 (16 unit
+incl. RFC 6979 vectors, 7 property tests), `firl-protocol` 68 (3 unit, 20 wire incl.
 3 property tests, 5 records, 17 key records, 18 revocation records,
 5 record property tests), `firl-ports` 9 (5 unit, 4 `DeviceSigner` contract),
 `firl-types` 6.
@@ -64,7 +65,8 @@ You should see, in order:
 3. While Carol is offline, Alice sees only her own two messages
 4. Carol comes back; replies arrive fastest first `["Bob", "Alice"]`, and
    Carol ends with all three messages
-5. Eve meets Bob, is added, and Alice sees `Eve#1: hi everyone 👋`
+5. Eve meets Bob, is added, and Alice sees `Eve#2: hi everyone 👋` (Eve's #1 is the
+   content-free `Seen` her phone posts on joining; ADR 0022)
 
 The `PublicKey(…)` hex values change every run (new random keys). That is
 expected.

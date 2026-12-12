@@ -11,6 +11,9 @@ use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
 use crate::sync::{respond, Fetch, Planner, Request, Response};
+use firl_protocol::records::{
+    ApprovalRevocation, ContactRevocation, GroupRevocation, GuardianshipEnd, RemovalVote,
+};
 use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -34,6 +37,9 @@ pub struct Phone {
     /// When this phone answers a sync, its frames carry a newer protocol
     /// version than everyone else's (a phone that updated first).
     pub newer_protocol: bool,
+    /// Revocations this phone holds and posts into its groups wherever they
+    /// apply (again after every sync, e.g. when someone is added later).
+    pub held: Vec<GroupRevocation>,
 }
 
 /// What happened during one sync, in a readable form.
@@ -79,6 +85,7 @@ impl Sim {
                 fetches_before_dropping: None,
                 tamper: false,
                 newer_protocol: false,
+                held: Vec::new(),
             })
             .collect();
         Sim {
@@ -233,6 +240,7 @@ impl Sim {
             certs,
             guardians,
             approvals,
+            self.now,
         )?;
         let group = replica.group;
         let create = replica.range(self.id(founder), 1, 1);
@@ -253,6 +261,7 @@ impl Sim {
     /// receives a copy of the adder's group history.
     pub fn add_member(&mut self, adder: &str, new: &str, group: GroupId) -> Result<(), Reject> {
         let (ai, ni) = (self.idx(adder), self.idx(new));
+        let now = self.now;
         let new_id = self.phones[ni].identity.id();
         let certs = self.phones[ni].contacts.clone();
         let guardians = self.phones[ni].guardians.clone();
@@ -265,7 +274,7 @@ impl Sim {
             .groups
             .get_mut(&group)
             .expect("adder in group");
-        replica.add(&identity, new_id, certs, guardians, approvals)?;
+        replica.add(&identity, now, new_id, certs, guardians, approvals)?;
         let history: Vec<_> = replica
             .version_vector()
             .0
@@ -274,9 +283,11 @@ impl Sim {
             .collect();
         let mut r = Replica::new(group);
         for env in history {
-            r.insert(env)?;
+            // Void messages are part of the history too; only their effect is nil.
+            let _ = r.insert(env);
         }
         self.phones[ni].groups.insert(group, r);
+        self.ack(new, group);
         Ok(())
     }
 
@@ -289,12 +300,131 @@ impl Sim {
     pub fn compose(&mut self, who: &str, group: GroupId, body: Body) -> Result<(), Reject> {
         let i = self.idx(who);
         let identity = self.phones[i].identity.clone();
+        let now = self.now;
         self.phones[i]
             .groups
             .get_mut(&group)
             .expect("in group")
-            .compose(&identity, body)?;
+            .compose(&identity, now, body)?;
         Ok(())
+    }
+
+    /// What an honest phone does after receiving a membership change it
+    /// hadn't acknowledged: posts a content-free `Seen`, so the change can
+    /// become final (ADR 0022).
+    pub fn ack(&mut self, who: &str, group: GroupId) {
+        let me = self.id(who);
+        let wi = self.idx(who);
+        if self.phones[wi]
+            .groups
+            .get(&group)
+            .is_some_and(|r| r.needs_ack(me))
+        {
+            let _ = self.compose(who, group, Body::Seen);
+        }
+    }
+
+    /// `who` leaves `group`.
+    pub fn leave(&mut self, who: &str, group: GroupId) -> Result<(), Reject> {
+        self.compose(who, group, Body::Leave)
+    }
+
+    /// `voter` votes to remove `target` from `group` (ADR 0010).
+    pub fn vote(&mut self, voter: &str, target: &str, group: GroupId) -> Result<(), Reject> {
+        let (vi, target) = (self.idx(voter), self.id(target));
+        let now = self.now;
+        let vote = RemovalVote::sign(group, self.id(voter), target, now, |b| {
+            self.phones[vi].identity.sign(b)
+        })
+        .map_err(Reject::SigningFailed)?;
+        self.compose(voter, group, Body::Vote(vote))
+    }
+
+    /// `by` unfriends `other` (ADR 0005). `by`'s phone posts the unfriend
+    /// into every group they share, where it takes effect (`by` leaves). It
+    /// isn't posted anywhere else: other groups don't need to know.
+    pub fn unfriend(&mut self, by: &str, other: &str) -> ContactRevocation {
+        let bi = self.idx(by);
+        let r = self.phones[bi]
+            .identity
+            .unfriend(self.id(other), self.now)
+            .expect("software keys always sign");
+        self.phones[bi]
+            .held
+            .push(GroupRevocation::Contact(r.clone()));
+        self.post_held(by);
+        r
+    }
+
+    /// `parent` withdraws approval of `contact` for `child` (ADR 0009). The
+    /// record reaches the child and the contact, whose phones post it into
+    /// the groups they're in.
+    pub fn revoke_approval(
+        &mut self,
+        parent: &str,
+        child: &str,
+        contact: &str,
+    ) -> ApprovalRevocation {
+        let pi = self.idx(parent);
+        let (c, k, now) = (self.id(child), self.id(contact), self.now);
+        let r = ApprovalRevocation::sign(self.id(parent), c, k, now, |b| {
+            self.phones[pi].identity.sign(b)
+        })
+        .expect("software keys always sign");
+        for who in [child, contact] {
+            let wi = self.idx(who);
+            self.phones[wi]
+                .held
+                .push(GroupRevocation::Approval(r.clone()));
+            self.post_held(who);
+        }
+        r
+    }
+
+    /// `parent` ends supervision of `child`; the child's phone posts it.
+    pub fn end_guardianship(&mut self, parent: &str, child: &str) -> GuardianshipEnd {
+        let pi = self.idx(parent);
+        let (c, now) = (self.id(child), self.now);
+        let r = GuardianshipEnd::sign(self.id(parent), c, now, |b| {
+            self.phones[pi].identity.sign(b)
+        })
+        .expect("software keys always sign");
+        let ci = self.idx(child);
+        self.phones[ci]
+            .held
+            .push(GroupRevocation::GuardianshipEnd(r.clone()));
+        self.post_held(child);
+        r
+    }
+
+    /// Posts each revocation `who` holds into each of their groups where it
+    /// applies and isn't stored yet:
+    /// - an unfriend only where both people are active (it's private;
+    ///   anywhere else it would tell people who aren't involved);
+    /// - an approval revocation in every group the child is in, so that a
+    ///   racing add of that contact is void ("revocations win");
+    /// - a guardianship end in every group the child is in.
+    pub fn post_held(&mut self, who: &str) {
+        let wi = self.idx(who);
+        let me = self.id(who);
+        let held = self.phones[wi].held.clone();
+        let mut groups: Vec<GroupId> = self.phones[wi].groups.keys().copied().collect();
+        groups.sort();
+        for r in held {
+            let needs: Vec<PublicId> = match &r {
+                GroupRevocation::Contact(c) => vec![c.by, c.other],
+                GroupRevocation::Approval(a) => vec![a.child],
+                GroupRevocation::GuardianshipEnd(e) => vec![e.child],
+            };
+            for g in &groups {
+                let rep = &self.phones[wi].groups[g];
+                let applies = rep.is_active(me) && needs.iter().all(|p| rep.is_active(*p));
+                if applies && !rep.has_revocation(&r) {
+                    // Can fail only if `who` just left this group; then skip.
+                    let _ = self.compose(who, *g, Body::Revoke(r.clone()));
+                }
+            }
+        }
     }
 
     /// `who` syncs `group` with every phone it can reach.
@@ -339,6 +469,10 @@ impl Sim {
             .iter()
             .map(|&p| self.phones[p].name.clone())
             .collect();
+        // What arrived may make a held revocation apply (e.g. someone this
+        // phone unfriended was just added).
+        self.post_held(who);
+        self.ack(who, group);
         report
     }
 
@@ -418,11 +552,17 @@ impl Sim {
                     }
                 };
                 let (author, seq) = (m.author, m.seq);
-                match self.phones[me].groups.get_mut(&group).unwrap().insert(m) {
-                    Ok(()) => {
+                let replica = self.phones[me].groups.get_mut(&group).unwrap();
+                let result = replica.insert(m);
+                // Stored (applied, void, or waiting for its dependencies):
+                // void messages are part of everyone's log too.
+                let stored = result.is_ok() || replica.has(author, seq);
+                match result {
+                    _ if stored => {
                         planner.on_received(author, seq);
                         report.received += 1;
                     }
+                    Ok(()) => unreachable!("Ok means stored or pending"),
                     Err(reason) => {
                         got_all = false;
                         report.rejected.push((

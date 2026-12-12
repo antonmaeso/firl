@@ -95,7 +95,17 @@ fn approval_valid_and_forged() {
 fn envelope_valid_forged_and_altered() {
     let (alice, mallory) = (Key::new(1), Key::new(2));
     let g = GroupId::derive(alice.pk, &[7; 16], "Pizza");
-    let env = Envelope::sign(alice.pk, g, 1, Body::Text("hi".into()), alice.signer()).unwrap();
+    let no_deps = std::collections::BTreeMap::new();
+    let env = Envelope::sign(
+        alice.pk,
+        g,
+        1,
+        no_deps.clone(),
+        10,
+        Body::Text("hi".into()),
+        alice.signer(),
+    )
+    .unwrap();
     assert!(env.verify_sig());
     round_trips(&env);
 
@@ -103,6 +113,8 @@ fn envelope_valid_forged_and_altered() {
         alice.pk,
         g,
         2,
+        no_deps,
+        11,
         Body::Text("pay Mallory".into()),
         mallory.signer(),
     )
@@ -112,6 +124,14 @@ fn envelope_valid_forged_and_altered() {
     let mut renumbered = env.clone();
     renumbered.seq = 2;
     assert!(!renumbered.verify_sig());
+
+    // What the author had seen, and when they wrote, are signed too.
+    let mut rewired = env.clone();
+    rewired.deps.insert(mallory.pk, 5);
+    assert!(!rewired.verify_sig());
+    let mut redated = env.clone();
+    redated.sent_at = 0;
+    assert!(!redated.verify_sig());
 }
 
 #[test]

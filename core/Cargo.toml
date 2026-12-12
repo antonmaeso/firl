@@ -9,3 +9,20 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Crypto is very slow unoptimised; tests verify thousands of signatures.
+# Optimising these dependencies in dev builds changes speed only.
+[profile.dev.package.p256]
+opt-level = 3
+[profile.dev.package.primeorder]
+opt-level = 3
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+[profile.dev.package.ecdsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.blake3]
+opt-level = 3

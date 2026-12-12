@@ -4,7 +4,8 @@
 
 use firl_crypto::{PublicKey, Signature};
 use firl_ports::{DeviceSigner, SignError, SoftwareSigner};
-use firl_protocol::records::{Approval, Body, Envelope, GroupId};
+use firl_protocol::records::{Approval, Body, ContactRevocation, Envelope, GroupId};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// A public key. This is how everyone else knows you.
@@ -49,9 +50,22 @@ impl Identity {
         self.signer.sign(msg)
     }
 
-    /// Writes and signs group message number `seq`.
-    pub fn envelope(&self, group: GroupId, seq: u64, body: Body) -> Result<Envelope, SignError> {
-        Envelope::sign(self.id(), group, seq, body, |b| self.sign(b))
+    /// Signs group message number `seq`, having seen `deps`, at `sent_at`.
+    /// Usually called through `Replica::compose`, which fills these in.
+    pub fn envelope(
+        &self,
+        group: GroupId,
+        seq: u64,
+        deps: BTreeMap<PublicId, u64>,
+        sent_at: u64,
+        body: Body,
+    ) -> Result<Envelope, SignError> {
+        Envelope::sign(self.id(), group, seq, deps, sent_at, body, |b| self.sign(b))
+    }
+
+    /// Unfriends `other` at `now` (ADR 0005).
+    pub fn unfriend(&self, other: PublicId, now: u64) -> Result<ContactRevocation, SignError> {
+        ContactRevocation::sign(self.id(), other, now, |b| self.sign(b))
     }
 
     /// As a parent: approves `contact` for `child` at time `now`.

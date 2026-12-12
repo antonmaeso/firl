@@ -5,9 +5,10 @@
 use firl_protocol::{
     from_frame, read_header, to_frame, FrameError, ProtocolVersion, Record, VersionError,
 };
+use firl_prototype::group::Replica;
 use firl_prototype::guardian::{Approval, GuardianCert};
 use firl_prototype::message::{Body, Envelope};
-use firl_prototype::metcert::{missing_meeting, MetCert};
+use firl_prototype::metcert::MetCert;
 use firl_prototype::sim::Sim;
 use firl_prototype::Reject;
 
@@ -78,8 +79,8 @@ fn records_are_written_under_the_current_version() {
 fn message_from_app_version(sim: &mut Sim, v: ProtocolVersion) -> Envelope {
     let g = *sim.phone("Alice").groups.keys().next().unwrap();
     let alice = sim.phone("Alice").identity.clone();
-    let mut env = alice
-        .envelope(g, 3, Body::Text("from the future".into()))
+    let mut env = sim.phone("Alice").groups[&g]
+        .forge(&alice, 0, Body::Text("from the future".into()))
         .expect("software keys always sign");
     env.version = v;
     env.sig = alice.sign(&env.signing_bytes()).unwrap();
@@ -149,7 +150,11 @@ fn a_met_cert_from_a_newer_app_does_not_count() {
     cert.sig_a = ia.sign(&bytes).unwrap();
     cert.sig_b = ib.sign(&bytes).unwrap();
     assert!(!cert.verify());
-    assert_eq!(missing_meeting(&[a, b], &[cert]), Some((a, b)));
+    // A group whose only proof is that cert is refused by the rules.
+    let err = Replica::create(&ia, "Pizza", vec![a, b], vec![cert], vec![], vec![], 0)
+        .err()
+        .expect("refused");
+    assert!(matches!(err, Reject::HaveNotMet(_, _)), "{err:?}");
 }
 
 #[test]
@@ -167,10 +172,14 @@ fn newer_peer_is_skipped_and_data_fetched_elsewhere() {
     sim.phone("Bob").latency_ms = 10; // and answers first
 
     let report = sim.sync("Carol", g);
-    assert_eq!(report.rejected.len(), 1);
-    assert_eq!(
-        report.rejected[0].3,
-        Reject::Malformed(FrameError::Version(VersionError::TooNew(NEWER)))
-    );
+    // Two frames from Bob are refused: Alice's #2 and Bob's own `Seen`
+    // (which only Bob has, so Carol can't get it until she updates).
+    assert_eq!(report.rejected.len(), 2);
+    for r in &report.rejected {
+        assert_eq!(
+            r.3,
+            Reject::Malformed(FrameError::Version(VersionError::TooNew(NEWER)))
+        );
+    }
     assert_eq!(sim.texts("Carol", g), vec!["Alice#2: see you at 8"]);
 }

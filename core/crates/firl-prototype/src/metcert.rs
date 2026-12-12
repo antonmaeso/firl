@@ -144,16 +144,3 @@ impl Exchange {
 fn fresh(qr: &QrPayload, now: u64) -> bool {
     now >= qr.created_at && now - qr.created_at <= QR_LIFETIME_SECS
 }
-
-/// The first pair of members (if any) with no MetCert between them.
-/// A group is only allowed when this returns `None`.
-pub fn missing_meeting(members: &[PublicId], certs: &[MetCert]) -> Option<(PublicId, PublicId)> {
-    for (i, &x) in members.iter().enumerate() {
-        for &y in &members[i + 1..] {
-            if !certs.iter().any(|c| c.connects(x, y) && c.verify()) {
-                return Some((x, y));
-            }
-        }
-    }
-    None
-}

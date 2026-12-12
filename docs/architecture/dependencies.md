@@ -7,7 +7,8 @@
 | `firl-crypto` | yes | firl-types | blake3, p256 |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
-| `firl-prototype` | no | firl-crypto, firl-ports, firl-protocol, firl-types | getrandom, serde |
+| `firl-prototype` | no | firl-crypto, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, serde |
+| `firl-rules` | yes | firl-crypto, firl-protocol, firl-types | — |
 | `firl-types` | yes | — | serde |
 
 ```mermaid
@@ -16,6 +17,7 @@ graph TD
     firl_ports["firl-ports"]
     firl_protocol["firl-protocol"]
     firl_prototype["firl-prototype"]
+    firl_rules["firl-rules"]
     firl_types["firl-types"]
     firl_crypto --> firl_types
     firl_ports --> firl_types
@@ -24,5 +26,9 @@ graph TD
     firl_prototype --> firl_crypto
     firl_prototype --> firl_ports
     firl_prototype --> firl_protocol
+    firl_prototype --> firl_rules
     firl_prototype --> firl_types
+    firl_rules --> firl_crypto
+    firl_rules --> firl_protocol
+    firl_rules --> firl_types
 ```

@@ -9,6 +9,7 @@ description = "Chat core where you can only talk to people you have met in perso
 firl-types = { path = "../firl-types" }
 firl-crypto = { path = "../firl-crypto" }
 firl-protocol = { path = "../firl-protocol" }
+firl-rules = { path = "../firl-rules" }
 # The prototype is never shipped, so it uses the dev-only software signer.
 firl-ports = { path = "../firl-ports", features = ["dev"] }
 getrandom = "0.4"

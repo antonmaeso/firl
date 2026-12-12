@@ -66,10 +66,10 @@ fn a_hacked_app_cannot_sneak_an_unapproved_person_in() {
     let stranger = sim.id("Stranger");
     let certs = sim.phone("Stranger").contacts.clone();
     let sam = sim.phone("Sam").identity.clone();
-    let cheat = sam
-        .envelope(
-            g,
-            1,
+    let cheat = sim.phone("Sam").groups[&g]
+        .forge(
+            &sam,
+            0,
             Body::Add {
                 member: stranger,
                 certs,

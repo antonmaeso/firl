@@ -370,9 +370,21 @@ dependencies = [
  "firl-crypto",
  "firl-ports",
  "firl-protocol",
+ "firl-rules",
  "firl-types",
  "getrandom",
  "serde",
+]
+
+[[package]]
+name = "firl-rules"
+version = "0.1.0"
+dependencies = [
+ "firl-crypto",
+ "firl-protocol",
+ "firl-types",
+ "p256",
+ "proptest",
 ]
 
 [[package]]

@@ -20,7 +20,7 @@ pub use keys::{
     Authority, KeyRevocation, KeyRotation, RevocationBody, RotationBody, MIN_RECOVERY_FRIENDS,
     SOCIAL_RECOVERY_DELAY_SECS,
 };
-pub use message::{Body, Envelope, GroupId};
+pub use message::{Body, Envelope, GroupId, GroupRevocation};
 pub use metcert::{CertBody, MetCert};
 pub use revocations::{
     ApprovalRevocation, ContactRevocation, GuardianshipEnd, RemovalVote, VOTE_LIFETIME_SECS,

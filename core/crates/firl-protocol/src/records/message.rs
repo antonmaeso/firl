@@ -2,10 +2,14 @@
 //! own sequence (1, 2, 3, ...), so any phone can pass on anyone's messages:
 //! the signature proves who wrote them and that nobody changed them.
 
-use super::{Approval, GuardianCert, MetCert};
+use super::{
+    Approval, ApprovalRevocation, ContactRevocation, GuardianCert, GuardianshipEnd, MetCert,
+    RemovalVote,
+};
 use crate::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// A group's id: a hash of the founder's key, a random salt and the name.
@@ -66,13 +70,30 @@ pub enum Body {
         /// Parent approvals involved.
         approvals: Vec<Approval>,
     },
-    /// Remove someone. Their messages numbered after `last_seq` are refused.
-    Remove {
-        /// Who is removed.
-        member: PublicKey,
-        /// Their last message that still counts.
-        last_seq: u64,
-    },
+    /// The author leaves the group. Anyone can always leave.
+    Leave,
+    /// No content: says only what the author has seen (`deps`). Honest
+    /// phones post it after receiving a membership change they hadn't
+    /// acknowledged, so that change can become final (ADR 0022).
+    Seen,
+    /// A vote to remove a member (ADR 0010). The vote is its own signed
+    /// record, so it can be checked on its own; the voter posts it.
+    Vote(RemovalVote),
+    /// A revocation that affects this group, posted by any member who
+    /// learns of it. Inside the group log it is ordered against the group's
+    /// other actions, which is how "revocations win" is decided.
+    Revoke(GroupRevocation),
+}
+
+/// The revocations that matter to a group (ADR 0022).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupRevocation {
+    /// Unfriend: the unfriender leaves groups shared with the other person.
+    Contact(ContactRevocation),
+    /// A parent withdraws an approval: the child leaves groups with that contact.
+    Approval(ApprovalRevocation),
+    /// A parent stops supervising a child.
+    GuardianshipEnd(GuardianshipEnd),
 }
 
 /// A signed message as it travels between phones.
@@ -86,6 +107,12 @@ pub struct Envelope {
     pub author: PublicKey,
     /// The author's message number in this group (1, 2, 3, ...).
     pub seq: u64,
+    /// What the author had seen when writing: the highest message number
+    /// from each *other* author. Gives the group log its causal order
+    /// (ADR 0022). Empty for the group's first message.
+    pub deps: BTreeMap<PublicKey, u64>,
+    /// When the author wrote it (unix seconds, claimed by the author).
+    pub sent_at: u64,
     /// The content.
     pub body: Body,
     /// The author's signature over everything above.
@@ -98,6 +125,8 @@ impl Envelope {
         author: PublicKey,
         group: GroupId,
         seq: u64,
+        deps: BTreeMap<PublicKey, u64>,
+        sent_at: u64,
         body: Body,
         author_sign: impl FnOnce(&[u8]) -> Result<Signature, E>,
     ) -> Result<Self, E> {
@@ -106,6 +135,8 @@ impl Envelope {
             group,
             author,
             seq,
+            deps,
+            sent_at,
             body,
             sig: Signature([0; 64]),
         };
@@ -125,7 +156,14 @@ impl Envelope {
         signing_bytes(
             Domain::Message,
             self.version,
-            &(self.group, self.author, self.seq, &self.body),
+            &(
+                self.group,
+                self.author,
+                self.seq,
+                &self.deps,
+                self.sent_at,
+                &self.body,
+            ),
         )
     }
 }
