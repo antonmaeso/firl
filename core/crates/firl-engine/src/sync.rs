@@ -12,11 +12,12 @@
 //!    hands its unfinished part to the next-fastest phone that has it.
 //!
 //! This module does no networking itself ("sans-IO"). The simulator drives it
-//! in tests, and a real transport (iroh, Bluetooth) can drive it the same way.
+//! in tests, and a real transport (iroh, Bluetooth) can drive it the same way
+//! (ADR 0018; moved here from `firl-prototype` in roadmap 1.8).
 
-use crate::group::Replica;
-use crate::identity::PublicId;
-use crate::message::Envelope;
+use firl_protocol::records::Envelope;
+use firl_rules::Group;
+use firl_types::PublicKey as PublicId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,26 +26,34 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct VersionVector(pub BTreeMap<PublicId, u64>);
 
 impl VersionVector {
+    /// The highest number held from `author` (0 if none).
     pub fn get(&self, author: PublicId) -> u64 {
         self.0.get(&author).copied().unwrap_or(0)
     }
 }
 
+/// A sync request from one phone to another, about one group.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Request {
     /// "What do you have?"
     Summary,
     /// "Send me `author`'s messages `from..=to`."
     Fetch {
+        /// Whose messages.
         author: PublicId,
+        /// First number wanted.
         from: u64,
+        /// Last number wanted (inclusive).
         to: u64,
     },
 }
 
+/// The answer to a [`Request`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Response {
+    /// What the responder has.
     Summary(VersionVector),
+    /// The messages asked for that the responder holds.
     Messages(Vec<Envelope>),
     /// The requester isn't a current member of this group.
     Denied,
@@ -52,12 +61,12 @@ pub enum Response {
 
 /// How a phone answers sync requests. Only current members get answers.
 /// (A real transport such as iroh authenticates `requester` by its key.)
-pub fn respond(replica: &Replica, requester: PublicId, req: &Request) -> Response {
+pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response {
     if !replica.is_active(requester) {
         return Response::Denied;
     }
     match req {
-        Request::Summary => Response::Summary(replica.version_vector()),
+        Request::Summary => Response::Summary(VersionVector(replica.version_vector())),
         Request::Fetch { author, from, to } => {
             Response::Messages(replica.range(*author, *from, *to))
         }
@@ -67,9 +76,13 @@ pub fn respond(replica: &Replica, requester: PublicId, req: &Request) -> Respons
 /// A request to send to one phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
+    /// The phone to ask.
     pub peer: PublicId,
+    /// Whose messages.
     pub author: PublicId,
+    /// First number wanted.
     pub from: u64,
+    /// Last number wanted (inclusive).
     pub to: u64,
 }
 
@@ -85,6 +98,7 @@ pub struct Planner {
 }
 
 impl Planner {
+    /// A planner for a phone that holds `mine`.
     pub fn new(mine: VersionVector) -> Self {
         Planner {
             mine,

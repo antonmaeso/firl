@@ -1,6 +1,6 @@
 # Flow: catching up after being offline
 
-**Status:** design; the planner is implemented and tested in `firl-prototype` (`sync.rs`). Moves to `firl-engine` in Phase 1.
+**Status:** the planner and responder are implemented in `firl-engine` (`sync.rs`, since 1.8) and driven by the simulator in `firl-prototype`.
 **Modules:** `firl-node`, `firl-engine` (sync planner), `firl-protocol` (frames), `firl-rules` (validation), `firl-ports` (Transport, Store).
 
 ```mermaid

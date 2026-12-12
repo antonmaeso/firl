@@ -1,6 +1,6 @@
 # firl-engine
 
-> The protocol engine: pure logic for encryption sessions (and, later, sync, the meeting handshake and recovery).
+> The protocol engine: pure logic for encryption sessions and sync (and, later, the meeting handshake and recovery).
 
 **Consensus-critical:** yes
 (Yes = every phone must run identical logic. Changes need a protocol version, an ADR and user approval.)
@@ -15,13 +15,16 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `sessions`: device keys, pairwise Olm sessions (Hello / reply), sealing and
   opening chat messages with Megolm, sharing session keys over Olm, rotation
   after 100 messages, 7 days, or any change of readers.
+- `sync` (1.8, ADR 0018): version vectors, the first-responder fetch
+  planner, and the responder that answers only current members.
 
 **Not responsible for:**
 - Deciding who is a member (`firl-rules`), signing (`DeviceSigner` via a
   closure), delivering messages (`firl-node` / the simulator), storing
   sessions (`Store`, roadmap 1.7).
-- Sync, the meeting handshake and recovery move here from `firl-prototype`
-  in later roadmap steps.
+- Delivering sync requests (the transport / `firl-node`; the simulator in
+  tests). The meeting handshake and recovery move here from
+  `firl-prototype` in later roadmap steps.
 
 ## Public API
 - `sessions::Sessions`: `new(me)`, `device_keys(created_at, sign)`,
@@ -31,6 +34,10 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `Sealing { sealed, rotated, shares, missing }`, `Received::{Hello,
   GroupKey}`, `SessionError`, `OpenError`.
 - `ROTATE_AFTER_MESSAGES` (100), `ROTATE_AFTER_SECS` (7 days).
+- `sync::{VersionVector, Request, Response, respond, Planner, Fetch}`:
+  `Planner::new(mine)`, `on_summary(peer, theirs) -> Vec<Fetch>`,
+  `on_received(author, seq)`, `on_peer_failed(peer) -> Vec<Fetch>`,
+  `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`.
 
 ## Commands / events
 None yet (the node will wrap these in commands/events).
@@ -41,7 +48,8 @@ None yet (the node will wrap these in commands/events).
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`. External:
+- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-rules`
+  (the group log `respond` reads). External:
   `vodozemac` 0.11 (default features off; Apache-2.0; Olm/Megolm, audited),
   `serde` 1 (saved form).
   Dev: `p256` (test signer).
@@ -60,6 +68,11 @@ None yet (the node will wrap these in commands/events).
   can't break a session (`a_replayed_hello_doesnt_break_the_session`).
 - Rotation after 100 messages or 7 days (`sessions_rotate_after_100_messages_or_7_days`).
 - Saved sessions are encrypted under the pickle key and restore only with it, for the same identity (`saved_sessions_reveal_no_keys_or_content`, `restoring_with_the_wrong_key_or_identity_fails`); a restart loses nothing (`sessions_carry_on_after_a_restart`).
+- Sync answers only current members of the group (`only_members_are_answered`);
+  when several phones have the same messages, the first to answer is asked,
+  and a phone that drops out hands its part to the next
+  (`the_first_responder_is_asked_for_what_it_has`,
+  `a_dropped_peers_part_goes_to_the_next_responder`).
 - Ciphertext and key shares reveal nothing to a passing phone
   (`passing_phones_see_no_content_or_keys`); session keys are never printed
   (`DirectBody`'s `Debug`).
@@ -75,10 +88,13 @@ None yet (the node will wrap these in commands/events).
   rotation, binding of keys to author and group, damage, forged keys, wrong
   sender, replay, missing sessions; saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- Scenarios in `core/crates/firl-prototype/tests/encryption.rs`.
+- `tests/sync.rs` (3): first responder asked, dropped peer's part moved on,
+  only members answered.
+- Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
+  `tests/scenarios.rs` (sync).
 - Run: `cd core && cargo nextest run -p firl-engine`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/send-message.md`, `session-rotation.md`,
-  `meeting.md`, `recovery-qr.md`
-- ADRs: 0004, 0024, 0025
+  `meeting.md`, `recovery-qr.md`, `sync-catch-up.md`
+- ADRs: 0004, 0018, 0024, 0025

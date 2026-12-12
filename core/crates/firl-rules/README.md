@@ -64,7 +64,7 @@ None (library API; `firl-engine` will wrap it in commands and events).
 - **Depends on:** `firl-types`, `firl-crypto` (record signatures, BLAKE3 entry
   ids), `firl-protocol` (records, frames). No external crates.
   Dev-dependencies: `proptest`, `p256` (test signer).
-- **Used by:** `firl-prototype` (now), `firl-engine` (planned).
+- **Used by:** `firl-prototype`, `firl-engine` (sync reads the group log).
 
 ## Invariants & security guarantees
 - Same stored messages ⇒ same order, same outcomes and same members on every

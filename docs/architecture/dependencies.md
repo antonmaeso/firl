@@ -5,7 +5,7 @@
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
-| `firl-engine` | yes | firl-crypto, firl-protocol, firl-types | serde, vodozemac |
+| `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, serde |
@@ -26,6 +26,7 @@ graph TD
     firl_crypto --> firl_types
     firl_engine --> firl_crypto
     firl_engine --> firl_protocol
+    firl_engine --> firl_rules
     firl_engine --> firl_types
     firl_ports --> firl_types
     firl_protocol --> firl_crypto
