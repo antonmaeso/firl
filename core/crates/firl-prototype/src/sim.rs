@@ -10,7 +10,7 @@ use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
-use crate::sync::{admit, respond, Fetch, Planner, Refused, Request, Response};
+use crate::sync::{admit, learn_exit, respond, Fetch, Planner, Refused, Request, Response};
 use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_engine::sessions::{Received, Sessions};
 use firl_ports::Store;
@@ -123,6 +123,9 @@ pub struct SyncReport {
     /// Messages left for later because they are dated more than
     /// `firl_engine::sync::MAX_AHEAD_SECS` ahead of this phone's clock (K29).
     pub too_early: usize,
+    /// A refusal's proof showed this phone it is no longer a member (K5):
+    /// the app tells the user.
+    pub out: bool,
 }
 
 pub struct Sim {
@@ -864,7 +867,16 @@ impl Sim {
                         &mut report,
                     );
                 }
-                Response::Denied => report.denied_by.push(name),
+                Response::Denied { proof } => {
+                    report.denied_by.push(name);
+                    // The proof is checked like any message: only signed
+                    // records can show this phone it is out (K5).
+                    let clock = self.clock(me);
+                    let mine = self.phones[me].groups.get_mut(&group).unwrap();
+                    if learn_exit(mine.rules_mut(), my_id, proof, clock) {
+                        report.out = true;
+                    }
+                }
                 Response::Messages(_) => unreachable!(),
             }
         }

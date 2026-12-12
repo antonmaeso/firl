@@ -46,7 +46,7 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   `active_members`, `outcome(author, seq)` (`Applied` / `Void(reason)`), `has`,
   `last_seq`, `version_vector` (also the next message's `deps`), `latest_time`
   (the next message's `sent_at` must be at least this), `range`,
-  `texts`, `pending_count`, `membership_heads` (sync fetches up to these first, ADR 0028), `pending_by`, `is_pending`, `would_wait` (for the sync layer's waiting limit, K4), `has_revocation`, `needs_ack` (post a `Seen`?),
+  `texts`, `pending_count`, `was_named`, `exit_proof` (the part of the log that shows a former member they're out, ADR 0029), `membership_heads` (sync fetches up to these first, ADR 0028), `pending_by`, `is_pending`, `would_wait` (for the sync layer's waiting limit, K4), `has_revocation`, `needs_ack` (post a `Seen`?),
   `chats` (applied chat messages, still sealed), `envelopes` (every message held, for saving), `order`, `outcomes_in_order`, `current_key` (where a key moved to), `recovery_cert`.
 - `Status`: `Active`, `Left`, `Removed`, `Moved`, `Revoked`.
 - `policy::{Policy, Context, MeetPolicy, GuardianPolicy, standard_policies}`.

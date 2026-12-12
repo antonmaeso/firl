@@ -415,6 +415,55 @@ impl Group {
         self.log.keys().map(|a| (*a, self.last_seq(*a))).collect()
     }
 
+    /// Was `who` ever named in this group (in its `Create`, an `Add`, or as
+    /// the new key of a move), whether or not that took effect?
+    pub fn was_named(&self, who: PublicKey) -> bool {
+        self.log
+            .values()
+            .flat_map(|m| m.values())
+            .any(|x| match &x.body {
+                Body::Create { members, .. } => members.contains(&who),
+                Body::Add { member, .. } => *member == who,
+                Body::KeyChange(KeyChange::Rotation { rotation, .. }) => rotation.body.new == who,
+                _ => false,
+            })
+    }
+
+    /// Why `member` isn't active, as the part of the log that shows it: a
+    /// version vector naming, for each author, the messages `1..=n` that a
+    /// phone needs to find for itself that `member` is out (K5, ADR 0029).
+    ///
+    /// It is the causal past of every stored message that concerns
+    /// `member` (written by them, naming them, voting on them, revoking
+    /// something of theirs, moving their key), checked by replaying just
+    /// that part; if that doesn't show `member` out, the whole log. Empty if
+    /// `member` is active or was never named here.
+    pub fn exit_proof(&self, member: PublicKey) -> Clock {
+        if self.is_active(member) || !self.was_named(member) {
+            return Clock::new();
+        }
+        let mut proof = Clock::new();
+        for e in self.log.values().flat_map(|m| m.values()) {
+            if !concerns(e, member) {
+                continue;
+            }
+            for (a, n) in &self.derived.clocks[&(e.author, e.seq)] {
+                let c = proof.entry(*a).or_insert(0);
+                *c = (*c).max(*n);
+            }
+        }
+        let mut check = Group::new(self.group);
+        for (a, n) in &proof {
+            for e in self.range(*a, 1, *n) {
+                let _ = check.insert(e);
+            }
+        }
+        if check.is_active(member) {
+            return self.version_vector();
+        }
+        proof
+    }
+
     /// For each author, the number of their latest stored message that can
     /// change membership or keys (anything but `Chat` and `Seen`); authors
     /// with none are left out. Sync fetches up to these first, so changes
@@ -600,6 +649,27 @@ fn parents(e: &Envelope) -> Vec<Key> {
 }
 
 /// `e`'s causal clock, from its parents' clocks (all must be in `clocks`).
+/// Does `e` concern `member`: written by them, naming them, voting on
+/// them, revoking something of theirs, or moving or revoking their key?
+fn concerns(e: &Envelope, member: PublicKey) -> bool {
+    if e.author == member {
+        return true;
+    }
+    match &e.body {
+        Body::Create { members, .. } => members.contains(&member),
+        Body::Add { member: m, .. } => *m == member,
+        Body::Vote(v) => v.target == member,
+        Body::Revoke(GroupRevocation::Contact(c)) => c.by == member || c.other == member,
+        Body::Revoke(GroupRevocation::Approval(r)) => r.child == member || r.contact == member,
+        Body::Revoke(GroupRevocation::GuardianshipEnd(g)) => g.child == member,
+        Body::KeyChange(KeyChange::Rotation { rotation, .. }) => {
+            rotation.body.old == member || rotation.body.new == member
+        }
+        Body::KeyChange(KeyChange::Revocation(r)) => r.body.key == member,
+        Body::KeyChange(KeyChange::Cancel(_)) | Body::Chat(_) | Body::Seen | Body::Leave => false,
+    }
+}
+
 fn clock_of(clocks: &BTreeMap<Key, Clock>, e: &Envelope) -> Clock {
     let mut clock: Clock = BTreeMap::new();
     for p in parents(e) {

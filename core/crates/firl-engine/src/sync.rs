@@ -78,15 +78,27 @@ pub enum Response {
     Summary(Summary),
     /// The messages asked for that the responder holds.
     Messages(Vec<Envelope>),
-    /// The requester isn't a current member of this group.
-    Denied,
+    /// The requester isn't a current member of this group. If they ever
+    /// were named in it, `proof` holds the signed messages that show they
+    /// are out (their removal, their leaving, the add that lost a race…),
+    /// so their phone can find it for itself with [`learn_exit`] (K5,
+    /// ADR 0029). Empty for strangers.
+    Denied {
+        /// Messages to insert into the requester's copy of the group.
+        proof: Vec<Envelope>,
+    },
 }
 
 /// How a phone answers sync requests. Only current members get answers.
 /// (A real transport such as iroh authenticates `requester` by its key.)
 pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response {
     if !replica.is_active(requester) {
-        return Response::Denied;
+        let proof = replica
+            .exit_proof(requester)
+            .iter()
+            .flat_map(|(a, n)| replica.range(*a, 1, *n))
+            .collect();
+        return Response::Denied { proof };
     }
     match req {
         Request::Summary => Response::Summary(Summary::of(replica)),
@@ -152,6 +164,21 @@ pub fn admit(group: &Group, env: &Envelope, now: u64) -> Result<(), Refused> {
         return Err(Refused::PendingFull);
     }
     Ok(())
+}
+
+/// Handles a refusal's proof (see [`Response::Denied`]): each message
+/// goes through [`admit`] and into `group` (this phone's copy), so the
+/// rules decide, from signed records only, whether `me` is still active.
+/// Returns `true` if `me` is out: the app can then say so. A refusal from
+/// one dishonest member can't make that happen, since its proof is
+/// checked like any message.
+pub fn learn_exit(group: &mut Group, me: PublicId, proof: Vec<Envelope>, now: u64) -> bool {
+    for env in proof {
+        if admit(group, &env, now).is_ok() {
+            let _ = group.insert(env);
+        }
+    }
+    group.was_named(me) && !group.is_active(me)
 }
 
 /// A request to send to one phone.

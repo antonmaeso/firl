@@ -130,6 +130,12 @@ impl Replica {
         &self.inner
     }
 
+    /// The rules engine underneath, to insert received messages through
+    /// the engine's sync helpers (e.g. a refusal's proof, K5).
+    pub fn rules_mut(&mut self) -> &mut firl_rules::Group {
+        &mut self.inner
+    }
+
     /// Starts a new group. Fails unless every pair of `members` has met (and
     /// supervised children's parents approved everyone).
     /// `members` should include the founder.

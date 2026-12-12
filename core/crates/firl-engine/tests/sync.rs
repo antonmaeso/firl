@@ -1,7 +1,7 @@
 //! The sync planner and responder (ADR 0018, roadmap 1.8).
 
 use firl_engine::sync::{
-    admit, respond, Fetch, Planner, Refused, Request, Response, Summary, VersionVector,
+    admit, learn_exit, respond, Fetch, Planner, Refused, Request, Response, Summary, VersionVector,
     MAX_AHEAD_SECS, PENDING_PER_AUTHOR, PENDING_PER_GROUP,
 };
 use firl_protocol::records::{Body, Envelope, GroupId};
@@ -104,7 +104,7 @@ fn only_members_are_answered() {
 
     assert!(matches!(
         respond(&g, stranger, &Request::Summary),
-        Response::Denied
+        Response::Denied { proof } if proof.is_empty()
     ));
     let fetch_all = Request::Fetch {
         author: founder,
@@ -113,7 +113,7 @@ fn only_members_are_answered() {
     };
     assert!(matches!(
         respond(&g, stranger, &fetch_all),
-        Response::Denied
+        Response::Denied { proof } if proof.is_empty()
     ));
     let Response::Summary(s) = respond(&g, founder, &Request::Summary) else {
         panic!("a member gets a summary")
@@ -257,4 +257,35 @@ fn membership_changes_are_fetched_before_chat() {
     let mut rest = fetches[1..].to_vec();
     rest.sort_by_key(|f| (f.author != a, f.from));
     assert_eq!(rest, vec![fetch(peer, a, 5, 6), fetch(peer, b, 1, 3)]);
+}
+
+#[test]
+fn an_empty_or_unrelated_proof_doesnt_put_a_member_out() {
+    // A dishonest member's refusal can't make a phone think it's out: the
+    // proof is only signed messages, checked by the rules.
+    let (sk, a) = key(1);
+    let (id, mut g) = solo_group(&sk, a);
+    assert!(!learn_exit(&mut g, a, vec![], 1_000));
+    let unrelated = chat_msg(&sk, a, id, 2);
+    assert!(!learn_exit(&mut g, a, vec![unrelated], 1_000));
+    assert!(g.is_active(a));
+}
+
+#[test]
+fn a_member_who_left_gets_the_proof() {
+    let (sk, a) = key(1);
+    let (id, mut g) = solo_group(&sk, a);
+    let leave = Envelope::sign(a, id, 2, Default::default(), 102, Body::Leave, |b| {
+        sign(&sk, b)
+    })
+    .unwrap();
+    g.insert(leave).unwrap();
+    let Response::Denied { proof } = respond(&g, a, &Request::Summary) else {
+        panic!("not a member any more")
+    };
+    assert_eq!(proof.len(), 2, "the Create and the Leave");
+    // A phone that has only the Create learns it left.
+    let (_, mut fresh) = solo_group(&sk, a);
+    assert!(fresh.is_active(a));
+    assert!(learn_exit(&mut fresh, a, proof, 1_000));
 }

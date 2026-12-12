@@ -40,7 +40,10 @@ shared only with the current readers and rotated when they change (PLAN.md
   `Planner::new(mine)`, `on_summary(peer, Summary) -> Vec<Fetch>` (membership
   changes first),
   `on_received(author, seq)`, `on_peer_failed(peer) -> Vec<Fetch>`,
-  `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`;
+  `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`
+  (`Response::Denied { proof }`: the signed messages showing a former
+  member they're out, ADR 0029); `learn_exit(&mut Group, me, proof, now) ->
+  bool` (K5);
   `admit(&Group, &Envelope, now) -> Result<(), Refused>` (run before
   `Group::insert` on anything received: `Refused::FromTheFuture` for a
   message dated more than `MAX_AHEAD_SECS` (5 min) after this phone's
@@ -78,6 +81,10 @@ None yet (the node will wrap these in commands/events).
 - Rotation after 100 messages or 7 days (`sessions_rotate_after_100_messages_or_7_days`).
 - Saved sessions are encrypted under the pickle key and restore only with it, for the same identity (`saved_sessions_reveal_no_keys_or_content`, `restoring_with_the_wrong_key_or_identity_fails`); a restart loses nothing (`sessions_carry_on_after_a_restart`).
 - Sync answers only current members of the group (`only_members_are_answered`);
+  a former member is refused with the messages that put them out, and an
+  empty or unrelated proof never makes a phone think it's out
+  (`a_member_who_left_gets_the_proof`,
+  `an_empty_or_unrelated_proof_doesnt_put_a_member_out`);
   when several phones have the same messages, the first to answer is asked,
   and a phone that drops out hands its part to the next
   (`the_first_responder_is_asked_for_what_it_has`,
@@ -107,7 +114,7 @@ None yet (the node will wrap these in commands/events).
   sender, replay, missing sessions and re-sharing their keys once a session
   appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (7): membership changes fetched before chat, first responder asked, dropped peer's part moved on,
+- `tests/sync.rs` (9): refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
   only members answered, waiting list limited per author and per group,
   far-future messages held back.
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
@@ -117,4 +124,4 @@ None yet (the node will wrap these in commands/events).
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/send-message.md`, `session-rotation.md`,
   `meeting.md`, `recovery-qr.md`, `sync-catch-up.md`
-- ADRs: 0004, 0018, 0024, 0025, 0028
+- ADRs: 0004, 0018, 0024, 0025, 0028, 0029
