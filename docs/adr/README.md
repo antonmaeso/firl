@@ -28,3 +28,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0022](0022-deterministic-group-rules.md) | Deterministic group rules: causal log, ordered replay, revocations win | yes |
 | [0023](0023-recovery-keys-and-key-changes-in-groups.md) | Recovery keys, recovery certs and key changes in groups | yes |
 | [0024](0024-encryption-sessions.md) | Encryption sessions: device keys, sealed chat, key sharing and rotation | yes |
+| [0025](0025-store-port-and-sqlcipher.md) | The `Store` port, the SQLCipher adapter and saving phone state | no |

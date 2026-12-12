@@ -241,3 +241,65 @@ fn the_sender_never_shares_with_itself() {
     assert!(s.shares.iter().all(|d| d.to != a.pk));
     assert!(s.missing.is_empty());
 }
+
+// ── Saving and restoring (roadmap 1.7) ──
+
+const PICKLE_KEY: [u8; 32] = [0x5a; 32];
+
+/// `p`'s sessions after a save and a restore, as after a restart.
+fn restart(p: &mut Phone) {
+    let bytes = p.s.save(&PICKLE_KEY);
+    p.s = Sessions::restore(p.pk, &bytes, &PICKLE_KEY).unwrap();
+}
+
+#[test]
+fn sessions_carry_on_after_a_restart() {
+    let (mut a, mut b, mut c) = three();
+    let first = a.s.seal(G, &readers(&[&b, &c]), 100, b"before");
+    deliver(&first.shares, &mut [&mut b, &mut c]);
+    for p in [&mut a, &mut b, &mut c] {
+        restart(p);
+    }
+    // Old messages still open; the sending session goes on (no rotation).
+    assert_eq!(b.s.open(G, a.pk, &first.sealed).unwrap(), b"before");
+    let next = a.s.seal(G, &readers(&[&b, &c]), 101, b"after");
+    assert!(!next.rotated);
+    assert_eq!(c.s.open(G, a.pk, &next.sealed).unwrap(), b"after");
+    // Pairwise sessions survive too: a new group key still gets through.
+    let other = b.s.seal(G, &readers(&[&a]), 102, b"from Bob");
+    deliver(&other.shares, &mut [&mut a]);
+    assert_eq!(a.s.open(G, b.pk, &other.sealed).unwrap(), b"from Bob");
+    // And the rotation counters: still a new session when readers change.
+    assert!(a.s.seal(G, &readers(&[&b]), 103, b"x").rotated);
+}
+
+#[test]
+fn saved_sessions_reveal_no_keys_or_content() {
+    let (mut a, mut b, _) = three();
+    let text = b"the meeting point is the old oak";
+    let s = a.s.seal(G, &readers(&[&b]), 1, text);
+    deliver(&s.shares, &mut [&mut b]);
+    let saved = b.s.save(&PICKLE_KEY);
+    let contains = |needle: &[u8]| saved.windows(needle.len()).any(|w| w == needle);
+    assert!(!contains(&PICKLE_KEY));
+    assert!(!contains(b"meeting point"));
+    // The secret state is encrypted under the pickle key: another key gives
+    // other bytes, and only the right key restores it.
+    let mut other = PICKLE_KEY;
+    other[0] ^= 1;
+    assert_ne!(b.s.save(&other), saved);
+    let mut restored = Sessions::restore(b.pk, &saved, &PICKLE_KEY).unwrap();
+    assert_eq!(restored.open(G, a.pk, &s.sealed).unwrap(), text);
+}
+
+#[test]
+fn restoring_with_the_wrong_key_or_identity_fails() {
+    let (a, _, _) = three();
+    let saved = a.s.save(&PICKLE_KEY);
+    let mut wrong = PICKLE_KEY;
+    wrong[0] ^= 1;
+    assert!(Sessions::restore(a.pk, &saved, &wrong).is_err());
+    assert!(Sessions::restore(Phone::new(2).pk, &saved, &PICKLE_KEY).is_err());
+    let cut = &saved[..saved.len() - 1];
+    assert!(Sessions::restore(a.pk, cut, &PICKLE_KEY).is_err());
+}

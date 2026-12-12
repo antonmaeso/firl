@@ -23,31 +23,35 @@ or the network, and each platform plugs in its own adapter
 - `trait DeviceSigner: Send + Sync { fn public_key(&self) -> PublicKey; fn sign(&self, msg) -> Result<Signature, SignError>; }`
 - `SignError`: `NeedsAuth`, `Cancelled`, `KeyInvalidated`, `Unavailable`.
 - `SoftwareSigner` (feature `dev`): `generate`, `from_secret`, `set_locked`.
+- `trait Store: Send { get, scan(table, prefix) -> Entries, write(Batch) }` (1.7, ADR 0025); `Batch` (`put`, `delete`, `clear`, `validate`), `Op`, `Entries`, `StoreError` (`WrongKey`, `Invalid`, `Backend`).
+- `MemoryStore`: in-memory `Store`; clones share data (tests, simulator).
+- `store_contract::check_store` (feature `contract`): the contract every `Store` adapter runs.
 
 ## Commands / events
 None.
 
 ## Ports
 - **Uses:** none.
-- **Implements:** `DeviceSigner` (`SoftwareSigner`, dev only).
+- **Implements:** `DeviceSigner` (`SoftwareSigner`, dev only), `Store` (`MemoryStore`).
 
 ## Depends on / used by
 - **Depends on:** `firl-types`. External, only with `dev`: `p256` 0.14 (signing), `getrandom` 0.4 (OS randomness). Dev: `firl-crypto` (contract tests).
-- **Used by:** `firl-prototype` (with `dev`).
+- **Used by:** `firl-prototype` (with `dev`), `firl-store-sqlcipher` (`Store`; `contract` in its tests).
 
 ## Invariants & security guarantees
 - `SoftwareSigner` and its key code compile only with the `dev` feature; release builds must not enable it (CLAUDE.md, ADR 0019 consequences).
 - `SoftwareSigner` signatures are low-S and verify with `firl_crypto::verify` (`software_signer_meets_the_contract`).
 - A locked signer returns `NeedsAuth` and produces no signature (contract test).
 - `Debug` never prints the secret key (`debug_never_shows_the_secret`).
+- `MemoryStore` meets the `Store` contract: byte-ordered prefix scans, per-table isolation, all-or-nothing batches, data kept across reopen (`memory_store_meets_the_contract`).
 
 ## Errors
 `SignError`: the app should ask the user to authenticate (`NeedsAuth`), retry (`Cancelled`, `Unavailable`), or start recovery (`KeyInvalidated`).
 
 ## Testing
 - Unit tests in `src/`.
-- Contract tests: `tests/device_signer_contract.rs` (`check_contract`, run for every Rust adapter).
-- Run: `cd core && cargo nextest run -p firl-ports --features dev`.
+- Contract tests: `tests/device_signer_contract.rs` (`check_contract`, run for every Rust adapter); `tests/store_contract.rs` (`MemoryStore`, feature `contract`).
+- Run: `cd core && cargo nextest run -p firl-ports --features dev,contract`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md` (DeviceSigner signs the MetCert).

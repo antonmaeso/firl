@@ -323,6 +323,16 @@ impl Group {
             .any(|e| matches!(&e.body, Body::Revoke(x) if x == r))
     }
 
+    /// Every message this copy holds, stored or still waiting, in no
+    /// particular order: inserting them into a new [`Group`] rebuilds the
+    /// same state (used to save and reload a group).
+    pub fn envelopes(&self) -> impl Iterator<Item = &Envelope> {
+        self.log
+            .values()
+            .flat_map(|m| m.values())
+            .chain(self.pending.iter())
+    }
+
     /// How many messages wait for something they depend on.
     pub fn pending_count(&self) -> usize {
         self.pending.len()

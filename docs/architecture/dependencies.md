@@ -5,11 +5,12 @@
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
-| `firl-engine` | yes | firl-crypto, firl-protocol, firl-types | vodozemac |
+| `firl-engine` | yes | firl-crypto, firl-protocol, firl-types | serde, vodozemac |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, serde |
 | `firl-rules` | yes | firl-crypto, firl-protocol, firl-types | — |
+| `firl-store-sqlcipher` | no | firl-ports | rusqlite, zeroize |
 | `firl-types` | yes | — | serde |
 
 ```mermaid
@@ -20,6 +21,7 @@ graph TD
     firl_protocol["firl-protocol"]
     firl_prototype["firl-prototype"]
     firl_rules["firl-rules"]
+    firl_store_sqlcipher["firl-store-sqlcipher"]
     firl_types["firl-types"]
     firl_crypto --> firl_types
     firl_engine --> firl_crypto
@@ -37,4 +39,5 @@ graph TD
     firl_rules --> firl_crypto
     firl_rules --> firl_protocol
     firl_rules --> firl_types
+    firl_store_sqlcipher --> firl_ports
 ```

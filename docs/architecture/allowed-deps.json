@@ -10,7 +10,8 @@
         "firl-protocol",
         "firl-ports",
         "firl-rules",
-        "firl-engine"
+        "firl-engine",
+        "firl-store-sqlcipher"
       ]
     },
     "firl-types": {
@@ -62,7 +63,7 @@
       ]
     },
     "firl-store-sqlcipher": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",

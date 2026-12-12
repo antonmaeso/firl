@@ -13,4 +13,4 @@ test suite** that every adapter must pass (`docs/PLAN.md` 19.2).
 | `Clock` | Current time | system clock, fake clock (tests) | monotonic within a run |
 | `Rng` | Randomness | OS randomness, seeded (tests) | seeded runs reproduce exactly |
 
-Status: `DeviceSigner` implemented (roadmap 1.1). The other ports: design, implemented in Phase 1 (`firl-ports`) and Phase 2 (adapters).
+Status: `DeviceSigner` implemented (roadmap 1.1); `Store` implemented (roadmap 1.7, ADR 0025: `MemoryStore`, `firl-store-sqlcipher`, contract in `firl_ports::store_contract`). The other ports: design, implemented in Phase 1 (`firl-ports`) and Phase 2 (adapters).

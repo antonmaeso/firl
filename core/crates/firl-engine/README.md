@@ -27,7 +27,7 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `sessions::Sessions`: `new(me)`, `device_keys(created_at, sign)`,
   `add_peer(DeviceKeys)`, `start(peer) -> Direct`, `has_session(peer)`,
   `receive(&Direct) -> Received`, `seal(group, readers, now, plaintext) ->
-  Sealing`, `open(group, author, &Sealed)`, `end_group(group)`.
+  Sealing`, `open(group, author, &Sealed)`, `end_group(group)`, `save(pickle_key)` / `restore(me, bytes, pickle_key)` (1.7: every vodozemac state as an encrypted pickle; `RestoreError`).
 - `Sealing { sealed, rotated, shares, missing }`, `Received::{Hello,
   GroupKey}`, `SessionError`, `OpenError`.
 - `ROTATE_AFTER_MESSAGES` (100), `ROTATE_AFTER_SECS` (7 days).
@@ -42,7 +42,8 @@ None yet (the node will wrap these in commands/events).
 
 ## Depends on / used by
 - **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`. External:
-  `vodozemac` 0.11 (default features off; Apache-2.0; Olm/Megolm, audited).
+  `vodozemac` 0.11 (default features off; Apache-2.0; Olm/Megolm, audited),
+  `serde` 1 (saved form).
   Dev: `p256` (test signer).
 - **Used by:** `firl-prototype` (simulator).
 
@@ -58,6 +59,7 @@ None yet (the node will wrap these in commands/events).
   `a_hello_from_keys_other_than_the_senders_is_refused`); a replayed Hello
   can't break a session (`a_replayed_hello_doesnt_break_the_session`).
 - Rotation after 100 messages or 7 days (`sessions_rotate_after_100_messages_or_7_days`).
+- Saved sessions are encrypted under the pickle key and restore only with it, for the same identity (`saved_sessions_reveal_no_keys_or_content`, `restoring_with_the_wrong_key_or_identity_fails`); a restart loses nothing (`sessions_carry_on_after_a_restart`).
 - Ciphertext and key shares reveal nothing to a passing phone
   (`passing_phones_see_no_content_or_keys`); session keys are never printed
   (`DirectBody`'s `Debug`).
@@ -69,13 +71,14 @@ None yet (the node will wrap these in commands/events).
   key not arrived yet); `Undecryptable`: drop it.
 
 ## Testing
-- `tests/sessions.rs` (13): pairwise set-up, reading, removal, newcomers,
+- `tests/sessions.rs` (16): pairwise set-up, reading, removal, newcomers,
   rotation, binding of keys to author and group, damage, forged keys, wrong
-  sender, replay, missing sessions.
+  sender, replay, missing sessions; saving and restoring (sessions carry on,
+  nothing readable in the save, wrong key or identity refused).
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs`.
 - Run: `cd core && cargo nextest run -p firl-engine`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/send-message.md`, `session-rotation.md`,
   `meeting.md`, `recovery-qr.md`
-- ADRs: 0004, 0024
+- ADRs: 0004, 0024, 0025

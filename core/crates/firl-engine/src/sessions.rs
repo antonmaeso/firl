@@ -25,11 +25,15 @@
 use firl_protocol::records::{DeviceKeys, Direct, DirectBody, DirectPlain, GroupId, Sealed};
 use firl_protocol::{decode_canonical, encode, ProtocolVersion};
 use firl_types::{PublicKey, Signature};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use vodozemac::megolm::{
     GroupSession, InboundGroupSession, MegolmMessage, SessionConfig as MegolmConfig, SessionKey,
 };
-use vodozemac::olm::{Account, OlmMessage, Session, SessionConfig as OlmConfig};
+use vodozemac::megolm::{GroupSessionPickle, InboundGroupSessionPickle};
+use vodozemac::olm::{
+    Account, AccountPickle, OlmMessage, Session, SessionConfig as OlmConfig, SessionPickle,
+};
 use vodozemac::Curve25519PublicKey;
 
 /// A group sending session is replaced after this many messages.
@@ -110,6 +114,42 @@ pub enum SessionError {
     Undecryptable,
     /// Content from a protocol version this build doesn't read.
     Version,
+}
+
+/// Why saved sessions couldn't be restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreError {
+    /// Damaged bytes, the wrong key, or another phone's sessions.
+    Damaged,
+}
+
+/// Saved form of [`Sessions`]. Every vodozemac state is an encrypted pickle
+/// (vodozemac's own format, under the caller's pickle key), so the bytes
+/// are safe to store even before the database's own encryption.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    me: PublicKey,
+    account: String,
+    peers: Vec<SavedPeer>,
+    outbound: Vec<SavedOutbound>,
+    inbound: Vec<(GroupId, PublicKey, [u8; 32], String)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPeer {
+    keys: DeviceKeys,
+    session: Option<String>,
+    seen: BTreeSet<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedOutbound {
+    group: GroupId,
+    session: String,
+    id: [u8; 32],
+    readers: BTreeSet<PublicKey>,
+    started_at: u64,
+    sent: u32,
 }
 
 /// Why a chat message couldn't be opened.
@@ -378,6 +418,112 @@ impl Sessions {
             .decrypt(&msg)
             .map(|d| d.plaintext)
             .map_err(|_| OpenError::Undecryptable)
+    }
+
+    /// Everything needed to carry on after a restart (roadmap 1.7). Each
+    /// vodozemac state is encrypted with `pickle_key`; store the result in
+    /// the phone's `Store`. Contains secrets: never log it.
+    pub fn save(&self, pickle_key: &[u8; 32]) -> Vec<u8> {
+        let mut peers: Vec<SavedPeer> = self
+            .peers
+            .values()
+            .map(|p| SavedPeer {
+                keys: p.keys.clone(),
+                session: p.session.as_ref().map(|s| s.pickle().encrypt(pickle_key)),
+                seen: p.seen.clone(),
+            })
+            .collect();
+        peers.sort_by_key(|p| p.keys.key);
+        let mut outbound: Vec<SavedOutbound> = self
+            .outbound
+            .iter()
+            .map(|(g, o)| SavedOutbound {
+                group: *g,
+                session: o.session.pickle().encrypt(pickle_key),
+                id: o.id,
+                readers: o.readers.clone(),
+                started_at: o.started_at,
+                sent: o.sent,
+            })
+            .collect();
+        outbound.sort_by_key(|o| o.group);
+        let mut inbound: Vec<_> = self
+            .inbound
+            .iter()
+            .map(|((g, a, id), s)| (*g, *a, *id, s.pickle().encrypt(pickle_key)))
+            .collect();
+        inbound.sort_by_key(|(g, a, id, _)| (*g, *a, *id));
+        encode(&Saved {
+            me: self.me,
+            account: self.account.pickle().encrypt(pickle_key),
+            peers,
+            outbound,
+            inbound,
+        })
+    }
+
+    /// Restores what [`save`](Sessions::save) wrote for identity `me`.
+    pub fn restore(
+        me: PublicKey,
+        bytes: &[u8],
+        pickle_key: &[u8; 32],
+    ) -> Result<Self, RestoreError> {
+        let saved: Saved = decode_canonical(bytes).map_err(|_| RestoreError::Damaged)?;
+        if saved.me != me {
+            return Err(RestoreError::Damaged);
+        }
+        let account = AccountPickle::from_encrypted(&saved.account, pickle_key)
+            .map(Account::from_pickle)
+            .map_err(|_| RestoreError::Damaged)?;
+        let mut peers = HashMap::new();
+        for p in saved.peers {
+            let session = match p.session {
+                Some(s) => Some(
+                    SessionPickle::from_encrypted(&s, pickle_key)
+                        .map(Session::from_pickle)
+                        .map_err(|_| RestoreError::Damaged)?,
+                ),
+                None => None,
+            };
+            peers.insert(
+                p.keys.key,
+                Peer {
+                    keys: p.keys,
+                    session,
+                    seen: p.seen,
+                },
+            );
+        }
+        let mut outbound = HashMap::new();
+        for o in saved.outbound {
+            let session = GroupSessionPickle::from_encrypted(&o.session, pickle_key)
+                .map(GroupSession::from_pickle)
+                .map_err(|_| RestoreError::Damaged)?;
+            outbound.insert(
+                o.group,
+                Outbound {
+                    session,
+                    id: o.id,
+                    readers: o.readers,
+                    started_at: o.started_at,
+                    sent: o.sent,
+                },
+            );
+        }
+        let mut inbound = HashMap::new();
+        for (g, a, id, s) in saved.inbound {
+            let session = InboundGroupSessionPickle::from_encrypted(&s, pickle_key)
+                .map(InboundGroupSession::from_pickle)
+                .map_err(|_| RestoreError::Damaged)?;
+            inbound.insert((g, a, id), session);
+        }
+        Ok(Sessions {
+            me,
+            account,
+            peers,
+            outbound,
+            inbound,
+        })
     }
 
     /// Stops sending in `group` (e.g. this phone left): the next message

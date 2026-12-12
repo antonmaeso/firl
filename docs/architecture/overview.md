@@ -37,7 +37,7 @@ Rust core
 | `firl-ports` | existing (`DeviceSigner`) | no | port traits + in-memory adapters |
 | `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation) | yes | sync, handshake, sessions (vodozemac), recovery |
-| `firl-store-sqlcipher` | planned | no | `Store` adapter |
+| `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | planned | no | `Transport` + `Discovery` adapters |
 | `firl-node` | planned | no | orchestrator, commands/events/queries |
 | `firl-ffi` | planned | no | UniFFI facade |

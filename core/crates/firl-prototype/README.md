@@ -27,8 +27,9 @@ the dev-only `SoftwareSigner`). Recovery is simulated: a lookup among reachable 
 
 The record types live in `firl-protocol::records` (moved there in roadmap 1.3); this crate keeps the meeting exchange, the group rules, sync and the simulator.
 - `group`: `Proofs` (MetCerts, guardian links, approvals, recovery certs a phone hands over), `Replica` (one phone's copy of a group over `firl_rules::Group`: `create`, `add`, `current_key`, `compose` (checked on a copy first), `forge` (unchecked, for cheat tests), `insert`, `status`, `outcome`, `has`, `rules`), `Reject` (mapped from `firl_rules::Reject`), `Status`, `Outcome`
+- `persist` (1.7): `snapshot`, `save`, `load`, `LoadError`: a phone's state to and from its `Store` (group state rebuilt by replay)
 - `sync`: `VersionVector`, `Planner`, `respond`
-- `sim`: `Sim` (incl. `leave`, `vote`, `unfriend`, `revoke_approval`, `end_guardianship`, `post_held`, `ack`: honest phones post `Seen` after receiving a membership change; `lose_phone`, `recovery_words`, `recover_from_words`, `hold_key_change`; every phone sets up a recovery key at start and writes the words on `paper`; `send` encrypts with `firl-engine` and delivers key shares as Olm `Direct`s, kept in `mail` while the receiver is unreachable; `texts` shows what a phone can decrypt, `locked` what it can't; `set_identity`, `deliver_mail`), `RecoverError`, `setup_recovery`, `Phone` (`held` revocations, `crypto`, `device_keys`), `SyncReport`
+- `sim`: `Sim` (incl. `leave`, `vote`, `unfriend`, `revoke_approval`, `end_guardianship`, `post_held`, `ack`: honest phones post `Seen` after receiving a membership change; `lose_phone`, `recovery_words`, `recover_from_words`, `hold_key_change`; every phone sets up a recovery key at start and writes the words on `paper`; `send` encrypts with `firl-engine` and delivers key shares as Olm `Direct`s, kept in `mail` while the receiver is unreachable; `texts` shows what a phone can decrypt, `locked` what it can't; `set_identity`, `deliver_mail`; `attach_store` and `restart`: the phone saves after every change and reloads on restart), `RecoverError`, `setup_recovery`, `Phone` (`held` revocations, `crypto`, `device_keys`, `store`, `pickle_key`), `SyncReport`
 
 ## Commands / events
 None (library API only).
@@ -38,7 +39,7 @@ None (library API only).
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-protocol` (versions, frames, signing bytes), `firl-rules` (group rules), `firl-engine` (encryption sessions), `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde.
+- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-protocol` (versions, frames, signing bytes), `firl-rules` (group rules), `firl-engine` (encryption sessions), `firl-ports` `Store`/`MemoryStore`, `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde. Dev: `firl-store-sqlcipher`, `tempfile` (restart scenarios on real database files).
 - **Used by:** nothing (reference only).
 
 ## Invariants & security guarantees
@@ -56,7 +57,7 @@ None (library API only).
 `group::Reject` explains why a record was refused; `metcert::ExchangeError` why a meeting failed. Both have `SigningFailed(SignError)` for when the device won't sign. `Reject::UnsupportedVersion` and `Reject::Malformed` cover records from other protocol versions and bad bytes.
 
 ## Testing
-- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected), `tests/wire.rs` (7: every record round-trips as a frame; newer/older-version records refused; a newer peer is skipped in sync), `tests/rules.rs` (16: roadmap 1.4 rules, races and finality, each ending with every active phone agreeing), `tests/encryption.rs` (9: roadmap 1.6: members read each other; relays see only ciphertext; removed, departed and thief keys can't read new messages; newcomers read from joining; keys wait for offline members; recovery is a fresh start; tampering refused), `tests/recovery.rs` (6: roadmap 1.5: lose a phone, recover from words, keep chatting in every group; thief cut off; wrong words; nobody reachable).
+- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected), `tests/wire.rs` (7: every record round-trips as a frame; newer/older-version records refused; a newer peer is skipped in sync), `tests/rules.rs` (16: roadmap 1.4 rules, races and finality, each ending with every active phone agreeing), `tests/encryption.rs` (9: roadmap 1.6: members read each other; relays see only ciphertext; removed, departed and thief keys can't read new messages; newcomers read from joining; keys wait for offline members; recovery is a fresh start; tampering refused), `tests/restart.rs` (6: roadmap 1.7: kill and restart keeps all state, in memory and in SQLCipher files; keys in the post survive; no store loses everything; another identity's data refused; a save replaces the previous one), `tests/recovery.rs` (6: roadmap 1.5: lose a phone, recover from words, keep chatting in every group; thief cut off; wrong words; nobody reachable).
 - Run: `cargo nextest run -p firl-prototype` (or `cargo test -p firl-prototype`).
 - Demo: `cargo run -p firl-prototype --example demo`.
 

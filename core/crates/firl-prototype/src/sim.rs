@@ -13,6 +13,7 @@ use crate::metcert::{Exchange, ExchangeError, MetCert};
 use crate::sync::{respond, Fetch, Planner, Request, Response};
 use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_engine::sessions::{Received, Sessions};
+use firl_ports::Store;
 use firl_protocol::records::{
     ApprovalRevocation, Authority, ContactRevocation, DeviceKeys, Direct, GroupRevocation,
     GuardianshipEnd, KeyChange, KeyRotation, RecoveryBody, RecoveryCert, RemovalVote, RotationBody,
@@ -53,6 +54,12 @@ pub struct Phone {
     pub crypto: Sessions,
     /// This phone's signed encryption keys, handed over at meetings.
     pub device_keys: DeviceKeys,
+    /// Where the phone keeps its state across restarts (roadmap 1.7). The
+    /// simulator saves after every change.
+    pub store: Option<Box<dyn Store>>,
+    /// Key for the encryption sessions' saved form (on a real phone, kept
+    /// with the database key, wrapped by secure hardware).
+    pub pickle_key: [u8; 32],
 }
 
 impl Phone {
@@ -79,6 +86,8 @@ impl Phone {
             moves: Vec::new(),
             crypto,
             device_keys,
+            store: None,
+            pickle_key: crate::identity::random_bytes(),
         }
     }
 }
@@ -225,6 +234,7 @@ impl Sim {
         self.phones[ib].contact_recovery.extend(ra);
         // And encryption keys: a pairwise Olm session starts right there.
         self.pair(ia, ib);
+        self.persist_all();
         Ok(cert)
     }
 
@@ -265,6 +275,40 @@ impl Sim {
         for d in std::mem::take(&mut self.mail) {
             self.post_direct(d);
         }
+        self.persist_all();
+    }
+
+    /// Gives `who`'s phone a store and saves its state there; from now on
+    /// it is saved after every change.
+    pub fn attach_store(&mut self, who: &str, store: Box<dyn Store>) {
+        let i = self.idx(who);
+        self.phones[i].store = Some(store);
+        crate::persist::save(&mut self.phones[i]).expect("store works");
+    }
+
+    /// Saves every phone that has a store.
+    fn persist_all(&mut self) {
+        for p in &mut self.phones {
+            crate::persist::save(p).expect("store works");
+        }
+    }
+
+    /// `who`'s app is killed and started again: everything in memory is
+    /// gone and the phone loads what its store holds. The identity key
+    /// survives (it's in secure hardware), and so do the simulator's knobs.
+    pub fn restart(&mut self, who: &str) -> Result<(), crate::persist::LoadError> {
+        let i = self.idx(who);
+        let old = &mut self.phones[i];
+        let mut fresh = Phone::fresh(&old.name, old.identity.clone(), old.latency_ms, self.now);
+        fresh.store = old.store.take();
+        fresh.pickle_key = old.pickle_key;
+        fresh.online = old.online;
+        fresh.tamper = old.tamper;
+        fresh.newer_protocol = old.newer_protocol;
+        fresh.fetches_before_dropping = old.fetches_before_dropping;
+        let result = crate::persist::load(&mut fresh);
+        self.phones[i] = fresh;
+        result
     }
 
     /// Meet normally: scanned within a few seconds, phones close together.
@@ -293,6 +337,7 @@ impl Sim {
         .expect("software keys always sign");
         self.phones[pi].guardians.push(cert.clone());
         self.phones[ci].guardians.push(cert);
+        self.persist_all();
     }
 
     /// `parent` approves `contact` for `child`. The approval is shared with
@@ -306,6 +351,7 @@ impl Sim {
         for i in [pi, ci, oi] {
             self.phones[i].approvals.push(a.clone());
         }
+        self.persist_all();
     }
 
     /// `founder` creates a group with `members`. The members hand over their
@@ -359,6 +405,7 @@ impl Sim {
             }
             self.phones[mi].groups.insert(group, r);
         }
+        self.persist_all();
         Ok(group)
     }
 
@@ -400,6 +447,7 @@ impl Sim {
         }
         self.phones[ni].groups.insert(group, r);
         self.ack(new, group);
+        self.persist_all();
         Ok(())
     }
 
@@ -433,6 +481,7 @@ impl Sim {
             .get_mut(&group)
             .expect("in group")
             .compose(&identity, now, body)?;
+        self.persist_all();
         Ok(())
     }
 
@@ -480,6 +529,7 @@ impl Sim {
             .held
             .push(GroupRevocation::Contact(r.clone()));
         self.post_held(by);
+        self.persist_all();
         r
     }
 
@@ -505,6 +555,7 @@ impl Sim {
                 .push(GroupRevocation::Approval(r.clone()));
             self.post_held(who);
         }
+        self.persist_all();
         r
     }
 
@@ -521,6 +572,7 @@ impl Sim {
             .held
             .push(GroupRevocation::GuardianshipEnd(r.clone()));
         self.post_held(child);
+        self.persist_all();
         r
     }
 
@@ -684,6 +736,7 @@ impl Sim {
         for g in groups {
             self.ack(who, g);
         }
+        self.persist_all();
         Ok(())
     }
 
@@ -693,6 +746,7 @@ impl Sim {
         let wi = self.idx(who);
         self.phones[wi].moves.push(change);
         self.post_held(who);
+        self.persist_all();
     }
 
     /// `who` syncs `group` with every phone it can reach.
@@ -742,6 +796,7 @@ impl Sim {
         // phone unfriended was just added).
         self.post_held(who);
         self.ack(who, group);
+        self.persist_all();
         report
     }
 

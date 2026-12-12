@@ -11,6 +11,7 @@ firl-crypto = { path = "../firl-crypto" }
 firl-protocol = { path = "../firl-protocol" }
 # Olm + Megolm (ADR 0004). Default features off: no libolm pickle formats.
 vodozemac = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

@@ -8,13 +8,22 @@
 //!   Adapters: Android Keystore (Kotlin, Phase 3), Secure Enclave (Swift,
 //!   Phase 9), and [`SoftwareSigner`] (feature `dev` only: tests, emulators).
 //!
-//! `Store`, `Transport`, `Discovery`, `WakeSender`, `Clock` and `Rng` arrive
-//! with the Phase 1–2 tasks that need them.
+//! - [`Store`]: persistent key-value tables with atomic batches (roadmap
+//!   1.7). Adapters: [`MemoryStore`] and `firl-store-sqlcipher`.
+//!
+//! `Transport`, `Discovery`, `WakeSender`, `Clock` and `Rng` arrive with the
+//! Phase 1–2 tasks that need them.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 pub use firl_types::{PublicKey, Signature};
+
+mod store;
+pub use store::{Batch, Entries, MemoryStore, Op, Store, StoreError};
+/// Contract tests every `Store` adapter runs.
+#[cfg(feature = "contract")]
+pub mod store_contract;
 
 #[cfg(feature = "dev")]
 mod software_signer;

@@ -13,6 +13,7 @@ Install only what the section you want needs.
 | Needed for | Install |
 |---|---|
 | Everything in Rust | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` (then open a new terminal) |
+| The encrypted database (`firl-store-sqlcipher`) | A C compiler, `perl` and `make` (already on macOS with the Xcode command-line tools, and on most Linux). The first build compiles OpenSSL and SQLCipher from source and takes a minute or two |
 | Doc checks | Python 3.9+ (already on macOS and most Linux) |
 | Faster test runner (optional; CI uses it) | `cargo install cargo-nextest --locked` |
 | Spike S1 on the desktop | A JDK 17+ and Gradle: `brew install gradle` (Mac) or `sdk install gradle` (Linux, via SDKMAN) |
@@ -27,15 +28,16 @@ cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets 
 python3 scripts/check-docs.py && python3 scripts/check-deps.py && python3 scripts/gen-deps.py --check && python3 scripts/check-flows.py
 ```
 
-Expected: no clippy warnings, **242 tests passed**, and four lines starting
-with ✓. The tests by crate: `firl-prototype` 68 (16 `scenarios`, 10 `parents`,
-4 `signing`, 7 `wire`, 16 `rules`, 6 `recovery`, 9 `encryption`),
-`firl-engine` 13 (`sessions`: Olm/Megolm, rotation, binding, replay), `firl-rules` 33 (17 `group`,
+Expected: no clippy warnings, **258 tests passed**, and four lines starting
+with ✓. The tests by crate: `firl-prototype` 74 (16 `scenarios`, 10 `parents`,
+4 `signing`, 7 `wire`, 16 `rules`, 6 `recovery`, 9 `encryption`, 6 `restart`),
+`firl-engine` 16 (`sessions`: Olm/Megolm, rotation, binding, replay, save/restore),
+`firl-store-sqlcipher` 6 (contract, nothing readable on disk, wrong key), `firl-rules` 33 (17 `group`,
 15 `keys`, 1 convergence property test over 256 random concurrent histories,
 ~10 s), `firl-crypto` 32 (16 unit incl. RFC 6979 vectors, 7 property tests,
 9 recovery-key tests), `firl-protocol` 81 (3 unit, 20 wire incl.
 3 property tests, 5 records, 17 key records, 18 revocation records,
-7 recovery records, 6 device records, 5 record property tests), `firl-ports` 9 (5 unit, 4 `DeviceSigner` contract),
+7 recovery records, 6 device records, 5 record property tests), `firl-ports` 10 (5 unit, 4 `DeviceSigner` contract, 1 `Store` contract),
 `firl-types` 6.
 
 Run one crate (the `firl-ports` contract tests need the `dev` feature):
