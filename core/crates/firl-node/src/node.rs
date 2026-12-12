@@ -1,0 +1,827 @@
+//! One phone's state and every command on it. No networking here: commands
+//! return the packets to send, and [`crate::driver`] carries them over a
+//! [`firl_ports::Transport`].
+//!
+//! Durability (fast track A.2): every change is written to the store in one
+//! batch **before** anything it produced leaves the phone, so a crash can't
+//! roll an Olm ratchet back under a sealed reply (K32) or reuse a message
+//! number (K33). Only what changed is written (K25), and pairwise messages
+//! wait in a saved outbox until delivered (K28).
+
+use crate::identity::{random_bytes, Identity};
+use crate::persist::{self, Changes, LoadError};
+use crate::replica::{self, ComposeError};
+use firl_engine::sessions::{Received, Sessions};
+use firl_engine::sync::{
+    admit, learn_exit, open_reply, respond, seal_reply, Fetch, Planner, Refused, Request, Response,
+};
+use firl_ports::Store;
+use firl_protocol::records::{
+    Body, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet, ProofSet,
+};
+use firl_protocol::{decode_canonical, encode};
+use firl_rules::Group;
+use firl_types::PublicKey;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// After receiving a membership change, wait this long for a chat message
+/// to carry the acknowledgement before posting a `Seen` (K9).
+pub const ACK_DELAY_SECS: u64 = 60;
+
+/// Someone this phone has met.
+#[derive(Clone, Debug)]
+pub struct Contact {
+    /// A local name for them (never sent anywhere).
+    pub name: String,
+    /// The MetCert both signed.
+    pub cert: MetCert,
+    /// Their signed encryption keys.
+    pub keys: DeviceKeys,
+    /// Their certified network endpoint, if known.
+    pub endpoint: Option<EndpointCert>,
+}
+
+impl Contact {
+    /// Their identity key.
+    pub fn id(&self) -> PublicKey {
+        self.keys.key
+    }
+}
+
+/// A chat line as this phone sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatLine {
+    /// Who wrote it.
+    pub author: PublicKey,
+    /// Their message number.
+    pub seq: u64,
+    /// When they say they wrote it.
+    pub sent_at: u64,
+    /// The text, or `None` if this phone has no key for it (yet).
+    pub text: Option<String>,
+}
+
+/// Why a command failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeError {
+    /// The store failed; nothing was sent.
+    Store(String),
+    /// The rules refuse it, or the key refused to sign.
+    Compose(ComposeError),
+    /// No such group on this phone.
+    UnknownGroup,
+    /// Not someone this phone has met.
+    NotAContact,
+    /// A meeting step failed (see the message).
+    Meet(&'static str),
+    /// This phone has posted messages in the group that its copy no
+    /// longer holds (lost data, an old backup): it must fetch them from
+    /// the other members before posting again (K33).
+    Behind,
+}
+
+impl From<firl_ports::StoreError> for NodeError {
+    fn from(e: firl_ports::StoreError) -> Self {
+        NodeError::Store(e.to_string())
+    }
+}
+
+impl From<ComposeError> for NodeError {
+    fn from(e: ComposeError) -> Self {
+        NodeError::Compose(e)
+    }
+}
+
+impl std::fmt::Display for NodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NodeError::Store(e) => write!(f, "storage failed: {e}"),
+            NodeError::Compose(ComposeError::Rules(r)) => write!(f, "the rules refuse it: {r:?}"),
+            NodeError::Compose(ComposeError::Signing) => f.write_str("the device key didn't sign"),
+            NodeError::UnknownGroup => f.write_str("no such group"),
+            NodeError::NotAContact => f.write_str("not a contact"),
+            NodeError::Meet(why) => write!(f, "meeting failed: {why}"),
+            NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
+        }
+    }
+}
+
+impl std::error::Error for NodeError {}
+
+/// What a finished sync did, for display and tests.
+#[derive(Debug, Default, Clone)]
+pub struct SyncReport {
+    /// Peers that answered with a summary.
+    pub responders: Vec<PublicKey>,
+    /// Messages stored.
+    pub received: usize,
+    /// Messages refused by the rules or malformed.
+    pub rejected: usize,
+    /// Messages left for later: dated too far ahead (K29).
+    pub too_early: usize,
+    /// Messages left for later: too many waiting (K4).
+    pub turned_away: usize,
+    /// Peers that refused, failed or couldn't be reached.
+    pub failed: Vec<PublicKey>,
+    /// A refusal's proof showed this phone it's no longer a member (K5).
+    pub out: bool,
+}
+
+/// One sync of one group in progress: ask [`SyncRun::next_request`] what to send,
+/// send it, hand the answer to [`Node::on_sync_reply`].
+pub struct SyncRun {
+    group: GroupId,
+    planner: Planner,
+    to_ask: VecDeque<PublicKey>,
+    queue: VecDeque<Fetch>,
+    in_flight: Option<(PublicKey, Option<Fetch>)>,
+    /// What happened so far.
+    pub report: SyncReport,
+}
+
+impl SyncRun {
+    /// The group being synced.
+    pub fn group(&self) -> GroupId {
+        self.group
+    }
+
+    /// The next request to send, and to whom; `None` when the sync is done.
+    pub fn next_request(&mut self) -> Option<(PublicKey, Packet)> {
+        assert!(self.in_flight.is_none(), "answer the last request first");
+        let (peer, req, fetch) = if let Some(f) = self.queue.pop_front() {
+            let req = Request::Fetch {
+                author: f.author,
+                from: f.from,
+                to: f.to,
+            };
+            (f.peer, req, Some(f))
+        } else {
+            (self.to_ask.pop_front()?, Request::Summary, None)
+        };
+        self.in_flight = Some((peer, fetch));
+        Some((
+            peer,
+            Packet::Ask {
+                group: self.group,
+                request: encode(&req),
+            },
+        ))
+    }
+}
+
+/// What a command produced that must leave the phone. The node has already
+/// saved everything (including these, in its outbox) before returning.
+#[derive(Debug, Default)]
+pub struct Outgoing {
+    /// Contacts with pairwise messages waiting in the outbox.
+    pub directs_for: BTreeSet<PublicKey>,
+    /// Contacts to poke about a group.
+    pub pokes: Vec<(PublicKey, GroupId)>,
+}
+
+/// One phone.
+pub struct Node {
+    pub(crate) identity: Identity,
+    pub(crate) store: Box<dyn Store>,
+    pub(crate) pickle_key: [u8; 32],
+    pub(crate) crypto: Sessions,
+    pub(crate) device_keys: DeviceKeys,
+    pub(crate) endpoint: Option<EndpointCert>,
+    pub(crate) contacts: BTreeMap<PublicKey, Contact>,
+    pub(crate) groups: BTreeMap<GroupId, Group>,
+    /// This phone's own last message number in each group, kept durably
+    /// and never lowered (K33).
+    pub(crate) own_seq: BTreeMap<GroupId, u64>,
+    /// Pairwise messages not yet delivered, per contact, by number (K28).
+    pub(crate) outbox: BTreeMap<PublicKey, BTreeMap<u64, Direct>>,
+    pub(crate) next_out: u64,
+    /// Groups where an acknowledgement is owed, since when (K9). Not saved.
+    pub(crate) ack_owed: BTreeMap<GroupId, u64>,
+    #[cfg(feature = "dev")]
+    pub(crate) meeting: Option<crate::meet::Pending>,
+}
+
+impl Node {
+    /// A new phone identity on an empty store.
+    pub fn create(
+        identity: Identity,
+        store: Box<dyn Store>,
+        pickle_key: [u8; 32],
+        now: u64,
+    ) -> Result<Node, NodeError> {
+        let crypto = Sessions::new(identity.id());
+        let device_keys = crypto
+            .device_keys(now, |b| identity.sign(b))
+            .map_err(|_| NodeError::Compose(ComposeError::Signing))?;
+        let mut node = Node {
+            identity,
+            store,
+            pickle_key,
+            crypto,
+            device_keys,
+            endpoint: None,
+            contacts: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            own_seq: BTreeMap::new(),
+            outbox: BTreeMap::new(),
+            next_out: 0,
+            ack_owed: BTreeMap::new(),
+            #[cfg(feature = "dev")]
+            meeting: None,
+        };
+        let c = Changes {
+            device: true,
+            sessions: true,
+            ..Changes::default()
+        };
+        node.commit(c)?;
+        Ok(node)
+    }
+
+    /// Loads a phone from its store (after the app restarts).
+    pub fn open(
+        identity: Identity,
+        store: Box<dyn Store>,
+        pickle_key: [u8; 32],
+    ) -> Result<Node, LoadError> {
+        persist::load(identity, store, pickle_key)
+    }
+
+    /// Writes `changes` in one batch.
+    pub(crate) fn commit(&mut self, changes: Changes) -> Result<(), NodeError> {
+        let batch = persist::batch(self, &changes);
+        self.store.write(batch)?;
+        Ok(())
+    }
+
+    // ---------- queries ----------
+
+    /// This phone's identity key.
+    pub fn id(&self) -> PublicKey {
+        self.identity.id()
+    }
+
+    /// This phone's signed encryption keys.
+    pub fn device_keys(&self) -> &DeviceKeys {
+        &self.device_keys
+    }
+
+    /// This phone's endpoint cert, once set.
+    pub fn endpoint(&self) -> Option<&EndpointCert> {
+        self.endpoint.as_ref()
+    }
+
+    /// Everyone this phone has met.
+    pub fn contacts(&self) -> impl Iterator<Item = &Contact> {
+        self.contacts.values()
+    }
+
+    /// One contact.
+    pub fn contact(&self, id: PublicKey) -> Option<&Contact> {
+        self.contacts.get(&id)
+    }
+
+    /// The contact whose certified endpoint is `endpoint`.
+    pub fn contact_by_endpoint(&self, endpoint: &[u8; 32]) -> Option<&Contact> {
+        self.contacts
+            .values()
+            .find(|c| c.endpoint.as_ref().is_some_and(|e| &e.endpoint == endpoint))
+    }
+
+    /// The groups on this phone.
+    pub fn groups(&self) -> impl Iterator<Item = (&GroupId, &Group)> {
+        self.groups.iter()
+    }
+
+    /// One group.
+    pub fn group(&self, id: GroupId) -> Option<&Group> {
+        self.groups.get(&id)
+    }
+
+    /// Contacts with undelivered pairwise messages.
+    pub fn outbox_peers(&self) -> Vec<PublicKey> {
+        self.outbox
+            .iter()
+            .filter(|(_, m)| !m.is_empty())
+            .map(|(p, _)| *p)
+            .collect()
+    }
+
+    /// The undelivered pairwise messages for `peer`, oldest first, with
+    /// their outbox numbers (pass to [`Node::delivered`]).
+    pub fn outbox_for(&self, peer: PublicKey) -> Vec<(u64, Direct)> {
+        self.outbox
+            .get(&peer)
+            .map(|m| m.iter().map(|(n, d)| (*n, d.clone())).collect())
+            .unwrap_or_default()
+    }
+
+    /// The chat lines of `group`, in the group's (causal) order, decrypted where
+    /// this phone has the key.
+    pub fn messages(&mut self, group: GroupId) -> Result<Vec<ChatLine>, NodeError> {
+        let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
+        // The group's deterministic order: causal, the same on every phone.
+        let place: BTreeMap<(PublicKey, u64), usize> = g
+            .order()
+            .into_iter()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect();
+        let mut lines = Vec::new();
+        for (author, seq, sealed) in g.chats() {
+            let sent_at = g.range(author, seq, seq).first().map_or(0, |e| e.sent_at);
+            let text = self
+                .crypto
+                .open(group, author, sealed)
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).into_owned());
+            lines.push(ChatLine {
+                author,
+                seq,
+                sent_at,
+                text,
+            });
+        }
+        lines.sort_by_key(|l| place.get(&(l.author, l.seq)).copied().unwrap_or(usize::MAX));
+        Ok(lines)
+    }
+
+    // ---------- network identity ----------
+
+    /// Sets (or replaces) this phone's certified network endpoint.
+    pub fn set_endpoint(
+        &mut self,
+        endpoint: [u8; 32],
+        relay: Option<String>,
+        now: u64,
+    ) -> Result<&EndpointCert, NodeError> {
+        let id = self.identity.clone();
+        let cert = EndpointCert::sign(id.id(), endpoint, relay, now, |b| id.sign(b))
+            .map_err(|_| NodeError::Compose(ComposeError::Signing))?;
+        self.endpoint = Some(cert);
+        let c = Changes {
+            endpoint: true,
+            ..Changes::default()
+        };
+        self.commit(c)?;
+        Ok(self.endpoint.as_ref().expect("just set"))
+    }
+
+    /// Checks the first packet of an incoming connection from `endpoint`:
+    /// a valid cert from a contact (or from someone mid-meeting, dev only)
+    /// whose certified endpoint is the one calling. Returns who it is.
+    pub fn accept_cert(&mut self, endpoint: &[u8; 32], cert: &EndpointCert) -> Option<PublicKey> {
+        if cert.verify().is_err() || &cert.endpoint != endpoint {
+            return None;
+        }
+        #[cfg(feature = "dev")]
+        if self.meeting_with(cert) {
+            return Some(cert.identity);
+        }
+        let contact = self.contacts.get_mut(&cert.identity)?;
+        // A newer cert from a contact replaces the one they gave before.
+        let newer = contact
+            .endpoint
+            .as_ref()
+            .is_none_or(|old| cert.created_at > old.created_at);
+        if newer {
+            contact.endpoint = Some(cert.clone());
+            let mut c = Changes::default();
+            c.contacts.insert(cert.identity);
+            if self.commit(c).is_err() {
+                return None;
+            }
+        }
+        let known = self.contacts[&cert.identity].endpoint.as_ref();
+        known
+            .is_some_and(|e| &e.endpoint == endpoint)
+            .then_some(cert.identity)
+    }
+
+    // ---------- pairwise messages ----------
+
+    /// Adds `d` to the outbox (saved by the caller's commit).
+    fn queue(&mut self, d: Direct, c: &mut Changes, out: &mut Outgoing) {
+        let n = self.next_out;
+        self.next_out += 1;
+        out.directs_for.insert(d.to);
+        c.outbox_put.push((d.to, n));
+        self.outbox.entry(d.to).or_default().insert(n, d);
+    }
+
+    /// Outbox messages `numbers` reached `peer`: drop them.
+    pub fn delivered(&mut self, peer: PublicKey, numbers: &[u64]) -> Result<(), NodeError> {
+        let mut c = Changes::default();
+        if let Some(m) = self.outbox.get_mut(&peer) {
+            for n in numbers {
+                if m.remove(n).is_some() {
+                    c.outbox_delete.push((peer, *n));
+                }
+            }
+        }
+        self.commit(c)
+    }
+
+    /// Sets up a pairwise session with a new contact (the side with the
+    /// smaller key starts) and queues the Hello.
+    #[cfg_attr(not(feature = "dev"), allow(dead_code))]
+    pub(crate) fn pair(&mut self, peer: PublicKey, c: &mut Changes, out: &mut Outgoing) {
+        if self.id() < peer && !self.crypto.has_session(peer) {
+            if let Ok(hello) = self.crypto.start(peer) {
+                self.queue(hello, c, out);
+                for share in self.crypto.reshare(peer) {
+                    self.queue(share, c, out);
+                }
+            }
+            c.sessions = true;
+        }
+    }
+
+    // ---------- answering other phones ----------
+
+    /// Answers a packet from contact `from` (already authenticated by
+    /// [`Node::accept_cert`]). Saves before answering. Groups this phone
+    /// should sync now (it was poked) are added to `to_sync`.
+    pub fn handle(
+        &mut self,
+        from: PublicKey,
+        packet: Packet,
+        now: u64,
+        to_sync: &mut Vec<(GroupId, PublicKey)>,
+    ) -> Result<(Packet, Outgoing), NodeError> {
+        let mut out = Outgoing::default();
+        #[cfg(not(feature = "dev"))]
+        let _ = now;
+        #[cfg(feature = "dev")]
+        if let Packet::Meet {
+            sig,
+            device_keys,
+            cert,
+        } = packet
+        {
+            let (answer, _) = self.on_meet(sig, device_keys, cert, now, &mut out)?;
+            return Ok((answer, out));
+        }
+        if !self.contacts.contains_key(&from) {
+            return Ok((Packet::Refused, out));
+        }
+        let answer = match packet {
+            Packet::Direct(d) if d.from == from => {
+                let mut c = Changes::default();
+                match self.crypto.receive(&d) {
+                    Ok(Received::Hello { reply }) => {
+                        if let Some(r) = reply {
+                            self.queue(r, &mut c, &mut out);
+                        }
+                        // A new session: keys owed to them go out now (K22).
+                        for share in self.crypto.reshare(from) {
+                            self.queue(share, &mut c, &mut out);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => {}
+                }
+                c.sessions = true;
+                self.commit(c)?;
+                Packet::Ack
+            }
+            Packet::Ask { group, request } => {
+                let Some(g) = self.groups.get(&group) else {
+                    return Ok((Packet::Refused, out));
+                };
+                let Ok(req) = decode_canonical::<Request>(&request) else {
+                    return Ok((Packet::Refused, out));
+                };
+                let reply = respond(g, from, &req);
+                match seal_reply(&mut self.crypto, from, group, &reply) {
+                    Ok(sealed) => {
+                        // Sealing moved the ratchet: saved before the
+                        // reply leaves (K32).
+                        let c = Changes {
+                            sessions: true,
+                            ..Changes::default()
+                        };
+                        self.commit(c)?;
+                        Packet::Reply { group, sealed }
+                    }
+                    Err(_) => Packet::Refused,
+                }
+            }
+            Packet::Poke { group } => {
+                to_sync.push((group, from));
+                Packet::Ack
+            }
+            Packet::ProofsAsk { members } => Packet::Proofs(self.proofs_for(&members)),
+            _ => Packet::Refused,
+        };
+        Ok((answer, out))
+    }
+
+    /// The MetCerts between this phone and `members` (only those).
+    pub fn proofs_for(&self, members: &[PublicKey]) -> ProofSet {
+        ProofSet {
+            certs: self
+                .contacts
+                .values()
+                .filter(|c| members.contains(&c.id()))
+                .map(|c| c.cert.clone())
+                .collect(),
+            ..ProofSet::default()
+        }
+    }
+
+    // ---------- groups ----------
+
+    /// What to ask `newcomer` before adding them to `group`: their
+    /// MetCerts with the current members (send it to the newcomer).
+    pub fn add_proofs_ask(&self, group: GroupId) -> Option<Packet> {
+        let members = self.groups.get(&group)?.active_members();
+        Some(Packet::ProofsAsk { members })
+    }
+
+    /// Starts a group with `members` (contacts). `proofs`: what each member
+    /// handed over (their MetCerts with the others), plus this phone's own.
+    pub fn create_group(
+        &mut self,
+        name: &str,
+        members: &[PublicKey],
+        mut proofs: Vec<ProofSet>,
+        now: u64,
+    ) -> Result<(GroupId, Outgoing), NodeError> {
+        if members.iter().any(|m| !self.contacts.contains_key(m)) {
+            return Err(NodeError::NotAContact);
+        }
+        proofs.push(self.proofs_for(members));
+        let all = merge(proofs);
+        let (group, env) = replica::create(&self.identity, name, members.to_vec(), all, now)?;
+        let id = group.id();
+        self.groups.insert(id, group);
+        self.own_seq.insert(id, 1);
+        let mut c = Changes::default();
+        c.messages.push(env);
+        c.own_seq.insert(id);
+        self.commit(c)?;
+        let out = Outgoing {
+            pokes: members.iter().map(|m| (*m, id)).collect(),
+            ..Outgoing::default()
+        };
+        Ok((id, out))
+    }
+
+    /// Adds `newcomer` (a contact) to `group`, with the proofs they handed
+    /// over. Everyone in the group is poked, the newcomer included.
+    pub fn add_member(
+        &mut self,
+        group: GroupId,
+        newcomer: PublicKey,
+        proofs: ProofSet,
+        now: u64,
+    ) -> Result<Outgoing, NodeError> {
+        if !self.contacts.contains_key(&newcomer) {
+            return Err(NodeError::NotAContact);
+        }
+        let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
+        let body = replica::add_body(g, newcomer, proofs)
+            .map_err(|r| NodeError::Compose(ComposeError::Rules(r)))?;
+        self.post(group, body, now)?;
+        Ok(self.poke_all(group))
+    }
+
+    /// Writes `body` into `group` as this phone's next message and saves it.
+    fn post(&mut self, group: GroupId, body: Body, now: u64) -> Result<Envelope, NodeError> {
+        let own = self.own_seq.get(&group).copied().unwrap_or(0);
+        let g = self.groups.get_mut(&group).ok_or(NodeError::UnknownGroup)?;
+        if g.last_seq(self.identity.id()) < own {
+            return Err(NodeError::Behind);
+        }
+        let env = replica::compose(g, &self.identity, own, now, body)?;
+        self.own_seq.insert(group, env.seq);
+        // It saw everything, so it acknowledges every change too (K9).
+        self.ack_owed.remove(&group);
+        let mut c = Changes::default();
+        c.messages.push(env.clone());
+        c.own_seq.insert(group);
+        self.commit(c)?;
+        Ok(env)
+    }
+
+    /// Pokes every other active member of `group` who is a contact.
+    fn poke_all(&self, group: GroupId) -> Outgoing {
+        let me = self.id();
+        let pokes = self
+            .groups
+            .get(&group)
+            .map(|g| g.active_members())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| *m != me && self.contacts.contains_key(m))
+            .map(|m| (m, group))
+            .collect();
+        Outgoing {
+            pokes,
+            ..Outgoing::default()
+        }
+    }
+
+    /// Posts a chat message: encrypted for the group's active members, new
+    /// session keys queued over Olm. Sync first (the driver does, K21).
+    pub fn send(&mut self, group: GroupId, text: &str, now: u64) -> Result<Outgoing, NodeError> {
+        let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
+        if !g.is_active(self.id()) {
+            return Err(NodeError::Compose(ComposeError::Rules(
+                firl_rules::Reject::NotMember(self.id()),
+            )));
+        }
+        if g.last_seq(self.id()) < self.own_seq.get(&group).copied().unwrap_or(0) {
+            return Err(NodeError::Behind);
+        }
+        let readers = g.active_members().into_iter().collect();
+        let sealing = self.crypto.seal(group, &readers, now, text.as_bytes());
+        let mut out = self.poke_all(group);
+        let mut c = Changes::default();
+        for d in sealing.shares {
+            self.queue(d, &mut c, &mut out);
+        }
+        c.sessions = true;
+        // Keys and the outbox are saved before the message exists (K28/K32).
+        self.commit(c)?;
+        self.post(group, Body::Chat(sealing.sealed), now)?;
+        Ok(out)
+    }
+
+    /// Posts the `Seen`s that have come due (K9). Call now and then.
+    pub fn tick(&mut self, now: u64) -> Result<Outgoing, NodeError> {
+        let me = self.id();
+        let mut out = Outgoing::default();
+        let groups: Vec<GroupId> = self.groups.keys().copied().collect();
+        for group in groups {
+            let owed = self.groups[&group].is_active(me) && self.groups[&group].needs_ack(me);
+            if !owed {
+                self.ack_owed.remove(&group);
+                continue;
+            }
+            let since = *self.ack_owed.entry(group).or_insert(now);
+            if now >= since.saturating_add(ACK_DELAY_SECS)
+                && self.post(group, Body::Seen, now).is_ok()
+            {
+                out.pokes.extend(self.poke_all(group).pokes);
+            }
+        }
+        Ok(out)
+    }
+
+    // ---------- sync ----------
+
+    /// Starts syncing `group` with its members who are contacts; `via` is
+    /// asked too (e.g. the contact who poked about a group this phone
+    /// doesn't have yet).
+    pub fn begin_sync(&mut self, group: GroupId, via: Option<PublicKey>) -> SyncRun {
+        let me = self.id();
+        let g = self
+            .groups
+            .entry(group)
+            .or_insert_with(|| Group::new(group));
+        let mut peers: Vec<PublicKey> = g
+            .active_members()
+            .into_iter()
+            .filter(|m| *m != me && self.contacts.contains_key(m))
+            .collect();
+        if let Some(v) = via.filter(|v| !peers.contains(v) && self.contacts.contains_key(v)) {
+            peers.insert(0, v);
+        }
+        SyncRun {
+            group,
+            planner: Planner::new(firl_engine::sync::VersionVector(g.version_vector())),
+            to_ask: peers.into(),
+            queue: VecDeque::new(),
+            in_flight: None,
+            report: SyncReport::default(),
+        }
+    }
+
+    /// Handles the answer to the request [`SyncRun::next_request`] gave (`None`:
+    /// the peer couldn't be reached). Saves what arrived before returning.
+    pub fn on_sync_reply(
+        &mut self,
+        run: &mut SyncRun,
+        answer: Option<Packet>,
+        now: u64,
+    ) -> Result<(), NodeError> {
+        let (peer, fetch) = run.in_flight.take().expect("a request was sent");
+        let group = run.group;
+        let sealed = match answer {
+            Some(Packet::Reply { group: g, sealed }) if g == group => sealed,
+            _ => {
+                run.report.failed.push(peer);
+                if fetch.is_some() {
+                    run.queue.extend(run.planner.on_peer_failed(peer));
+                }
+                return Ok(());
+            }
+        };
+        let opened = open_reply(&mut self.crypto, peer, group, &sealed);
+        let mut c = Changes {
+            sessions: true,
+            ..Changes::default()
+        };
+        let Ok(resp) = opened else {
+            run.report.failed.push(peer);
+            if fetch.is_some() {
+                run.queue.extend(run.planner.on_peer_failed(peer));
+            }
+            return self.commit(c);
+        };
+        let me = self.id();
+        let g = self.groups.get_mut(&group).expect("begin_sync made it");
+        match (resp, fetch) {
+            (Response::Summary(summary), None) => {
+                run.report.responders.push(peer);
+                run.queue.extend(run.planner.on_summary(peer, summary));
+            }
+            (Response::Denied { proof }, _) => {
+                run.report.failed.push(peer);
+                let before: BTreeSet<_> = g.envelopes().map(|e| (e.author, e.seq)).collect();
+                if learn_exit(g, me, proof, now) {
+                    run.report.out = true;
+                }
+                c.messages.extend(
+                    g.envelopes()
+                        .filter(|e| !before.contains(&(e.author, e.seq)))
+                        .cloned(),
+                );
+            }
+            (Response::Messages(msgs), Some(f)) => {
+                let mut got_all = msgs.len() as u64 == f.to - f.from + 1;
+                for m in msgs {
+                    if m.author != f.author || m.seq < f.from || m.seq > f.to {
+                        got_all = false;
+                        continue;
+                    }
+                    match admit(g, &m, now) {
+                        Ok(()) => {}
+                        Err(Refused::FromTheFuture) => {
+                            run.report.too_early += 1;
+                            continue;
+                        }
+                        Err(Refused::PendingFull) => {
+                            run.report.turned_away += 1;
+                            continue;
+                        }
+                    }
+                    let (author, seq) = (m.author, m.seq);
+                    let result = g.insert(m.clone());
+                    let stored = result.is_ok() || g.has(author, seq) || g.is_pending(author, seq);
+                    if stored {
+                        run.planner.on_received(author, seq);
+                        run.report.received += 1;
+                        c.messages.push(m);
+                    } else {
+                        got_all = false;
+                        run.report.rejected += 1;
+                    }
+                }
+                if !got_all {
+                    run.queue.extend(run.planner.on_peer_failed(peer));
+                }
+            }
+            _ => run.report.failed.push(peer),
+        }
+        self.commit(c)
+    }
+
+    /// Ends a sync: a group this phone turned out not to be in (an empty
+    /// copy made for a poke) is dropped; an owed acknowledgement starts its
+    /// wait (K9).
+    pub fn finish_sync(&mut self, run: SyncRun, now: u64) -> SyncReport {
+        let me = self.id();
+        let group = run.group;
+        if self
+            .groups
+            .get(&group)
+            .is_some_and(|g| g.envelopes().next().is_none())
+        {
+            self.groups.remove(&group);
+        } else if self.groups[&group].is_active(me) && self.groups[&group].needs_ack(me) {
+            self.ack_owed.entry(group).or_insert(now);
+        }
+        run.report
+    }
+
+    /// A fresh random pickle key (the app keeps it with the database key).
+    pub fn new_pickle_key() -> [u8; 32] {
+        random_bytes()
+    }
+}
+
+/// All proofs in one set (duplicates are filtered by the rules' helpers).
+fn merge(sets: Vec<ProofSet>) -> ProofSet {
+    let mut all = ProofSet::default();
+    for s in sets {
+        all.certs.extend(s.certs);
+        all.guardians.extend(s.guardians);
+        all.approvals.extend(s.approvals);
+        all.recovery.extend(s.recovery);
+        all.moves.extend(s.moves);
+    }
+    all
+}

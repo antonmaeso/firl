@@ -1,0 +1,293 @@
+//! `firl`: a firl phone in the terminal, for trying the network between
+//! two computers (fast track A.4). Dev only: the keys live in a file.
+//!
+//! ```text
+//! firl --dir ~/.firl-alice --relay https://pi.local:3340
+//! ```
+//! Then type `help`.
+
+use firl_node::driver::Driver;
+use firl_node::host::open_dev_phone;
+use firl_node::meet::short;
+use firl_node::{Contact, Node};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+type Phone = Arc<Driver<firl_node::IrohNetHandle>>;
+
+const HELP: &str = "\
+commands:
+  id                          this phone's key, endpoint and relay
+  code                        show a meeting code (valid 2 minutes)
+  meet <code>                 paste the other phone's code
+  contacts                    people you've met
+  direct <endpoint> <ip:port> reach an endpoint directly (same network, no relay)
+  create <name> <contact#>... start a group (everyone must have met everyone)
+  groups                      your groups
+  add <group#> <contact#>     add someone to a group
+  say <group#> <text>         send a message
+  read <group#>               show a group's messages
+  sync                        catch up on every group now
+  quit";
+
+struct Args {
+    dir: PathBuf,
+    relay: Option<String>,
+    bind: Option<SocketAddr>,
+}
+
+fn args() -> Result<Args, String> {
+    let mut dir = None;
+    let mut relay = None;
+    let mut bind = None;
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dir" => dir = it.next().map(PathBuf::from),
+            "--relay" => relay = it.next(),
+            "--bind" => {
+                bind = Some(
+                    it.next()
+                        .ok_or("--bind needs ip:port")?
+                        .parse()
+                        .map_err(|e| format!("--bind: {e}"))?,
+                )
+            }
+            "-h" | "--help" => {
+                return Err("usage: firl --dir <folder> [--relay <url>] [--bind <ip:port>]".into())
+            }
+            other => return Err(format!("unknown argument {other} (try --help)")),
+        }
+    }
+    Ok(Args {
+        dir: dir.ok_or("--dir <folder> is required")?,
+        relay,
+        bind,
+    })
+}
+
+fn contacts(phone: &Phone) -> Vec<Contact> {
+    let mut c = phone.contacts();
+    c.sort_by_key(|c| c.cert.body.met_at);
+    c
+}
+
+fn groups(phone: &Phone) -> Vec<(firl_node::GroupId, String)> {
+    let node = phone.node();
+    let mut g: Vec<_> = node
+        .groups()
+        .map(|(id, g)| (*id, g.name().unwrap_or("?").to_string()))
+        .collect();
+    g.sort_by(|a, b| a.1.cmp(&b.1).then(a.0 .0.cmp(&b.0 .0)));
+    g
+}
+
+fn who(node: &Node, k: &firl_node::PublicKey) -> String {
+    if *k == node.id() {
+        "me".into()
+    } else {
+        node.contact(*k)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| short(k))
+    }
+}
+
+fn pick<T: Clone>(list: &[T], n: Option<&str>) -> Result<T, String> {
+    let i: usize = n
+        .ok_or("which number?")?
+        .parse()
+        .map_err(|_| "not a number")?;
+    list.get(i.wrapping_sub(1))
+        .cloned()
+        .ok_or_else(|| format!("no #{i}"))
+}
+
+/// Prints messages that arrived since last time.
+fn show_new(phone: &Phone, seen: &mut BTreeMap<firl_node::GroupId, usize>) {
+    for (g, name) in groups(phone) {
+        let mut node = phone.node();
+        let Ok(lines) = node.messages(g) else {
+            continue;
+        };
+        let from = seen.get(&g).copied().unwrap_or(0);
+        for l in lines.iter().skip(from) {
+            if l.author != node.id() {
+                let text = l.text.as_deref().unwrap_or("<can't read yet>");
+                println!("[{name}] {}: {text}", who(&node, &l.author));
+            }
+        }
+        seen.insert(g, lines.len());
+    }
+}
+
+async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
+    let mut words = line.split_whitespace();
+    let Some(cmd) = words.next() else {
+        return Ok(true);
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
+    match cmd {
+        "help" => println!("{HELP}"),
+        "quit" | "exit" => return Ok(false),
+        "id" => {
+            let node = phone.node();
+            let e = node.endpoint().ok_or("no endpoint")?;
+            println!("key {}", short(&node.id()));
+            println!(
+                "endpoint {}",
+                e.endpoint
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            println!("relay {}", e.relay.as_deref().unwrap_or("(none)"));
+            println!("listening on {:?}", phone.net().local_addrs());
+        }
+        "code" => {
+            let code = phone.node().meet_code(now()).map_err(|e| e.to_string())?;
+            println!("Your code (send it to the other phone; valid 2 minutes):\n{code}");
+        }
+        "meet" => {
+            let code = words.next().ok_or("paste their code after meet")?;
+            match phone.meet(code).await.map_err(|e| e.to_string())? {
+                Some(c) => println!("Met {}.", c.name),
+                None => println!("Waiting: when they paste your code, you're met."),
+            }
+        }
+        "contacts" => {
+            for (i, c) in contacts(phone).iter().enumerate() {
+                println!("{}. {}", i + 1, c.name);
+            }
+        }
+        "direct" => {
+            let hex = words.next().ok_or("direct <endpoint> <ip:port>")?;
+            let bytes: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+                .collect();
+            let endpoint: [u8; 32] = bytes.try_into().map_err(|_| "endpoint is 64 hex digits")?;
+            let addr: SocketAddr = words
+                .next()
+                .ok_or("ip:port?")?
+                .parse()
+                .map_err(|e| format!("{e}"))?;
+            phone.net().add_direct(endpoint, addr);
+            println!("ok");
+        }
+        "create" => {
+            let name = words.next().ok_or("create <name> <contact#>...")?;
+            let all = contacts(phone);
+            let mut members = Vec::new();
+            for w in words {
+                members.push(pick(&all, Some(w))?.id());
+            }
+            phone
+                .create_group(name, &members)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("Created {name}.");
+        }
+        "groups" => {
+            for (i, (g, name)) in groups(phone).iter().enumerate() {
+                let n = phone
+                    .node()
+                    .group(*g)
+                    .map(|g| g.active_members().len())
+                    .unwrap_or(0);
+                println!("{}. {name} ({n} members)", i + 1);
+            }
+        }
+        "add" => {
+            let (g, _) = pick(&groups(phone), words.next())?;
+            let c = pick(&contacts(phone), words.next())?;
+            phone
+                .add_member(g, c.id())
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("Added {}.", c.name);
+        }
+        "say" => {
+            let (g, _) = pick(&groups(phone), words.next())?;
+            let text: Vec<&str> = words.collect();
+            if text.is_empty() {
+                return Err("say <group#> <text>".into());
+            }
+            phone
+                .send(g, &text.join(" "))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        "read" => {
+            let (g, name) = pick(&groups(phone), words.next())?;
+            let mut node = phone.node();
+            let lines = node.messages(g).map_err(|e| e.to_string())?;
+            println!("-- {name} --");
+            for l in lines {
+                let text = l.text.as_deref().unwrap_or("<can't read yet>");
+                println!("{}: {text}", who(&node, &l.author));
+            }
+        }
+        "sync" => {
+            for (_, r) in phone.sync_all().await {
+                println!(
+                    "{} answered, {} new, {} unreachable",
+                    r.responders.len(),
+                    r.received,
+                    r.failed.len()
+                );
+            }
+        }
+        other => return Err(format!("unknown command {other} (try help)")),
+    }
+    Ok(true)
+}
+
+#[tokio::main]
+async fn main() {
+    let args = match args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let phone = match open_dev_phone(&args.dir, args.relay.as_deref(), args.bind).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    println!("firl (dev) — key {}. Type help.", short(&phone.node().id()));
+    // Background: catch up on start, then every two seconds deliver what
+    // waits, sync what contacts poked about, and print what arrived.
+    let bg = phone.clone();
+    tokio::spawn(async move {
+        let mut seen = BTreeMap::new();
+        bg.sync_all().await;
+        show_new(&bg, &mut seen);
+        loop {
+            bg.step().await;
+            show_new(&bg, &mut seen);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        match run(&phone, &line).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => println!("! {e}"),
+        }
+    }
+    phone.net().close().await;
+}

@@ -72,7 +72,7 @@
       ]
     },
     "firl-net-iroh": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",
@@ -81,7 +81,7 @@
       ]
     },
     "firl-node": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",
@@ -116,7 +116,7 @@
       ]
     },
     "firl-cli": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-node",

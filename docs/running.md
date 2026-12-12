@@ -137,6 +137,49 @@ See logs while it runs (Android Studio **Logcat**, or):
 adb logcat --pid=$(adb shell pidof dev.firl.spike)
 ```
 
+## 4. Two computers chatting through the Raspberry Pi (fast track A)
+
+Dev only: `firl` keeps its keys in a file and meets by pasted codes
+(ADR 0033, K26). Never give it to anyone as an app.
+
+### On the Pi: the relay
+64-bit Raspberry Pi OS, on the same network as both computers to start with.
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # once
+cargo install iroh-relay --version 1.7.0 --features server        # 20-40 min on a Pi 4
+cat > ~/relay.toml <<'TOML'
+http_bind_addr = "0.0.0.0:3340"
+enable_metrics = false
+TOML
+iroh-relay --dev -c ~/relay.toml
+```
+`--dev` serves plain HTTP on port 3340 (what passes through is still
+QUIC-encrypted end to end). Note the Pi's address, e.g. `192.168.1.50`.
+To keep it running, put that last line in a systemd service.
+
+### On each computer: the client
+```bash
+cd core && cargo build --release -p firl-cli
+./target/release/firl --dir ~/.firl-a --relay http://192.168.1.50:3340
+```
+Use a different `--dir` per phone (two on one computer is fine too). Then:
+1. Both type `code`; send each code to the other computer (chat, notes…).
+2. Each types `meet <the other's code>` within 2 minutes. The second one
+   prints `Met contact-…` on both sides.
+3. `create pals 1` on one side (1 = the contact's number from `contacts`).
+   The other side gets the group within a few seconds (`groups`).
+4. `say 1 hello` sends; new messages print by themselves; `read 1` shows all.
+
+No relay at all (same network): start each with `--bind <its-ip>:47001`,
+type `id` on each, and give the other `direct <endpoint> <ip>:47001`
+before `meet`.
+
+### Later: from anywhere (phones on mobile data)
+The Pi must be reachable from the internet: a domain name pointing at your
+home address, ports 80 and 443 forwarded to the Pi, and a TLS config
+instead of `--dev` (`[tls] cert_mode = "LetsEncrypt"` with your hostname,
+see `iroh-relay --help`). Then use `--relay https://<your-domain>`.
+
 ## Troubleshooting
 
 | Symptom | Fix |

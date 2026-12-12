@@ -25,6 +25,8 @@ Times are unix seconds, claimed by the signer.
 | 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
 | 13 | `DeviceKeys` | `version, key, curve25519, prekey, created_at` | `key` | — | the phone's Olm keys; a newer one replaces an older (ADR 0024) |
 | 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } \| Sync { group, payload } }` (`Sync`: a sync reply sealed to the member who asked, ADR 0030) | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
+| 15 | `EndpointCert` | `version, identity, endpoint, relay?, created_at` | `identity` | `relay` ≤ 256 bytes | "this iroh endpoint is mine"; exchanged at meeting; a newer one replaces an older (ADR 0033) |
+| 16 | `PacketFrame` | `version, packet` | — (the connection is authenticated by a contact's `EndpointCert`) | `Packet::{Cert, Direct, Ask, Reply, Poke, ProofsAsk, Proofs, Meet, Ack, Refused}` | between two phones only, never stored (ADR 0033, `wire-format.md`) |
 
 ## Group messages (`Body`)
 A message's `seq` counts from 1 per author per group. `deps` is what the

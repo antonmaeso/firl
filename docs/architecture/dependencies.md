@@ -4,8 +4,11 @@
 
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
+| `firl-cli` | no | firl-node | tokio |
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
+| `firl-net-iroh` | no | firl-ports | iroh, tokio |
+| `firl-node` | no | firl-crypto, firl-engine, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types | getrandom, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
@@ -15,19 +18,32 @@
 
 ```mermaid
 graph TD
+    firl_cli["firl-cli"]
     firl_crypto["firl-crypto"]
     firl_engine["firl-engine"]
+    firl_net_iroh["firl-net-iroh"]
+    firl_node["firl-node"]
     firl_ports["firl-ports"]
     firl_protocol["firl-protocol"]
     firl_prototype["firl-prototype"]
     firl_rules["firl-rules"]
     firl_store_sqlcipher["firl-store-sqlcipher"]
     firl_types["firl-types"]
+    firl_cli --> firl_node
     firl_crypto --> firl_types
     firl_engine --> firl_crypto
     firl_engine --> firl_protocol
     firl_engine --> firl_rules
     firl_engine --> firl_types
+    firl_net_iroh --> firl_ports
+    firl_node --> firl_crypto
+    firl_node --> firl_engine
+    firl_node --> firl_net_iroh
+    firl_node --> firl_ports
+    firl_node --> firl_protocol
+    firl_node --> firl_rules
+    firl_node --> firl_store_sqlcipher
+    firl_node --> firl_types
     firl_ports --> firl_types
     firl_protocol --> firl_crypto
     firl_protocol --> firl_types

@@ -28,7 +28,7 @@ or behind (ADR 0020, `docs/protocol/wire-format.md`).
 - `encode`, `decode_canonical`.
 - `signing_bytes(domain, version, fields)`, `Domain`.
 - `records`: `CertBody`/`MetCert` (`verify`, `connects`), `GuardianBody`/`GuardianCert` (`sign`, `verify`), `Approval` (`sign`, `verify`), `Envelope` (`sign`, `verify_sig`, `signing_bytes`; signed `deps` and `sent_at` since 1.4), `Body` (`Create`, `Text`, `Add`, `Leave`, `Vote`, `Revoke`), `GroupRevocation`, `GroupId` (`derive`).
-- `records` (1.3): `KeyRotation`/`RotationBody` and `KeyRevocation`/`RevocationBody` (`sign`, `verify`, `effective_at`, `is_effective_at`), `Authority`; `ContactRevocation` (`revokes`), `ApprovalRevocation` (`revokes`), `GuardianshipEnd` (`ends`), `RemovalVote` (`expires_at`, `is_live_at`); `GuardianCert::is_active_at`; (1.5) `RecoveryBody`/`RecoveryCert` (`sign`, `verify`), `KeyChangeCancel` (`sign`, `verify`, `cancels`), (1.6) `DeviceKeys` (`sign`, `verify`), `Direct`, `DirectPlain`, `DirectBody` (1.8: `Sync { group, payload }`, a sealed sync reply, ADR 0030), `Body::Chat(Sealed)` (replaces plaintext `Text`), `Body::KeyChange(KeyChange)`, `recovery` certs in `Body::Create`/`Add`; (1.8) `CarriedMove` and `moves` in `Body::Create`/`Add` (ADR 0031); `RecordError`; constants `SOCIAL_RECOVERY_DELAY_SECS`, `MIN_RECOVERY_FRIENDS`, `VOTE_LIFETIME_SECS`.
+- `records` (1.3): `KeyRotation`/`RotationBody` and `KeyRevocation`/`RevocationBody` (`sign`, `verify`, `effective_at`, `is_effective_at`), `Authority`; `ContactRevocation` (`revokes`), `ApprovalRevocation` (`revokes`), `GuardianshipEnd` (`ends`), `RemovalVote` (`expires_at`, `is_live_at`); `GuardianCert::is_active_at`; (1.5) `RecoveryBody`/`RecoveryCert` (`sign`, `verify`), `KeyChangeCancel` (`sign`, `verify`, `cancels`), (1.6) `DeviceKeys` (`sign`, `verify`), `Direct`, `DirectPlain`, `DirectBody` (1.8: `Sync { group, payload }`, a sealed sync reply, ADR 0030), `Body::Chat(Sealed)` (replaces plaintext `Text`), `Body::KeyChange(KeyChange)`, `recovery` certs in `Body::Create`/`Add`; (1.8) `CarriedMove` and `moves` in `Body::Create`/`Add` (ADR 0031); `RecordError`; constants `SOCIAL_RECOVERY_DELAY_SECS`, `MIN_RECOVERY_FRIENDS`, `VOTE_LIFETIME_SECS`; (fast track, ADR 0033) `EndpointCert` (`sign`, `verify`, `MAX_RELAY_URL`), `Packet`, `PacketFrame`, `ProofSet`.
 
 ## Commands / events
 None.
@@ -60,10 +60,10 @@ None.
 - `VersionError::TooNew` means the sender's app is newer: the app can suggest updating. `TooOld`: the sender's app is too old.
 
 ## Testing
-- Unit tests in `src/version.rs`; wire tests and property tests (1000 cases each) in `tests/wire.rs`; record self-checks in `tests/records.rs`, `tests/key_records.rs`, `tests/revocation_records.rs`, `tests/recovery_records.rs`, `tests/device_records.rs`, properties in `tests/record_properties.rs` (signer helper in `tests/common`).
+- Unit tests in `src/version.rs`; wire tests and property tests (1000 cases each) in `tests/wire.rs`; record self-checks in `tests/records.rs`, `tests/key_records.rs`, `tests/revocation_records.rs`, `tests/recovery_records.rs`, `tests/device_records.rs`, `tests/network_records.rs` (ADR 0033), properties in `tests/record_properties.rs` (signer helper in `tests/common`).
 - Prototype-level: `core/crates/firl-prototype/tests/wire.rs`.
 - Run: `cd core && cargo nextest run -p firl-protocol`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`.
-- ADRs: 0005, 0008, 0009, 0010 (what the records are for), 0015 (event-sourced core), 0019 (key/signature encoding), 0020 (wire format), 0021 (revocation, key-change and vote records).
+- ADRs: 0005, 0008, 0009, 0010 (what the records are for), 0015 (event-sourced core), 0019 (key/signature encoding), 0020 (wire format), 0021 (revocation, key-change and vote records), 0033 (endpoint certs, packets).

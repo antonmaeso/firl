@@ -26,6 +26,7 @@ or the network, and each platform plugs in its own adapter
 - `trait Store: Send { get, scan(table, prefix) -> Entries, write(Batch) }` (1.7, ADR 0025); `Batch` (`put`, `delete`, `clear`, `validate`), `Op`, `Entries`, `StoreError` (`WrongKey`, `Invalid`, `Backend`).
 - `MemoryStore`: in-memory `Store`; clones share data (tests, simulator).
 - `store_contract::check_store` (feature `contract`): the contract every `Store` adapter runs.
+- `trait Transport: Send + Sync { request(to: &Address, cert, request) -> BoxFuture<Result<Vec<u8>, TransportError>> }` and `trait Inbound { answer(endpoint, cert, request) -> Option<Vec<u8>> }` (fast track, ADR 0033): one request and one answer per exchange, the caller's cert frame first; `Address { endpoint, relay }`, `TransportError` (`Unreachable`, `Broken`), `BoxFuture`, `MAX_FRAME` (1 MiB). `Inbound` is implemented for `Arc<I>`.
 
 ## Commands / events
 None.
