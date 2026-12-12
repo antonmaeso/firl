@@ -18,20 +18,19 @@ pub struct Identity {
     signer: Arc<dyn DeviceSigner>,
 }
 
-/// `N` random bytes from the operating system's secure random source.
-///
-/// Panics if the OS cannot provide randomness: carrying on without it
-/// would create predictable values, so stopping is the safe choice.
-pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut out = [0u8; N];
-    getrandom::fill(&mut out).expect("OS random number generator unavailable");
-    out
-}
+pub(crate) use crate::seed::random_bytes;
 
 impl Identity {
-    /// A new identity with a software key (prototype and tests only).
+    /// A new identity with a software key (prototype and tests only). The
+    /// key comes from the thread's seeded stream when there is one
+    /// ([`crate::seed`]), so seeded runs get the same identities.
     pub fn generate() -> Self {
-        Self::from_signer(Arc::new(SoftwareSigner::generate()))
+        loop {
+            // Fails only for zero or values >= the curve order (~2^-128).
+            if let Some(s) = SoftwareSigner::from_secret(&random_bytes()) {
+                return Self::from_signer(Arc::new(s));
+            }
+        }
     }
 
     /// An identity backed by any [`DeviceSigner`], e.g. one whose
