@@ -6,10 +6,11 @@
 //! A failing run reports its seed; [`run`] with that seed replays it.
 //! Property tests (roadmap 1.10) run many seeds through this.
 
+use crate::identity::PublicId;
 use crate::message::GroupId;
 use crate::sim::{Faults, Sim};
 use firl_ports::MemoryStore;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -114,6 +115,10 @@ pub struct World {
     pub names: Vec<String>,
     /// Pairs (by index, smaller first) where one unfriended the other.
     pub unfriended: BTreeSet<(usize, usize)>,
+    /// Pairs of people (by index, smaller first) who met in person.
+    pub met: BTreeSet<(usize, usize)>,
+    /// Every key each person ever held, by person index.
+    pub owner: BTreeMap<PublicId, usize>,
     /// Sync rounds it took to settle after healing.
     pub rounds: usize,
 }
@@ -178,10 +183,19 @@ pub fn world(seed: u64, config: &RunConfig, trace: &mut Vec<String>) -> Result<W
         .map_err(|e| format!("create failed: {e:?}"))?;
     trace.push(format!("create P0 with {invited:?}"));
 
+    // Every key each person ever held, so a phone's view can be checked
+    // against who really met (people meet, not keys).
+    let owner: BTreeMap<PublicId, usize> = (0..n).map(|i| (sim.id(&names[i]), i)).collect();
+    all_pairs_met(&sim, g, &refs, &owner, &met).map_err(|e| format!("after create: {e}"))?;
+
     let mut unfriended: BTreeSet<(usize, usize)> = BTreeSet::new();
     for step in 0..config.steps {
         let action = act(&mut sim, g, &refs, &mut met, &mut unfriended, step);
         trace.push(action);
+        // Property 1 (roadmap 1.10): no phone's copy of the group ever has
+        // two members who never met, at any step, not only at the end.
+        all_pairs_met(&sim, g, &refs, &owner, &met)
+            .map_err(|e| readable(&sim, &format!("after step {step}: {e}")))?;
     }
 
     // The network heals, everyone comes back and syncs until nothing
@@ -213,13 +227,54 @@ pub fn world(seed: u64, config: &RunConfig, trace: &mut Vec<String>) -> Result<W
         last = Some(now);
     }
     trace.push(format!("settled after {rounds} rounds"));
+    all_pairs_met(&sim, g, &refs, &owner, &met)
+        .map_err(|e| readable(&sim, &format!("after healing: {e}")))?;
     Ok(World {
         sim,
         group: g,
         names: names.clone(),
         unfriended,
+        met,
+        owner,
         rounds,
     })
+}
+
+/// Checks every phone's own copy of group `g`: each pair of its active
+/// members belongs to two people who met in person (`met`, by person index,
+/// smaller first). `owner` maps every key to its person; an active key
+/// nobody holds is a failure too.
+pub fn all_pairs_met(
+    sim: &Sim,
+    g: GroupId,
+    names: &[&str],
+    owner: &BTreeMap<PublicId, usize>,
+    met: &BTreeSet<(usize, usize)>,
+) -> Result<(), String> {
+    for (i, phone) in sim.phones.iter().enumerate() {
+        let Some(r) = phone.groups.get(&g) else {
+            continue;
+        };
+        let mut people = BTreeSet::new();
+        for key in r.active_members() {
+            let who = owner.get(&key).ok_or_else(|| {
+                format!("{}'s copy has a member key nobody holds: {key:?}", names[i])
+            })?;
+            people.insert(*who);
+        }
+        let people: Vec<usize> = people.into_iter().collect();
+        for (k, a) in people.iter().enumerate() {
+            for b in &people[k + 1..] {
+                if !met.contains(&(*a, *b)) {
+                    return Err(format!(
+                        "all-pairs rule broken in {}'s copy: {} and {} are members but never met",
+                        names[i], names[*a], names[*b]
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `text` with every phone's key shown as its name.
