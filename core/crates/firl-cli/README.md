@@ -23,7 +23,8 @@ throughout (software keys in a file, pasted codes instead of meeting in
 person).
 
 ## Public API
-The `firl` binary: `firl --dir <folder> [--relay <url>] [--bind <ip:port>]`.
+The `firl` binary: `firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>]`.
+`--relay-only` never connects directly, to prove a relay works.
 
 ## Commands / events
 The terminal commands above.
@@ -43,7 +44,7 @@ The terminal commands above.
 Each failed command prints `! <reason>` (from `NodeError`) and the prompt continues.
 
 ## Testing
-- Manual: `docs/manual-testing.md` cases N1–N8 (two computers).
+- Manual: `docs/manual-testing.md` cases N1–N9 (two computers).
 - The node underneath is tested in `firl-node/tests` (in-memory and iroh).
 
 ## Related flows & ADRs

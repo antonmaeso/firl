@@ -75,6 +75,26 @@ impl IrohNet {
         relay: Option<&str>,
         bind: Option<SocketAddr>,
     ) -> Result<(IrohNet, InboundSlot), BindError> {
+        Self::start(secret, relay, bind, false).await
+    }
+
+    /// Like [`IrohNet::bind`], but with no IP sockets at all: everything
+    /// goes through `relay`, even between two phones on one computer.
+    /// **Dev only:** for testing a relay.
+    #[cfg(feature = "dev")]
+    pub async fn bind_relay_only(
+        secret: [u8; 32],
+        relay: &str,
+    ) -> Result<(IrohNet, InboundSlot), BindError> {
+        Self::start(secret, Some(relay), None, true).await
+    }
+
+    async fn start(
+        secret: [u8; 32],
+        relay: Option<&str>,
+        bind: Option<SocketAddr>,
+        relay_only: bool,
+    ) -> Result<(IrohNet, InboundSlot), BindError> {
         let relay_mode = match relay {
             Some(url) => {
                 let url: RelayUrl = url.parse().map_err(|e| BindError(format!("{e}")))?;
@@ -92,6 +112,9 @@ impl IrohNet {
             builder = builder
                 .bind_addr(addr)
                 .map_err(|e| BindError(format!("{e}")))?;
+        }
+        if relay_only {
+            builder = builder.clear_ip_transports();
         }
         let endpoint = builder
             .bind()

@@ -25,7 +25,7 @@ identity key), storing the endpoint secret (the app keeps it with its data),
 Bluetooth (roadmap 2.2).
 
 ## Public API
-- `IrohNet::bind(secret, relay, bind_addr) -> (IrohNet, InboundSlot)`, `IrohNet::new_secret()`, `endpoint_id()`, `local_addrs()`, `add_direct(endpoint, addr)`, `online()`, `close()`; implements `Transport`.
+- `IrohNet::bind(secret, relay, bind_addr) -> (IrohNet, InboundSlot)`, `IrohNet::bind_relay_only(secret, relay)` (feature `dev` only: no IP sockets, everything through the relay), `IrohNet::new_secret()`, `endpoint_id()`, `local_addrs()`, `add_direct(endpoint, addr)`, `online()`, `close()`; implements `Transport`.
 - `InboundSlot::set(Arc<dyn Inbound>)`: start answering (set once the driver exists).
 - `ALPN`, `EXCHANGE_TIMEOUT`, `BindError`.
 
@@ -42,6 +42,7 @@ None.
 ## Invariants & security guarantees
 - The endpoint id handed to `Inbound` is the QUIC-authenticated one, never a claimed one (`a_request_gets_its_answer_and_the_caller_is_authenticated`).
 - Frames over 1 MiB are refused before allocating.
+- A relay-only endpoint never connects directly (`a_relay_only_phone_never_connects_directly`); dev builds only.
 - No relay or lookup service other than the configured relay is contacted.
 
 ## Errors
@@ -49,6 +50,7 @@ None.
 
 ## Testing
 - `tests/exchange.rs`: two endpoints on localhost: answers, authenticated caller, large frames, unanswered streams, unknown endpoints.
+- `tests/relay_only.rs` (feature `dev`): a relay-only endpoint has no IP sockets and ignores direct addresses. Traffic through a real relay is manual (N9).
 - `firl-node/tests/iroh.rs`: two phones meet and chat over real iroh connections.
 - Run: `cd core && cargo nextest run -p firl-net-iroh` and `cargo nextest run -p firl-node --features dev`.
 

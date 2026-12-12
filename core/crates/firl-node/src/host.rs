@@ -87,12 +87,20 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), HostError> {
 }
 
 /// Opens (or creates) the phone kept in `dir`, reachable through `relay`
-/// and listening on `bind` if given. Must run inside a tokio runtime.
+/// and listening on `bind` if given. With `relay_only` it never connects
+/// directly, so it needs a `relay` and no `bind`. Must run inside a tokio
+/// runtime.
 pub async fn open_dev_phone(
     dir: &Path,
     relay: Option<&str>,
     bind: Option<SocketAddr>,
+    relay_only: bool,
 ) -> Result<Arc<Driver<IrohNet>>, HostError> {
+    if relay_only && (relay.is_none() || bind.is_some()) {
+        return Err(HostError(
+            "relay-only needs a relay and can't listen on an address".into(),
+        ));
+    }
     std::fs::create_dir_all(dir).map_err(err)?;
     let secrets = read_or_make_secrets(&dir.join("secrets"))?;
     let signer =
@@ -108,9 +116,11 @@ pub async fn open_dev_phone(
         }
         Err(e) => return Err(err(e)),
     };
-    let (net, slot) = IrohNet::bind(secrets.endpoint, relay, bind)
-        .await
-        .map_err(err)?;
+    let (net, slot) = match relay {
+        Some(url) if relay_only => IrohNet::bind_relay_only(secrets.endpoint, url).await,
+        _ => IrohNet::bind(secrets.endpoint, relay, bind).await,
+    }
+    .map_err(err)?;
     let wanted = (net.endpoint_id(), relay.map(String::from));
     let have = node.endpoint().map(|e| (e.endpoint, e.relay.clone()));
     if have.as_ref() != Some(&wanted) {

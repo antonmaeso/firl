@@ -38,17 +38,20 @@ struct Args {
     dir: PathBuf,
     relay: Option<String>,
     bind: Option<SocketAddr>,
+    relay_only: bool,
 }
 
 fn args() -> Result<Args, String> {
     let mut dir = None;
     let mut relay = None;
     let mut bind = None;
+    let mut relay_only = false;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--dir" => dir = it.next().map(PathBuf::from),
             "--relay" => relay = it.next(),
+            "--relay-only" => relay_only = true,
             "--bind" => {
                 bind = Some(
                     it.next()
@@ -58,7 +61,10 @@ fn args() -> Result<Args, String> {
                 )
             }
             "-h" | "--help" => {
-                return Err("usage: firl --dir <folder> [--relay <url>] [--bind <ip:port>]".into())
+                return Err(
+                    "usage: firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>]"
+                        .into(),
+                )
             }
             other => return Err(format!("unknown argument {other} (try --help)")),
         }
@@ -67,6 +73,7 @@ fn args() -> Result<Args, String> {
         dir: dir.ok_or("--dir <folder> is required")?,
         relay,
         bind,
+        relay_only,
     })
 }
 
@@ -260,7 +267,8 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    let phone = match open_dev_phone(&args.dir, args.relay.as_deref(), args.bind).await {
+    let opened = open_dev_phone(&args.dir, args.relay.as_deref(), args.bind, args.relay_only).await;
+    let phone = match opened {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");
