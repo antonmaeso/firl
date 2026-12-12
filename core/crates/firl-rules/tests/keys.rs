@@ -49,7 +49,12 @@ fn post(
     at: u64,
     change: KeyChange,
 ) -> Result<(), Reject> {
-    group.insert(msg(by, g, seq, deps, at, Body::KeyChange(change)))
+    let r = group.insert(msg(by, g, seq, deps, at, Body::KeyChange(change)));
+    assert!(
+        group.matches_full_replay(),
+        "incremental state != full replay"
+    );
+    r
 }
 
 #[test]

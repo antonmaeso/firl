@@ -7,10 +7,17 @@
 //! 2. **Order.** The stored messages are put in one deterministic order:
 //!    causal order first, and among messages that don't depend on each other,
 //!    the one with the smaller entry id (a hash) first.
-//! 3. **State.** Membership is computed by replaying that order from scratch.
-//!    Each message is either *applied* or *void* (kept, so every phone has the
-//!    same log, but without effect). The same set of messages gives the same
-//!    state on every phone, whatever order they arrived in.
+//! 3. **State.** Membership is computed by replaying that order. Each message
+//!    is either *applied* or *void* (kept, so every phone has the same log,
+//!    but without effect). The same set of messages gives the same state on
+//!    every phone, whatever order they arrived in.
+//!
+//!    A message that had seen everything already stored lands at the end of
+//!    the order and can't change what came before it, so it is applied on top
+//!    of the current state ([`Group::insert`] then costs one step, not a
+//!    replay). Anything else (a message arriving out of order, a `Cancel`, a
+//!    guardian link) replays the whole log from scratch. Both give exactly the
+//!    same state (ADR 0026, checked by [`Group::matches_full_replay`]).
 //!
 //! Racing changes are settled like this:
 //! - **Revocations win:** a `Create`/`Add` is checked against every
@@ -77,24 +84,65 @@ pub struct Group {
     pending: Vec<Envelope>,
     /// Each stored entry's embedded records, checked once on storing.
     checked: BTreeMap<Key, Checked>,
+    /// The log's order and the facts the replay reads from anywhere in it.
+    derived: Derived,
     state: State,
+    /// How many times the whole log was replayed (for tests and audits).
+    full_replays: u64,
+}
+
+/// What the replay reads from the whole log, independent of outcomes.
+/// Rebuilt by [`replay`]; extended by [`Group::append`].
+#[derive(Clone, Default, Debug)]
+struct Derived {
+    /// Every stored message in the deterministic order.
+    order: Vec<Key>,
+    /// Each stored message's causal clock.
+    clocks: BTreeMap<Key, Clock>,
+    /// Revocations whose own signatures are valid, in order.
+    revs: Vec<(Key, GroupRevocation)>,
+    /// Valid cancels of delayed key changes, in order.
+    cancels: Vec<KeyChangeCancel>,
+    /// Valid guardian links carried anywhere in the log, by entry key.
+    all_guardians: Vec<GuardianCert>,
 }
 
 /// Everything derived from the log by [`replay`].
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 struct State {
     name: Option<String>,
     members: BTreeMap<PublicKey, Status>,
     outcomes: BTreeMap<Key, Outcome>,
-    /// Each stored message's causal clock (filled after the replay).
-    clocks: BTreeMap<Key, Clock>,
     /// Old key → the key it moved to.
     succ: BTreeMap<PublicKey, PublicKey>,
     /// Rank of the authority that changed each moved / revoked key.
     change_rank: BTreeMap<PublicKey, u8>,
     /// Each key's recovery cert: the first one the group saw (ADR 0023).
     registry: BTreeMap<PublicKey, RecoveryCert>,
+    /// What the pass had accumulated at the end of the order.
+    pools: Pools,
+    /// The cut-offs the state was computed with.
+    cutoffs: BTreeSet<Cutoff>,
+    /// The round at which the last full replay's cut-offs were stable, or
+    /// `None` if it stopped at the bound (ADR 0022). Appending on top is
+    /// exact only when a full replay would also have stabilised: within one
+    /// more round (ADR 0026).
+    rounds: Option<usize>,
 }
+
+impl State {
+    /// The state without the bookkeeping that depends on how it was reached
+    /// (incrementally or by one full replay).
+    fn comparable(&self) -> String {
+        let mut s = self.clone();
+        s.cutoffs.clear();
+        s.rounds = None;
+        format!("{s:?}")
+    }
+}
+
+/// Above this many rounds the replay stops looking for stable cut-offs.
+const ROUNDS: usize = 8;
 
 impl Group {
     /// An empty copy of group `group`, filled by inserting its messages.
@@ -104,7 +152,13 @@ impl Group {
             log: BTreeMap::new(),
             pending: Vec::new(),
             checked: BTreeMap::new(),
-            state: State::default(),
+            derived: Derived::default(),
+            // The empty log's replay: nothing to cut off, stable at once.
+            state: State {
+                rounds: Some(1),
+                ..State::default()
+            },
+            full_replays: 0,
         }
     }
 
@@ -153,7 +207,7 @@ impl Group {
         let key = (env.author, env.seq);
         self.pending.push(env);
         if self.promote_ready() {
-            self.state = replay(self.group, &self.log, &self.checked);
+            self.replay_from_scratch();
         }
         match self.state.outcomes.get(&key) {
             Some(Outcome::Void(r)) => Err(r.clone()),
@@ -162,21 +216,92 @@ impl Group {
     }
 
     /// Moves every pending message whose dependencies are stored into the
-    /// log. Returns whether anything moved.
+    /// log, applying each on top of the state while that is exact. Returns
+    /// whether the whole log must be replayed.
     fn promote_ready(&mut self) -> bool {
-        let mut moved = false;
+        let mut stale = false;
         loop {
             let ready = self.pending.iter().position(|e| self.is_ready(e));
             match ready {
                 Some(i) => {
                     let e = self.pending.swap_remove(i);
-                    self.checked.insert((e.author, e.seq), check_embedded(&e));
+                    let key = (e.author, e.seq);
+                    self.checked.insert(key, check_embedded(&e));
                     self.log.entry(e.author).or_default().insert(e.seq, e);
-                    moved = true;
+                    stale = stale || !self.append(key);
                 }
-                None => return moved,
+                None => return stale,
             }
         }
+    }
+
+    /// Applies the just-stored message `k` on top of the current state, if
+    /// that gives exactly what a full replay would (ADR 0026):
+    /// - `k` had seen every other stored message, so it is last in the
+    ///   order, nothing is concurrent with it, and every revocation or
+    ///   cut-off it brings is one the earlier messages can't be judged by;
+    /// - it doesn't add to what the replay reads from anywhere in the log
+    ///   (cancels of key changes, guardian links);
+    /// - the last full replay found stable cut-offs with a round to spare.
+    ///
+    /// Returns `false` (and changes nothing) otherwise.
+    fn append(&mut self, k: Key) -> bool {
+        if !self.state.rounds.is_some_and(|r| r < ROUNDS) {
+            return false;
+        }
+        let e = &self.log[&k.0][&k.1];
+        match (&self.checked[&k], &e.body) {
+            (Checked::Carries(c), _) if !c.guardians.is_empty() => return false,
+            (_, Body::KeyChange(KeyChange::Cancel(_))) => return false,
+            _ => {}
+        }
+        let clock = clock_of(&self.derived.clocks, e);
+        let saw_everything = self.log.iter().all(|(a, m)| {
+            let last = m.keys().next_back().copied().unwrap_or(0);
+            clock.get(a).is_some_and(|n| *n >= last)
+        });
+        if !saw_everything {
+            return false;
+        }
+        self.derived.order.push(k);
+        self.derived.clocks.insert(k, clock);
+        if let (Checked::Ok, Body::Revoke(r)) = (&self.checked[&k], &e.body) {
+            self.derived.revs.push((k, r.clone()));
+        }
+        let mut st = std::mem::take(&mut self.state);
+        let mut pools = std::mem::take(&mut st.pools);
+        let cutoffs = std::mem::take(&mut st.cutoffs);
+        let ctx = Replay::new(self.group, &self.log, &self.checked, &self.derived);
+        let mut found = BTreeSet::new();
+        ctx.step(&mut st, &mut pools, &cutoffs, &mut found, k);
+        st.pools = pools;
+        st.cutoffs = cutoffs;
+        st.cutoffs.extend(found);
+        self.state = st;
+        true
+    }
+
+    /// Recomputes the state by replaying the whole log from scratch. `insert`
+    /// does this by itself when a message arrives out of order; the result
+    /// is always the same as building it message by message.
+    pub fn replay_from_scratch(&mut self) {
+        (self.derived, self.state) = replay(self.group, &self.log, &self.checked);
+        self.full_replays += 1;
+    }
+
+    /// Does the current state equal a full replay of the log from scratch?
+    /// Always true; for tests and audits of incremental application
+    /// (ADR 0026). Costs a full replay.
+    pub fn matches_full_replay(&self) -> bool {
+        let (derived, state) = replay(self.group, &self.log, &self.checked);
+        format!("{derived:?}") == format!("{:?}", self.derived)
+            && state.comparable() == self.state.comparable()
+    }
+
+    /// How many times this copy replayed its whole log (for tests and
+    /// benchmarks: in-order delivery should rarely need one).
+    pub fn full_replays(&self) -> u64 {
+        self.full_replays
     }
 
     fn is_ready(&self, e: &Envelope) -> bool {
@@ -311,7 +436,7 @@ impl Group {
         let mine = (me, self.last_seq(me));
         self.log.values().flat_map(|m| m.values()).any(|e| {
             matches!(e.body, Body::Create { .. } | Body::Add { .. })
-                && (mine.1 == 0 || !saw(&self.state.clocks, (e.author, e.seq), mine))
+                && (mine.1 == 0 || !saw(&self.derived.clocks, (e.author, e.seq), mine))
         })
     }
 
@@ -341,7 +466,7 @@ impl Group {
     /// The deterministic order of all stored messages (for tests, debugging
     /// and audits).
     pub fn order(&self) -> Vec<Key> {
-        linearize(&self.log).0
+        self.derived.order.clone()
     }
 
     /// Every stored message's outcome, in order: two phones with the same
@@ -371,18 +496,6 @@ fn linearize(
         .flat_map(|m| m.values())
         .map(|e| ((e.author, e.seq), e))
         .collect();
-    let parents = |e: &Envelope| -> Vec<Key> {
-        let mut p: Vec<Key> = e
-            .deps
-            .iter()
-            .filter(|(_, n)| **n > 0)
-            .map(|(a, n)| (*a, *n))
-            .collect();
-        if e.seq > 1 {
-            p.push((e.author, e.seq - 1));
-        }
-        p
-    };
     let mut waiting: BTreeMap<Key, usize> = BTreeMap::new();
     let mut children: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
     for (k, e) in &entries {
@@ -401,15 +514,7 @@ fn linearize(
     let mut clocks: BTreeMap<Key, Clock> = BTreeMap::new();
     while let Some(Reverse((_, k))) = ready.pop() {
         let e = entries[&k];
-        let mut clock: Clock = BTreeMap::new();
-        for p in parents(e) {
-            for (a, n) in &clocks[&p] {
-                let c = clock.entry(*a).or_insert(0);
-                *c = (*c).max(*n);
-            }
-        }
-        clock.insert(e.author, e.seq);
-        clocks.insert(k, clock);
+        clocks.insert(k, clock_of(&clocks, e));
         order.push(k);
         for c in children.get(&k).into_iter().flatten() {
             let n = waiting.get_mut(c).expect("child is an entry");
@@ -420,6 +525,33 @@ fn linearize(
         }
     }
     (order, clocks)
+}
+
+/// The messages `e` directly depends on.
+fn parents(e: &Envelope) -> Vec<Key> {
+    let mut p: Vec<Key> = e
+        .deps
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(a, n)| (*a, *n))
+        .collect();
+    if e.seq > 1 {
+        p.push((e.author, e.seq - 1));
+    }
+    p
+}
+
+/// `e`'s causal clock, from its parents' clocks (all must be in `clocks`).
+fn clock_of(clocks: &BTreeMap<Key, Clock>, e: &Envelope) -> Clock {
+    let mut clock: Clock = BTreeMap::new();
+    for p in parents(e) {
+        for (a, n) in &clocks[&p] {
+            let c = clock.entry(*a).or_insert(0);
+            *c = (*c).max(*n);
+        }
+    }
+    clock.insert(e.author, e.seq);
+    clock
 }
 
 /// Had `later` seen `earlier` when it was written?
@@ -435,93 +567,86 @@ fn saw(clocks: &BTreeMap<Key, Clock>, earlier: Key, later: Key) -> bool {
 /// removing entry `by` hadn't seen are void.
 type Cutoff = (PublicKey, u64, Key);
 
-/// Builds the state from the log. Removals found during a pass can void
-/// messages that came earlier in the order (a removed member's racing
-/// messages), so the replay repeats until the set of cut-offs is stable. To
-/// always finish, after a few rounds it keeps every cut-off ever found.
+/// Builds the order and the state from the log. Removals found during a
+/// pass can void messages that came earlier in the order (a removed member's
+/// racing messages), so the replay repeats until the set of cut-offs is
+/// stable. To always finish, after a few rounds it keeps every cut-off ever
+/// found.
 fn replay(
     group: GroupId,
     log: &BTreeMap<PublicKey, BTreeMap<u64, Envelope>>,
     checked: &BTreeMap<Key, Checked>,
-) -> State {
-    const ROUNDS: usize = 8;
+) -> (Derived, State) {
     let (order, clocks) = linearize(log);
-    let entry = |k: &Key| &log[&k.0][&k.1];
     // Embedded records were checked once, when each entry was stored; the
     // passes below and the policies only ever see valid ones.
-    let mut embedded: BTreeMap<Key, &Embedded> = BTreeMap::new();
-    let mut record_error: BTreeMap<Key, Reject> = BTreeMap::new();
-    let mut revs: Vec<(Key, &GroupRevocation)> = Vec::new();
-    let mut cancels: Vec<&KeyChangeCancel> = Vec::new();
+    let mut revs = Vec::new();
+    let mut cancels = Vec::new();
     for k in &order {
-        match (&checked[k], &entry(k).body) {
-            (Checked::Carries(c), _) => {
-                embedded.insert(*k, c);
-            }
-            (Checked::Bad(r), _) => {
-                record_error.insert(*k, r.clone());
-            }
-            (Checked::Ok, Body::Revoke(r)) => revs.push((*k, r)),
-            (Checked::Ok, Body::KeyChange(KeyChange::Cancel(c))) => cancels.push(c),
-            (Checked::Ok, _) => {}
+        match (&checked[k], &log[&k.0][&k.1].body) {
+            (Checked::Ok, Body::Revoke(r)) => revs.push((*k, r.clone())),
+            (Checked::Ok, Body::KeyChange(KeyChange::Cancel(c))) => cancels.push(c.clone()),
+            _ => {}
         }
     }
-    let last_seqs: BTreeMap<PublicKey, u64> = log
-        .iter()
-        .map(|(a, m)| (*a, m.keys().next_back().copied().unwrap_or(0)))
-        .collect();
-    let all_guardians: Vec<GuardianCert> = embedded
+    let all_guardians = checked
         .values()
-        .flat_map(|e| e.guardians.iter().cloned())
+        .filter_map(|c| match c {
+            Checked::Carries(e) => Some(e.guardians.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
         .collect();
-    let ctx = Replay {
-        group,
-        order: &order,
-        clocks: &clocks,
-        entry: &entry,
-        revs: &revs,
-        all_guardians: &all_guardians,
-        embedded: &embedded,
-        record_error: &record_error,
-        last_seqs: &last_seqs,
-        cancels: &cancels,
+    let derived = Derived {
+        order,
+        clocks,
+        revs,
+        cancels,
+        all_guardians,
     };
+    let ctx = Replay::new(group, log, checked, &derived);
     let mut cutoffs: BTreeSet<Cutoff> = BTreeSet::new();
     let mut seen: BTreeSet<Cutoff> = BTreeSet::new();
-    for _ in 0..ROUNDS {
+    for round in 1..=ROUNDS {
         let (state, found) = ctx.pass(&cutoffs);
         if found == cutoffs {
-            return State {
-                clocks: clocks.clone(),
+            let state = State {
+                cutoffs,
+                rounds: Some(round),
                 ..state
             };
+            return (derived, state);
         }
         seen.extend(found.iter().cloned());
         cutoffs = found;
     }
-    State {
-        clocks: clocks.clone(),
+    let state = State {
+        rounds: None,
         ..ctx.pass(&seen).0
-    }
+    };
+    let state = State {
+        cutoffs: seen,
+        ..state
+    };
+    (derived, state)
 }
 
-struct Replay<'a, F: Fn(&Key) -> &'a Envelope> {
+/// What a pass reads: the log and the facts derived from all of it.
+struct Replay<'a> {
     group: GroupId,
+    log: &'a BTreeMap<PublicKey, BTreeMap<u64, Envelope>>,
+    /// The checked records of each entry.
+    checked: &'a BTreeMap<Key, Checked>,
     order: &'a [Key],
     clocks: &'a BTreeMap<Key, Clock>,
-    entry: &'a F,
     /// Revocations whose own signatures are valid, in order.
-    revs: &'a [(Key, &'a GroupRevocation)],
+    revs: &'a [(Key, GroupRevocation)],
     /// Valid guardian links from anywhere in the log.
     all_guardians: &'a [GuardianCert],
-    /// The valid records carried by each `Create` / `Add`.
-    embedded: &'a BTreeMap<Key, &'a Embedded>,
-    /// Votes and revocations whose embedded record is invalid.
-    record_error: &'a BTreeMap<Key, Reject>,
     /// Highest stored `seq` per author.
-    last_seqs: &'a BTreeMap<PublicKey, u64>,
+    last_seqs: BTreeMap<PublicKey, u64>,
     /// Valid cancels of delayed key changes, anywhere in the log.
-    cancels: &'a [&'a KeyChangeCancel],
+    cancels: &'a [KeyChangeCancel],
 }
 
 /// The result of checking the records an entry embeds, done once when the
@@ -603,7 +728,7 @@ struct Embedded {
 }
 
 /// What a pass accumulates while walking the order.
-#[derive(Default)]
+#[derive(Clone, Default, Debug)]
 struct Pools {
     certs: Vec<MetCert>,
     guardians: Vec<GuardianCert>,
@@ -611,23 +736,78 @@ struct Pools {
     votes: Vec<RemovalVote>,
 }
 
-impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
+impl<'a> Replay<'a> {
+    fn new(
+        group: GroupId,
+        log: &'a BTreeMap<PublicKey, BTreeMap<u64, Envelope>>,
+        checked: &'a BTreeMap<Key, Checked>,
+        d: &'a Derived,
+    ) -> Self {
+        Replay {
+            group,
+            log,
+            checked,
+            order: &d.order,
+            clocks: &d.clocks,
+            revs: &d.revs,
+            all_guardians: &d.all_guardians,
+            last_seqs: log
+                .iter()
+                .map(|(a, m)| (*a, m.keys().next_back().copied().unwrap_or(0)))
+                .collect(),
+            cancels: &d.cancels,
+        }
+    }
+
+    fn entry(&self, k: Key) -> &'a Envelope {
+        &self.log[&k.0][&k.1]
+    }
+
+    /// The valid records carried by a `Create` / `Add`.
+    fn embedded(&self, k: Key) -> &'a Embedded {
+        match &self.checked[&k] {
+            Checked::Carries(c) => c,
+            _ => unreachable!("every Create / Add is checked as Carries"),
+        }
+    }
+
+    /// Why a vote's or revocation's embedded record is invalid, if it is.
+    fn record_error(&self, k: Key) -> Option<&'a Reject> {
+        match &self.checked[&k] {
+            Checked::Bad(r) => Some(r),
+            _ => None,
+        }
+    }
+
     fn pass(&self, cutoffs: &BTreeSet<Cutoff>) -> (State, BTreeSet<Cutoff>) {
         let mut st = State::default();
         let mut pools = Pools::default();
         let mut found: BTreeSet<Cutoff> = BTreeSet::new();
         for k in self.order {
-            let e = (self.entry)(k);
-            let outcome = match self.cut_off(cutoffs, e, *k) {
-                Some(r) => Outcome::Void(r),
-                None => match self.apply(&mut st, &mut pools, &mut found, e, *k) {
-                    Ok(()) => Outcome::Applied,
-                    Err(r) => Outcome::Void(r),
-                },
-            };
-            st.outcomes.insert(*k, outcome);
+            self.step(&mut st, &mut pools, cutoffs, &mut found, *k);
         }
+        st.pools = pools;
         (st, found)
+    }
+
+    /// Applies (or voids) entry `k`, the next one in the order.
+    fn step(
+        &self,
+        st: &mut State,
+        pools: &mut Pools,
+        cutoffs: &BTreeSet<Cutoff>,
+        found: &mut BTreeSet<Cutoff>,
+        k: Key,
+    ) {
+        let e = self.entry(k);
+        let outcome = match self.cut_off(cutoffs, e, k) {
+            Some(r) => Outcome::Void(r),
+            None => match self.apply(st, pools, found, e, k) {
+                Ok(()) => Outcome::Applied,
+                Err(r) => Outcome::Void(r),
+            },
+        };
+        st.outcomes.insert(k, outcome);
     }
 
     fn cut_off(&self, cutoffs: &BTreeSet<Cutoff>, e: &Envelope, k: Key) -> Option<Reject> {
@@ -821,7 +1001,7 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
             {
                 return Err(Reject::BadCreate);
             }
-            let carried = self.embedded[&k];
+            let carried = self.embedded(k);
             let excused =
                 self.check_policies(&st.succ, pools, carried, &[], members, k, e.sent_at)?;
             st.name = Some(name.clone());
@@ -836,7 +1016,7 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
         if matches!(e.body, Body::Create { .. }) {
             return Err(Reject::BadCreate);
         }
-        if let Some(r) = self.record_error.get(&k) {
+        if let Some(r) = self.record_error(k) {
             return Err(r.clone());
         }
         let own_move = matches!(
@@ -863,7 +1043,7 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
                     return Err(Reject::AlreadyMember(*member));
                 }
                 let existing = active(st);
-                let carried = self.embedded[&k];
+                let carried = self.embedded(k);
                 if matches!(
                     st.members.get(member),
                     Some(Status::Moved | Status::Revoked)
