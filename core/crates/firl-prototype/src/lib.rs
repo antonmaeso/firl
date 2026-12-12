@@ -12,7 +12,7 @@
 //! - [`guardian`]: parent/child supervision. A child's contacts only count
 //!   once a parent approves them.
 //! - [`sync`]: catching up after being offline using version vectors, asking
-//!   whichever phone responds first.
+//!   whichever phone responds first (re-exported from `firl_engine::sync`).
 //! - [`sim`]: a simulated set of phones for testing all of the above.
 //!
 //! Networking (iroh / Bluetooth) and encryption are not in this crate yet: the
@@ -25,7 +25,7 @@ pub mod message;
 pub mod metcert;
 pub mod persist;
 pub mod sim;
-pub mod sync;
+pub use firl_engine::sync;
 
 pub use group::{Reject, Replica};
 pub use guardian::{Approval, GuardianCert};

@@ -11,7 +11,7 @@ numbered messages, and first-responder catch-up sync.
 
 ## Responsibilities
 - MetCert exchange (QR + Bluetooth, simulated), group rules, guardian approvals.
-- Version-vector sync planner (sans-IO) and an in-memory phone simulator.
+- An in-memory phone simulator that drives the sync planner (in `firl-engine` since 1.8).
 
 **Not responsible for:** the group rules themselves (since 1.4 they are in
 `firl-rules`; `Replica` wraps `firl_rules::Group`), encryption itself (since 1.6 in
@@ -28,7 +28,7 @@ the dev-only `SoftwareSigner`). Recovery is simulated: a lookup among reachable 
 The record types live in `firl-protocol::records` (moved there in roadmap 1.3); this crate keeps the meeting exchange, the group rules, sync and the simulator.
 - `group`: `Proofs` (MetCerts, guardian links, approvals, recovery certs a phone hands over), `Replica` (one phone's copy of a group over `firl_rules::Group`: `create`, `add`, `current_key`, `compose` (checked on a copy first; dated no earlier than the latest message seen, ADR 0027), `forge` (unchecked, for cheat tests), `insert`, `status`, `outcome`, `has`, `rules`), `Reject` (mapped from `firl_rules::Reject`), `Status`, `Outcome`
 - `persist` (1.7): `snapshot`, `save`, `load`, `LoadError`: a phone's state to and from its `Store` (group state rebuilt by replay)
-- `sync`: `VersionVector`, `Planner`, `respond`
+- `sync`: re-export of `firl_engine::sync` (`VersionVector`, `Planner`, `respond`)
 - `sim`: `Sim` (incl. `leave`, `vote`, `unfriend`, `revoke_approval`, `end_guardianship`, `post_held`, `ack`: honest phones post `Seen` after receiving a membership change; `lose_phone`, `recovery_words`, `recover_from_words`, `hold_key_change`; every phone sets up a recovery key at start and writes the words on `paper`; `send` encrypts with `firl-engine` and delivers key shares as Olm `Direct`s, kept in `mail` while the receiver is unreachable; `texts` shows what a phone can decrypt, `locked` what it can't; `set_identity`, `deliver_mail`; `attach_store` and `restart`: the phone saves after every change and reloads on restart), `RecoverError`, `setup_recovery`, `Phone` (`held` revocations, `crypto`, `device_keys`, `store`, `pickle_key`), `SyncReport`
 
 ## Commands / events

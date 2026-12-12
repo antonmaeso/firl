@@ -774,7 +774,11 @@ impl Sim {
         let mut dropped: BTreeSet<usize> = BTreeSet::new();
 
         for &p in &peers {
-            let resp = respond(&self.phones[p].groups[&group], my_id, &Request::Summary);
+            let resp = respond(
+                self.phones[p].groups[&group].rules(),
+                my_id,
+                &Request::Summary,
+            );
             let name = self.phones[p].name.clone();
             match resp {
                 Response::Summary(vv) => {
@@ -848,7 +852,8 @@ impl Sim {
                 from: f.from,
                 to: f.to,
             };
-            let Response::Messages(mut msgs) = respond(&self.phones[p].groups[&group], my_id, &req)
+            let Response::Messages(mut msgs) =
+                respond(self.phones[p].groups[&group].rules(), my_id, &req)
             else {
                 queue.extend(planner.on_peer_failed(f.peer));
                 continue;
