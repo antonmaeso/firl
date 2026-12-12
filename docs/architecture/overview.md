@@ -42,7 +42,7 @@ Rust core
 | `firl-node` | existing (one phone's state, sync over a `Transport`, dev meeting; fast track A.2) | no | orchestrator, commands/events/queries |
 | `firl-ffi` | planned | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
-| `firl-cli` | planned | no | terminal client |
+| `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4) | no | terminal client |
 | `firl-wake-server` | planned | no | stateless wake-up server |
 
 Android modules (planned, `docs/PLAN.md` 17.5): `:core-bridge`, `:domain`,

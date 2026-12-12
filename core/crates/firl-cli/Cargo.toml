@@ -1,0 +1,18 @@
+[package]
+name = "firl-cli"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "A firl phone in the terminal (dev only; fast track A.4)"
+
+[[bin]]
+name = "firl"
+path = "src/main.rs"
+
+[dependencies]
+# Dev-only: software keys, pasted-code meeting, keys in a file (ADR 0033, K26).
+firl-node = { path = "../firl-node", features = ["dev", "host"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }
+
+[lints]
+workspace = true

@@ -41,6 +41,7 @@ packets over the network (ADR 0033).
 - `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
+- `host` (features `dev` + `host`): `open_dev_phone(dir, relay, bind)`: a phone in a folder (software key and keys in a 0600 file, SQLCipher database, iroh endpoint), for `firl-cli`; `HostError`. Re-exports `GroupId`, `PublicKey`, `IrohNetHandle`.
 
 ## Commands / events
 Commands are the `Node` / `Driver` methods above; results are return values
@@ -51,7 +52,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - **Implements:** `Inbound` (the `Driver`).
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`.
+- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`; with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`.
 - **Used by:** `firl-cli` (fast track A.4); `firl-ffi` later.
 
 ## Invariants & security guarantees

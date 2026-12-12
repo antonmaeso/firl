@@ -45,6 +45,22 @@ If an experiment surprises you, turn it into a test in `tests/` before changing 
 
 ---
 
+## Two computers over the relay (`firl`, fast track A)
+
+Setup: `docs/running.md` §4. Two terminals A and B (two computers, or two
+`--dir`s on one), both with `--relay` pointing at the Pi.
+
+| # | Try | Expected |
+|---|---|---|
+| N1 | Swap codes and `meet` on both | The second `meet` prints `Met contact-…`; `contacts` lists one contact on each |
+| N2 🔒 | `meet` with a code older than 2 minutes | `! meeting failed: code expired` |
+| N3 | `create pals 1` on A, then `groups` on B after a few seconds | B lists `pals (2 members)` |
+| N4 | `say 1 hello` on A | B prints `[pals] contact-…: hello` within a few seconds |
+| N5 | Quit B, `say 1 while you were out` on A, start B again | B prints the message shortly after starting |
+| N6 | Quit and restart A | `contacts`, `groups` and `read 1` show everything as before |
+| N7 🔒 | Add a third terminal C who met A but not B; on A `add 1 <C's number>` | `! the rules refuse it: HaveNotMet(…)` |
+| N8 | Stop the relay on the Pi; `say 1 test` on A | No crash; B gets it once the relay is back (or directly, on the same network) |
+
 ## Spike S1: Rust inside Android
 
 Setup: `docs/running.md` §3. Run on a real phone (and, optionally, an emulator).
