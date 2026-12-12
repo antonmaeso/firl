@@ -34,6 +34,40 @@ moving on.
 
 ---
 
+## 1a. Fast track to a working prototype (decided 2026-12-12)
+
+The user chose to reach a **working prototype first**: two real devices
+meeting and chatting end to end (1-to-1 and a small group, encrypted) through
+a Raspberry Pi as the relay, then come back and fill in the rest of this
+roadmap. 1.10 (property tests) keeps running in parallel and lands at the run
+count that passes in CI; the 10,000-run job becomes a nightly or manual check,
+and its findings go to `known-issues.md` and the Gate 1 review.
+
+### Milestone A: two computers over the Pi (≈ 2 weeks)
+| # | Task | Done when |
+|---|---|---|
+| A.1 | `iroh-relay` on the Pi (LAN, `--dev` first) | Both computers reach it |
+| A.2 | `firl-node`: one phone's state on a real `Store`, from the simulator's `Phone`; save sessions before sending (K32), own numbers kept durably (K33), outbox (K28), write only what changed (K25) | Kill-and-restart tests keep sessions, numbers and undelivered shares |
+| A.3 | iroh transport, minimal slice of 2.1 (ADR + user approval: endpoint key certified by the device key, sync framing) | Two nodes sync through the relay |
+| A.4 | `firl-cli`, minimal slice of 2.6 (dev only): identity, pasted QR meeting, contacts, 1-to-1, groups, send/read | Mac and Linux chat 1-to-1 and in a 3-member group through the Pi, one side offline and catching up |
+
+### Milestone B: two Android phones (≈ 2–3 weeks)
+| # | Task | Done when |
+|---|---|---|
+| B.1 | S1 on a real phone | Rust result shown on a phone |
+| B.2 | Minimal UniFFI surface (slice of 1.12): start node, meet, send, chats, new-message events | Kotlin tests pass against it |
+| B.3 | Android shell, `dev` variant only: software keys, QR show/scan or paste, chats list, chat, new group | Two phones meet by QR and chat through the Pi, on Wi-Fi and on mobile data |
+| B.4 | `firl-store-sqlcipher` for `aarch64-linux-android` (K27); dev-only fallback store if it fails | Builds and keeps state across restarts on a phone |
+
+### Deferred until after the prototype
+1.10's 10k-run gate, 1.11, the full 1.12 review, the Gate 1 review decisions
+(K1, K8, K12, K29, K31), 2.2–2.5, 2.7–2.8, spikes S2/S4/S5, push and the
+remaining Phase 3 screens. Then the order above resumes: finish Phase 1 and
+Gate 1, then Phase 2 and Gate 2, then Phase 3 on top of the shell. Dev-only
+shortcuts (software keys, pasted QR) stay behind the `dev` feature.
+
+---
+
 ## 2. The MVP
 
 **The MVP's purpose:** prove the core idea with **5–15 real friends on

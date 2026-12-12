@@ -1,0 +1,35 @@
+# Roadmap 1.10: the property tests at full size (10,000 random simulator
+# runs in the seeded build, ADR 0032). Too slow for every push (about 5
+# minutes on 4 CPUs), so it runs nightly, on pushes to main, and by hand.
+# Every pull request still runs 16 seeds in the main CI.
+name: properties
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "How many seeds"
+        default: "10000"
+      first:
+        description: "First seed"
+        default: "0"
+
+jobs:
+  random-runs:
+    name: 10,000 random runs keep the group rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core -> target/seeded
+      - run: scripts/property-runs.sh
+        env:
+          FIRL_SIM_RUNS: ${{ inputs.runs || '10000' }}
+          FIRL_SIM_FIRST: ${{ inputs.first || '0' }}

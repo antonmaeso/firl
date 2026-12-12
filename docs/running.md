@@ -48,6 +48,13 @@ cd core && cargo test -p firl-crypto
 cd core && cargo test -p firl-ports --features dev
 ```
 
+The property tests at full size (roadmap 1.10): 10,000 random simulator runs
+in the seeded release build, spread over every CPU (about 5 minutes on 4).
+CI runs them nightly, on pushes to `main` and by hand (`properties` workflow):
+```bash
+scripts/property-runs.sh
+```
+
 If `gen-deps.py --check` fails, regenerate the graph and commit it:
 ```bash
 python3 scripts/gen-deps.py
