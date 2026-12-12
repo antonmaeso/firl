@@ -57,8 +57,21 @@ ADR 0022), even the order of concurrent messages could differ (K19).
     number), so phones disagreed for good. The newcomer now merges the
     history into the copy it has; `firl-node` must never let a phone's own
     numbers go back (K33).
-- vodozemac's own randomness (K19) is handled separately (roadmap 1.9,
-  follow-up change), since it needs a hook into `getrandom` or a fork.
+- **vodozemac's randomness (K19; the user chose this option, 2026-12-12):**
+  vodozemac draws from `rand::rng()`, which seeds itself from `getrandom`.
+  `firl-prototype` implements getrandom's `custom` backend hook
+  (`__getrandom_v03_custom`): on a seeded thread it reads the seeded
+  stream, elsewhere `/dev/urandom`; `seed(n)` also reseeds `rand`'s
+  per-thread generator, so earlier work on the thread doesn't leak in. The
+  hook exists only with `--cfg getrandom_backend="custom"`, which only
+  `scripts/sim-seeded.sh` sets, in its own target directory
+  (`core/target/seeded`). Normal and release builds use the OS directly
+  and don't contain the hook. `scripts/check-deps.py` fails if a cargo
+  config sets that cfg or another crate implements the hook. It is the one
+  `unsafe` item in the workspace (an exported symbol and a raw buffer), so
+  `firl-prototype` uses `deny` instead of the workspace's `forbid`;
+  consensus-critical crates keep `forbid`. CI runs the seeded build as its
+  own job.
 
 ## Alternatives considered
 - **Pass an RNG into every constructor:** cleaner, but `Identity`, `Exchange`
@@ -67,6 +80,12 @@ ADR 0022), even the order of concurrent messages could differ (K19).
   vodozemac's randomness) needs a thread-local anyway.
 - **A PRNG crate (`rand_chacha`):** a new dependency for something BLAKE3 in
   counter mode already does.
+- **For vodozemac: seed everything else only** (no `unsafe`): the seed
+  would replay the schedule, but the order of concurrent messages could
+  still differ, so some failures wouldn't reproduce (seed 850 failed in
+  only some reruns before this change).
+- **For vodozemac: a fork that takes an RNG:** clean, but a crypto library
+  fork to maintain.
 
 ## Consequences
 - Good: identities, recovery words, group ids and the simulator's choices
@@ -75,8 +94,9 @@ ADR 0022), even the order of concurrent messages could differ (K19).
   then makes an unseeded `Sim::new` on it gets deterministic keys (harmless
   in tests). The stream is predictable by design, so it must never reach a
   real phone: it lives only in the never-shipped prototype crate.
-- Follow-up work: vodozemac's randomness (K19); 1.10 runs 10,000+ seeds
-  and adds more invariants (removed members can't read new messages).
+- Bad / costs: one `unsafe` item, and a second build for seeded runs.
+- Follow-up work: 1.10 runs 10,000+ seeds (in the seeded build) and adds
+  more invariants (removed members can't read new messages).
 
 ## Affected modules, flows and docs
 - Modules: `firl-prototype` (`seed`, `sim`, `identity`)

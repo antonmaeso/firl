@@ -30,6 +30,17 @@ jobs:
       - run: cargo nextest run --workspace
       - run: cargo audit
 
+  seeded-sim:
+    name: Seeded simulator (runs replay byte for byte, ADR 0032)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core -> target/seeded
+      - run: scripts/sim-seeded.sh
+
   docs:
     name: Docs and module boundaries
     runs-on: ubuntu-latest

@@ -69,9 +69,26 @@ thread_local! {
 
 /// From now on, this thread's random values come from `seed` (see the
 /// module docs). Calling it again restarts the stream.
+///
+/// In a seeded build (`--cfg getrandom_backend="custom"`,
+/// `scripts/sim-seeded.sh`) every `getrandom` call on this thread draws
+/// from the stream too, including vodozemac's, and `rand`'s per-thread
+/// generator is reseeded from it here, so whatever ran on the thread before
+/// doesn't leak into this run (K19).
 pub fn seed(seed: u64) {
+    // `rand`'s generator seeds itself on first use: get that done before
+    // the stream starts, so the stream is drawn the same way whether or
+    // not something on this thread used `rand` before.
+    let mut thread_rng = rand::rng();
     SEEDED.with(|s| *s.borrow_mut() = Some(Stream::new("firl-sim/keys", seed)));
+    if cfg!(getrandom_backend = "custom") {
+        thread_rng.reseed().expect("the seeded stream never fails");
+    }
 }
+
+/// Is this a seeded build, where `getrandom` (and so vodozemac) draws from
+/// the seeded stream on seeded threads?
+pub const SEEDED_BUILD: bool = cfg!(getrandom_backend = "custom");
 
 /// Back to the operating system's randomness on this thread.
 pub fn unseed() {
@@ -106,6 +123,33 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
         getrandom::fill(&mut out).expect("OS random number generator unavailable");
     }
     out
+}
+
+/// The `getrandom` hook of a seeded build: the seeded stream on a seeded
+/// thread, the OS (`/dev/urandom`) elsewhere. Exists only with
+/// `--cfg getrandom_backend="custom"`, which only `scripts/sim-seeded.sh`
+/// sets, in its own target directory; normal and release builds use the
+/// OS directly and don't contain it.
+#[cfg(getrandom_backend = "custom")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn __getrandom_v03_custom(
+    dest: *mut u8,
+    len: usize,
+) -> Result<(), getrandom::Error> {
+    if len == 0 {
+        return Ok(());
+    }
+    // SAFETY: getrandom passes a valid, writable buffer of `len` bytes that
+    // nothing else uses during this call.
+    let out = unsafe { std::slice::from_raw_parts_mut(dest, len) };
+    if fill_seeded(out) {
+        return Ok(());
+    }
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(out))
+        .map_err(|_| getrandom::Error::UNSUPPORTED)
 }
 
 #[cfg(test)]

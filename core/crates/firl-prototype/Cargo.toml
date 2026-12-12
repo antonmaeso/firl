@@ -14,11 +14,17 @@ firl-engine = { path = "../firl-engine" }
 # The prototype is never shipped, so it uses the dev-only software signer.
 firl-ports = { path = "../firl-ports", features = ["dev"] }
 getrandom = "0.4"
+# The same `rand` vodozemac uses: seeded runs reseed its per-thread generator.
+rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 firl-store-sqlcipher = { path = "../firl-store-sqlcipher" }
 tempfile = "3"
 
-[lints]
-workspace = true
+# Not the workspace lints: this never-shipped crate holds the one `unsafe`
+# item of the test-only getrandom hook (ADR 0032). Everything else is still
+# denied, and consensus-critical crates keep `forbid`.
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("custom"))'] }

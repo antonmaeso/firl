@@ -20,7 +20,11 @@ held. The test suite runs 16 seeds; run more, or replay a failure:
 cd core && FIRL_SIM_RUNS=2000 cargo test --release -p firl-prototype --test random_runs
 cd core && FIRL_SIM_SEED=260 cargo test -p firl-prototype --test random_runs replay -- --nocapture
 ```
-A failure prints its seed and every step.
+A failure prints its seed and every step. In a normal build vodozemac's own
+randomness still varies (K19); for an exact replay, run the seeded build:
+```bash
+FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
+```
 
 ## End-to-end
 From Phase 3: Maestro flows on two emulators (`maestro test e2e/`) plus the real-device checklist.
