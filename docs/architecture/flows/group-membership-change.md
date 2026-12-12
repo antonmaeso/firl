@@ -20,7 +20,7 @@ sequenceDiagram
     N-->>UI: GroupChanged(members)
     N->>B: offer record (sync)
     B->>B: store if signed, not equivocating, deps present
-    B->>B: replay the log in the deterministic order
+    B->>B: apply on top (saw everything) or replay the log in the deterministic order
     B-->>B: same members as Alice (or the action is void on every phone)
 ```
 
@@ -30,7 +30,7 @@ sequenceDiagram
 3. The envelope (next `seq`, `deps` = what this phone has from every other author, `sent_at`) is signed through `DeviceSigner`.
 4. `firl-rules` checks it on a copy of the group. If it would be void (e.g. `HaveNotMet`, `NotApprovedByParent`, `AlreadyMember`), nothing is sent and the app shows the reason.
 5. Otherwise it's stored and offered to members (`send-message.md`, `sync-catch-up.md`).
-6. Every receiving phone stores it once its dependencies are present, puts the whole log in the deterministic order (causal order, ties by entry id) and replays it:
+6. Every receiving phone stores it once its dependencies are present, puts the whole log in the deterministic order (causal order, ties by entry id) and replays it. If the message had seen everything the phone holds, it is last in that order and is applied on top of the current state instead, with exactly the same result (ADR 0026):
    - `Add`: policies against current members and against every revocation that hadn't seen the add ("revocations win"), unless the add was already **final** for it (every other member had acknowledged the add before learning of the revocation); then the add stands and the revocation's effect applies right after it.
    - `Seen`: no effect; receiving phones post one after a membership change they hadn't acknowledged (step 8).
    - `Leave`: the author leaves. Their messages the leave hadn't seen are void.
