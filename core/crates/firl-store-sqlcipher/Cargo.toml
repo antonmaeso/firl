@@ -9,7 +9,7 @@ description = "firl's Store adapter: an SQLCipher-encrypted SQLite database (key
 firl-ports = { path = "../firl-ports" }
 # SQLCipher built from source with a vendored OpenSSL, so every platform
 # (macOS, Linux, Android) gets the same database engine.
-rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 zeroize = "1"
 
 [dev-dependencies]

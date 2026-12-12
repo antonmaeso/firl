@@ -33,7 +33,7 @@ None.
 - **Implements:** `Store` (`firl-ports`).
 
 ## Depends on / used by
-- **Depends on:** `firl-ports`. External: `rusqlite` 0.37 with
+- **Depends on:** `firl-ports`. External: `rusqlite` 0.44 (`libsqlite3-sys` 0.41: needs ≥ 0.39 for RUSTSEC-2026-0459) with
   `bundled-sqlcipher-vendored-openssl` (SQLCipher and OpenSSL built from
   source; MIT / BSD-style / Apache-2.0), `zeroize` 1 (wipes the key text
   passed to SQLCipher). Dev: `tempfile`, `firl-ports` (feature `contract`).
