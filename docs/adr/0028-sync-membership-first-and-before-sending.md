@@ -1,6 +1,6 @@
 # ADR 0028: Sync fetches membership changes first, and phones sync before sending
 
-- **Status:** proposed (for the user's review in the 1.8 sync v2 PR)
+- **Status:** accepted (approved by the user, 2026-12-12)
 - **Date:** 2026-12-12
 - **Consensus-critical:** yes (sync protocol message); no change to the group rules
 
