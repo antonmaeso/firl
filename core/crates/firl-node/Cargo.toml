@@ -8,7 +8,7 @@ description = "One phone's firl core: state on a Store, driving the engine, talk
 [features]
 # Dev-only: software keys and the pasted-code meeting (ADR 0033). Never in
 # release builds.
-dev = ["firl-ports/dev"]
+dev = ["firl-ports/dev", "firl-net-iroh?/dev"]
 # A phone on a computer (the CLI, fast track A.4): SQLCipher store and iroh.
 host = ["dep:firl-store-sqlcipher", "dep:firl-net-iroh", "dep:tokio"]
 

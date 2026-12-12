@@ -170,6 +170,10 @@ Use a different `--dir` per phone (two on one computer is fine too). Then:
    The other side gets the group within a few seconds (`groups`).
 4. `say 1 hello` sends; new messages print by themselves; `read 1` shows all.
 
+Phones on the same network (or computer) find each other through the relay
+and then talk directly. To send everything through the relay, add
+`--relay-only` on each phone.
+
 No relay at all (same network): start each with `--bind <its-ip>:47001`,
 type `id` on each, and give the other `direct <endpoint> <ip>:47001`
 before `meet`.

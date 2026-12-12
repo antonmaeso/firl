@@ -60,6 +60,7 @@ Setup: `docs/running.md` §4. Two terminals A and B (two computers, or two
 | N6 | Quit and restart A | `contacts`, `groups` and `read 1` show everything as before |
 | N7 🔒 | Add a third terminal C who met A but not B; on A `add 1 <C's number>` | `! the rules refuse it: HaveNotMet(…)` |
 | N8 | Stop the relay on the Pi; `say 1 test` on A | No crash; B gets it once the relay is back (or directly, on the same network) |
+| N9 | Start both with `--relay-only` too; repeat N1, N3, N4, then N8 | `id` shows `listening on []`; chat works as before; with the relay stopped B gets nothing. Once it is back, B gets the missed message with A's next one or on `sync`, not by itself (K36) |
 
 ## Spike S1: Rust inside Android
 
