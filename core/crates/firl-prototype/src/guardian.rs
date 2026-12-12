@@ -15,13 +15,13 @@
 use crate::identity::{Identity, PublicId};
 use firl_crypto::Signature;
 use firl_ports::SignError;
+use firl_protocol::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use serde::{Deserialize, Serialize};
-
-const GUARDIAN_DOMAIN: &[u8] = b"firl/guardian/v1";
-const APPROVAL_DOMAIN: &[u8] = b"firl/approval/v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuardianBody {
+    /// Protocol version this link was made under (signed).
+    pub version: ProtocolVersion,
     pub parent: PublicId,
     pub child: PublicId,
     pub created_at: u64,
@@ -39,6 +39,7 @@ impl GuardianCert {
     /// Both phones sign. In the app this happens in person, like meeting.
     pub fn create(parent: &Identity, child: &Identity, now: u64) -> Result<Self, SignError> {
         let body = GuardianBody {
+            version: ProtocolVersion::CURRENT,
             parent: parent.id(),
             child: child.id(),
             created_at: now,
@@ -53,19 +54,22 @@ impl GuardianCert {
 
     pub fn verify(&self) -> bool {
         let bytes = guardian_bytes(&self.body);
-        self.body.parent != self.body.child
+        self.body.version.is_supported()
+            && self.body.parent != self.body.child
             && self.body.parent.verify(&bytes, &self.sig_parent)
             && self.body.child.verify(&bytes, &self.sig_child)
     }
 }
 
 fn guardian_bytes(body: &GuardianBody) -> Vec<u8> {
-    postcard::to_allocvec(&(GUARDIAN_DOMAIN, body)).expect("serializes")
+    signing_bytes(Domain::Guardian, body.version, body)
 }
 
 /// "`parent` approves `contact` for `child`", signed by the parent.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Approval {
+    /// Protocol version this approval was made under (signed).
+    pub version: ProtocolVersion,
     pub parent: PublicId,
     pub child: PublicId,
     pub contact: PublicId,
@@ -74,8 +78,10 @@ pub struct Approval {
 
 impl Approval {
     pub fn new(parent: &Identity, child: PublicId, contact: PublicId) -> Result<Self, SignError> {
-        let sig = parent.sign(&approval_bytes(parent.id(), child, contact))?;
+        let version = ProtocolVersion::CURRENT;
+        let sig = parent.sign(&approval_bytes(version, parent.id(), child, contact))?;
         Ok(Approval {
+            version,
             parent: parent.id(),
             child,
             contact,
@@ -84,15 +90,35 @@ impl Approval {
     }
 
     pub fn verify(&self) -> bool {
-        self.parent.verify(
-            &approval_bytes(self.parent, self.child, self.contact),
-            &self.sig,
-        )
+        self.version.is_supported()
+            && self.parent.verify(
+                &approval_bytes(self.version, self.parent, self.child, self.contact),
+                &self.sig,
+            )
     }
 }
 
-fn approval_bytes(parent: PublicId, child: PublicId, contact: PublicId) -> Vec<u8> {
-    postcard::to_allocvec(&(APPROVAL_DOMAIN, parent, child, contact)).expect("serializes")
+fn approval_bytes(
+    version: ProtocolVersion,
+    parent: PublicId,
+    child: PublicId,
+    contact: PublicId,
+) -> Vec<u8> {
+    signing_bytes(Domain::Approval, version, &(parent, child, contact))
+}
+
+impl Record for GuardianCert {
+    const KIND: RecordKind = RecordKind::GuardianCert;
+    fn version(&self) -> ProtocolVersion {
+        self.body.version
+    }
+}
+
+impl Record for Approval {
+    const KIND: RecordKind = RecordKind::Approval;
+    fn version(&self) -> ProtocolVersion {
+        self.version
+    }
 }
 
 /// The supervision facts known in some context (e.g. one group).

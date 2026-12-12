@@ -1,6 +1,8 @@
 # Records
 
-**Status:** draft. Fields are finalised in Phase 1.
+**Status:** draft. Fields are finalised in Phase 1 (1.3).
+
+Every record carries a signed `version` and travels as a frame of its kind (`wire-format.md`). Frame kinds exist so far for `MetCert` (1), `GuardianCert` (2), `Approval` (3) and `Message` (4).
 
 | Record | Signed by | Purpose |
 |---|---|---|

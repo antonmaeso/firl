@@ -7,10 +7,9 @@ use crate::identity::{Identity, PublicId};
 use crate::metcert::MetCert;
 use firl_crypto::Signature;
 use firl_ports::SignError;
+use firl_protocol::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use serde::{Deserialize, Serialize};
 use std::fmt;
-
-const MSG_DOMAIN: &[u8] = b"firl/msg/v1";
 
 /// A group's id: a hash of the founder's key, a random salt and the name.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -66,6 +65,8 @@ pub enum Body {
 /// A signed message as it travels between phones.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Envelope {
+    /// Protocol version the author wrote this under (signed).
+    pub version: ProtocolVersion,
     pub group: GroupId,
     pub author: PublicId,
     pub seq: u64,
@@ -76,25 +77,37 @@ pub struct Envelope {
 impl Envelope {
     /// Signs a new message. Fails only if the author's device won't sign.
     pub fn new(author: &Identity, group: GroupId, seq: u64, body: Body) -> Result<Self, SignError> {
-        let sig = author.sign(&signing_bytes(group, author.id(), seq, &body))?;
-        Ok(Envelope {
+        let mut env = Envelope {
+            version: ProtocolVersion::CURRENT,
             group,
             author: author.id(),
             seq,
             body,
-            sig,
-        })
+            sig: firl_crypto::Signature([0; 64]),
+        };
+        env.sig = author.sign(&env.signing_bytes())?;
+        Ok(env)
     }
 
     /// The author really signed exactly this content.
     pub fn verify_sig(&self) -> bool {
-        self.author.verify(
-            &signing_bytes(self.group, self.author, self.seq, &self.body),
-            &self.sig,
+        self.version.is_supported() && self.author.verify(&self.signing_bytes(), &self.sig)
+    }
+
+    /// The bytes the author signs: domain, version, and every field but the
+    /// signature (`firl_protocol::signing_bytes`).
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        signing_bytes(
+            Domain::Message,
+            self.version,
+            &(self.group, self.author, self.seq, &self.body),
         )
     }
 }
 
-fn signing_bytes(group: GroupId, author: PublicId, seq: u64, body: &Body) -> Vec<u8> {
-    postcard::to_allocvec(&(MSG_DOMAIN, group, author, seq, body)).expect("serializes")
+impl Record for Envelope {
+    const KIND: RecordKind = RecordKind::Message;
+    fn version(&self) -> ProtocolVersion {
+        self.version
+    }
 }

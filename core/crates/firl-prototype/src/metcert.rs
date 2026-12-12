@@ -20,6 +20,7 @@
 use crate::identity::{Identity, PublicId};
 use firl_crypto::Signature;
 use firl_ports::SignError;
+use firl_protocol::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use serde::{Deserialize, Serialize};
 
 /// How long a QR code stays valid, in seconds.
@@ -27,7 +28,12 @@ pub const QR_LIFETIME_SECS: u64 = 30;
 /// Weakest Bluetooth signal (RSSI, dBm) accepted. About 1-2 metres.
 pub const MIN_BLE_RSSI: i16 = -75;
 
-const CERT_DOMAIN: &[u8] = b"firl/metcert/v1";
+impl Record for MetCert {
+    const KIND: RecordKind = RecordKind::MetCert;
+    fn version(&self) -> ProtocolVersion {
+        self.body.version
+    }
+}
 
 /// What the QR code on screen contains.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,6 +47,8 @@ pub struct QrPayload {
 /// `a` is always the smaller key, so both phones build identical bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CertBody {
+    /// Protocol version this meeting was signed under.
+    pub version: ProtocolVersion,
     pub a: PublicId,
     pub b: PublicId,
     pub nonce_a: [u8; 16],
@@ -49,8 +57,9 @@ pub struct CertBody {
 }
 
 impl CertBody {
-    fn signing_bytes(&self) -> Vec<u8> {
-        postcard::to_allocvec(&(CERT_DOMAIN, self)).expect("serializes")
+    /// The bytes both people sign (`firl_protocol::signing_bytes`).
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        signing_bytes(Domain::MetCert, self.version, self)
     }
 }
 
@@ -66,7 +75,8 @@ impl MetCert {
     /// Both signatures are valid and the keys are in canonical order.
     pub fn verify(&self) -> bool {
         let bytes = self.body.signing_bytes();
-        self.body.a < self.body.b
+        self.body.version.is_supported()
+            && self.body.a < self.body.b
             && self.body.a.verify(&bytes, &self.sig_a)
             && self.body.b.verify(&bytes, &self.sig_b)
     }
@@ -171,6 +181,7 @@ impl Exchange {
             (theirs, mine)
         };
         Ok(CertBody {
+            version: ProtocolVersion::CURRENT,
             a: first.key,
             b: second.key,
             nonce_a: first.nonce,

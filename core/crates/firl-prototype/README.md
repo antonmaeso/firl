@@ -33,7 +33,7 @@ None (library API only).
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde, postcard (default features off, so no heapless), blake3.
+- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-protocol` (versions, frames, signing bytes), `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde, blake3.
 - **Used by:** nothing (reference only).
 
 ## Invariants & security guarantees
@@ -43,15 +43,17 @@ None (library API only).
 - Removed members are cut off (`removed_member_is_cut_off`).
 - A message whose signature was swapped for its high-S twin is rejected (`high_s_copy_of_a_real_message_is_rejected`).
 - If the device refuses to sign, nothing is applied or sent (`locked_key_sends_nothing`, `locked_key_cannot_meet`).
+- Every record carries a signed protocol version; records of an unsupported version are refused, never applied (`message_from_a_newer_app_is_refused_not_misread`, `message_from_a_too_old_app_is_refused`, `a_met_cert_from_a_newer_app_does_not_count`).
+- In the simulator, messages cross between phones as `firl-protocol` frames (`newer_peer_is_skipped_and_data_fetched_elsewhere`).
 
 ## Errors
-`group::Reject` explains why a record was refused; `metcert::ExchangeError` why a meeting failed. Both have `SigningFailed(SignError)` for when the device won't sign.
+`group::Reject` explains why a record was refused; `metcert::ExchangeError` why a meeting failed. Both have `SigningFailed(SignError)` for when the device won't sign. `Reject::UnsupportedVersion` and `Reject::Malformed` cover records from other protocol versions and bad bytes.
 
 ## Testing
-- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected).
+- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected), `tests/wire.rs` (7: every record round-trips as a frame; newer/older-version records refused; a newer peer is skipped in sync).
 - Run: `cargo nextest run -p firl-prototype` (or `cargo test -p firl-prototype`).
 - Demo: `cargo run -p firl-prototype --example demo`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `sync-catch-up.md`
-- ADRs: 0002 (P-256 keys), 0009 (guardian mode), 0013 (module structure), 0018 (first-responder sync), 0019 (key/signature encoding)
+- ADRs: 0002 (P-256 keys), 0009 (guardian mode), 0013 (module structure), 0018 (first-responder sync), 0019 (key/signature encoding), 0020 (wire format)

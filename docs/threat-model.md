@@ -14,7 +14,7 @@ Identity keys · message content · who-talks-to-whom · group membership · gua
 | Stranger | join a chat | in-person meeting bound to QR + Noise, attestation | |
 | Member with a hacked app | add someone who hasn't met everyone | every phone checks every policy | `every_phone_rejects_a_cheating_add` |
 | Child bypassing a parent | add unapproved contacts | every phone checks approvals; OS parental controls | `a_hacked_app_cannot_sneak_an_unapproved_person_in` |
-| Relaying phone | alter messages, or re-encode a signature (high-S twin) | author signatures; low-S only (ADR 0019) | `tampered_messages_are_rejected_and_fetched_elsewhere`, `high_s_copy_of_a_real_message_is_rejected` |
+| Relaying phone | alter messages, re-encode a signature (high-S twin) or a record (non-canonical bytes), or relabel its version | author signatures; low-S only (ADR 0019); canonical frames with a signed version (ADR 0020) | `tampered_messages_are_rejected_and_fetched_elsewhere`, `high_s_copy_of_a_real_message_is_rejected`, `changing_the_version_of_a_signed_message_breaks_its_signature`, `over_long_numbers_are_refused` |
 | Backup thief | read history | no cloud backups, device-only keys | |
 
 ## Out of scope

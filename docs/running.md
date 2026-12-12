@@ -27,10 +27,11 @@ cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets 
 python3 scripts/check-docs.py && python3 scripts/check-deps.py && python3 scripts/gen-deps.py --check && python3 scripts/check-flows.py
 ```
 
-Expected: no clippy warnings, **67 tests passed**, and four lines starting
-with ✓. The tests by crate: `firl-prototype` 30 (16 `scenarios`, 10 `parents`,
-4 `signing`), `firl-crypto` 22 (15 unit incl. RFC 6979 vectors, 7 property
-tests that take ~10 s), `firl-ports` 9 (5 unit, 4 `DeviceSigner` contract),
+Expected: no clippy warnings, **97 tests passed**, and four lines starting
+with ✓. The tests by crate: `firl-prototype` 37 (16 `scenarios`, 10 `parents`,
+4 `signing`, 7 `wire`), `firl-crypto` 22 (15 unit incl. RFC 6979 vectors,
+7 property tests that take ~10 s), `firl-protocol` 23 (3 unit, 20 wire incl.
+3 property tests), `firl-ports` 9 (5 unit, 4 `DeviceSigner` contract),
 `firl-types` 6.
 
 Run one crate (the `firl-ports` contract tests need the `dev` feature):

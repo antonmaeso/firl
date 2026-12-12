@@ -33,6 +33,7 @@ Edit `core/crates/firl-prototype/examples/demo.rs`, run
 | P5 🔒 | Create a group where two members never met (`create_group` with Eve and Bob before they meet) | Refused with `HaveNotMet` |
 | P6 🔒 | Make a guardian for a child (`make_guardian`) and add an unapproved friend to the child's group (see `tests/parents.rs` for the calls) | Refused with `NotApprovedByParent` |
 | P7 🔒 | Give Alice a lockable key before anyone meets (`let k = Arc::new(SoftwareSigner::generate()); sim.phone("Alice").identity = Identity::from_signer(k.clone());`, see `tests/signing.rs`), then `k.set_locked(true)` before `sim.send("Alice", …)` | Panics with `SigningFailed(NeedsAuth)`; nobody receives the message. With `set_locked(false)` it sends normally |
+| P8 🔒 | In the demo, just before Carol's phone comes back, add `sim.phone("Bob").newer_protocol = true;` (Bob updated first and now sends protocol v2 frames) | Fetches from Bob fail, so Alice's messages are fetched again from Alice (`asked Alice for Alice's messages #2–#3`). Carol sees only Alice's two messages: Bob's `yes!` is only on Bob's phone, and she can't read his newer frames |
 
 If an experiment surprises you, turn it into a test in `tests/` before changing code.
 

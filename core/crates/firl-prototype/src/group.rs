@@ -18,6 +18,7 @@ use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{missing_meeting, MetCert};
 use crate::sync::VersionVector;
 use firl_ports::SignError;
+use firl_protocol::{FrameError, VersionError};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,10 @@ pub enum Reject {
     },
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
+    /// Written under a protocol version this phone can't handle.
+    UnsupportedVersion(VersionError),
+    /// The bytes received weren't a valid record (`firl_protocol::from_frame`).
+    Malformed(FrameError),
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +215,7 @@ impl Replica {
         if env.group != self.group {
             return Err(Reject::WrongGroup);
         }
+        env.version.check().map_err(Reject::UnsupportedVersion)?;
         if !env.verify_sig() {
             return Err(Reject::BadSignature);
         }

@@ -8,9 +8,10 @@
 use crate::group::{Reject, Replica};
 use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
-use crate::message::{Body, GroupId};
+use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
 use crate::sync::{respond, Fetch, Planner, Request, Response};
+use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 pub struct Phone {
@@ -30,6 +31,9 @@ pub struct Phone {
     pub fetches_before_dropping: Option<usize>,
     /// A malicious phone that edits the text of messages it passes on.
     pub tamper: bool,
+    /// When this phone answers a sync, its frames carry a newer protocol
+    /// version than everyone else's (a phone that updated first).
+    pub newer_protocol: bool,
 }
 
 /// What happened during one sync, in a readable form.
@@ -74,6 +78,7 @@ impl Sim {
                 latency_ms: 50 * (i as u32 + 1),
                 fetches_before_dropping: None,
                 tamper: false,
+                newer_protocol: false,
             })
             .collect();
         Sim {
@@ -390,7 +395,26 @@ impl Sim {
                 }
             }
             let mut got_all = msgs.len() as u64 == f.to - f.from + 1;
-            for m in msgs {
+            // Every message crosses the "network" as a protocol frame.
+            let mut frames: Vec<Vec<u8>> = msgs.iter().map(to_frame).collect();
+            if self.phones[p].newer_protocol {
+                // Header version CURRENT + 1 (one varint byte while < 128).
+                for fr in &mut frames {
+                    fr[0] = ProtocolVersion::CURRENT.0 as u8 + 1;
+                }
+            }
+            for frame in frames {
+                let m = match from_frame::<Envelope>(&frame) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        got_all = false;
+                        let author = self.name_of(f.author);
+                        report
+                            .rejected
+                            .push((peer_name.clone(), author, 0, Reject::Malformed(e)));
+                        continue;
+                    }
+                };
                 let (author, seq) = (m.author, m.seq);
                 match self.phones[me].groups.get_mut(&group).unwrap().insert(m) {
                     Ok(()) => {

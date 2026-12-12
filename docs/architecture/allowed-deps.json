@@ -7,6 +7,7 @@
       "deps": [
         "firl-types",
         "firl-crypto",
+        "firl-protocol",
         "firl-ports"
       ]
     },
@@ -23,7 +24,7 @@
       ]
     },
     "firl-protocol": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types",

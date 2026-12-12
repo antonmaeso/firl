@@ -351,15 +351,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "firl-protocol"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "proptest",
+ "serde",
+]
+
+[[package]]
 name = "firl-prototype"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "firl-crypto",
  "firl-ports",
+ "firl-protocol",
  "firl-types",
  "getrandom",
- "postcard",
  "serde",
 ]
 
