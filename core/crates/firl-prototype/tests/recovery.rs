@@ -245,3 +245,90 @@ fn the_carried_move_survives_a_restart() {
     assert_eq!(sim.phone("Alice").own_moves.len(), 1);
     sim.create_group("Alice", "Bouldering", &["Bob"]).unwrap();
 }
+
+#[test]
+fn a_recovered_phone_gets_a_group_its_move_reached_later() {
+    // Found by a random run (roadmap 1.10, seed 26): Bob and Carol are away
+    // when Alice recovers, so only Dan takes her move, and Dan isn't in
+    // "Climbing" yet. When Bob adds Dan, Dan posts the move there, and
+    // Alice's new key is a member; her phone must be handed the group, or
+    // it never learns it exists.
+    let (mut sim, climbing, _) = world();
+    let words = sim.recovery_words("Alice");
+    sim.lose_phone("Alice");
+    sim.phone("Bob").online = false;
+    sim.phone("Carol").online = false;
+    sim.recover_from_words("Alice", &words).unwrap();
+    assert!(!sim.phone("Alice").groups.contains_key(&climbing));
+    sim.phone("Bob").online = true;
+    sim.phone("Carol").online = true;
+    sim.add_member("Bob", "Dan", climbing).unwrap();
+    sync(&mut sim, &[climbing]);
+    let alice = sim.id("Alice");
+    assert!(sim.phone("Bob").groups[&climbing].is_active(alice));
+    assert!(sim.phone("Alice").groups.contains_key(&climbing));
+    assert!(sim.phone("Alice").groups[&climbing].is_active(alice));
+    let vv =
+        |sim: &mut Sim, n: &str| format!("{:?}", sim.phone(n).groups[&climbing].version_vector());
+    assert_eq!(vv(&mut sim, "Alice"), vv(&mut sim, "Bob"));
+}
+
+#[test]
+fn an_unfriend_follows_the_unfriended_key_when_it_moves() {
+    // Found by a random run (roadmap 1.10, seed 747): Carol unfriends Alice
+    // while they share no group, so her phone holds the record. Alice then
+    // recovers to a new key, and Dan adds Carol to "Darts", where Alice's
+    // new key is a member. Carol's held unfriend names Alice's old key; it
+    // must still apply, so Carol leaves "Darts" (ADR 0005).
+    let (mut sim, _, darts) = world();
+    sim.unfriend("Carol", "Alice");
+    let words = sim.recovery_words("Alice");
+    sim.lose_phone("Alice");
+    sim.recover_from_words("Alice", &words).unwrap();
+    sim.add_member("Dan", "Carol", darts).unwrap();
+    for _ in 0..2 {
+        for n in ["Alice", "Carol", "Dan"] {
+            sim.sync(n, darts);
+        }
+    }
+    let (alice, carol) = (sim.id("Alice"), sim.id("Carol"));
+    let dan = &sim.phone("Dan").groups[&darts];
+    assert!(dan.is_active(alice));
+    assert_eq!(dan.status(carol), Some(Status::Left));
+}
+
+#[test]
+fn a_lost_phone_revoked_with_the_words_gets_no_new_keys() {
+    // Roadmap 1.10: the thief holding Alice's lost phone gets every key
+    // still sent to its key (`Sim::lost`). Until the revocation reaches
+    // the group, Bob still seals for that key; after it, never again.
+    let (mut sim, climbing, _) = world();
+    let words = sim.recovery_words("Alice");
+    let old = sim.id("Alice");
+    sim.lose_phone("Alice");
+    sim.send("Bob", climbing, "before the revocation");
+    sim.revoke_lost_key("Alice", &words).unwrap();
+    sync(&mut sim, &[climbing]);
+    assert_eq!(
+        sim.phone("Bob").groups[&climbing].status(old),
+        Some(Status::Revoked)
+    );
+    sim.send("Bob", climbing, "after the revocation");
+    let bob = sim.id("Bob");
+    let readable: Vec<bool> = sim
+        .sealed_log
+        .clone()
+        .iter()
+        .filter(|m| m.group == climbing && m.author == bob)
+        .map(|m| {
+            assert_eq!(m.readers.contains(&old), !m.barred.contains(&old));
+            sim.lost[0]
+                .crypto
+                .open(m.group, m.author, &m.sealed)
+                .is_ok()
+        })
+        .collect();
+    assert_eq!(readable, vec![true, false]);
+    // Alice (new phone, no recovery) is no longer in the group.
+    assert!(!sim.phone("Alice").groups.contains_key(&climbing));
+}

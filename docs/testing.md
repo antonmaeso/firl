@@ -13,15 +13,30 @@ From Phase 1: simulator, property tests, port contract tests, FFI tests.
 
 ### Random simulator runs and property tests (roadmaps 1.9 and 1.10, ADR 0032)
 Each run plays a random world (meetings, chats, adds, leaves, votes,
-unfriends, offline phones, partitions, lost packets, reboots) from one seed,
+unfriends, offline phones, partitions, lost packets, reboots, lost phones
+kept by a thief, recovery and revocation with the 24 words) from one seed,
 heals the network, and checks the properties:
 - **No group ever breaks the all-pairs rule:** after every step, every
   phone's own copy of the group has only members who met each other in
   person (checked against the meetings that really happened, by person,
   whatever keys they hold).
+- **Removed or revoked keys never get new keys:** no sender seals a message
+  for a key its own copy knew had left, was removed, moved or revoked; and
+  no phone, a lost phone in a thief's hands included, can decrypt a message
+  that wasn't sealed for it (checked by trying, so a reused sending session
+  or a key re-shared to the wrong phone fails it).
 - **All phones end in the same state:** after healing, the phones that think
   they're members agree on the log, its outcomes and the members, and they
-  are exactly those members; no unfriended pair shares the group.
+  are exactly those members (a lost phone's key may stay a member until its
+  move reaches the group); no unfriended pair shares the group.
+
+A run that meets a known issue doesn't fail: it is counted under its
+K-number in `docs/known-issues.md` (`RunSummary::excused`; the test prints
+the counts with `--nocapture`). Each excuse is narrow: K16 only for an
+unfriend from a lost phone that the rules voided, K30 only when the members
+split into parts with no pairwise session between them, K34 only for an
+unfriend never posted before its phone was lost. In 10,000 seeds: K16 7,
+K30 6, K34 134, no failures.
 
 The full size, 10,000 seeds in the seeded release build (CI: the nightly
 `properties` workflow):
