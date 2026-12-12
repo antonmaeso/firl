@@ -19,7 +19,7 @@ use firl_protocol::records::{
     GuardianshipEnd, KeyChange, KeyRotation, RecoveryBody, RecoveryCert, RemovalVote, RotationBody,
 };
 use firl_protocol::{from_frame, to_frame, ProtocolVersion};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 pub struct Phone {
     pub name: String,
@@ -61,6 +61,11 @@ pub struct Phone {
     /// seconds: negative when it's behind. Used for what it writes and to
     /// judge how far ahead received messages are dated (K29).
     pub clock_offset: i64,
+    /// Groups where this phone owes an acknowledgement of a membership
+    /// change, and since when (its clock). Cleared by any message it posts
+    /// there; a `Seen` goes out once it is owed for `Sim::ack_delay_secs`
+    /// (K9). Not saved: a restart starts the wait again.
+    pub ack_owed: BTreeMap<GroupId, u64>,
     /// Key for the encryption sessions' saved form (on a real phone, kept
     /// with the database key, wrapped by secure hardware).
     pub pickle_key: [u8; 32],
@@ -92,6 +97,7 @@ impl Phone {
             device_keys,
             store: None,
             clock_offset: 0,
+            ack_owed: BTreeMap::new(),
             pickle_key: crate::identity::random_bytes(),
         }
     }
@@ -132,7 +138,15 @@ pub struct Sim {
     /// Pairwise (Olm) messages waiting for their receiver to be reachable,
     /// e.g. session keys for someone who is offline.
     pub mail: Vec<Direct>,
+    /// How long an honest phone waits for a chat message to carry its
+    /// acknowledgement before posting a separate `Seen` (K9). Default
+    /// [`ACK_DELAY_SECS`].
+    pub ack_delay_secs: u64,
 }
+
+/// How long a phone waits, after receiving a membership change, for one
+/// of its own messages to acknowledge it before posting a `Seen` (K9).
+pub const ACK_DELAY_SECS: u64 = 60;
 
 impl Sim {
     /// Phones named `names`, all online, with latencies 50, 100, 150... ms.
@@ -148,6 +162,7 @@ impl Sim {
             links: None,
             paper: HashMap::new(),
             mail: Vec::new(),
+            ack_delay_secs: ACK_DELAY_SECS,
         };
         // Everyone sets up a recovery key and writes down the words.
         for i in 0..sim.phones.len() {
@@ -506,22 +521,50 @@ impl Sim {
             .get_mut(&group)
             .expect("in group")
             .compose(&identity, now, body)?;
+        // It saw everything, so it acknowledges every change too (K9).
+        self.phones[i].ack_owed.remove(&group);
         self.persist_all();
         Ok(())
     }
 
     /// What an honest phone does after receiving a membership change it
-    /// hadn't acknowledged: posts a content-free `Seen`, so the change can
-    /// become final (ADR 0022).
+    /// hadn't acknowledged: it owes an acknowledgement, so the change can
+    /// become final (ADR 0022). Any message it posts after seeing the
+    /// change is one, so it waits [`Sim::ack_delay_secs`] for a chat
+    /// message to carry it, and only then posts a content-free `Seen` (K9).
     pub fn ack(&mut self, who: &str, group: GroupId) {
         let me = self.id(who);
         let wi = self.idx(who);
-        if self.phones[wi]
+        let owed = self.phones[wi]
             .groups
             .get(&group)
-            .is_some_and(|r| r.needs_ack(me))
-        {
+            .is_some_and(|r| r.needs_ack(me));
+        if !owed {
+            self.phones[wi].ack_owed.remove(&group);
+            return;
+        }
+        let clock = self.clock(wi);
+        let since = *self.phones[wi].ack_owed.entry(group).or_insert(clock);
+        if clock >= since.saturating_add(self.ack_delay_secs) {
+            self.phones[wi].ack_owed.remove(&group);
             let _ = self.compose(who, group, Body::Seen);
+        }
+    }
+
+    /// Time passes: `secs` later, every online phone posts the `Seen`s
+    /// that have come due (on a real phone, a timer).
+    pub fn tick(&mut self, secs: u64) {
+        self.now += secs;
+        for wi in 0..self.phones.len() {
+            if !self.phones[wi].online {
+                continue;
+            }
+            let name = self.phones[wi].name.clone();
+            let mut groups: Vec<GroupId> = self.phones[wi].ack_owed.keys().copied().collect();
+            groups.sort();
+            for g in groups {
+                self.ack(&name, g);
+            }
         }
     }
 

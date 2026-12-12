@@ -86,9 +86,11 @@ fn cannot_add_someone_who_has_not_met_everyone() {
     // Once Eve meets Bob, she can be added.
     sim.meet("Eve", "Bob");
     sim.add_member("Carol", "Eve", g).unwrap();
-    sim.send("Eve", g, "hi all!"); // Eve #2 (#1 is her `Seen` on joining)
+    // Eve #1: her first message also acknowledges her add, so no `Seen`
+    // went out before it (K9).
+    sim.send("Eve", g, "hi all!");
     sim.sync("Bob", g);
-    assert!(sim.texts("Bob", g).contains(&"Eve#2: hi all!".to_string()));
+    assert!(sim.texts("Bob", g).contains(&"Eve#1: hi all!".to_string()));
 }
 
 #[test]
@@ -161,7 +163,7 @@ fn same_data_on_two_phones_ask_the_first_to_respond() {
     sim.phone("Carol").online = false;
     sim.send("Alice", g, "one");
     sim.send("Alice", g, "two");
-    sim.sync("Bob", g); // now Bob has Alice's messages (and posts his `Seen` #1)
+    sim.sync("Bob", g); // now Bob has Alice's messages (his `Seen` waits, K9)
     sim.phone("Carol").online = true;
 
     // Bob answers fastest.
@@ -172,13 +174,7 @@ fn same_data_on_two_phones_ask_the_first_to_respond() {
     // (Order between authors follows their random keys, so compare sorted.)
     let mut fetches = report.fetches.clone();
     fetches.sort();
-    assert_eq!(
-        fetches,
-        vec![
-            ("Bob".into(), "Alice".into(), 2, 3),
-            ("Bob".into(), "Bob".into(), 1, 1)
-        ]
-    );
+    assert_eq!(fetches, vec![("Bob".into(), "Alice".into(), 2, 3)]);
 
     // Same again, but Alice answers fastest this time.
     let mut sim2 = Sim::new(&["Alice", "Bob", "Carol"]);
@@ -195,13 +191,7 @@ fn same_data_on_two_phones_ask_the_first_to_respond() {
     let report = sim2.sync("Carol", g2);
     let mut fetches = report.fetches.clone();
     fetches.sort();
-    assert_eq!(
-        fetches,
-        vec![
-            ("Alice".into(), "Alice".into(), 2, 2),
-            ("Bob".into(), "Bob".into(), 1, 1) // only Bob has his `Seen`
-        ]
-    );
+    assert_eq!(fetches, vec![("Alice".into(), "Alice".into(), 2, 2)]);
 }
 
 #[test]
@@ -228,7 +218,6 @@ fn each_gap_goes_to_the_fastest_phone_that_has_it() {
         vec![
             ("Alice".into(), "Alice".into(), 3, 3),
             ("Bob".into(), "Alice".into(), 2, 2),
-            ("Bob".into(), "Bob".into(), 1, 1), // Bob's `Seen`
         ]
     );
     assert_eq!(sim.texts("Carol", g).len(), 2);
@@ -362,23 +351,23 @@ fn messages_from_a_new_member_wait_until_their_add_arrives() {
         .create_group("Alice", "Pizza", &["Bob", "Carol"])
         .unwrap();
     sim.add_member("Alice", "Dan", g).unwrap();
-    sim.send("Dan", g, "hey I'm new"); // Dan #2 (#1 is his `Seen`)
+    sim.send("Dan", g, "hey I'm new"); // Dan #1, also his acknowledgement (K9)
 
     // Bob gets Dan's messages before hearing that Dan was added.
     let dan = sim.id("Dan");
-    let dans_msgs = sim.phone("Dan").groups[&g].range(dan, 1, 2);
+    let dans_msgs = sim.phone("Dan").groups[&g].range(dan, 1, 1);
     let bob = sim.phone("Bob").groups.get_mut(&g).unwrap();
     for m in dans_msgs {
         bob.insert(m).unwrap();
     }
-    assert_eq!(bob.pending_count(), 2);
+    assert_eq!(bob.pending_count(), 1);
     assert!(bob.chats().is_empty());
 
     // After syncing (which brings Alice's "Add Dan"), it shows up.
     sim.sync("Bob", g);
     assert!(sim
         .texts("Bob", g)
-        .contains(&"Dan#2: hey I'm new".to_string()));
+        .contains(&"Dan#1: hey I'm new".to_string()));
     assert_eq!(sim.phone("Bob").groups[&g].pending_count(), 0);
 }
 

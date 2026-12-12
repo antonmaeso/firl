@@ -32,11 +32,11 @@ sequenceDiagram
 5. Otherwise it's stored and offered to members (`send-message.md`, `sync-catch-up.md`).
 6. Every receiving phone stores it once its dependencies are present, puts the whole log in the deterministic order (causal order, ties by entry id) and replays it. If the message had seen everything the phone holds, it is last in that order and is applied on top of the current state instead, with exactly the same result (ADR 0026):
    - `Add`: policies against current members and against every revocation that hadn't seen the add ("revocations win"), unless the add was already **final** for it (every other member had acknowledged the add before learning of the revocation); then the add stands and the revocation's effect applies right after it.
-   - `Seen`: no effect; receiving phones post one after a membership change they hadn't acknowledged (step 8).
+   - `Seen`: no effect; receiving phones post one after a membership change they hadn't acknowledged, unless a message of theirs acknowledged it first (step 8).
    - `Leave`: the author leaves. Their messages the leave hadn't seen are void.
    - `Vote`: removes the target once votes live at this message's `sent_at` come from more than half of the other active members; the target's racing messages are void.
    - Any message dated before something it had seen is void (`Backdated`, ADR 0027).
    - Unfriend between two active members: the unfriender leaves (ADR 0005).
    - Approval revocation from a guardian, child and contact both active: the child leaves (ADR 0009).
 7. Phones with the same messages end with the same members and the same void/applied outcome for every message (`same_messages_same_state_in_any_order`).
-8. Each phone that received a `Create`/`Add` its latest message hadn't seen posts a content-free `Seen`, so the change can become final.
+8. Each phone that received a `Create`/`Add` its latest message hadn't seen owes an acknowledgement, so the change can become final. Any message it posts afterwards is one (finality counts the first message that saw the change), so it waits a minute for a chat message to carry it and posts a content-free `Seen` only if none went out (K9).

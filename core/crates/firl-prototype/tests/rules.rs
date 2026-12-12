@@ -4,7 +4,7 @@
 use firl_protocol::records::Sealed;
 use firl_protocol::records::{GroupRevocation, RemovalVote, VOTE_LIFETIME_SECS};
 use firl_prototype::message::{Body, GroupId};
-use firl_prototype::sim::Sim;
+use firl_prototype::sim::{Sim, ACK_DELAY_SECS};
 use firl_prototype::Reject;
 use firl_rules::{Outcome, Status};
 
@@ -532,7 +532,8 @@ fn away_unfriend(settled: bool) -> Sim {
     sim.add_member("Carol", "Dan", g).unwrap(); // Dan acknowledges on joining
     sim.sync("Dan", g);
     sim.sync("Bob", g); // offline unless settled
-                        // Alice's phone (or a hacked one claiming so) hasn't seen the add.
+    sim.tick(ACK_DELAY_SECS); // the online phones post their `Seen`s (K9)
+                              // Alice's phone (or a hacked one claiming so) hasn't seen the add.
     let (alice, dan, now) = (sim.phone("Alice").identity.clone(), sim.id("Dan"), sim.now);
     let r = alice.unfriend(dan, now).unwrap();
     sim.compose("Alice", g, Body::Revoke(GroupRevocation::Contact(r)))
@@ -563,4 +564,37 @@ fn an_unfriend_racing_an_unsettled_add_still_wins() {
         assert_eq!(status(&mut sim, viewer, g, "Alice"), Some(Status::Active));
     }
     assert_agree(&mut sim, g, &["Alice", "Bob", "Carol"]);
+}
+
+#[test]
+fn a_chat_message_soon_after_a_change_carries_the_acknowledgement() {
+    // K9: Bob receives the group's Create and chats within a minute: no
+    // separate `Seen`, and the change is acknowledged all the same.
+    let (mut sim, g) = four();
+    sim.sync("Bob", g);
+    let bob = sim.id("Bob");
+    assert!(sim.phone("Bob").groups[&g].needs_ack(bob));
+    sim.tick(ACK_DELAY_SECS / 2);
+    sim.send("Bob", g, "hi");
+    sim.tick(ACK_DELAY_SECS);
+    let rep = &sim.phone("Bob").groups[&g];
+    assert_eq!(rep.last_seq(bob), 1, "only the chat message");
+    assert!(!rep.needs_ack(bob));
+}
+
+#[test]
+fn without_a_chat_message_a_seen_goes_out_after_the_delay() {
+    let (mut sim, g) = four();
+    sim.sync("Carol", g);
+    let carol = sim.id("Carol");
+    sim.tick(ACK_DELAY_SECS - 1);
+    assert_eq!(sim.phone("Carol").groups[&g].last_seq(carol), 0);
+    sim.tick(1);
+    let rep = &sim.phone("Carol").groups[&g];
+    assert_eq!(rep.last_seq(carol), 1);
+    assert!(matches!(rep.range(carol, 1, 1)[0].body, Body::Seen));
+    assert!(!rep.needs_ack(carol));
+    // Nothing more is owed, so no second `Seen`.
+    sim.tick(ACK_DELAY_SECS);
+    assert_eq!(sim.phone("Carol").groups[&g].last_seq(carol), 1);
 }

@@ -187,9 +187,9 @@ fn newer_peer_is_skipped_and_data_fetched_elsewhere() {
     sim.phone("Bob").latency_ms = 10; // and answers first
 
     let report = sim.sync("Carol", g);
-    // Two frames from Bob are refused: Alice's #2 and Bob's own `Seen`
-    // (which only Bob has, so Carol can't get it until she updates).
-    assert_eq!(report.rejected.len(), 2);
+    // Alice's #2 from Bob is refused (Bob's `Seen` hasn't gone out yet,
+    // K9) and fetched from Alice instead.
+    assert_eq!(report.rejected.len(), 1);
     for r in &report.rejected {
         assert_eq!(
             r.3,
