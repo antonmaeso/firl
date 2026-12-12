@@ -40,6 +40,8 @@ follow the rule as closely as possible.
 - **Integration:** in-process `firl-node` tests, simulator scenarios, property
   tests, port contract tests, FFI tests, as relevant.
 - **End-to-end:** Maestro flows if the change is visible in the app.
+- **Manual:** if it's visible or runnable, add/update cases in
+  `docs/manual-testing.md` (security cases marked 🔒).
 - **Bug fix:** first write a test that fails because of the bug.
 - **Security-relevant:** add a test proving the attack or forgery is rejected.
 - Coverage must not drop (consensus-critical crates ≥ 90%, others ≥ 80%).
@@ -51,6 +53,7 @@ follow the rule as closely as possible.
 - Every affected flow in `docs/architecture/flows/` (sequence diagram + steps)
   if modules now interact differently.
 - `docs/protocol/` for any record, encoding or version change.
+- `docs/running.md` when how to build, run or install something changes.
 - A new ADR for any significant decision (copy `docs/templates/adr.md`).
 - Regenerate `docs/architecture/dependencies.md`: `python3 scripts/gen-deps.py`.
 - New crate or changed crate dependencies → update `docs/architecture/allowed-deps.json` (and an ADR if it's a new boundary).

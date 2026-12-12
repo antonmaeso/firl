@@ -1,0 +1,124 @@
+# Running firl locally
+
+How to build, run and check everything that exists **today**. Each phase in
+`docs/ROADMAP.md` adds a section here when it adds something runnable.
+For hands-on test cases, see `docs/manual-testing.md`.
+
+Works on macOS and Linux. Commands start from the repo root unless they `cd`.
+
+## 0. One-time setup
+
+Install only what the section you want needs.
+
+| Needed for | Install |
+|---|---|
+| Everything in Rust | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` (then open a new terminal) |
+| Doc checks | Python 3.9+ (already on macOS and most Linux) |
+| Faster test runner (optional; CI uses it) | `cargo install cargo-nextest --locked` |
+| Spike S1 on the desktop | A JDK 17+ and Gradle: `brew install gradle` (Mac) or `sdk install gradle` (Linux, via SDKMAN) |
+| Spike S1 on a phone | Android Studio + NDK, `rustup target add aarch64-linux-android`, `cargo install cargo-ndk` (see `spikes/s1-uniffi/README.md`) |
+
+## 1. Automated checks (run before every change is "done")
+
+```bash
+cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+```bash
+python3 scripts/check-docs.py && python3 scripts/check-deps.py && python3 scripts/gen-deps.py --check && python3 scripts/check-flows.py
+```
+
+Expected: no clippy warnings, **26 tests passed** (10 in `parents`, 16 in
+`scenarios`), and four lines starting with ✓.
+
+If `gen-deps.py --check` fails, regenerate the graph and commit it:
+```bash
+python3 scripts/gen-deps.py
+```
+
+## 2. The prototype core (`core/crates/firl-prototype`)
+
+Simulated phones in one process: no network, no real phones. It proves the
+rules (meeting certificates, everyone-has-met groups, parent approval,
+first-responder sync).
+
+### Run the demo story
+```bash
+cd core && cargo run --example demo
+```
+You should see, in order:
+1. Alice, Bob and Carol create "Pizza Friday" ✅
+2. Adding Eve is **refused** with `HaveNotMet(...)` (Eve never met Bob)
+3. While Carol is offline, Alice sees only her own two messages
+4. Carol comes back; replies arrive fastest first `["Bob", "Alice"]`, and
+   Carol ends with all three messages
+5. Eve meets Bob, is added, and Alice sees `Eve#1: hi everyone 👋`
+
+The `PublicId(…)` hex values change every run (new random keys). That is
+expected.
+
+### List and run single tests
+```bash
+cd core && cargo test -p firl-prototype --test scenarios -- --list
+```
+```bash
+cd core && cargo test -p firl-prototype --test parents only_the_real_parent_can_approve
+```
+Add `-- --nocapture` to see `println!` output from a test.
+
+### Play with it
+Edit `core/crates/firl-prototype/examples/demo.rs` and re-run the demo.
+Ideas are in `docs/manual-testing.md` → "Prototype experiments".
+
+## 3. Spike S1: Rust called from Kotlin
+
+Full guide: `spikes/s1-uniffi/README.md`. Short version:
+
+### On the desktop (no phone)
+```bash
+cd spikes/s1-uniffi/rust && cargo test && cargo build
+```
+macOS:
+```bash
+cargo run --bin uniffi-bindgen -- generate --library target/debug/libfirl_spike.dylib --language kotlin --no-format --out-dir ../generated-kotlin
+```
+Linux:
+```bash
+cargo run --bin uniffi-bindgen -- generate --library target/debug/libfirl_spike.so --language kotlin --no-format --out-dir ../generated-kotlin
+```
+Then:
+```bash
+cd ../jvm-check && gradle test
+```
+Expected: `BUILD SUCCESSFUL`; the report at
+`spikes/s1-uniffi/jvm-check/build/reports/tests/test/index.html` shows 4 passed.
+
+### On an Android phone
+1. Create the Android Studio project and paste in the files (steps 1–3 of
+   section 2 in `spikes/s1-uniffi/README.md`).
+2. Build Rust for the phone and copy it in:
+   ```bash
+   ./spikes/s1-uniffi/android-files/build-rust.sh ~/AndroidStudioProjects/FirlSpike
+   ```
+3. Phone: **Settings → About phone →** tap **Build number** 7 times, then
+   **Developer options → USB debugging** on. Plug in, accept the prompt.
+4. Android Studio: pick the phone in the device menu, press **Run ▶**.
+5. Do the S1 cases in `docs/manual-testing.md`.
+
+Re-run step 2 every time you change the Rust code, then press Run again.
+
+See logs while it runs (Android Studio **Logcat**, or):
+```bash
+adb logcat --pid=$(adb shell pidof dev.firl.spike)
+```
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `cargo: command not found` | Open a new terminal after installing rustup, or run `source ~/.cargo/env` |
+| `UnsatisfiedLinkError` / `Unable to load library 'firl_spike'` (desktop) | Run `cargo build` in `spikes/s1-uniffi/rust` first; check the file is in `rust/target/debug` |
+| `UnsatisfiedLinkError` on the phone | Re-run `build-rust.sh`; check `app/src/main/jniLibs/arm64-v8a/libfirl_spike.so` exists; an emulator on an Intel Mac needs `-t x86_64` added to the script |
+| `cargo ndk`: "Could not find any NDK" | Install the NDK in Android Studio (SDK Tools tab) and set `ANDROID_NDK_HOME` (see `spikes/s1-uniffi/README.md`) |
+| Kotlin: `Unresolved reference: uniffi` | The bindings weren't generated into `app/src/main/java/uniffi/`; re-run `build-rust.sh`, then **File → Sync Project with Gradle Files** |
+| Checksum / "UniFFI API checksum mismatch" | The `.so` and the generated Kotlin are from different builds; re-run `build-rust.sh` (it does both) |
+| `check-docs.py` fails | Read the message: it names the file and the missing heading or doc |

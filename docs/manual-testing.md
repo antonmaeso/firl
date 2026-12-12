@@ -1,0 +1,104 @@
+# Manual testing
+
+Automated tests (unit, integration, e2e) are mandatory and come first; see
+`docs/testing.md`. Manual testing covers what automation can't judge well:
+does it feel right, does it work on *your* real phone, what breaks when you
+do something unexpected.
+
+How to run things: `docs/running.md`.
+
+## How to do a session
+
+1. Note the build: `git rev-parse --short HEAD`, phone model, Android version.
+2. Run the cases for what changed (plus a quick smoke of the rest).
+3. Mark each case ✅ pass / ❌ fail / ⚠️ odd, in the results log at the bottom.
+4. Every ❌ becomes a bug report (template below), and then an **automated
+   test that fails first** before it is fixed (`CLAUDE.md` step 3).
+
+Security cases (🔒) must never be skipped when the area they cover changed.
+
+---
+
+## Prototype experiments (`core`, no phone)
+
+Edit `core/crates/firl-prototype/examples/demo.rs`, run
+`cd core && cargo run --example demo`, and check the outcome.
+
+| # | Try | Expected |
+|---|---|---|
+| P1 | Run the demo unchanged | Matches the 5 steps in `docs/running.md` §2 |
+| P2 🔒 | Before adding Eve, remove the line `sim.meet("Eve", "Bob")` near the end | Demo stops with ``called `Result::unwrap()` on an `Err` value: HaveNotMet(...)``: that is the refusal |
+| P3 | Change Alice's `latency_ms = 180` to `10` | Replies become `["Alice", "Bob"]`; Alice's messages are fetched from Alice, Bob's still from Bob (only he has them) |
+| P4 | Set Bob offline (`sim.phone("Bob").online = false;`) right after Carol comes back | Replies are just `["Alice"]`; Carol sees only Alice's two messages, no `yes!` |
+| P5 🔒 | Create a group where two members never met (`create_group` with Eve and Bob before they meet) | Refused with `HaveNotMet` |
+| P6 🔒 | Make a guardian for a child (`make_guardian`) and add an unapproved friend to the child's group (see `tests/parents.rs` for the calls) | Refused with `NotApprovedByParent` |
+
+If an experiment surprises you, turn it into a test in `tests/` before changing code.
+
+---
+
+## Spike S1: Rust inside Android
+
+Setup: `docs/running.md` §3. Run on a real phone (and, optionally, an emulator).
+
+| # | Steps | Expected |
+|---|---|---|
+| S1-1 | Open the app | Title "Spike S1: Rust inside Android" and "Hello phone, from Rust 🦀" |
+| S1-2 | Tap **Async hello (2 s)** | Button disables, spinner spins smoothly for ~2 s, text becomes "Hello phone, after 2000 ms" |
+| S1-3 | Tap **Async hello**, and while it spins, tap the counter button several times | Counter keeps going up during the wait: **the UI is not frozen** |
+| S1-4 | Tap **Trigger Rust error** | Top line shows `Caught: …Empty…`; app does not crash |
+| S1-5 | Tap the counter 5 times | Shows 1, 2, 3, 4, 5 |
+| S1-6 | Tap **Async hello**, then immediately rotate the phone | No crash. (The text may reset; state survival is not part of this spike) |
+| S1-7 | Tap **Async hello**, then press Home, wait 5 s, return | No crash |
+| S1-8 | Close the app from recents, reopen | Starts cleanly; counter back to 0 |
+| S1-9 | Build a release APK (**Build → Generate Signed App Bundle / APK → APK**) | Note APK size and `.so` size in `spikes/s1-uniffi/README.md` → Findings |
+| S1-10 | Run `adb logcat` during S1-1…S1-5 | No crashes, no `UnsatisfiedLinkError`, no ANR ("app isn't responding") |
+
+S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
+`spikes/s1-uniffi/README.md` → Findings and tick the S1 gate in
+`docs/ROADMAP.md`.
+
+---
+
+## Later phases (to be filled in when they land)
+
+Each phase adds its own section here with the same table format. Planned
+areas, so nothing is forgotten:
+
+- **S2 hardware keys:** sign on the phone, verify in Rust; key survives app
+  restart; key cannot be exported; phone without StrongBox/TEE is refused 🔒.
+- **S3 iroh:** two phones chat over the devnet relay; Wi-Fi ↔ mobile data
+  switch; airplane mode and back.
+- **S4 Bluetooth:** two phones connect over BLE; out of range is refused 🔒.
+- **Meeting (Phase 3+):** QR + BLE meet; screenshot of an old QR is refused 🔒;
+  emoji codes match on both phones; meeting someone across the room fails 🔒.
+- **Groups:** all-pairs rule 🔒; vote removal; unfriend leaves shared groups.
+- **Guardian mode:** child cannot add unapproved contacts 🔒; revoked
+  approval makes the child leave groups 🔒.
+- **Offline & sync:** phone off for a day catches up; fastest phone answers.
+- **Notifications:** wake-up arrives when the app is closed; shows no content 🔒.
+- **Recovery:** recovery QR/words; 3-of-5 friends with the 48 h wait 🔒.
+- **Accessibility:** TalkBack, large font, dark mode.
+
+---
+
+## Bug report template
+
+```
+Title: <what went wrong, in one line>
+Build: <git short hash>   Phone: <model>, Android <version>
+Case: <e.g. S1-3>
+Steps:
+1.
+2.
+Expected:
+Actual:
+Logs: <adb logcat excerpt; never paste keys, tokens or message content>
+Screenshot/video:
+```
+
+## Results log
+
+| Date | Build | Device | Cases | Result | Notes |
+|---|---|---|---|---|---|
+| | | | | | |

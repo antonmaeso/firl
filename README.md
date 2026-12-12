@@ -10,6 +10,8 @@ to approve their child's contacts.
 |---|---|
 | `docs/PLAN.md` | Technology plan and all decisions |
 | `docs/ROADMAP.md` | MVP, phases, Phase 0 guide |
+| `docs/running.md` | **How to build, run and check everything** |
+| `docs/manual-testing.md` | Hands-on test cases, bug template, results log |
 | `docs/architecture/` | Overview, module dependencies, ports, flows |
 | `docs/adr/` | Architecture decision records |
 | `CLAUDE.md` | Rules for AI agents (and a good checklist for humans) |
@@ -18,6 +20,12 @@ to approve their child's contacts.
 | `spikes/` | Phase 0 throwaway experiments |
 | `devnet/` | Local test network (Phase 2) |
 | `scripts/` | Doc and boundary checks |
+
+## Quick start
+```bash
+cd core && cargo run --example demo
+```
+More (spikes, phones, troubleshooting): `docs/running.md`.
 
 ## Quick checks
 ```bash
