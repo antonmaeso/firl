@@ -289,3 +289,81 @@ fn a_member_who_left_gets_the_proof() {
     assert!(fresh.is_active(a));
     assert!(learn_exit(&mut fresh, a, proof, 1_000));
 }
+
+mod sealed_replies {
+    use super::*;
+    use firl_engine::sessions::{Received, SessionError, Sessions};
+    use firl_engine::sync::{open_reply, seal_reply, ReplyError};
+    use firl_protocol::records::DeviceKeys;
+
+    struct P {
+        sk: SigningKey,
+        pk: PublicKey,
+        s: Sessions,
+    }
+    impl P {
+        fn new(seed: u8) -> P {
+            let (sk, pk) = key(seed);
+            P {
+                s: Sessions::new(pk),
+                sk,
+                pk,
+            }
+        }
+        fn keys(&self) -> DeviceKeys {
+            self.s.device_keys(10, |b| sign(&self.sk, b)).unwrap()
+        }
+    }
+    fn meet(a: &mut P, b: &mut P) {
+        a.s.add_peer(b.keys()).unwrap();
+        b.s.add_peer(a.keys()).unwrap();
+        let hello = a.s.start(b.pk).unwrap();
+        let Received::Hello { reply: Some(r) } = b.s.receive(&hello).unwrap() else {
+            panic!("reply")
+        };
+        a.s.receive(&r).unwrap();
+    }
+
+    #[test]
+    fn only_the_asker_opens_a_reply_from_the_phone_asked() {
+        let (mut a, mut b, mut c) = (P::new(1), P::new(2), P::new(3));
+        meet(&mut a, &mut b);
+        meet(&mut a, &mut c);
+        let (id, g) = solo_group(&a.sk, a.pk);
+        let reply = respond(&g, a.pk, &Request::Summary);
+        // a answers b.
+        let sealed = seal_reply(&mut a.s, b.pk, id, &reply).unwrap();
+        assert!(!sealed.ciphertext.windows(4).any(|w| w == b"solo"));
+        // c can't open it, and b won't take it as from someone else or
+        // about another group.
+        assert_eq!(
+            open_reply(&mut c.s, a.pk, id, &sealed).err(),
+            Some(ReplyError::Session(SessionError::NotForMe))
+        );
+        assert_eq!(
+            open_reply(&mut b.s, c.pk, id, &sealed).err(),
+            Some(ReplyError::Unexpected)
+        );
+        let opened = open_reply(&mut b.s, a.pk, id, &sealed).unwrap();
+        let Response::Summary(s) = opened else {
+            panic!("a summary")
+        };
+        assert_eq!(s.have, vv(&[(a.pk, 1)]));
+        let again = seal_reply(&mut a.s, b.pk, id, &reply).unwrap();
+        assert_eq!(
+            open_reply(&mut b.s, a.pk, GroupId([0; 32]), &again).err(),
+            Some(ReplyError::Unexpected)
+        );
+    }
+
+    #[test]
+    fn no_session_no_reply() {
+        let (mut a, b) = (P::new(1), P::new(2));
+        let (id, g) = solo_group(&a.sk, a.pk);
+        let reply = respond(&g, a.pk, &Request::Summary);
+        assert!(matches!(
+            seal_reply(&mut a.s, b.pk, id, &reply),
+            Err(ReplyError::Session(_))
+        ));
+    }
+}

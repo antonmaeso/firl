@@ -273,3 +273,32 @@ fn a_member_who_missed_a_removal_catches_up_before_sending() {
         .iter()
         .any(|t| t.ends_with("just us now")));
 }
+
+#[test]
+fn sync_replies_hide_membership_from_passing_phones() {
+    // K23: the log's membership messages (the group's name, who is in it,
+    // votes) are readable in the frames themselves, so sync replies are
+    // sealed to the member who asked (ADR 0030).
+    let (mut sim, g) = world();
+    sim.send("Alice", g, "hello");
+    sim.vote("Alice", "Carol", g).unwrap();
+    sim.wire.clear();
+    sync_all(&mut sim, g);
+    let all = frames(&mut sim, "Alice", g);
+    assert!(
+        all.iter().any(|f| contains(f, b"Climbing")),
+        "the frames hold the name in the clear"
+    );
+    assert!(!sim.wire.is_empty(), "replies crossed the network");
+    let carol = sim.id("Carol");
+    for d in &sim.wire {
+        assert!(!contains(&d.ciphertext, b"Climbing"));
+        if d.to != carol && d.from != carol {
+            // A vote naming Carol, seen only as ciphertext.
+            assert!(!contains(&d.ciphertext, carol.as_bytes()));
+        }
+        // Dan, a contact of everyone but not a member, can't open it.
+        let dan = sim.id("Dan");
+        assert_ne!(d.to, dan);
+    }
+}

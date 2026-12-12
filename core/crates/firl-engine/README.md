@@ -30,10 +30,10 @@ shared only with the current readers and rotated when they change (PLAN.md
 ## Public API
 - `sessions::Sessions`: `new(me)`, `device_keys(created_at, sign)`,
   `add_peer(DeviceKeys)`, `start(peer) -> Direct`, `has_session(peer)`,
-  `receive(&Direct) -> Received`, `reshare(peer) -> Vec<Direct>` (K22: keys owed to a reader who had no pairwise session when a session started; call when a session with them appears), `seal(group, readers, now, plaintext) ->
+  `receive(&Direct) -> Received`, `seal_sync(peer, group, payload)` (ADR 0030), `reshare(peer) -> Vec<Direct>` (K22: keys owed to a reader who had no pairwise session when a session started; call when a session with them appears), `seal(group, readers, now, plaintext) ->
   Sealing`, `open(group, author, &Sealed)`, `end_group(group)`, `save(pickle_key)` / `restore(me, bytes, pickle_key)` (1.7: every vodozemac state as an encrypted pickle; `RestoreError`).
 - `Sealing { sealed, rotated, shares, missing }`, `Received::{Hello,
-  GroupKey}`, `SessionError`, `OpenError`.
+  GroupKey, Sync}`, `Payload` (decrypted bytes, never printed), `SessionError`, `OpenError`.
 - `ROTATE_AFTER_MESSAGES` (100), `ROTATE_AFTER_SECS` (7 days).
 - `sync::{VersionVector, Summary, Request, Response, respond, Planner, Fetch}`:
   `Summary { have, membership }` (`Summary::of(&Group)`; ADR 0028),
@@ -43,7 +43,9 @@ shared only with the current readers and rotated when they change (PLAN.md
   `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`
   (`Response::Denied { proof }`: the signed messages showing a former
   member they're out, ADR 0029); `learn_exit(&mut Group, me, proof, now) ->
-  bool` (K5);
+  bool` (K5); `seal_reply(&mut Sessions, requester, group, &Response)` /
+  `open_reply(&mut Sessions, peer, group, &Direct) -> Result<Response,
+  ReplyError>` (every reply sealed to the asker over Olm, K23, ADR 0030);
   `admit(&Group, &Envelope, now) -> Result<(), Refused>` (run before
   `Group::insert` on anything received: `Refused::FromTheFuture` for a
   message dated more than `MAX_AHEAD_SECS` (5 min) after this phone's
@@ -80,6 +82,10 @@ None yet (the node will wrap these in commands/events).
 - A reader who had no pairwise session when a session started gets its key once a session appears, once, and only while still a reader (`a_reader_gets_the_key_once_a_session_appears`, `nobody_gets_a_key_reshared_after_leaving_the_readers`).
 - Rotation after 100 messages or 7 days (`sessions_rotate_after_100_messages_or_7_days`).
 - Saved sessions are encrypted under the pickle key and restore only with it, for the same identity (`saved_sessions_reveal_no_keys_or_content`, `restoring_with_the_wrong_key_or_identity_fails`); a restart loses nothing (`sessions_carry_on_after_a_restart`).
+- Sync replies are sealed to the member who asked: nobody else can open them,
+  and the asker takes them only from the phone asked, about the group asked
+  (`only_the_asker_opens_a_reply_from_the_phone_asked`; prototype
+  `sync_replies_hide_membership_from_passing_phones`).
 - Sync answers only current members of the group (`only_members_are_answered`);
   a former member is refused with the messages that put them out, and an
   empty or unrelated proof never makes a phone think it's out
@@ -114,7 +120,7 @@ None yet (the node will wrap these in commands/events).
   sender, replay, missing sessions and re-sharing their keys once a session
   appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (9): refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
+- `tests/sync.rs` (11): replies opened only by the asker, only from the phone asked, only for the group asked; no session, no reply; refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
   only members answered, waiting list limited per author and per group,
   far-future messages held back.
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
@@ -124,4 +130,4 @@ None yet (the node will wrap these in commands/events).
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/send-message.md`, `session-rotation.md`,
   `meeting.md`, `recovery-qr.md`, `sync-catch-up.md`
-- ADRs: 0004, 0018, 0024, 0025, 0028, 0029
+- ADRs: 0004, 0018, 0024, 0025, 0028, 0029, 0030

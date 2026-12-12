@@ -33,3 +33,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0027](0027-message-times-never-go-back.md) | Message times never go back along causality; votes judged at their message's time | yes |
 | [0028](0028-sync-membership-first-and-before-sending.md) | Sync fetches membership changes first, and phones sync before sending | yes |
 | [0029](0029-refusals-carry-the-proof.md) | A sync refusal carries the signed messages that put the requester out | yes |
+| [0030](0030-sync-replies-sealed-per-hop.md) | Sync replies are sealed to the asking member over Olm | yes |
