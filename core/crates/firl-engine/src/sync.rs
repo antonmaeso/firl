@@ -1,13 +1,15 @@
 //! Catching up after being offline.
 //!
 //! 1. Ping every reachable member with `Request::Summary`.
-//! 2. Replies arrive in order of speed. Each one is a [`VersionVector`]:
-//!    the highest message number that phone has from each author.
+//! 2. Replies arrive in order of speed. Each one is a [`Summary`]: the
+//!    highest message number that phone has from each author (a
+//!    [`VersionVector`]), and the number of each author's latest message
+//!    that changes membership or keys.
 //! 3. As each reply arrives, [`Planner::on_summary`] works out which missing
 //!    messages that phone can provide that haven't been asked for yet, and
-//!    returns fetch requests for them. Since replies are handled in arrival
-//!    order, **when several phones have the same messages, the first one to
-//!    respond is asked**. There's no waiting for slower phones.
+//!    returns fetch requests for them, membership changes first (ADR 0028).
+//!    Since replies are handled in arrival order, **when several phones
+//!    have the same messages, the first one to respond is asked**. There's no waiting for slower phones.
 //! 4. If a phone stops answering mid-transfer, [`Planner::on_peer_failed`]
 //!    hands its unfinished part to the next-fastest phone that has it.
 //!
@@ -32,6 +34,27 @@ impl VersionVector {
     }
 }
 
+/// A phone's answer to "what do you have?" (ADR 0028).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    /// The highest message number held from each author.
+    pub have: VersionVector,
+    /// For each author, the number of their latest held message that can
+    /// change membership or keys (not `Chat` or `Seen`). The asking phone
+    /// fetches up to these first, so a removal reaches it before chat does.
+    pub membership: VersionVector,
+}
+
+impl Summary {
+    /// What `group` holds.
+    pub fn of(group: &Group) -> Self {
+        Summary {
+            have: VersionVector(group.version_vector()),
+            membership: VersionVector(group.membership_heads()),
+        }
+    }
+}
+
 /// A sync request from one phone to another, about one group.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -52,7 +75,7 @@ pub enum Request {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Response {
     /// What the responder has.
-    Summary(VersionVector),
+    Summary(Summary),
     /// The messages asked for that the responder holds.
     Messages(Vec<Envelope>),
     /// The requester isn't a current member of this group.
@@ -66,7 +89,7 @@ pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response 
         return Response::Denied;
     }
     match req {
-        Request::Summary => Response::Summary(VersionVector(replica.version_vector())),
+        Request::Summary => Response::Summary(Summary::of(replica)),
         Request::Fetch { author, from, to } => {
             Response::Messages(replica.range(*author, *from, *to))
         }
@@ -168,23 +191,33 @@ impl Planner {
     }
 
     /// A summary arrived from `peer`. Call this in arrival order.
-    /// Returns fetches for anything missing that only now has a source.
-    pub fn on_summary(&mut self, peer: PublicId, theirs: VersionVector) -> Vec<Fetch> {
-        self.replies.push((peer, theirs.clone()));
+    /// Returns fetches for anything missing that only now has a source:
+    /// first each author's messages up to their latest membership change,
+    /// then the rest (ADR 0028), so changes such as removals are applied
+    /// before chat even if the sync is cut short.
+    pub fn on_summary(&mut self, peer: PublicId, theirs: Summary) -> Vec<Fetch> {
+        self.replies.push((peer, theirs.have.clone()));
         if self.failed.contains(&peer) {
             return Vec::new();
         }
-        let mut wanted = Vec::new();
-        for (&author, &their_max) in &theirs.0 {
+        let (mut first, mut rest) = (Vec::new(), Vec::new());
+        for (&author, &their_max) in &theirs.have.0 {
+            let head = theirs.membership.get(author).min(their_max);
             for seq in self.mine.get(author) + 1..=their_max {
                 let key = (author, seq);
                 if !self.assigned.contains_key(&key) && !self.received.contains(&key) {
                     self.assigned.insert(key, peer);
-                    wanted.push(key);
+                    if seq <= head {
+                        first.push(key);
+                    } else {
+                        rest.push(key);
+                    }
                 }
             }
         }
-        to_ranges(peer, wanted)
+        let mut fetches = to_ranges(peer, first);
+        fetches.extend(to_ranges(peer, rest));
+        fetches
     }
 
     /// A message arrived and was stored.

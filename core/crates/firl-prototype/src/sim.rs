@@ -495,7 +495,9 @@ impl Sim {
     /// members (a new Megolm session, with keys sent over Olm, whenever they
     /// changed). It only exists on their phone until others sync.
     pub fn send(&mut self, who: &str, group: GroupId, text: &str) {
-        self.deliver_mail();
+        // Catch up first, so a removal this phone hasn't heard of yet
+        // doesn't get the new key (K21).
+        self.sync(who, group);
         let i = self.idx(who);
         let readers = self.phones[i].groups[&group]
             .active_members()
@@ -849,10 +851,10 @@ impl Sim {
             );
             let name = self.phones[p].name.clone();
             match resp {
-                Response::Summary(vv) => {
+                Response::Summary(summary) => {
                     report.responders.push(name);
                     // 2. Start fetching from this phone right away.
-                    queue.extend(planner.on_summary(self.phones[p].identity.id(), vv));
+                    queue.extend(planner.on_summary(self.phones[p].identity.id(), summary));
                     self.run_fetches(
                         me,
                         group,

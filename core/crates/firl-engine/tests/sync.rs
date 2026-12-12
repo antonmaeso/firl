@@ -1,8 +1,8 @@
 //! The sync planner and responder (ADR 0018, roadmap 1.8).
 
 use firl_engine::sync::{
-    admit, respond, Fetch, Planner, Refused, Request, Response, VersionVector, MAX_AHEAD_SECS,
-    PENDING_PER_AUTHOR, PENDING_PER_GROUP,
+    admit, respond, Fetch, Planner, Refused, Request, Response, Summary, VersionVector,
+    MAX_AHEAD_SECS, PENDING_PER_AUTHOR, PENDING_PER_GROUP,
 };
 use firl_protocol::records::{Body, Envelope, GroupId};
 use firl_rules::Group;
@@ -26,6 +26,14 @@ fn vv(pairs: &[(PublicKey, u64)]) -> VersionVector {
     VersionVector(pairs.iter().copied().collect())
 }
 
+/// A summary without membership changes.
+fn plain(pairs: &[(PublicKey, u64)]) -> Summary {
+    Summary {
+        have: vv(pairs),
+        membership: VersionVector::default(),
+    }
+}
+
 fn fetch(peer: PublicKey, author: PublicKey, from: u64, to: u64) -> Fetch {
     Fetch {
         peer,
@@ -39,11 +47,11 @@ fn fetch(peer: PublicKey, author: PublicKey, from: u64, to: u64) -> Fetch {
 fn the_first_responder_is_asked_for_what_it_has() {
     let ((_, a), (_, b), (_, fast), (_, slow)) = (key(1), key(2), key(3), key(4));
     let mut p = Planner::new(vv(&[(a, 2)]));
-    let mut first = p.on_summary(fast, vv(&[(a, 5), (b, 1)]));
+    let mut first = p.on_summary(fast, plain(&[(a, 5), (b, 1)]));
     first.sort_by_key(|f| (f.author != a, f.from));
     assert_eq!(first, vec![fetch(fast, a, 3, 5), fetch(fast, b, 1, 1)]);
     // The slower phone has the same plus one more: only the extra is asked.
-    let second = p.on_summary(slow, vv(&[(a, 6), (b, 1)]));
+    let second = p.on_summary(slow, plain(&[(a, 6), (b, 1)]));
     assert_eq!(second, vec![fetch(slow, a, 6, 6)]);
     assert_eq!(p.outstanding(), 5);
     for s in 3..=6 {
@@ -57,15 +65,15 @@ fn the_first_responder_is_asked_for_what_it_has() {
 fn a_dropped_peers_part_goes_to_the_next_responder() {
     let ((_, a), (_, fast), (_, slow)) = (key(1), key(3), key(4));
     let mut p = Planner::new(VersionVector::default());
-    p.on_summary(fast, vv(&[(a, 4)]));
-    p.on_summary(slow, vv(&[(a, 3)]));
+    p.on_summary(fast, plain(&[(a, 4)]));
+    p.on_summary(slow, plain(&[(a, 3)]));
     p.on_received(a, 1);
     // `fast` walks away: 2 and 3 move to `slow`; nobody else has 4.
     let moved = p.on_peer_failed(fast);
     assert_eq!(moved, vec![fetch(slow, a, 2, 3)]);
     assert_eq!(p.outstanding(), 2);
     // A failed peer's later summary asks it for nothing.
-    assert!(p.on_summary(fast, vv(&[(a, 9)])).is_empty());
+    assert!(p.on_summary(fast, plain(&[(a, 9)])).is_empty());
 }
 
 #[test]
@@ -110,7 +118,8 @@ fn only_members_are_answered() {
     let Response::Summary(s) = respond(&g, founder, &Request::Summary) else {
         panic!("a member gets a summary")
     };
-    assert_eq!(s, vv(&[(founder, 1)]));
+    assert_eq!(s.have, vv(&[(founder, 1)]));
+    assert_eq!(s.membership, vv(&[(founder, 1)]), "the Create");
     let Response::Messages(m) = respond(&g, founder, &fetch_all) else {
         panic!("a member gets messages")
     };
@@ -232,4 +241,20 @@ fn messages_dated_far_ahead_wait_for_their_time() {
     let far = at(now + 86_400);
     assert_eq!(admit(&g, &far, now), Err(Refused::FromTheFuture));
     assert_eq!(admit(&g, &far, now + 86_400 - MAX_AHEAD_SECS), Ok(()));
+}
+
+#[test]
+fn membership_changes_are_fetched_before_chat() {
+    let ((_, a), (_, b), (_, peer)) = (key(1), key(2), key(3));
+    let mut p = Planner::new(VersionVector::default());
+    // a: 1..=6 with a membership change at 4; b: 1..=3, none.
+    let theirs = Summary {
+        have: vv(&[(a, 6), (b, 3)]),
+        membership: vv(&[(a, 4)]),
+    };
+    let fetches = p.on_summary(peer, theirs);
+    assert_eq!(fetches[0], fetch(peer, a, 1, 4), "up to the change first");
+    let mut rest = fetches[1..].to_vec();
+    rest.sort_by_key(|f| (f.author != a, f.from));
+    assert_eq!(rest, vec![fetch(peer, a, 5, 6), fetch(peer, b, 1, 3)]);
 }

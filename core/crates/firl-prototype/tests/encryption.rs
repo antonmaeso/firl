@@ -237,3 +237,39 @@ fn a_tampered_ciphertext_is_refused() {
     assert!(!report.rejected.is_empty());
     assert!(!sim.texts("Bob", g).iter().any(|t| t.ends_with("hello")));
 }
+
+#[test]
+fn a_member_who_missed_a_removal_catches_up_before_sending() {
+    // K21: Carol was away when Alice and Bob voted Dan out. Her phone syncs
+    // before sending, so her new session key doesn't go to Dan.
+    let (mut sim, g) = world();
+    sim.add_member("Alice", "Dan", g).unwrap();
+    sync_all(&mut sim, g);
+    sim.phone("Carol").online = false;
+    sim.vote("Alice", "Dan", g).unwrap();
+    sim.sync("Bob", g);
+    sim.vote("Bob", "Dan", g).unwrap();
+    sim.sync("Alice", g);
+    let dan = sim.id("Dan");
+    assert!(!sim.phone("Alice").groups[&g].is_active(dan));
+    sim.phone("Carol").online = true;
+    assert!(
+        sim.phone("Carol").groups[&g].is_active(dan),
+        "not heard yet"
+    );
+
+    sim.send("Carol", g, "just us now");
+    assert!(!sim.phone("Carol").groups[&g].is_active(dan));
+    let sealed = latest(&mut sim, "Carol", g, "Carol");
+    let carol = sim.id("Carol");
+    sim.deliver_mail();
+    assert_eq!(
+        sim.phone("Dan").crypto.open(g, carol, &sealed),
+        Err(OpenError::NoKey)
+    );
+    sync_all(&mut sim, g);
+    assert!(sim
+        .texts("Bob", g)
+        .iter()
+        .any(|t| t.ends_with("just us now")));
+}

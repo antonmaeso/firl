@@ -10,9 +10,9 @@ sequenceDiagram
     participant A as Alice (180 ms)
     C->>B: Summary request (my version vector)
     C->>A: Summary request (my version vector)
-    B-->>C: Bob's version vector (arrives first)
-    C->>B: Fetch gaps Bob has (revocations first)
-    A-->>C: Alice's version vector
+    B-->>C: Bob's summary: version vector + membership heads (arrives first)
+    C->>B: Fetch gaps Bob has (up to each membership head first)
+    A-->>C: Alice's summary
     C->>A: Fetch gaps only Alice has
     B-->>C: records (protocol frames)
     A-->>C: records (protocol frames)
@@ -22,7 +22,7 @@ sequenceDiagram
 ## Steps
 1. Carol pings every reachable member with her **version vector** (highest record number per author).
 2. Replies are handled in arrival order. For each gap, she asks the **first responder that has it** (ADR 0018).
-3. **Revocations are fetched before anything else.**
+3. **Membership changes are fetched before anything else** (ADR 0028): each summary also gives, per author, the number of their latest message that changes membership or keys, and the planner asks for each author's range up to that number before the rest.
 4. If a phone stops answering, its unfinished gaps go to the next responder that has them.
 5. Records arrive as `firl-protocol` frames. Each is decoded strictly (`from_frame`: version supported, right kind, canonical bytes; ADR 0020), then given to `firl_rules::Group::insert` (ADR 0022). Bad signatures, equivocations and unsupported versions are refused and fetched elsewhere (`newer_peer_is_skipped_and_data_fetched_elsewhere`). A correctly signed record that breaks a rule is **stored but void**: it counts as received (everyone keeps the same log), it just has no effect. Records dated more than 5 minutes ahead of Carol's clock are held back until their time, so they don't spread or drag her times forward (`admit`, K29). Records whose dependencies haven't arrived wait in `pending`, at most 1,000 per author and 5,000 per group (`firl_engine::sync::admit`, K4); beyond that they are left missing and fetched again by a later sync, without blaming the peer.
 6. After each sync the phone re-posts any revocation it holds into groups where it now applies (e.g. someone it unfriended was just added).

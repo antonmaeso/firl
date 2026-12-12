@@ -415,6 +415,22 @@ impl Group {
         self.log.keys().map(|a| (*a, self.last_seq(*a))).collect()
     }
 
+    /// For each author, the number of their latest stored message that can
+    /// change membership or keys (anything but `Chat` and `Seen`); authors
+    /// with none are left out. Sync fetches up to these first, so changes
+    /// such as removals arrive before chat (roadmap 1.8, ADR 0028).
+    pub fn membership_heads(&self) -> Clock {
+        self.log
+            .iter()
+            .filter_map(|(a, m)| {
+                m.values()
+                    .rev()
+                    .find(|e| !matches!(e.body, Body::Chat(_) | Body::Seen))
+                    .map(|e| (*a, e.seq))
+            })
+            .collect()
+    }
+
     /// The latest `sent_at` among stored messages (0 if none). The next
     /// message this phone writes depends on all of them, so its `sent_at`
     /// must be at least this, or it is void (ADR 0027): an honest phone
