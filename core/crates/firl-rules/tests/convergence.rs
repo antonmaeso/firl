@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{create, met, msg, Key};
+use common::{chat, create, met, msg, Key};
 use firl_protocol::records::{Body, ContactRevocation, Envelope, GroupRevocation, RemovalVote};
 use firl_rules::Group;
 use proptest::prelude::*;
@@ -38,7 +38,7 @@ fn history(steps: &[Step]) -> Vec<Envelope> {
         let at = 10 + i as u64;
         let body = match what % 6 {
             5 => Body::Seen,
-            0 => Body::Text(format!("m{i}")),
+            0 => chat(&format!("m{i}")),
             1 => Body::Add {
                 member: t.pk,
                 certs: keys

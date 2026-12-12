@@ -1,6 +1,6 @@
 # Flow: sending a message
 
-**Status:** design. Implemented in Phases 1–3.
+**Status:** design. Encryption implemented in `firl-engine` (1.6) and simulated in `firl-prototype`; node and app in Phases 2–3.
 **Modules:** `:feature-chat`, `firl-ffi`, `firl-node`, `firl-engine` (sessions), `firl-rules`, `firl-protocol`, `firl-ports` (DeviceSigner, Store, Transport, WakeSender).
 
 ```mermaid
@@ -27,7 +27,7 @@ sequenceDiagram
 ```
 
 ## Steps
-1. `SendMessage` command. The engine encrypts with the sender's Megolm session, rotating it first if due (ADR 0004).
+1. `SendMessage` command. The engine encrypts with the sender's Megolm session for the readers `firl-rules` reports (the other active members), rotating it first if due and sending the new key to each reader over Olm (ADR 0004, ADR 0024; `session-rotation.md`). The record carries `Body::Chat(Sealed)`: there is no plaintext chat on the wire.
 2. The record (author, next per-author number, `deps` = what Alice has from everyone else, `sent_at`, ciphertext) is checked against the rules on a copy of the group (`firl-rules`; a message that would be void is never sent; ADR 0022), signed via `DeviceSigner` and appended to the log. Event `MessageSent`.
 3. The node offers the record to every reachable member over `Transport`.
 4. For unreachable members it sends their **sealed token** to the wake-up server (`WakeSender`); the server stores nothing (ADR 0007).

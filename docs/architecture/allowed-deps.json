@@ -9,7 +9,8 @@
         "firl-crypto",
         "firl-protocol",
         "firl-ports",
-        "firl-rules"
+        "firl-rules",
+        "firl-engine"
       ]
     },
     "firl-types": {
@@ -50,7 +51,7 @@
       ]
     },
     "firl-engine": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types",

@@ -2,6 +2,7 @@
 //! every group (PLAN.md §3.5, ADR 0008, ADR 0023).
 
 use firl_crypto::recovery::RecoveryError;
+use firl_protocol::records::Sealed;
 use firl_prototype::message::{Body, GroupId};
 use firl_prototype::sim::{RecoverError, Sim};
 use firl_prototype::Reject;
@@ -104,7 +105,14 @@ fn a_thief_with_the_old_phone_is_cut_off() {
     sync(&mut sim, &[climbing]);
     // The thief writes as Alice's old key, not having seen the move.
     let msg = stolen
-        .forge(&thief, sim.now, Body::Text("send me money".into()))
+        .forge(
+            &thief,
+            sim.now,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "send me money".as_bytes().to_vec(),
+            }),
+        )
         .unwrap();
     let r = sim
         .phone("Bob")

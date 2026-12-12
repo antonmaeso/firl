@@ -1,6 +1,6 @@
 # Records
 
-**Status:** implemented in `firl-protocol::records` (roadmap 1.3; ADRs 0020, 0021, 0022, 0023). Applying them in a group is `firl-rules` (1.4, ADR 0022); `MovedNotice` comes with 1.5.
+**Status:** implemented in `firl-protocol::records` (roadmap 1.3; ADRs 0020, 0021, 0022, 0023, 0024). Applying them in a group is `firl-rules` (1.4, ADR 0022); `MovedNotice` comes with 1.5.
 
 Every record carries a signed `version` and travels as a frame of its kind
 (`wire-format.md`). Each record's `verify` checks **only itself** (version
@@ -23,6 +23,8 @@ Times are unix seconds, claimed by the signer.
 | 10 | `RemovalVote` | `version, group, voter, target, created_at` | voter | `voter ≠ target` (to leave, just leave) | live from `created_at` for 7 days (`is_live_at`) |
 | 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts (ADR 0023) |
 | 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
+| 13 | `DeviceKeys` | `version, key, curve25519, prekey, created_at` | `key` | — | the phone's Olm keys; a newer one replaces an older (ADR 0024) |
+| 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } }` | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
 
 ## Group messages (`Body`)
 A message's `seq` counts from 1 per author per group. `deps` is what the
@@ -33,7 +35,7 @@ author's own `seq - 1` it fixes the message's place in causal order
 | Body | Meaning | Applied when (firl-rules) |
 |---|---|---|
 | `Create { name, salt, members, certs, guardians, approvals, recovery }` | starts the group; id = `GroupId::derive(author, salt, name)` | first in order, `seq` 1, id matches, `members` sorted, unique, include the author; all policies pass |
-| `Text(s)` | chat | author active |
+| `Chat(Sealed { session, ciphertext })` | chat, encrypted with the author's Megolm session (ADR 0024); no plaintext chat exists on the wire | author active |
 | `Add { member, certs, guardians, approvals, recovery }` | adds `member` with proof they met everyone | author active, member not active, policies pass against all revocations the add hadn't been seen by |
 | `Leave` | author leaves | author active |
 | `Seen` | no content: acknowledges what the author has seen (`deps`), so membership changes can become final | author active |

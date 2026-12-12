@@ -91,7 +91,8 @@ Protocol version stays **1**: nothing has shipped.
 - Bad / costs (tracked in `docs/known-issues.md`):
   - **Fresh start is not yet real in the prototype:** the new phone receives
     the group logs (needed for membership), and without encryption it can
-    read old texts. 1.6 must give the new key no old session keys (K13).
+    read old texts. 1.6 must give the new key no old session keys (K13;
+    resolved by ADR 0024).
   - The old key can cancel social recovery forever while the thief holds it
     (PLAN.md accepts this; the owner uses the QR instead) (K14).
   - New groups made after recovery don't know the move, so MetCerts with the

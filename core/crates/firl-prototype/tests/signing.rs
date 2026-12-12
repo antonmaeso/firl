@@ -1,6 +1,7 @@
 //! The prototype signs through the `DeviceSigner` port with P-256 (roadmap 1.1).
 
 use firl_ports::{SignError, SoftwareSigner};
+use firl_protocol::records::Sealed;
 use firl_prototype::identity::Identity;
 use firl_prototype::message::Body;
 use firl_prototype::metcert::ExchangeError;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 /// Gives `name` a key whose "user authenticated" state the test controls.
 fn lockable(sim: &mut Sim, name: &str) -> Arc<SoftwareSigner> {
     let signer = Arc::new(SoftwareSigner::generate());
-    sim.phone(name).identity = Identity::from_signer(signer.clone());
+    sim.set_identity(name, Identity::from_signer(signer.clone()));
     signer
 }
 
@@ -50,7 +51,14 @@ fn locked_key_sends_nothing() {
 
     alice.set_locked(true);
     let err = sim
-        .compose("Alice", g, Body::Text("pizza?".into()))
+        .compose(
+            "Alice",
+            g,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "pizza?".as_bytes().to_vec(),
+            }),
+        )
         .unwrap_err();
     assert_eq!(err, Reject::SigningFailed(SignError::NeedsAuth));
     assert!(sim.texts("Alice", g).is_empty(), "nothing applied locally");

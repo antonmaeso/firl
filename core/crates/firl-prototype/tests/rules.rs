@@ -1,6 +1,7 @@
 //! Roadmap 1.4: the rule engine, played out on simulated phones. Each test
 //! ends by checking that every phone agrees (same log ⇒ same state).
 
+use firl_protocol::records::Sealed;
 use firl_protocol::records::{GroupRevocation, VOTE_LIFETIME_SECS};
 use firl_prototype::message::{Body, GroupId};
 use firl_prototype::sim::Sim;
@@ -278,7 +279,14 @@ fn removal_needs_more_than_half_of_the_others() {
     assert_eq!(sim.sync("Dan", g).denied_by.len(), 3);
     let dan = sim.phone("Dan").identity.clone();
     let late = sim.phone("Dan").groups[&g]
-        .forge(&dan, 0, Body::Text("hello?".into()))
+        .forge(
+            &dan,
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "hello?".as_bytes().to_vec(),
+            }),
+        )
         .unwrap();
     let err = sim.phone("Alice").groups.get_mut(&g).unwrap().insert(late);
     assert!(matches!(err, Err(Reject::Removed { .. })), "{err:?}");
@@ -346,7 +354,14 @@ fn anyone_can_leave() {
     // A modified app sending more as Carol: refused.
     let carol = sim.phone("Carol").identity.clone();
     let late = sim.phone("Carol").groups[&g]
-        .forge(&carol, 0, Body::Text("still here".into()))
+        .forge(
+            &carol,
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "still here".as_bytes().to_vec(),
+            }),
+        )
         .unwrap();
     let err = sim.phone("Alice").groups.get_mut(&g).unwrap().insert(late);
     assert!(matches!(err, Err(Reject::Removed { .. })));

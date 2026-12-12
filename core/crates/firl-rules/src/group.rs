@@ -28,7 +28,7 @@ use crate::reject::Reject;
 use firl_protocol::records::{
     Approval, ApprovalRevocation, Authority, Body, ContactRevocation, Envelope, GroupId,
     GroupRevocation, GuardianCert, GuardianshipEnd, KeyChange, KeyChangeCancel, MetCert,
-    RecoveryCert, RemovalVote,
+    RecoveryCert, RemovalVote, Sealed,
 };
 use firl_protocol::to_frame;
 use firl_types::PublicKey;
@@ -289,14 +289,15 @@ impl Group {
             .unwrap_or_default()
     }
 
-    /// Applied chat texts as (author, seq, text), by author then number.
-    pub fn texts(&self) -> Vec<(PublicKey, u64, String)> {
+    /// Applied chat messages as (author, seq, sealed content), by author then
+    /// number. Void messages are left out. Decrypting is up to the caller.
+    pub fn chats(&self) -> Vec<(PublicKey, u64, &Sealed)> {
         self.log
             .values()
             .flat_map(|m| m.values())
             .filter(|e| self.state.outcomes.get(&(e.author, e.seq)) == Some(&Outcome::Applied))
             .filter_map(|e| match &e.body {
-                Body::Text(t) => Some((e.author, e.seq, t.clone())),
+                Body::Chat(s) => Some((e.author, e.seq, s)),
                 _ => None,
             })
             .collect()
@@ -578,7 +579,7 @@ fn check_embedded(e: &Envelope) -> Checked {
                 Err(e) => Checked::Bad(Reject::BadRecord(e)),
             }
         }
-        Body::Text(_) | Body::Leave | Body::Seen => Checked::Ok,
+        Body::Chat(_) | Body::Leave | Body::Seen => Checked::Ok,
     }
 }
 
@@ -846,7 +847,7 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
 
         match &e.body {
             Body::Create { .. } => unreachable!("handled above"),
-            Body::Text(_) | Body::Seen => Ok(()),
+            Body::Chat(_) | Body::Seen => Ok(()),
             Body::Add { member, .. } => {
                 if st.members.get(member) == Some(&Status::Active) {
                     return Err(Reject::AlreadyMember(*member));

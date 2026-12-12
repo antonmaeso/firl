@@ -1,5 +1,6 @@
 //! Each test is one rule of the design, played out with simulated phones.
 
+use firl_protocol::records::Sealed;
 use firl_prototype::message::Body;
 use firl_prototype::metcert::{ExchangeError, QR_LIFETIME_SECS};
 use firl_prototype::sim::Sim;
@@ -325,7 +326,14 @@ fn removed_member_is_cut_off() {
     // it doesn't depend on the votes) is refused by the others.
     let carol_id = sim.phone("Carol").identity.clone();
     let late = sim.phone("Carol").groups[&g]
-        .forge(&carol_id, 0, Body::Text("still here".into()))
+        .forge(
+            &carol_id,
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "still here".as_bytes().to_vec(),
+            }),
+        )
         .expect("software keys always sign");
     let err = sim
         .phone("Bob")
@@ -363,7 +371,7 @@ fn messages_from_a_new_member_wait_until_their_add_arrives() {
         bob.insert(m).unwrap();
     }
     assert_eq!(bob.pending_count(), 2);
-    assert!(bob.texts().is_empty());
+    assert!(bob.chats().is_empty());
 
     // After syncing (which brings Alice's "Add Dan"), it shows up.
     sim.sync("Bob", g);
@@ -383,7 +391,16 @@ fn same_number_different_content_is_caught() {
     // Alice's phone signs a different message #2 (a buggy or dishonest client).
     let alice = sim.phone("Alice").identity.clone();
     let other = alice
-        .envelope(g, 2, Default::default(), 0, Body::Text("meet at 9".into()))
+        .envelope(
+            g,
+            2,
+            Default::default(),
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "meet at 9".as_bytes().to_vec(),
+            }),
+        )
         .expect("software keys always sign");
     let err = sim
         .phone("Bob")

@@ -283,8 +283,8 @@ impl Replica {
     }
 
     /// Applied chat texts as (author, seq, text), sorted by author then number.
-    pub fn texts(&self) -> Vec<(PublicId, u64, String)> {
-        self.inner.texts()
+    pub fn chats(&self) -> Vec<(PublicId, u64, &firl_protocol::records::Sealed)> {
+        self.inner.chats()
     }
 
     /// Should `me` post a `Seen` to acknowledge a membership change?

@@ -207,3 +207,21 @@ pub fn create_with_recovery(
     };
     (g, msg(founder, g, 1, &[], 1, body))
 }
+
+/// A chat message whose "ciphertext" is just `text` (the rules never look
+/// inside).
+pub fn chat(text: &str) -> firl_protocol::records::Body {
+    firl_protocol::records::Body::Chat(firl_protocol::records::Sealed {
+        session: [0; 32],
+        ciphertext: text.as_bytes().to_vec(),
+    })
+}
+
+/// The "texts" of a group's applied chats (see [`chat`]).
+pub fn texts(group: &firl_rules::Group) -> Vec<String> {
+    group
+        .chats()
+        .into_iter()
+        .map(|(_, _, s)| String::from_utf8(s.ciphertext.clone()).unwrap())
+        .collect()
+}

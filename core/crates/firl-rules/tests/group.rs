@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{create, guardian, met, msg, Key};
+use common::{chat, create, guardian, met, msg, texts, Key};
 use firl_protocol::records::{
     Approval, ApprovalRevocation, Body, ContactRevocation, GroupRevocation, RemovalVote,
 };
@@ -62,8 +62,8 @@ fn equivocation_is_refused_and_the_first_copy_kept() {
     let (g, create) = create(&a, &[&a, &b], "Pizza");
     let mut group = Group::new(g);
     group.insert(create).unwrap();
-    let one = msg(&a, g, 2, &[], 2, Body::Text("one".into()));
-    let two = msg(&a, g, 2, &[], 2, Body::Text("two".into()));
+    let one = msg(&a, g, 2, &[], 2, chat("one"));
+    let two = msg(&a, g, 2, &[], 2, chat("two"));
     group.insert(one.clone()).unwrap();
     group.insert(one).unwrap(); // a duplicate is fine
     assert_eq!(
@@ -73,7 +73,7 @@ fn equivocation_is_refused_and_the_first_copy_kept() {
             seq: 2
         })
     );
-    assert_eq!(group.texts()[0].2, "one");
+    assert_eq!(texts(&group)[0], "one");
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn depending_on_yourself_is_refused() {
     let (g, create) = create(&a, &[&a, &b], "Pizza");
     let mut group = Group::new(g);
     group.insert(create).unwrap();
-    let bad = msg(&a, g, 2, &[(&a, 1)], 2, Body::Text("x".into()));
+    let bad = msg(&a, g, 2, &[(&a, 1)], 2, chat("x"));
     assert_eq!(group.insert(bad), Err(Reject::BadDeps));
 }
 
@@ -90,15 +90,15 @@ fn depending_on_yourself_is_refused() {
 fn messages_wait_for_what_they_depend_on() {
     let (a, b, _, _) = keys();
     let (g, create) = create(&a, &[&a, &b], "Pizza");
-    let a2 = msg(&a, g, 2, &[], 2, Body::Text("a2".into()));
-    let b1 = msg(&b, g, 1, &[(&a, 2)], 3, Body::Text("b1".into()));
+    let a2 = msg(&a, g, 2, &[], 2, chat("a2"));
+    let b1 = msg(&b, g, 1, &[(&a, 2)], 3, chat("b1"));
     let mut group = Group::new(g);
     group.insert(b1).unwrap();
     group.insert(a2).unwrap();
     assert_eq!(group.pending_count(), 2, "nothing without the Create");
     group.insert(create).unwrap();
     assert_eq!(group.pending_count(), 0);
-    assert_eq!(group.texts().len(), 2);
+    assert_eq!(group.chats().len(), 2);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn strangers_messages_never_enter_the_log() {
     let (g, create) = create(&a, &[&a, &b], "Pizza");
     let mut group = Group::new(g);
     group.insert(create).unwrap();
-    let spam = msg(&eve, g, 1, &[], 2, Body::Text("buy now".into()));
+    let spam = msg(&eve, g, 1, &[], 2, chat("buy now"));
     group.insert(spam).unwrap();
     assert!(!group.has(eve.pk, 1));
     assert_eq!(group.pending_count(), 1);
@@ -237,7 +237,7 @@ fn messages_before_create_in_the_order_are_void() {
     // on hashes, but it's the same on every phone, whatever arrived first.
     let (a, b, _, _) = keys();
     let (g, create) = create(&a, &[&a, &b], "Pizza");
-    let early = msg(&b, g, 1, &[], 0, Body::Text("early".into()));
+    let early = msg(&b, g, 1, &[], 0, chat("early"));
     let mut one = Group::new(g);
     one.insert(create.clone()).unwrap();
     let _ = one.insert(early.clone());

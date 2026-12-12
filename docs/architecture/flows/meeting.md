@@ -32,9 +32,9 @@ sequenceDiagram
 1. Each app sends `StartMeeting`; the core returns a `QrPayload` (expires after 30 s, single use).
 2. Each scans the other's code (`ScannedQr`). The core rejects expired or reused payloads.
 3. The cores open a Bluetooth `Transport` and run a Noise KK handshake using the one-time keys from the QR codes. A relay attacker can't complete it.
-4. Inside the encrypted channel they exchange identity public keys, **attestation** (verified; required in release builds, ADR 0003) and Olm keys.
+4. Inside the encrypted channel they exchange identity public keys, **attestation** (verified; required in release builds, ADR 0003) and Olm keys: signed `DeviceKeys` (Curve25519 identity key + fallback key, signed by the identity key; ADR 0024).
 5. Both apps show the other person's name, photo and the same **emoji code**; both users confirm.
-6. Each core asks `DeviceSigner` to sign the MetCert body; signatures are exchanged; each stores the MetCert and the new Olm session (`Store`).
+6. Each core asks `DeviceSigner` to sign the MetCert body; signatures are exchanged; each stores the MetCert. The cores start a pairwise Olm session (`firl-engine` `Sessions::start`: a `Hello` pre-key message, confirmed by a `Hello` back) and store it (`Store`). (Implemented in `firl-engine` and simulated in `firl-prototype` since 1.6.)
 7. Event `ContactAdded`. If either party is supervised, the contact is pending until a parent approval arrives (`guardian-approve-revoke.md`).
 
 ## Failure cases

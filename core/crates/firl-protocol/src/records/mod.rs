@@ -9,6 +9,7 @@
 //! Result<Signature, E>`), so this crate never touches a private key: callers
 //! pass their `DeviceSigner`.
 
+mod device;
 mod guardian;
 mod keys;
 mod message;
@@ -16,12 +17,13 @@ mod metcert;
 mod recovery;
 mod revocations;
 
+pub use device::{DeviceKeys, Direct, DirectBody, DirectPlain};
 pub use guardian::{Approval, GuardianBody, GuardianCert};
 pub use keys::{
     Authority, KeyRevocation, KeyRotation, RevocationBody, RotationBody, MIN_RECOVERY_FRIENDS,
     SOCIAL_RECOVERY_DELAY_SECS,
 };
-pub use message::{Body, Envelope, GroupId, GroupRevocation, KeyChange};
+pub use message::{Body, Envelope, GroupId, GroupRevocation, KeyChange, Sealed};
 pub use metcert::{CertBody, MetCert};
 pub use recovery::{KeyChangeCancel, RecoveryBody, RecoveryCert};
 pub use revocations::{

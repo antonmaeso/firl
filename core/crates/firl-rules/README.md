@@ -39,7 +39,7 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   `active_members`, `outcome(author, seq)` (`Applied` / `Void(reason)`), `has`,
   `last_seq`, `version_vector` (also the next message's `deps`), `range`,
   `texts`, `pending_count`, `has_revocation`, `needs_ack` (post a `Seen`?),
-  `order`, `outcomes_in_order`, `current_key` (where a key moved to), `recovery_cert`.
+  `chats` (applied chat messages, still sealed), `order`, `outcomes_in_order`, `current_key` (where a key moved to), `recovery_cert`.
 - `Status`: `Active`, `Left`, `Removed`, `Moved`, `Revoked`.
 - `policy::{Policy, Context, MeetPolicy, GuardianPolicy, standard_policies}`.
 - `Reject`: why a message was refused or is void.

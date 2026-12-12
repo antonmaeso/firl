@@ -54,6 +54,7 @@ Every signature covers `encode((label, version, fields))`:
 | `firl/removal-vote` | voter | `(group, voter, target, created_at)` |
 | `firl/recovery-cert` | the key, and the recovery key if any | `RecoveryBody` |
 | `firl/key-change-cancel` | the key | `(key, created_at)` |
+| `firl/device-keys` | the identity key | `(key, curve25519, prekey, created_at)` |
 
 So a signature for one record type or version can never be reused as another.
 

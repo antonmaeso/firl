@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{create_with_recovery, guardian, met, msg, recovery_cert, revocation, rotation, Key};
+use common::{
+    chat, create_with_recovery, guardian, met, msg, recovery_cert, revocation, rotation, texts, Key,
+};
 use firl_protocol::records::{
     Authority, Body, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
 };
@@ -61,18 +63,11 @@ fn the_recovery_key_moves_a_member_to_a_new_key() {
     assert!(w.group.is_active(a2.pk));
     assert_eq!(w.group.current_key(a), a2.pk);
     // The new key writes; the old key's racing message is void.
-    let hi = msg(
-        &a2,
-        w.g,
-        1,
-        &[(&w.a, 1), (&w.b, 1)],
-        6,
-        Body::Text("back!".into()),
-    );
+    let hi = msg(&a2, w.g, 1, &[(&w.a, 1), (&w.b, 1)], 6, chat("back!"));
     w.group.insert(hi).unwrap();
-    let thief = msg(&w.a, w.g, 2, &[], 7, Body::Text("send money".into()));
+    let thief = msg(&w.a, w.g, 2, &[], 7, chat("send money"));
     assert!(matches!(w.group.insert(thief), Err(Reject::Removed { .. })));
-    let texts: Vec<String> = w.group.texts().into_iter().map(|t| t.2).collect();
+    let texts = texts(&w.group);
     assert_eq!(texts, vec!["back!"]);
     assert!(w.group.is_active(b));
 }
@@ -304,7 +299,7 @@ fn a_revoked_key_is_out_and_its_later_messages_void() {
     let b = Key::new(2);
     post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], 5, dead).unwrap();
     assert_eq!(w.group.status(w.a.pk), Some(Status::Revoked));
-    let late = msg(&w.a, w.g, 2, &[], 6, Body::Text("hi".into()));
+    let late = msg(&w.a, w.g, 2, &[], 6, chat("hi"));
     assert!(matches!(w.group.insert(late), Err(Reject::Removed { .. })));
 }
 

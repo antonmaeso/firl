@@ -8,9 +8,10 @@ records must update the affected flows in the same change (`CLAUDE.md`).
 
 | Flow | Status |
 |---|---|
-| `meeting.md` | design |
-| `send-message.md` | design |
+| `meeting.md` | design; Olm session set-up implemented (1.6) |
+| `send-message.md` | design; encryption implemented (1.6) |
+| `session-rotation.md` | implemented in `firl-engine` (1.6); simulated in `firl-prototype` |
 | `sync-catch-up.md` | design (planner implemented in `firl-prototype`) |
 | `group-membership-change.md` | rules implemented in `firl-rules` (1.4); simulated in `firl-prototype` |
 | `recovery-qr.md` | key and rules implemented (1.5); simulated in `firl-prototype` |
-| `receive-and-wake.md`, `create-group.md`, `guardian-link.md`, `guardian-approve-revoke.md`, `recovery-social.md`, `key-revocation.md`, `session-rotation.md` | to write in Phase 1–2 |
+| `receive-and-wake.md`, `create-group.md`, `guardian-link.md`, `guardian-approve-revoke.md`, `recovery-social.md`, `key-revocation.md` | to write in Phase 1–2 |

@@ -2,6 +2,7 @@
 //! versioned `firl-protocol` frame, and records from other protocol versions
 //! are refused cleanly instead of being misread.
 
+use firl_protocol::records::Sealed;
 use firl_protocol::{
     from_frame, read_header, to_frame, FrameError, ProtocolVersion, Record, VersionError,
 };
@@ -80,7 +81,14 @@ fn message_from_app_version(sim: &mut Sim, v: ProtocolVersion) -> Envelope {
     let g = *sim.phone("Alice").groups.keys().next().unwrap();
     let alice = sim.phone("Alice").identity.clone();
     let mut env = sim.phone("Alice").groups[&g]
-        .forge(&alice, 0, Body::Text("from the future".into()))
+        .forge(
+            &alice,
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "from the future".as_bytes().to_vec(),
+            }),
+        )
         .expect("software keys always sign");
     env.version = v;
     env.sig = alice.sign(&env.signing_bytes()).unwrap();
@@ -102,7 +110,10 @@ fn message_from_a_newer_app_is_refused_not_misread() {
         bob.insert(env),
         Err(Reject::UnsupportedVersion(VersionError::TooNew(NEWER)))
     );
-    assert!(!bob.texts().iter().any(|(_, _, t)| t == "from the future"));
+    assert!(!bob
+        .chats()
+        .iter()
+        .any(|(_, _, s)| s.ciphertext == b"from the future"));
 }
 
 #[test]

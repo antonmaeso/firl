@@ -91,6 +91,13 @@ fn approval_valid_and_forged() {
     assert!(!moved.verify());
 }
 
+fn chat(bytes: &[u8]) -> Body {
+    Body::Chat(Sealed {
+        session: [3; 32],
+        ciphertext: bytes.to_vec(),
+    })
+}
+
 #[test]
 fn envelope_valid_forged_and_altered() {
     let (alice, mallory) = (Key::new(1), Key::new(2));
@@ -102,7 +109,7 @@ fn envelope_valid_forged_and_altered() {
         1,
         no_deps.clone(),
         10,
-        Body::Text("hi".into()),
+        chat(b"hi"),
         alice.signer(),
     )
     .unwrap();
@@ -115,7 +122,7 @@ fn envelope_valid_forged_and_altered() {
         2,
         no_deps,
         11,
-        Body::Text("pay Mallory".into()),
+        chat(b"pay Mallory"),
         mallory.signer(),
     )
     .unwrap();
@@ -132,6 +139,12 @@ fn envelope_valid_forged_and_altered() {
     let mut redated = env.clone();
     redated.sent_at = 0;
     assert!(!redated.verify_sig());
+    // So is the ciphertext: a relaying phone can't swap it.
+    let mut swapped = env.clone();
+    if let Body::Chat(sealed) = &mut swapped.body {
+        sealed.ciphertext[0] ^= 1;
+    }
+    assert!(!swapped.verify_sig());
 }
 
 #[test]

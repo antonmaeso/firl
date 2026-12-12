@@ -10,6 +10,7 @@ firl-types = { path = "../firl-types" }
 firl-crypto = { path = "../firl-crypto" }
 firl-protocol = { path = "../firl-protocol" }
 firl-rules = { path = "../firl-rules" }
+firl-engine = { path = "../firl-engine" }
 # The prototype is never shipped, so it uses the dev-only software signer.
 firl-ports = { path = "../firl-ports", features = ["dev"] }
 getrandom = "0.4"

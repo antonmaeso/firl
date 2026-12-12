@@ -60,11 +60,13 @@ pub enum Domain {
     RecoveryCert,
     /// `firl/key-change-cancel`
     KeyChangeCancel,
+    /// `firl/device-keys`: identity key signs its encryption keys.
+    DeviceKeys,
 }
 
 impl Domain {
     /// Every domain, for tests and docs.
-    pub const ALL: [Domain; 12] = [
+    pub const ALL: [Domain; 13] = [
         Domain::MetCert,
         Domain::Guardian,
         Domain::Approval,
@@ -77,6 +79,7 @@ impl Domain {
         Domain::RemovalVote,
         Domain::RecoveryCert,
         Domain::KeyChangeCancel,
+        Domain::DeviceKeys,
     ];
 
     /// The label signed first. Fixed forever: changing one breaks every
@@ -95,6 +98,7 @@ impl Domain {
             Domain::RemovalVote => "firl/removal-vote",
             Domain::RecoveryCert => "firl/recovery-cert",
             Domain::KeyChangeCancel => "firl/key-change-cancel",
+            Domain::DeviceKeys => "firl/device-keys",
         }
     }
 }
@@ -139,11 +143,15 @@ pub enum RecordKind {
     RecoveryCert = 11,
     /// The old key stops a pending friends-signed change.
     KeyChangeCancel = 12,
+    /// "These are my encryption keys".
+    DeviceKeys = 13,
+    /// An Olm-encrypted message between two phones.
+    Direct = 14,
 }
 
 impl RecordKind {
     /// Every kind this build knows.
-    pub const ALL: [RecordKind; 12] = [
+    pub const ALL: [RecordKind; 14] = [
         RecordKind::MetCert,
         RecordKind::GuardianCert,
         RecordKind::Approval,
@@ -156,6 +164,8 @@ impl RecordKind {
         RecordKind::RemovalVote,
         RecordKind::RecoveryCert,
         RecordKind::KeyChangeCancel,
+        RecordKind::DeviceKeys,
+        RecordKind::Direct,
     ];
 
     /// The kind for a frame byte, if this build knows it.

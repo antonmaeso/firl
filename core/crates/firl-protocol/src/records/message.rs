@@ -62,8 +62,10 @@ pub enum Body {
         /// the group counts.
         recovery: Vec<RecoveryCert>,
     },
-    /// A chat message.
-    Text(String),
+    /// A chat message, encrypted with the author's Megolm session for this
+    /// group (ADR 0024). Only members the author shared that session with
+    /// can read it; anyone passing it on sees only ciphertext.
+    Chat(Sealed),
     /// Add someone. `certs` must show they've met every current member, and
     /// any parent approvals needed for supervised children.
     Add {
@@ -94,6 +96,15 @@ pub enum Body {
     /// A member's key moved or died (recovery, lost phone; ADR 0023). Posted
     /// by any member who learns of it, or by the new key itself.
     KeyChange(KeyChange),
+}
+
+/// An encrypted chat message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sealed {
+    /// The Megolm session it was encrypted with (the session's Ed25519 key).
+    pub session: [u8; 32],
+    /// The Megolm message (vodozemac `MegolmMessage` bytes).
+    pub ciphertext: Vec<u8>,
 }
 
 /// A key change carried into a group.
