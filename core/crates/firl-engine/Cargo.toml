@@ -1,0 +1,20 @@
+[package]
+name = "firl-engine"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "firl's protocol engine (sans-IO): encryption sessions; later sync, handshake and recovery"
+
+[dependencies]
+firl-types = { path = "../firl-types" }
+firl-crypto = { path = "../firl-crypto" }
+firl-protocol = { path = "../firl-protocol" }
+# Olm + Megolm (ADR 0004). Default features off: no libolm pickle formats.
+vodozemac = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+
+[lints]
+workspace = true

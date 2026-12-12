@@ -1,0 +1,21 @@
+[package]
+name = "firl-protocol"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "firl's wire format and signed records: versions, frames, canonical encoding, signing bytes"
+
+[dependencies]
+firl-types = { path = "../firl-types" }
+firl-crypto = { path = "../firl-crypto" }
+serde = { version = "1", features = ["derive"] }
+# default-features off: drops heapless 0.7 (RUSTSEC-2026-0574, -0581); we never use it.
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+
+[dev-dependencies]
+proptest = "1"
+# Test-only signer (the protocol itself never signs).
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+
+[lints]
+workspace = true

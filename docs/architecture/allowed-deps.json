@@ -4,22 +4,30 @@
     "firl-prototype": {
       "status": "existing",
       "consensus": false,
-      "deps": []
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol",
+        "firl-ports",
+        "firl-rules",
+        "firl-engine",
+        "firl-store-sqlcipher"
+      ]
     },
     "firl-types": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": []
     },
     "firl-crypto": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types"
       ]
     },
     "firl-protocol": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types",
@@ -27,7 +35,7 @@
       ]
     },
     "firl-ports": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",
@@ -35,7 +43,7 @@
       ]
     },
     "firl-rules": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types",
@@ -44,7 +52,7 @@
       ]
     },
     "firl-engine": {
-      "status": "planned",
+      "status": "existing",
       "consensus": true,
       "deps": [
         "firl-types",
@@ -55,7 +63,7 @@
       ]
     },
     "firl-store-sqlcipher": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",

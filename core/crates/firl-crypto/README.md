@@ -1,0 +1,63 @@
+# firl-crypto
+
+> Consensus-critical cryptography: P-256 ECDSA verification and canonical key/signature parsing.
+
+**Consensus-critical:** yes
+(Yes = every phone must run identical logic. Changes need a protocol version, an ADR and user approval.)
+
+## Purpose
+Every phone must accept and reject exactly the same signatures. This crate is
+the single place where that rule lives (ADR 0019).
+
+## Responsibilities
+- Verify ECDSA P-256 signatures over SHA-256, **low S only**.
+- Parse SEC1 public keys (standard prefixes only) into compressed form.
+- Convert hardware signatures (DER from Android, raw from iPhone) into the canonical low-S `r ‖ s`.
+- `hash`: BLAKE3 over concatenated parts (group ids).
+
+**Not responsible for:**
+- Holding private keys or signing (`DeviceSigner` in `firl-ports`).
+- Noise and encryption sessions (later Phase 1–2 tasks).
+
+## Public API
+- `verify(key, msg, sig) -> Result<(), VerifyError>`; `is_valid(...) -> bool`.
+- `parse_public_key(sec1) -> Result<PublicKey, ParseError>`.
+- `signature_from_der(der)`, `signature_from_raw(raw) -> Result<Signature, ParseError>`.
+- `hash(parts) -> [u8; 32]` (BLAKE3).
+- `recovery::RecoverySecret` (1.5, ADR 0023): `from_entropy`, `from_words` / `words` (24 BIP39 English words), `from_qr_payload` / `qr_payload`, `public_key`, `sign`; `RecoveryError`. The secret is never shown by `Debug` and is wiped on drop; randomness comes from the caller.
+- Re-exports `PublicKey`, `Signature` from `firl-types`.
+
+## Commands / events
+None.
+
+## Ports
+- **Uses:** none (pure functions).
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** `firl-types`. External: `p256` 0.14 (features `ecdsa`, `std`; RustCrypto, pure Rust), `blake3` 1, `sha2` 0.11 (BIP39 checksum; already used by `p256`), `zeroize` 1 (wipes the recovery secret; already used by `p256`). The BIP39 English wordlist is embedded (`src/bip39_english.txt`, checked against its official SHA-256). Dev: `proptest`, `bip39` 2 (cross-checks our word encoding).
+- **Used by:** `firl-protocol`, `firl-prototype`; `firl-ports` (dev-dependency, contract tests).
+
+## Invariants & security guarantees
+- The same 24 words give the same recovery key on every phone and platform; the derivation is pinned by `derived_key_never_changes` (ADR 0023).
+- A typo or swapped word is caught by the checksum (`typos_and_wrong_counts_are_caught`); a damaged QR is refused (`qr_round_trips_and_damage_is_caught`).
+- The recovery secret never appears in `Debug` output (`debug_never_shows_the_secret`).
+- High-S twins of valid signatures are rejected (`rfc6979_vector_in_high_s_form_is_rejected`, property `the_high_s_twin_of_a_valid_signature_is_rejected`).
+- Non-standard key prefixes (e.g. `05` "compact") and off-curve points are rejected (`bad_key_encodings_are_rejected`, `point_not_on_curve_is_rejected`).
+- Any bit flip in message or signature fails; another key never verifies (properties `any_bit_flip_in_the_message_fails`, `any_bit_flip_in_the_signature_fails`, `another_key_never_verifies`).
+- Exact behaviour pinned by the RFC 6979 A.2.5 known-answer test (`rfc6979_vector_verifies_in_low_s_form`, `rfc_private_key_matches_rfc_public_key`).
+- No `unsafe` (`#![forbid(unsafe_code)]`).
+
+## Errors
+- `VerifyError` (`InvalidKey`, `MalformedSignature`, `HighS`, `BadSignature`): reject the record; the variant is only for tests and debug logs.
+- `ParseError` (`InvalidKey`, `InvalidSignature`): refuse the input (e.g. a bad QR code or a broken keystore result).
+
+## Testing
+- Unit tests and known-answer vectors in `src/lib.rs`.
+- Property tests in `tests/properties.rs` (256 random cases each).
+- Recovery key in `tests/recovery.rs`: official BIP39 vectors, wordlist hash, pinned derived key (computed independently), typos/checksum, QR damage, agreement with the `bip39` crate (64 cases).
+- Run: `cd core && cargo nextest run -p firl-crypto`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md` (MetCert signatures), `send-message.md`.
+- ADRs: 0002, 0019.

@@ -1,0 +1,31 @@
+[package]
+name = "firl-ports"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Port traits the firl core uses to reach the outside world, plus test adapters"
+
+[features]
+# Dev-only adapters (software signer). Never enabled in release builds.
+dev = ["dep:p256", "dep:getrandom"]
+# The shared contract test suites, for adapters' tests.
+contract = []
+
+[dependencies]
+firl-types = { path = "../firl-types" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"], optional = true }
+getrandom = { version = "0.4", optional = true }
+
+[dev-dependencies]
+firl-crypto = { path = "../firl-crypto" }
+
+[[test]]
+name = "store_contract"
+required-features = ["contract"]
+
+[[test]]
+name = "device_signer_contract"
+required-features = ["dev"]
+
+[lints]
+workspace = true

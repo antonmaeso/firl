@@ -23,6 +23,7 @@ pub mod guardian;
 pub mod identity;
 pub mod message;
 pub mod metcert;
+pub mod persist;
 pub mod sim;
 pub mod sync;
 

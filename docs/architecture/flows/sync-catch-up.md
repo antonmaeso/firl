@@ -1,7 +1,7 @@
 # Flow: catching up after being offline
 
 **Status:** design; the planner is implemented and tested in `firl-prototype` (`sync.rs`). Moves to `firl-engine` in Phase 1.
-**Modules:** `firl-node`, `firl-engine` (sync planner), `firl-rules` (validation), `firl-ports` (Transport, Store).
+**Modules:** `firl-node`, `firl-engine` (sync planner), `firl-protocol` (frames), `firl-rules` (validation), `firl-ports` (Transport, Store).
 
 ```mermaid
 sequenceDiagram
@@ -14,9 +14,9 @@ sequenceDiagram
     C->>B: Fetch gaps Bob has (revocations first)
     A-->>C: Alice's version vector
     C->>A: Fetch gaps only Alice has
-    B-->>C: records
-    A-->>C: records
-    C->>C: verify signatures + policies, append to log, emit events
+    B-->>C: records (protocol frames)
+    A-->>C: records (protocol frames)
+    C->>C: decode frames (version first), verify signatures + policies, append to log, emit events
 ```
 
 ## Steps
@@ -24,4 +24,5 @@ sequenceDiagram
 2. Replies are handled in arrival order. For each gap, she asks the **first responder that has it** (ADR 0018).
 3. **Revocations are fetched before anything else.**
 4. If a phone stops answering, its unfinished gaps go to the next responder that has them.
-5. Every record is checked (signature, author membership, policies) before being appended. Bad records are rejected and fetched elsewhere.
+5. Records arrive as `firl-protocol` frames. Each is decoded strictly (`from_frame`: version supported, right kind, canonical bytes; ADR 0020), then given to `firl_rules::Group::insert` (ADR 0022). Bad signatures, equivocations and unsupported versions are refused and fetched elsewhere (`newer_peer_is_skipped_and_data_fetched_elsewhere`). A correctly signed record that breaks a rule is **stored but void**: it counts as received (everyone keeps the same log), it just has no effect. Records whose dependencies haven't arrived wait in `pending`.
+6. After each sync the phone re-posts any revocation it holds into groups where it now applies (e.g. someone it unfriended was just added).

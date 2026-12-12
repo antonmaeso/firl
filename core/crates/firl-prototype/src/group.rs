@@ -1,24 +1,22 @@
 //! One phone's copy of one group chat (a "replica").
 //!
-//! Every phone checks every message for itself. Nothing is trusted just because
-//! another phone sent it:
-//!
-//! - the author's signature must be valid,
-//! - the author must be a member (and not removed),
-//! - an author's messages are applied in order 1, 2, 3, ... (later ones wait),
-//! - an `Add` must prove the new person has met every current member,
-//! - supervised children may only be grouped with parent-approved people.
-//!
-//! A message that can't be applied *yet* (author not added yet, or an earlier
-//! number still missing) waits in `pending` until it can.
+//! The rules live in `firl-rules` ([`firl_rules::Group`]): every phone checks
+//! every message for itself and derives the same membership from the same
+//! log (ADR 0022). This wrapper adds what an app does on top: building and
+//! signing new messages, and checking them locally first, so a rule-breaking
+//! message is never sent.
 
-use crate::guardian::{Approval, GuardianCert, Supervision};
+use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
-use crate::metcert::{missing_meeting, MetCert};
+use crate::metcert::MetCert;
 use crate::sync::VersionVector;
-use std::collections::BTreeMap;
+use firl_ports::SignError;
+use firl_protocol::records::{RecordError, RecoveryCert};
+use firl_protocol::{FrameError, VersionError};
+pub use firl_rules::{Outcome, Status};
 
+/// Why a message was refused, or why it has no effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reject {
     WrongGroup,
@@ -39,34 +37,79 @@ pub enum Reject {
     BadCreate,
     AlreadyMember(PublicId),
     NotMember(PublicId),
-    /// Message from a removed member, numbered after their cut-off.
+    /// Message from a member who left or was removed, after their cut-off.
     Removed {
         author: PublicId,
         seq: u64,
     },
+    /// `deps` names the author.
+    BadDeps,
+    /// An embedded vote or revocation failed its own check.
+    BadRecord(RecordError),
+    /// An embedded record signed by someone other than the poster, or for
+    /// another group.
+    WrongRecord,
+    /// A parent-only record from someone who isn't the child's guardian.
+    NotGuardian,
+    /// The key already moved or was revoked.
+    KeyChanged(PublicId),
+    /// The key change's authority has no power over that key here.
+    NoAuthority,
+    /// A friends-signed change posted before its 48-hour wait ended.
+    NotYetEffective,
+    /// The old key cancelled this friends-signed change.
+    Cancelled,
+    /// Our own device refused to sign the message (nothing was sent).
+    SigningFailed(SignError),
+    /// Written under a protocol version this phone can't handle.
+    UnsupportedVersion(VersionError),
+    /// The bytes received weren't a valid record (`firl_protocol::from_frame`).
+    Malformed(FrameError),
 }
 
-#[derive(Debug, Clone)]
-struct Member {
-    /// `Some(n)`: removed; messages after `n` are refused.
-    removed_after: Option<u64>,
+impl From<firl_rules::Reject> for Reject {
+    fn from(r: firl_rules::Reject) -> Self {
+        use firl_rules::Reject as R;
+        match r {
+            R::WrongGroup => Reject::WrongGroup,
+            R::BadSignature => Reject::BadSignature,
+            R::UnsupportedVersion(v) => Reject::UnsupportedVersion(v),
+            R::Equivocation { author, seq } => Reject::Equivocation { author, seq },
+            R::BadDeps => Reject::BadDeps,
+            R::HaveNotMet(a, b) => Reject::HaveNotMet(a, b),
+            R::NotApprovedByParent { child, contact } => {
+                Reject::NotApprovedByParent { child, contact }
+            }
+            R::BadCreate => Reject::BadCreate,
+            R::AlreadyMember(m) => Reject::AlreadyMember(m),
+            R::NotMember(m) => Reject::NotMember(m),
+            R::Removed { author, seq } => Reject::Removed { author, seq },
+            R::BadRecord(e) => Reject::BadRecord(e),
+            R::WrongRecord => Reject::WrongRecord,
+            R::NotGuardian => Reject::NotGuardian,
+            R::KeyChanged(k) => Reject::KeyChanged(k),
+            R::NoAuthority => Reject::NoAuthority,
+            R::NotYetEffective => Reject::NotYetEffective,
+            R::Cancelled => Reject::Cancelled,
+        }
+    }
 }
 
+/// What a phone hands over so others can check a group's rules: MetCerts,
+/// guardian links, parent approvals and recovery certs.
+#[derive(Clone, Debug, Default)]
+pub struct Proofs {
+    pub certs: Vec<MetCert>,
+    pub guardians: Vec<GuardianCert>,
+    pub approvals: Vec<Approval>,
+    pub recovery: Vec<RecoveryCert>,
+}
+
+/// One phone's copy of a group.
+#[derive(Clone)]
 pub struct Replica {
     pub group: GroupId,
-    name: Option<String>,
-    /// Applied messages: author -> seq -> message. Always 1..=n with no gaps.
-    log: BTreeMap<PublicId, BTreeMap<u64, Envelope>>,
-    /// Correctly signed, but not applicable yet.
-    pending: Vec<Envelope>,
-    members: BTreeMap<PublicId, Member>,
-    /// Every valid MetCert seen in this group (from Create/Add).
-    certs: Vec<MetCert>,
-    /// Parent/child links and approvals seen in this group.
-    guardians: Vec<GuardianCert>,
-    approvals: Vec<Approval>,
-    /// Messages that were checked and refused (kept for inspection/tests).
-    pub rejected: Vec<(PublicId, u64, Reject)>,
+    inner: firl_rules::Group,
 }
 
 impl Replica {
@@ -74,15 +117,13 @@ impl Replica {
     pub fn new(group: GroupId) -> Self {
         Replica {
             group,
-            name: None,
-            log: BTreeMap::new(),
-            pending: Vec::new(),
-            members: BTreeMap::new(),
-            certs: Vec::new(),
-            guardians: Vec::new(),
-            approvals: Vec::new(),
-            rejected: Vec::new(),
+            inner: firl_rules::Group::new(group),
         }
+    }
+
+    /// The rules engine underneath (for queries such as outcomes and order).
+    pub fn rules(&self) -> &firl_rules::Group {
+        &self.inner
     }
 
     /// Starts a new group. Fails unless every pair of `members` has met (and
@@ -92,60 +133,68 @@ impl Replica {
         founder: &Identity,
         name: &str,
         mut members: Vec<PublicId>,
-        certs: Vec<MetCert>,
-        guardians: Vec<GuardianCert>,
-        approvals: Vec<Approval>,
+        proofs: Proofs,
+        now: u64,
     ) -> Result<Replica, Reject> {
         if !members.contains(&founder.id()) {
             members.push(founder.id());
         }
         members.sort();
         members.dedup();
-        if let Some((x, y)) = missing_meeting(&members, &certs) {
-            return Err(Reject::HaveNotMet(x, y));
-        }
-        let sup = Supervision {
-            guardians: &guardians,
-            approvals: &approvals,
-        };
-        if let Some((child, contact)) = sup.missing_approval(&members) {
-            return Err(Reject::NotApprovedByParent { child, contact });
-        }
-        let certs = relevant_certs(&members, certs);
-        let (guardians, approvals) = relevant_supervision(&members, guardians, approvals);
+        let same = |k: PublicId| k;
+        let certs = relevant_certs(&members, proofs.certs, same);
+        let (guardians, approvals) =
+            relevant_supervision(&members, proofs.guardians, proofs.approvals, same);
+        let recovery = relevant_recovery(&members, proofs.recovery);
         let salt: [u8; 16] = crate::identity::random_bytes();
         let group = GroupId::derive(founder.id(), &salt, name);
-        let env = Envelope::new(
-            founder,
-            group,
-            1,
-            Body::Create {
-                name: name.to_string(),
-                salt,
-                members,
-                certs,
-                guardians,
-                approvals,
-            },
-        );
+        let env = founder
+            .envelope(
+                group,
+                1,
+                Default::default(),
+                now,
+                Body::Create {
+                    name: name.to_string(),
+                    salt,
+                    members,
+                    certs,
+                    guardians,
+                    approvals,
+                    recovery,
+                },
+            )
+            .map_err(Reject::SigningFailed)?;
         let mut replica = Replica::new(group);
         replica.insert(env)?;
         Ok(replica)
     }
 
     pub fn name(&self) -> Option<&str> {
-        self.name.as_deref()
+        self.inner.name()
     }
 
-    /// Writes a new message as `me`, applies it locally and returns it so it
-    /// can be sent to others.
-    pub fn compose(&mut self, me: &Identity, body: Body) -> Result<Envelope, Reject> {
+    /// Signs `body` as `me`'s next message with the right number and
+    /// dependencies, **without** checking the rules: what a modified app
+    /// would send. Honest code uses [`compose`](Self::compose).
+    pub fn forge(&self, me: &Identity, now: u64, body: Body) -> Result<Envelope, SignError> {
+        let seq = self.last_seq(me.id()) + 1;
+        let mut deps = self.inner.version_vector();
+        deps.remove(&me.id());
+        me.envelope(self.group, seq, deps, now, body)
+    }
+
+    /// Writes a new message as `me`, checks it against the rules on a copy
+    /// first (so a message that would be void is never sent), applies it and
+    /// returns it so it can be sent to others.
+    pub fn compose(&mut self, me: &Identity, now: u64, body: Body) -> Result<Envelope, Reject> {
         if !self.is_active(me.id()) {
             return Err(Reject::NotMember(me.id()));
         }
-        let seq = self.last_seq(me.id()) + 1;
-        let env = Envelope::new(me, self.group, seq, body);
-        self.insert(env.clone())?;
+        let env = self.forge(me, now, body).map_err(Reject::SigningFailed)?;
+        let mut trial = self.inner.clone();
+        trial.insert(env.clone())?;
+        self.inner = trial;
         Ok(env)
     }
 
@@ -155,346 +204,107 @@ impl Replica {
     pub fn add(
         &mut self,
         me: &Identity,
+        now: u64,
         member: PublicId,
-        certs: Vec<MetCert>,
-        guardians: Vec<GuardianCert>,
-        approvals: Vec<Approval>,
+        proofs: Proofs,
     ) -> Result<Envelope, Reject> {
         if self.is_active(member) {
             return Err(Reject::AlreadyMember(member));
         }
         let mut everyone = self.active_members();
         everyone.push(member);
-        let mut all = certs;
-        all.extend(self.certs.iter().cloned());
-        if let Some(pair) = missing_meeting(&everyone, &all) {
-            return Err(Reject::HaveNotMet(pair.0, pair.1));
-        }
-        let mut all_g = guardians;
-        all_g.extend(self.guardians.iter().cloned());
-        let mut all_a = approvals;
-        all_a.extend(self.approvals.iter().cloned());
-        let sup = Supervision {
-            guardians: &all_g,
-            approvals: &all_a,
-        };
-        if let Some((child, contact)) = sup.missing_approval(&everyone) {
-            return Err(Reject::NotApprovedByParent { child, contact });
-        }
-        let certs = relevant_certs(&everyone, all)
+        // Records made with a key that has since moved count for the new key.
+        let cur = |k: PublicId| self.inner.current_key(k);
+        let certs = relevant_certs(&everyone, proofs.certs, cur)
             .into_iter()
-            .filter(|c| c.body.a == member || c.body.b == member)
+            .filter(|c| cur(c.body.a) == member || cur(c.body.b) == member)
             .collect();
-        let (guardians, approvals) = relevant_supervision(&everyone, all_g, all_a);
+        let (guardians, approvals) =
+            relevant_supervision(&everyone, proofs.guardians, proofs.approvals, cur);
+        let recovery = relevant_recovery(&[member], proofs.recovery);
         self.compose(
             me,
+            now,
             Body::Add {
                 member,
                 certs,
                 guardians,
                 approvals,
+                recovery,
             },
         )
     }
 
     /// Receives a message (from sync, Bluetooth, anywhere).
     ///
-    /// `Ok(())` means it was stored: applied now, or pending until it can be.
-    /// Duplicates are fine and ignored. If this message is checked and
-    /// refused, the reason is returned (and recorded in `rejected`).
+    /// `Ok(())`: applied, or waiting for something it depends on.
+    /// `Err(reason)`: refused (not stored), or stored but void; use
+    /// [`has`](Self::has) to tell which.
     pub fn insert(&mut self, env: Envelope) -> Result<(), Reject> {
-        if env.group != self.group {
-            return Err(Reject::WrongGroup);
-        }
-        if !env.verify_sig() {
-            return Err(Reject::BadSignature);
-        }
-        // Already have this exact message? Same number but different content?
-        let existing = self
-            .log
-            .get(&env.author)
-            .and_then(|m| m.get(&env.seq))
-            .or_else(|| {
-                self.pending
-                    .iter()
-                    .find(|p| p.author == env.author && p.seq == env.seq)
-            });
-        if let Some(existing) = existing {
-            return if existing.sig == env.sig {
-                Ok(())
-            } else {
-                Err(Reject::Equivocation {
-                    author: env.author,
-                    seq: env.seq,
-                })
-            };
-        }
-
-        let (author, seq) = (env.author, env.seq);
-        let rejected_before = self.rejected.len();
-        self.pending.push(env);
-        self.apply_pending();
-        match self.rejected[rejected_before..]
-            .iter()
-            .find(|(a, s, _)| *a == author && *s == seq)
-        {
-            Some((_, _, reason)) => Err(reason.clone()),
-            None => Ok(()),
-        }
-    }
-
-    /// Applies everything in `pending` that can be applied, repeatedly, since
-    /// applying one message (e.g. an Add) can unblock others.
-    fn apply_pending(&mut self) {
-        loop {
-            let mut progressed = false;
-            let mut i = 0;
-            while i < self.pending.len() {
-                match self.check(&self.pending[i]) {
-                    Check::Wait => i += 1,
-                    Check::Apply => {
-                        let env = self.pending.swap_remove(i);
-                        self.apply(env);
-                        progressed = true;
-                    }
-                    Check::Reject(reason) => {
-                        let env = self.pending.swap_remove(i);
-                        self.rejected.push((env.author, env.seq, reason));
-                        progressed = true;
-                    }
-                }
-            }
-            if !progressed {
-                break;
-            }
-        }
-    }
-
-    fn check(&self, env: &Envelope) -> Check {
-        // Nothing can be applied before the group's Create message.
-        if self.name.is_none() {
-            return match &env.body {
-                Body::Create {
-                    name,
-                    salt,
-                    members,
-                    certs,
-                    guardians,
-                    approvals,
-                } => {
-                    let sup = Supervision {
-                        guardians,
-                        approvals,
-                    };
-                    if env.seq != 1
-                        || GroupId::derive(env.author, salt, name) != self.group
-                        || !members.contains(&env.author)
-                    {
-                        Check::Reject(Reject::BadCreate)
-                    } else if let Some((x, y)) = missing_meeting(members, certs) {
-                        Check::Reject(Reject::HaveNotMet(x, y))
-                    } else if let Some((child, contact)) = sup.missing_approval(members) {
-                        Check::Reject(Reject::NotApprovedByParent { child, contact })
-                    } else {
-                        Check::Apply
-                    }
-                }
-                _ => Check::Wait,
-            };
-        }
-        if matches!(env.body, Body::Create { .. }) {
-            return Check::Reject(Reject::BadCreate);
-        }
-
-        // Is the author allowed to post this message?
-        match self.members.get(&env.author) {
-            None => return Check::Wait, // maybe their Add hasn't arrived yet
-            Some(Member {
-                removed_after: Some(last),
-            }) if env.seq > *last => {
-                return Check::Reject(Reject::Removed {
-                    author: env.author,
-                    seq: env.seq,
-                });
-            }
-            Some(_) => {}
-        }
-        // Apply each author's messages strictly in order.
-        if env.seq != self.last_seq(env.author) + 1 {
-            return Check::Wait;
-        }
-
-        match &env.body {
-            Body::Create { .. } => unreachable!(),
-            Body::Text(_) => Check::Apply,
-            Body::Add {
-                member,
-                certs,
-                guardians,
-                approvals,
-            } => {
-                if self.is_active(*member) {
-                    return Check::Reject(Reject::AlreadyMember(*member));
-                }
-                let all_g: Vec<GuardianCert> = guardians
-                    .iter()
-                    .chain(self.guardians.iter())
-                    .cloned()
-                    .collect();
-                let all_a: Vec<Approval> = approvals
-                    .iter()
-                    .chain(self.approvals.iter())
-                    .cloned()
-                    .collect();
-                let sup = Supervision {
-                    guardians: &all_g,
-                    approvals: &all_a,
-                };
-                // The key rule: the new person must have met every member.
-                for existing in self.active_members() {
-                    let met = certs
-                        .iter()
-                        .chain(self.certs.iter())
-                        .any(|c| c.connects(*member, existing) && c.verify());
-                    if !met {
-                        return Check::Reject(Reject::HaveNotMet(*member, existing));
-                    }
-                    // The parent rule, checked in both directions.
-                    if let Some((child, contact)) = sup.missing_approval(&[*member, existing]) {
-                        return Check::Reject(Reject::NotApprovedByParent { child, contact });
-                    }
-                }
-                Check::Apply
-            }
-            Body::Remove { member, .. } => {
-                if self.is_active(*member) {
-                    Check::Apply
-                } else {
-                    Check::Reject(Reject::NotMember(*member))
-                }
-            }
-        }
-    }
-
-    fn apply(&mut self, env: Envelope) {
-        match &env.body {
-            Body::Create {
-                name,
-                members,
-                certs,
-                guardians,
-                approvals,
-                ..
-            } => {
-                self.name = Some(name.clone());
-                for m in members {
-                    self.members.insert(
-                        *m,
-                        Member {
-                            removed_after: None,
-                        },
-                    );
-                }
-                self.certs
-                    .extend(certs.iter().filter(|c| c.verify()).cloned());
-                self.guardians
-                    .extend(guardians.iter().filter(|g| g.verify()).cloned());
-                self.approvals
-                    .extend(approvals.iter().filter(|a| a.verify()).cloned());
-            }
-            Body::Add {
-                member,
-                certs,
-                guardians,
-                approvals,
-            } => {
-                self.members.insert(
-                    *member,
-                    Member {
-                        removed_after: None,
-                    },
-                );
-                self.certs
-                    .extend(certs.iter().filter(|c| c.verify()).cloned());
-                self.guardians
-                    .extend(guardians.iter().filter(|g| g.verify()).cloned());
-                self.approvals
-                    .extend(approvals.iter().filter(|a| a.verify()).cloned());
-            }
-            Body::Remove { member, last_seq } => {
-                self.members.insert(
-                    *member,
-                    Member {
-                        removed_after: Some(*last_seq),
-                    },
-                );
-            }
-            Body::Text(_) => {}
-        }
-        self.log.entry(env.author).or_default().insert(env.seq, env);
+        self.inner.insert(env).map_err(Reject::from)
     }
 
     // ---------- queries ----------
 
     pub fn is_active(&self, id: PublicId) -> bool {
-        matches!(
-            self.members.get(&id),
-            Some(Member {
-                removed_after: None
-            })
-        )
+        self.inner.is_active(id)
+    }
+
+    pub fn status(&self, id: PublicId) -> Option<Status> {
+        self.inner.status(id)
     }
 
     pub fn active_members(&self) -> Vec<PublicId> {
-        self.members
-            .iter()
-            .filter(|(_, m)| m.removed_after.is_none())
-            .map(|(id, _)| *id)
-            .collect()
+        self.inner.active_members()
     }
 
-    /// Highest message number applied from `author` (0 if none).
+    /// Is this message stored (applied or void)?
+    pub fn has(&self, author: PublicId, seq: u64) -> bool {
+        self.inner.has(author, seq)
+    }
+
+    pub fn outcome(&self, author: PublicId, seq: u64) -> Option<&Outcome> {
+        self.inner.outcome(author, seq)
+    }
+
+    /// Highest message number stored from `author` (0 if none).
     pub fn last_seq(&self, author: PublicId) -> u64 {
-        self.log
-            .get(&author)
-            .and_then(|m| m.keys().next_back().copied())
-            .unwrap_or(0)
+        self.inner.last_seq(author)
     }
 
     /// "What I have": the highest number from each author.
     pub fn version_vector(&self) -> VersionVector {
-        VersionVector(self.log.keys().map(|a| (*a, self.last_seq(*a))).collect())
+        VersionVector(self.inner.version_vector())
     }
 
-    /// Messages `from..=to` by `author` (only ones this phone has applied).
+    /// Messages `from..=to` by `author` (stored ones).
     pub fn range(&self, author: PublicId, from: u64, to: u64) -> Vec<Envelope> {
-        self.log
-            .get(&author)
-            .map(|m| m.range(from..=to).map(|(_, e)| e.clone()).collect())
-            .unwrap_or_default()
+        self.inner.range(author, from, to)
     }
 
-    /// All chat texts as (author, seq, text), sorted by author then number.
-    pub fn texts(&self) -> Vec<(PublicId, u64, String)> {
-        self.log
-            .values()
-            .flat_map(|m| m.values())
-            .filter_map(|e| match &e.body {
-                Body::Text(t) => Some((e.author, e.seq, t.clone())),
-                _ => None,
-            })
-            .collect()
+    /// Applied chat texts as (author, seq, text), sorted by author then number.
+    pub fn chats(&self) -> Vec<(PublicId, u64, &firl_protocol::records::Sealed)> {
+        self.inner.chats()
+    }
+
+    /// Should `me` post a `Seen` to acknowledge a membership change?
+    pub fn needs_ack(&self, me: PublicId) -> bool {
+        self.is_active(me) && self.inner.needs_ack(me)
+    }
+
+    /// The key `id` uses now in this group (after any moves).
+    pub fn current_key(&self, id: PublicId) -> PublicId {
+        self.inner.current_key(id)
+    }
+
+    /// Is this revocation already in the group's log?
+    pub fn has_revocation(&self, r: &firl_protocol::records::GroupRevocation) -> bool {
+        self.inner.has_revocation(r)
     }
 
     pub fn pending_count(&self) -> usize {
-        self.pending.len()
+        self.inner.pending_count()
     }
-}
-
-enum Check {
-    Apply,
-    Wait,
-    Reject(Reject),
 }
 
 /// Keeps only valid guardian links and approvals that concern `members`.
@@ -502,16 +312,18 @@ fn relevant_supervision(
     members: &[PublicId],
     guardians: Vec<GuardianCert>,
     approvals: Vec<Approval>,
+    cur: impl Fn(PublicId) -> PublicId,
 ) -> (Vec<GuardianCert>, Vec<Approval>) {
     let mut g: Vec<GuardianCert> = Vec::new();
     for x in guardians {
-        if members.contains(&x.body.child) && x.verify() && !g.iter().any(|o| o.body == x.body) {
+        let inside = members.contains(&cur(x.body.child));
+        if inside && x.verify() && !g.iter().any(|o| o.body == x.body) {
             g.push(x);
         }
     }
     let mut a: Vec<Approval> = Vec::new();
     for x in approvals {
-        let inside = members.contains(&x.child) && members.contains(&x.contact);
+        let inside = members.contains(&cur(x.child)) && members.contains(&cur(x.contact));
         let dup = a.iter().any(|o| o.sig == x.sig);
         if inside && !dup && x.verify() {
             a.push(x);
@@ -520,13 +332,30 @@ fn relevant_supervision(
     (g, a)
 }
 
-/// Keeps only valid certs between pairs of `members`.
-fn relevant_certs(members: &[PublicId], certs: Vec<MetCert>) -> Vec<MetCert> {
+/// Keeps only valid certs between pairs of `members` (by current key).
+fn relevant_certs(
+    members: &[PublicId],
+    certs: Vec<MetCert>,
+    cur: impl Fn(PublicId) -> PublicId,
+) -> Vec<MetCert> {
     let mut out: Vec<MetCert> = Vec::new();
     for c in certs {
-        let inside = members.contains(&c.body.a) && members.contains(&c.body.b);
+        let inside = members.contains(&cur(c.body.a)) && members.contains(&cur(c.body.b));
         let dup = out.iter().any(|o| o.body == c.body);
         if inside && !dup && c.verify() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One valid recovery cert per member (the first given), only for `members`.
+fn relevant_recovery(members: &[PublicId], certs: Vec<RecoveryCert>) -> Vec<RecoveryCert> {
+    let mut out: Vec<RecoveryCert> = Vec::new();
+    for c in certs {
+        let inside = members.contains(&c.body.key);
+        let dup = out.iter().any(|o| o.body.key == c.body.key);
+        if inside && !dup && c.verify().is_ok() {
             out.push(c);
         }
     }

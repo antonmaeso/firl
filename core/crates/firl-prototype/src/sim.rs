@@ -5,12 +5,20 @@
 //! messages it passes on. `links` can restrict who can reach whom, e.g. to
 //! model "only Alice and Bob are in Bluetooth range, no internet".
 
-use crate::group::{Reject, Replica};
+use crate::group::{Proofs, Reject, Replica};
 use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
-use crate::message::{Body, GroupId};
+use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
 use crate::sync::{respond, Fetch, Planner, Request, Response};
+use firl_crypto::recovery::{RecoveryError, RecoverySecret};
+use firl_engine::sessions::{Received, Sessions};
+use firl_ports::Store;
+use firl_protocol::records::{
+    ApprovalRevocation, Authority, ContactRevocation, DeviceKeys, Direct, GroupRevocation,
+    GuardianshipEnd, KeyChange, KeyRotation, RecoveryBody, RecoveryCert, RemovalVote, RotationBody,
+};
+use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
 pub struct Phone {
@@ -30,6 +38,58 @@ pub struct Phone {
     pub fetches_before_dropping: Option<usize>,
     /// A malicious phone that edits the text of messages it passes on.
     pub tamper: bool,
+    /// When this phone answers a sync, its frames carry a newer protocol
+    /// version than everyone else's (a phone that updated first).
+    pub newer_protocol: bool,
+    /// Revocations this phone holds and posts into its groups wherever they
+    /// apply (again after every sync, e.g. when someone is added later).
+    pub held: Vec<GroupRevocation>,
+    /// This phone's own recovery cert (its recovery key; ADR 0023).
+    pub recovery_cert: Option<RecoveryCert>,
+    /// Recovery certs of the people this phone has met.
+    pub contact_recovery: Vec<RecoveryCert>,
+    /// Key changes this phone holds and posts into groups where they apply.
+    pub moves: Vec<KeyChange>,
+    /// Encryption state: Olm and Megolm sessions (ADR 0024).
+    pub crypto: Sessions,
+    /// This phone's signed encryption keys, handed over at meetings.
+    pub device_keys: DeviceKeys,
+    /// Where the phone keeps its state across restarts (roadmap 1.7). The
+    /// simulator saves after every change.
+    pub store: Option<Box<dyn Store>>,
+    /// Key for the encryption sessions' saved form (on a real phone, kept
+    /// with the database key, wrapped by secure hardware).
+    pub pickle_key: [u8; 32],
+}
+
+impl Phone {
+    fn fresh(name: &str, identity: Identity, latency_ms: u32, now: u64) -> Phone {
+        let crypto = Sessions::new(identity.id());
+        let device_keys = crypto
+            .device_keys(now, |b| identity.sign(b))
+            .expect("software keys always sign");
+        Phone {
+            name: name.to_string(),
+            identity,
+            contacts: Vec::new(),
+            guardians: Vec::new(),
+            approvals: Vec::new(),
+            groups: HashMap::new(),
+            online: true,
+            latency_ms,
+            fetches_before_dropping: None,
+            tamper: false,
+            newer_protocol: false,
+            held: Vec::new(),
+            recovery_cert: None,
+            contact_recovery: Vec::new(),
+            moves: Vec::new(),
+            crypto,
+            device_keys,
+            store: None,
+            pickle_key: crate::identity::random_bytes(),
+        }
+    }
 }
 
 /// What happened during one sync, in a readable form.
@@ -55,6 +115,12 @@ pub struct Sim {
     /// `None`: every online phone can reach every other (internet).
     /// `Some(pairs)`: only these pairs can reach each other (e.g. Bluetooth).
     pub links: Option<BTreeSet<(usize, usize)>>,
+    /// The recovery words each person wrote down at setup (kept off the
+    /// phone, so losing the phone doesn't lose them).
+    pub paper: HashMap<String, String>,
+    /// Pairwise (Olm) messages waiting for their receiver to be reachable,
+    /// e.g. session keys for someone who is offline.
+    pub mail: Vec<Direct>,
 }
 
 impl Sim {
@@ -63,24 +129,34 @@ impl Sim {
         let phones = names
             .iter()
             .enumerate()
-            .map(|(i, n)| Phone {
-                name: n.to_string(),
-                identity: Identity::generate(),
-                contacts: Vec::new(),
-                guardians: Vec::new(),
-                approvals: Vec::new(),
-                groups: HashMap::new(),
-                online: true,
-                latency_ms: 50 * (i as u32 + 1),
-                fetches_before_dropping: None,
-                tamper: false,
-            })
+            .map(|(i, n)| Phone::fresh(n, Identity::generate(), 50 * (i as u32 + 1), 1_000_000))
             .collect();
-        Sim {
+        let mut sim = Sim {
             phones,
             now: 1_000_000,
             links: None,
+            paper: HashMap::new(),
+            mail: Vec::new(),
+        };
+        // Everyone sets up a recovery key and writes down the words.
+        for i in 0..sim.phones.len() {
+            let (cert, words) = setup_recovery(&sim.phones[i].identity, sim.now);
+            sim.phones[i].recovery_cert = Some(cert);
+            sim.paper.insert(sim.phones[i].name.clone(), words);
         }
+        sim
+    }
+
+    /// Gives `name`'s (still empty) phone another identity, e.g. one whose
+    /// signer a test can lock; its encryption keys and recovery are set up
+    /// again for that identity.
+    pub fn set_identity(&mut self, name: &str, identity: Identity) {
+        let i = self.idx(name);
+        let p = &self.phones[i];
+        self.phones[i] = Phone::fresh(name, identity, p.latency_ms, self.now);
+        let (cert, words) = setup_recovery(&self.phones[i].identity, self.now);
+        self.phones[i].recovery_cert = Some(cert);
+        self.paper.insert(name.to_string(), words);
     }
 
     pub fn idx(&self, name: &str) -> usize {
@@ -149,7 +225,90 @@ impl Sim {
         assert_eq!(cert.body, cert_b.body);
         self.phones[ia].contacts.push(cert.clone());
         self.phones[ib].contacts.push(cert_b);
+        // Recovery public keys are exchanged at meetings too (PLAN.md §3.5).
+        let (ra, rb) = (
+            self.phones[ia].recovery_cert.clone(),
+            self.phones[ib].recovery_cert.clone(),
+        );
+        self.phones[ia].contact_recovery.extend(rb);
+        self.phones[ib].contact_recovery.extend(ra);
+        // And encryption keys: a pairwise Olm session starts right there.
+        self.pair(ia, ib);
+        self.persist_all();
         Ok(cert)
+    }
+
+    /// `a` and `b` swap signed encryption keys and set up an Olm session
+    /// (a's Hello, b's reply).
+    fn pair(&mut self, a: usize, b: usize) {
+        let (ka, kb) = (
+            self.phones[a].device_keys.clone(),
+            self.phones[b].device_keys.clone(),
+        );
+        self.phones[a].crypto.add_peer(kb).expect("signed keys");
+        self.phones[b].crypto.add_peer(ka).expect("signed keys");
+        let to = self.phones[b].identity.id();
+        let hello = self.phones[a].crypto.start(to).expect("keys added");
+        self.post_direct(hello);
+    }
+
+    /// Sends a pairwise message: delivered now if the receiver is
+    /// reachable, otherwise kept in `mail` until it is. Replies (a Hello
+    /// back) go the same way.
+    fn post_direct(&mut self, d: Direct) {
+        let to = self.phones.iter().position(|p| p.identity.id() == d.to);
+        let from = self.phones.iter().position(|p| p.identity.id() == d.from);
+        match (from, to) {
+            (Some(f), Some(t)) if self.can_reach(f, t) => {
+                if let Ok(Received::Hello { reply: Some(r) }) = self.phones[t].crypto.receive(&d) {
+                    self.post_direct(r);
+                }
+            }
+            (_, Some(_)) => self.mail.push(d),
+            // Nobody holds that key any more (a lost phone): dropped.
+            (_, None) => {}
+        }
+    }
+
+    /// Delivers waiting pairwise messages to everyone now reachable.
+    pub fn deliver_mail(&mut self) {
+        for d in std::mem::take(&mut self.mail) {
+            self.post_direct(d);
+        }
+        self.persist_all();
+    }
+
+    /// Gives `who`'s phone a store and saves its state there; from now on
+    /// it is saved after every change.
+    pub fn attach_store(&mut self, who: &str, store: Box<dyn Store>) {
+        let i = self.idx(who);
+        self.phones[i].store = Some(store);
+        crate::persist::save(&mut self.phones[i]).expect("store works");
+    }
+
+    /// Saves every phone that has a store.
+    fn persist_all(&mut self) {
+        for p in &mut self.phones {
+            crate::persist::save(p).expect("store works");
+        }
+    }
+
+    /// `who`'s app is killed and started again: everything in memory is
+    /// gone and the phone loads what its store holds. The identity key
+    /// survives (it's in secure hardware), and so do the simulator's knobs.
+    pub fn restart(&mut self, who: &str) -> Result<(), crate::persist::LoadError> {
+        let i = self.idx(who);
+        let old = &mut self.phones[i];
+        let mut fresh = Phone::fresh(&old.name, old.identity.clone(), old.latency_ms, self.now);
+        fresh.store = old.store.take();
+        fresh.pickle_key = old.pickle_key;
+        fresh.online = old.online;
+        fresh.tamper = old.tamper;
+        fresh.newer_protocol = old.newer_protocol;
+        fresh.fetches_before_dropping = old.fetches_before_dropping;
+        let result = crate::persist::load(&mut fresh);
+        self.phones[i] = fresh;
+        result
     }
 
     /// Meet normally: scanned within a few seconds, phones close together.
@@ -170,23 +329,29 @@ impl Sim {
     /// supervised by the parent.
     pub fn make_guardian(&mut self, parent: &str, child: &str) {
         let (pi, ci) = (self.idx(parent), self.idx(child));
-        let cert = GuardianCert::create(
+        let cert = crate::guardian::link(
             &self.phones[pi].identity,
             &self.phones[ci].identity,
             self.now,
-        );
+        )
+        .expect("software keys always sign");
         self.phones[pi].guardians.push(cert.clone());
         self.phones[ci].guardians.push(cert);
+        self.persist_all();
     }
 
     /// `parent` approves `contact` for `child`. The approval is shared with
     /// the child and the contact so either can show it later.
     pub fn approve(&mut self, parent: &str, child: &str, contact: &str) {
         let (pi, ci, oi) = (self.idx(parent), self.idx(child), self.idx(contact));
-        let a = Approval::new(&self.phones[pi].identity, self.id(child), self.id(contact));
+        let a = self.phones[pi]
+            .identity
+            .approve(self.id(child), self.id(contact), self.now)
+            .expect("software keys always sign");
         for i in [pi, ci, oi] {
             self.phones[i].approvals.push(a.clone());
         }
+        self.persist_all();
     }
 
     /// `founder` creates a group with `members`. The members hand over their
@@ -216,15 +381,18 @@ impl Sim {
             .iter()
             .flat_map(|&i| self.phones[i].approvals.clone())
             .collect();
+        let recovery = everyone
+            .iter()
+            .filter_map(|&i| self.phones[i].recovery_cert.clone())
+            .collect();
         let fi = self.idx(founder);
-        let replica = Replica::create(
-            &self.phones[fi].identity,
-            name,
-            ids,
+        let proofs = Proofs {
             certs,
             guardians,
             approvals,
-        )?;
+            recovery,
+        };
+        let replica = Replica::create(&self.phones[fi].identity, name, ids, proofs, self.now)?;
         let group = replica.group;
         let create = replica.range(self.id(founder), 1, 1);
         self.phones[fi].groups.insert(group, replica);
@@ -237,6 +405,7 @@ impl Sim {
             }
             self.phones[mi].groups.insert(group, r);
         }
+        self.persist_all();
         Ok(group)
     }
 
@@ -244,6 +413,7 @@ impl Sim {
     /// receives a copy of the adder's group history.
     pub fn add_member(&mut self, adder: &str, new: &str, group: GroupId) -> Result<(), Reject> {
         let (ai, ni) = (self.idx(adder), self.idx(new));
+        let now = self.now;
         let new_id = self.phones[ni].identity.id();
         let certs = self.phones[ni].contacts.clone();
         let guardians = self.phones[ni].guardians.clone();
@@ -251,12 +421,19 @@ impl Sim {
         // approved the newcomer, or approved the adder).
         let mut approvals = self.phones[ni].approvals.clone();
         approvals.extend(self.phones[ai].approvals.clone());
+        let recovery = self.phones[ni].recovery_cert.clone();
         let identity = self.phones[ai].identity.clone();
         let replica = self.phones[ai]
             .groups
             .get_mut(&group)
             .expect("adder in group");
-        replica.add(&identity, new_id, certs, guardians, approvals)?;
+        let proofs = Proofs {
+            certs,
+            guardians,
+            approvals,
+            recovery: recovery.into_iter().collect(),
+        };
+        replica.add(&identity, now, new_id, proofs)?;
         let history: Vec<_> = replica
             .version_vector()
             .0
@@ -265,31 +442,316 @@ impl Sim {
             .collect();
         let mut r = Replica::new(group);
         for env in history {
-            r.insert(env)?;
+            // Void messages are part of the history too; only their effect is nil.
+            let _ = r.insert(env);
         }
         self.phones[ni].groups.insert(group, r);
+        self.ack(new, group);
+        self.persist_all();
         Ok(())
     }
 
-    /// `who` posts a message. It only exists on their phone until others sync.
+    /// `who` posts a chat message, encrypted for the group's other active
+    /// members (a new Megolm session, with keys sent over Olm, whenever they
+    /// changed). It only exists on their phone until others sync.
     pub fn send(&mut self, who: &str, group: GroupId, text: &str) {
-        self.compose(who, group, Body::Text(text.to_string()))
+        self.deliver_mail();
+        let i = self.idx(who);
+        let readers = self.phones[i].groups[&group]
+            .active_members()
+            .into_iter()
+            .collect();
+        let now = self.now;
+        let sealing = self.phones[i]
+            .crypto
+            .seal(group, &readers, now, text.as_bytes());
+        for d in sealing.shares {
+            self.post_direct(d);
+        }
+        self.compose(who, group, Body::Chat(sealing.sealed))
             .expect("send works");
     }
 
     pub fn compose(&mut self, who: &str, group: GroupId, body: Body) -> Result<(), Reject> {
         let i = self.idx(who);
         let identity = self.phones[i].identity.clone();
+        let now = self.now;
         self.phones[i]
             .groups
             .get_mut(&group)
             .expect("in group")
-            .compose(&identity, body)?;
+            .compose(&identity, now, body)?;
+        self.persist_all();
         Ok(())
+    }
+
+    /// What an honest phone does after receiving a membership change it
+    /// hadn't acknowledged: posts a content-free `Seen`, so the change can
+    /// become final (ADR 0022).
+    pub fn ack(&mut self, who: &str, group: GroupId) {
+        let me = self.id(who);
+        let wi = self.idx(who);
+        if self.phones[wi]
+            .groups
+            .get(&group)
+            .is_some_and(|r| r.needs_ack(me))
+        {
+            let _ = self.compose(who, group, Body::Seen);
+        }
+    }
+
+    /// `who` leaves `group`.
+    pub fn leave(&mut self, who: &str, group: GroupId) -> Result<(), Reject> {
+        self.compose(who, group, Body::Leave)
+    }
+
+    /// `voter` votes to remove `target` from `group` (ADR 0010).
+    pub fn vote(&mut self, voter: &str, target: &str, group: GroupId) -> Result<(), Reject> {
+        let (vi, target) = (self.idx(voter), self.id(target));
+        let now = self.now;
+        let vote = RemovalVote::sign(group, self.id(voter), target, now, |b| {
+            self.phones[vi].identity.sign(b)
+        })
+        .map_err(Reject::SigningFailed)?;
+        self.compose(voter, group, Body::Vote(vote))
+    }
+
+    /// `by` unfriends `other` (ADR 0005). `by`'s phone posts the unfriend
+    /// into every group they share, where it takes effect (`by` leaves). It
+    /// isn't posted anywhere else: other groups don't need to know.
+    pub fn unfriend(&mut self, by: &str, other: &str) -> ContactRevocation {
+        let bi = self.idx(by);
+        let r = self.phones[bi]
+            .identity
+            .unfriend(self.id(other), self.now)
+            .expect("software keys always sign");
+        self.phones[bi]
+            .held
+            .push(GroupRevocation::Contact(r.clone()));
+        self.post_held(by);
+        self.persist_all();
+        r
+    }
+
+    /// `parent` withdraws approval of `contact` for `child` (ADR 0009). The
+    /// record reaches the child and the contact, whose phones post it into
+    /// the groups they're in.
+    pub fn revoke_approval(
+        &mut self,
+        parent: &str,
+        child: &str,
+        contact: &str,
+    ) -> ApprovalRevocation {
+        let pi = self.idx(parent);
+        let (c, k, now) = (self.id(child), self.id(contact), self.now);
+        let r = ApprovalRevocation::sign(self.id(parent), c, k, now, |b| {
+            self.phones[pi].identity.sign(b)
+        })
+        .expect("software keys always sign");
+        for who in [child, contact] {
+            let wi = self.idx(who);
+            self.phones[wi]
+                .held
+                .push(GroupRevocation::Approval(r.clone()));
+            self.post_held(who);
+        }
+        self.persist_all();
+        r
+    }
+
+    /// `parent` ends supervision of `child`; the child's phone posts it.
+    pub fn end_guardianship(&mut self, parent: &str, child: &str) -> GuardianshipEnd {
+        let pi = self.idx(parent);
+        let (c, now) = (self.id(child), self.now);
+        let r = GuardianshipEnd::sign(self.id(parent), c, now, |b| {
+            self.phones[pi].identity.sign(b)
+        })
+        .expect("software keys always sign");
+        let ci = self.idx(child);
+        self.phones[ci]
+            .held
+            .push(GroupRevocation::GuardianshipEnd(r.clone()));
+        self.post_held(child);
+        self.persist_all();
+        r
+    }
+
+    /// Posts each revocation `who` holds into each of their groups where it
+    /// applies and isn't stored yet:
+    /// - an unfriend only where both people are active (it's private;
+    ///   anywhere else it would tell people who aren't involved);
+    /// - an approval revocation in every group the child is in, so that a
+    ///   racing add of that contact is void ("revocations win");
+    /// - a guardianship end in every group the child is in.
+    pub fn post_held(&mut self, who: &str) {
+        let wi = self.idx(who);
+        let me = self.id(who);
+        let held = self.phones[wi].held.clone();
+        let mut groups: Vec<GroupId> = self.phones[wi].groups.keys().copied().collect();
+        groups.sort();
+        for r in held {
+            let needs: Vec<PublicId> = match &r {
+                GroupRevocation::Contact(c) => vec![c.by, c.other],
+                GroupRevocation::Approval(a) => vec![a.child],
+                GroupRevocation::GuardianshipEnd(e) => vec![e.child],
+            };
+            for g in &groups {
+                let rep = &self.phones[wi].groups[g];
+                let applies = rep.is_active(me) && needs.iter().all(|p| rep.is_active(*p));
+                if applies && !rep.has_revocation(&r) {
+                    // Can fail only if `who` just left this group; then skip.
+                    let _ = self.compose(who, *g, Body::Revoke(r.clone()));
+                }
+            }
+        }
+        // Key changes go into every group where the changed key is still
+        // active (ADR 0023).
+        for change in self.phones[wi].moves.clone() {
+            let key = match &change {
+                KeyChange::Rotation { rotation, .. } => rotation.body.old,
+                KeyChange::Revocation(r) => r.body.key,
+                KeyChange::Cancel(_) => continue,
+            };
+            for g in &groups {
+                let rep = &self.phones[wi].groups[g];
+                if rep.is_active(me) && rep.is_active(key) {
+                    let _ = self.compose(who, *g, Body::KeyChange(change.clone()));
+                }
+            }
+        }
+    }
+
+    /// `who` loses their phone: a new, empty phone with a new key replaces
+    /// it. Returns the old phone's identity (e.g. for a thief to use).
+    pub fn lose_phone(&mut self, who: &str) -> Identity {
+        let i = self.idx(who);
+        let p = &mut self.phones[i];
+        let fresh = Phone::fresh(&p.name, Identity::generate(), p.latency_ms, self.now);
+        std::mem::replace(p, fresh).identity
+    }
+
+    /// The words `who` wrote down at setup.
+    pub fn recovery_words(&self, who: &str) -> String {
+        self.paper[who].clone()
+    }
+
+    /// `who`'s new phone restores from the recovery words (PLAN.md §3.5):
+    /// 1. it finds the old key: a reachable contact who holds a recovery
+    ///    cert for this recovery key hands it over (checked);
+    /// 2. it signs "old key → this phone's key" with the recovery key and
+    ///    its own key, and makes a fresh recovery cert for the new key;
+    /// 3. each reachable contact who knew the old key takes the move, posts
+    ///    it into the groups they share, and hands back their MetCert,
+    ///    their recovery cert and those groups' histories.
+    ///
+    /// Message history from before is not recovered (fresh start).
+    pub fn recover_from_words(&mut self, who: &str, words: &str) -> Result<(), RecoverError> {
+        let secret = RecoverySecret::from_words(words).map_err(RecoverError::Words)?;
+        let r = secret.public_key();
+        let wi = self.idx(who);
+        let reachable: Vec<usize> = (0..self.phones.len())
+            .filter(|&p| self.can_reach(wi, p))
+            .collect();
+        let old_cert = reachable
+            .iter()
+            .flat_map(|&p| self.phones[p].contact_recovery.iter())
+            .find(|c| c.body.recovery == Some(r) && c.verify().is_ok())
+            .cloned()
+            .ok_or(RecoverError::NobodyKnowsThisKey)?;
+        let old = old_cert.body.key;
+        let identity = self.phones[wi].identity.clone();
+        let new = identity.id();
+        let body = RotationBody {
+            version: ProtocolVersion::CURRENT,
+            old,
+            new,
+            created_at: self.now,
+            authority: Authority::RecoveryKey(r),
+        };
+        let rotation = KeyRotation::sign(body, |key, bytes| {
+            if key == r {
+                Ok(secret.sign(bytes).expect("infallible"))
+            } else {
+                identity.sign(bytes)
+            }
+        })
+        .map_err(|_| RecoverError::SigningFailed)?;
+        let rbody = RecoveryBody {
+            version: ProtocolVersion::CURRENT,
+            key: new,
+            recovery: Some(r),
+            friends: Vec::new(),
+            created_at: self.now,
+        };
+        let new_cert = RecoveryCert::sign(
+            rbody,
+            |b| identity.sign(b),
+            |b| Ok(secret.sign(b).expect("infallible")),
+        )
+        .map_err(|_| RecoverError::SigningFailed)?;
+        self.phones[wi].recovery_cert = Some(new_cert.clone());
+        let change = KeyChange::Rotation {
+            rotation,
+            recovery: Some(new_cert),
+        };
+        for p in reachable {
+            let knew = self.phones[p]
+                .contacts
+                .iter()
+                .find(|c| c.body.a == old || c.body.b == old);
+            let Some(cert) = knew.cloned() else { continue };
+            // A new pairwise session with the new phone (its keys are signed
+            // by the new key, which the move vouches for).
+            self.pair(wi, p);
+            self.phones[p].moves.push(change.clone());
+            let name = self.phones[p].name.clone();
+            self.post_held(&name);
+            // Hand-over to the new phone.
+            let their_recovery = self.phones[p].recovery_cert.clone();
+            let histories: Vec<(GroupId, Vec<Envelope>)> = self.phones[p]
+                .groups
+                .iter()
+                .filter(|(_, rep)| rep.is_active(new))
+                .map(|(g, rep)| {
+                    let all = rep
+                        .version_vector()
+                        .0
+                        .iter()
+                        .flat_map(|(a, n)| rep.range(*a, 1, *n))
+                        .collect();
+                    (*g, all)
+                })
+                .collect();
+            let phone = &mut self.phones[wi];
+            phone.contacts.push(cert);
+            phone.contact_recovery.extend(their_recovery);
+            for (g, history) in histories {
+                let rep = phone.groups.entry(g).or_insert_with(|| Replica::new(g));
+                for env in history {
+                    let _ = rep.insert(env);
+                }
+            }
+        }
+        let groups: Vec<GroupId> = self.phones[wi].groups.keys().copied().collect();
+        for g in groups {
+            self.ack(who, g);
+        }
+        self.persist_all();
+        Ok(())
+    }
+
+    /// `who`'s phone makes and holds a key change (e.g. the device revoking
+    /// itself), posting it into its groups.
+    pub fn hold_key_change(&mut self, who: &str, change: KeyChange) {
+        let wi = self.idx(who);
+        self.phones[wi].moves.push(change);
+        self.post_held(who);
+        self.persist_all();
     }
 
     /// `who` syncs `group` with every phone it can reach.
     pub fn sync(&mut self, who: &str, group: GroupId) -> SyncReport {
+        self.deliver_mail();
         let me = self.idx(who);
         let my_id = self.phones[me].identity.id();
         let mut report = SyncReport::default();
@@ -330,6 +792,11 @@ impl Sim {
             .iter()
             .map(|&p| self.phones[p].name.clone())
             .collect();
+        // What arrived may make a held revocation apply (e.g. someone this
+        // phone unfriended was just added).
+        self.post_held(who);
+        self.ack(who, group);
+        self.persist_all();
         report
     }
 
@@ -382,19 +849,44 @@ impl Sim {
             };
             if self.phones[p].tamper {
                 for m in &mut msgs {
-                    if let Body::Text(t) = &mut m.body {
-                        *t = format!("{t} (edited by {peer_name})");
+                    if let Body::Chat(sealed) = &mut m.body {
+                        sealed.ciphertext[0] ^= 1;
                     }
                 }
             }
             let mut got_all = msgs.len() as u64 == f.to - f.from + 1;
-            for m in msgs {
+            // Every message crosses the "network" as a protocol frame.
+            let mut frames: Vec<Vec<u8>> = msgs.iter().map(to_frame).collect();
+            if self.phones[p].newer_protocol {
+                // Header version CURRENT + 1 (one varint byte while < 128).
+                for fr in &mut frames {
+                    fr[0] = ProtocolVersion::CURRENT.0 as u8 + 1;
+                }
+            }
+            for frame in frames {
+                let m = match from_frame::<Envelope>(&frame) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        got_all = false;
+                        let author = self.name_of(f.author);
+                        report
+                            .rejected
+                            .push((peer_name.clone(), author, 0, Reject::Malformed(e)));
+                        continue;
+                    }
+                };
                 let (author, seq) = (m.author, m.seq);
-                match self.phones[me].groups.get_mut(&group).unwrap().insert(m) {
-                    Ok(()) => {
+                let replica = self.phones[me].groups.get_mut(&group).unwrap();
+                let result = replica.insert(m);
+                // Stored (applied, void, or waiting for its dependencies):
+                // void messages are part of everyone's log too.
+                let stored = result.is_ok() || replica.has(author, seq);
+                match result {
+                    _ if stored => {
                         planner.on_received(author, seq);
                         report.received += 1;
                     }
+                    Ok(()) => unreachable!("Ok means stored or pending"),
                     Err(reason) => {
                         got_all = false;
                         report.rejected.push((
@@ -413,15 +905,82 @@ impl Sim {
         }
     }
 
-    /// Chat texts on `who`'s phone as "Author#seq: text", sorted.
-    pub fn texts(&self, who: &str, group: GroupId) -> Vec<String> {
-        let replica = &self.phones[self.idx(who)].groups[&group];
-        let mut out: Vec<String> = replica
-            .texts()
+    /// Chat texts `who` can read, as "Author#seq: text", sorted. Messages
+    /// this phone has no key for are left out (see [`Sim::locked`]).
+    pub fn texts(&mut self, who: &str, group: GroupId) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .open_all(who, group)
             .into_iter()
-            .map(|(a, s, t)| format!("{}#{}: {}", self.name_of(a), s, t))
+            .filter_map(|(a, s, t)| t.map(|t| format!("{}#{}: {}", self.name_of(a), s, t)))
             .collect();
         out.sort();
         out
     }
+
+    /// Chat messages in `who`'s copy of the group that it can't read (sent
+    /// before it joined, or never shared with it), as "Author#seq", sorted.
+    pub fn locked(&mut self, who: &str, group: GroupId) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .open_all(who, group)
+            .into_iter()
+            .filter(|(_, _, t)| t.is_none())
+            .map(|(a, s, _)| format!("{}#{}", self.name_of(a), s))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Every applied chat message, decrypted where `who` has the key.
+    fn open_all(&mut self, who: &str, group: GroupId) -> Vec<(PublicId, u64, Option<String>)> {
+        self.deliver_mail();
+        let i = self.idx(who);
+        let phone = &mut self.phones[i];
+        let chats: Vec<_> = phone.groups[&group]
+            .chats()
+            .into_iter()
+            .map(|(a, s, sealed)| (a, s, sealed.clone()))
+            .collect();
+        chats
+            .into_iter()
+            .map(|(a, s, sealed)| {
+                let text = phone
+                    .crypto
+                    .open(group, a, &sealed)
+                    .ok()
+                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                (a, s, text)
+            })
+            .collect()
+    }
+}
+
+/// Why recovering from words failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoverError {
+    /// The words are wrong (typo, wrong count, checksum).
+    Words(RecoveryError),
+    /// No reachable contact knows which key this recovery key belongs to.
+    NobodyKnowsThisKey,
+    /// The new phone refused to sign.
+    SigningFailed,
+}
+
+/// Sets up a recovery key for `identity`: returns its recovery cert and the
+/// 24 words to write down.
+pub fn setup_recovery(identity: &Identity, now: u64) -> (RecoveryCert, String) {
+    let secret = RecoverySecret::from_entropy(crate::identity::random_bytes());
+    let body = RecoveryBody {
+        version: ProtocolVersion::CURRENT,
+        key: identity.id(),
+        recovery: Some(secret.public_key()),
+        friends: Vec::new(),
+        created_at: now,
+    };
+    let cert = RecoveryCert::sign(
+        body,
+        |b| identity.sign(b),
+        |b| Ok(secret.sign(b).expect("infallible")),
+    )
+    .expect("software keys always sign");
+    (cert, secret.words().to_string())
 }

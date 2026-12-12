@@ -246,9 +246,16 @@ else, are stored permanently, and are checked by every rule on every phone.
 Two conflicting changes at the same time (e.g. "add Dan" while Dan's approval is
 being revoked) need one deterministic rule so every phone ends in the same state:
 - **Revocations win.** If a revocation and an action that depends on the revoked
-  thing are concurrent, the action is void.
+  thing are concurrent, the action is void, **unless the action was already
+  final**: every other member had acknowledged it before learning of the
+  revocation (decided by the user 2026-12-12; ADR 0022). Then the action
+  stands and the revocation still takes effect (the unfriender / the child
+  leaves), so a member can't undo a settled add by claiming not to have seen
+  it. Honest phones acknowledge membership changes with a content-free `Seen`.
 - For two adds at once that together break the all-pairs rule: keep the one with
   the lower message hash, void the other. Every phone computes the same answer.
+  (Precisely: the one first in the deterministic order, which is causal order
+  with ties broken by the lower entry hash; ADR 0022.)
 
 ---
 

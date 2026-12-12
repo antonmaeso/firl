@@ -1,8 +1,65 @@
 # Wire format
 
-**Status:** draft. Finalised in Phase 1 (`firl-protocol`).
+**Status:** encoding, frames, versions and signing bytes implemented in `firl-protocol` (ADR 0020, roadmap 1.2). Record fields: `records.md`.
 
-- **Encoding:** a compact, deterministic binary encoding (postcard in the prototype; to be confirmed in Phase 1 with an ADR). The bytes that are signed must be canonical.
-- **Domain separation:** every signature covers a fixed label first, e.g. `firl/metcert/v1`, `firl/msg/v1`, so a signature for one record type can never be reused as another.
-- **Versioning:** every record and handshake carries a protocol version. Apps support the current and previous version. Consensus-critical behaviour changes need a new version and only activate when all members of a group support it.
-- **Signatures:** P-256 ECDSA from the hardware key (ADR 0002). The prototype still uses Ed25519.
+## Encoding
+- **postcard 1.x**, decoded **canonically**: bytes are accepted only if re-encoding the decoded value gives exactly the same bytes (no over-long varints, no trailing bytes, maps in key order). `firl_protocol::decode_canonical` for plain values, `from_frame` for records.
+- Integers are postcard varints; strings and byte strings are length-prefixed; `Option` is `00` / `01 ‖ value`; enums are a varint variant index then the fields. Record types use `BTreeMap`/`Vec`, never `HashMap`. Reordering a record's fields is a protocol change.
+
+## Frames
+Every record crosses the network (and will be stored) as a frame:
+
+```text
+frame = version (varint u16) ‖ kind (1 byte) ‖ record (postcard)
+```
+
+| kind | record |
+|---|---|
+| 0 | never used |
+| 1 | `MetCert` |
+| 2 | `GuardianCert` |
+| 3 | `Approval` |
+| 4 | `Message` (group envelope) |
+| 5 | `KeyRotation` |
+| 6 | `KeyRevocation` |
+| 7 | `ContactRevocation` |
+| 8 | `ApprovalRevocation` |
+| 9 | `GuardianshipEnd` |
+| 10 | `RemovalVote` |
+
+A reader checks, in this order: header readable → **version supported** → kind known and the one expected → record parses → the record's own `version` equals the header's → canonical. A version newer than the reader's is refused **before the body is parsed**, so a newer phone's records are never misread. Errors: `FrameError::{Malformed, NonCanonical, Version, UnknownKind, WrongKind, VersionMismatch}`.
+
+Example (from `frame_layout_is_pinned`): `01 04 01 ac02 02 6869 …` = version 1, kind 4, record version 1, then the fields.
+
+## Versions
+- Every record has a signed `version: ProtocolVersion` field. **Current: 1.** A build reads `OLDEST_SUPPORTED..=CURRENT`: its own version and the previous one, so a breaking change takes two releases.
+- Too new → `VersionError::TooNew` (the app can say "update to talk to Sam"); too old → `TooOld`. The rules also refuse a record of an unsupported version handed to them directly (`Reject::UnsupportedVersion`).
+- Consensus-critical behaviour changes need a new version and only activate when all members of a group support it.
+- The QR payload and the meeting handshake get version fields with roadmap 2.3.
+
+## Signing bytes and domain separation
+Every signature covers `encode((label, version, fields))`:
+
+| label | signed by | fields |
+|---|---|---|
+| `firl/metcert` | both people | `CertBody` |
+| `firl/guardian` | parent and child | `GuardianBody` |
+| `firl/approval` | parent | `(parent, child, contact, created_at)` |
+| `firl/msg` | author | `(group, author, seq, deps, sent_at, body)` |
+| `firl/key-rotation` | each authority key, then the new key | `RotationBody` |
+| `firl/key-revocation` | each authority key | `RevocationBody` |
+| `firl/unfriend` | `by` | `(by, other, created_at)` |
+| `firl/approval-revocation` | parent | `(parent, child, contact, created_at)` |
+| `firl/guardianship-end` | parent | `(parent, child, created_at)` |
+| `firl/removal-vote` | voter | `(group, voter, target, created_at)` |
+| `firl/recovery-cert` | the key, and the recovery key if any | `RecoveryBody` |
+| `firl/key-change-cancel` | the key | `(key, created_at)` |
+| `firl/device-keys` | the identity key | `(key, curve25519, prekey, created_at)` |
+
+So a signature for one record type or version can never be reused as another.
+
+- **Signatures:** ECDSA P-256 over SHA-256 of the signed bytes, from the hardware key (ADR 0002). Encoding (ADR 0019, `firl-crypto`):
+  - public keys: SEC1 **compressed**, 33 bytes (`02`/`03` + x); only standard SEC1 is accepted when parsing;
+  - signatures: raw **`r ‖ s`**, 64 bytes, **low S only** (high-S twins are rejected);
+  - in postcard both are a length-prefixed byte string (1-byte length + 33 / 64 bytes).
+  The prototype uses this too (via `DeviceSigner`).

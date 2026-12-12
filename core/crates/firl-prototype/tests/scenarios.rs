@@ -1,6 +1,7 @@
 //! Each test is one rule of the design, played out with simulated phones.
 
-use firl_prototype::message::{Body, Envelope};
+use firl_protocol::records::Sealed;
+use firl_prototype::message::Body;
 use firl_prototype::metcert::{ExchangeError, QR_LIFETIME_SECS};
 use firl_prototype::sim::Sim;
 use firl_prototype::Reject;
@@ -85,9 +86,9 @@ fn cannot_add_someone_who_has_not_met_everyone() {
     // Once Eve meets Bob, she can be added.
     sim.meet("Eve", "Bob");
     sim.add_member("Carol", "Eve", g).unwrap();
-    sim.send("Eve", g, "hi all!");
+    sim.send("Eve", g, "hi all!"); // Eve #2 (#1 is her `Seen` on joining)
     sim.sync("Bob", g);
-    assert!(sim.texts("Bob", g).contains(&"Eve#1: hi all!".to_string()));
+    assert!(sim.texts("Bob", g).contains(&"Eve#2: hi all!".to_string()));
 }
 
 #[test]
@@ -104,17 +105,19 @@ fn every_phone_rejects_a_cheating_add() {
     let eve = sim.id("Eve");
     let certs = sim.phone("Eve").contacts.clone();
     let alice = sim.phone("Alice").identity.clone();
-    let cheat = Envelope::new(
-        &alice,
-        g,
-        2,
-        Body::Add {
-            member: eve,
-            certs,
-            guardians: vec![],
-            approvals: vec![],
-        },
-    );
+    let cheat = sim.phone("Alice").groups[&g]
+        .forge(
+            &alice,
+            0,
+            Body::Add {
+                member: eve,
+                certs,
+                guardians: vec![],
+                approvals: vec![],
+                recovery: vec![],
+            },
+        )
+        .expect("software keys always sign");
 
     let bob = sim.phone("Bob").groups.get_mut(&g).unwrap();
     let err = bob.insert(cheat).unwrap_err();
@@ -157,7 +160,7 @@ fn same_data_on_two_phones_ask_the_first_to_respond() {
     sim.phone("Carol").online = false;
     sim.send("Alice", g, "one");
     sim.send("Alice", g, "two");
-    sim.sync("Bob", g); // now Bob has the same messages as Alice
+    sim.sync("Bob", g); // now Bob has Alice's messages (and posts his `Seen` #1)
     sim.phone("Carol").online = true;
 
     // Bob answers fastest.
@@ -165,7 +168,16 @@ fn same_data_on_two_phones_ask_the_first_to_respond() {
     sim.phone("Alice").latency_ms = 180;
     let report = sim.sync("Carol", g);
     assert_eq!(report.responders, vec!["Bob", "Alice"]);
-    assert_eq!(report.fetches, vec![("Bob".into(), "Alice".into(), 2, 3)]);
+    // (Order between authors follows their random keys, so compare sorted.)
+    let mut fetches = report.fetches.clone();
+    fetches.sort();
+    assert_eq!(
+        fetches,
+        vec![
+            ("Bob".into(), "Alice".into(), 2, 3),
+            ("Bob".into(), "Bob".into(), 1, 1)
+        ]
+    );
 
     // Same again, but Alice answers fastest this time.
     let mut sim2 = Sim::new(&["Alice", "Bob", "Carol"]);
@@ -180,7 +192,15 @@ fn same_data_on_two_phones_ask_the_first_to_respond() {
     sim2.phone("Alice").latency_ms = 30;
     sim2.phone("Bob").latency_ms = 300;
     let report = sim2.sync("Carol", g2);
-    assert_eq!(report.fetches, vec![("Alice".into(), "Alice".into(), 2, 2)]);
+    let mut fetches = report.fetches.clone();
+    fetches.sort();
+    assert_eq!(
+        fetches,
+        vec![
+            ("Alice".into(), "Alice".into(), 2, 2),
+            ("Bob".into(), "Bob".into(), 1, 1) // only Bob has his `Seen`
+        ]
+    );
 }
 
 #[test]
@@ -199,11 +219,15 @@ fn each_gap_goes_to_the_fastest_phone_that_has_it() {
     sim.phone("Alice").latency_ms = 180;
 
     let report = sim.sync("Carol", g);
+    // (Order between authors follows their random keys, so compare sorted.)
+    let mut fetches = report.fetches.clone();
+    fetches.sort();
     assert_eq!(
-        report.fetches,
+        fetches,
         vec![
+            ("Alice".into(), "Alice".into(), 3, 3),
             ("Bob".into(), "Alice".into(), 2, 2),
-            ("Alice".into(), "Alice".into(), 3, 3)
+            ("Bob".into(), "Bob".into(), 1, 1), // Bob's `Seen`
         ]
     );
     assert_eq!(sim.texts("Carol", g).len(), 2);
@@ -281,16 +305,16 @@ fn removed_member_is_cut_off() {
     sim.send("Carol", g, "bye");
     sim.sync("Alice", g);
     let carol = sim.id("Carol");
-    sim.compose(
-        "Alice",
-        g,
-        Body::Remove {
-            member: carol,
-            last_seq: 1,
-        },
-    )
-    .unwrap();
+    // Removal needs more than half of the others: Alice and Bob (ADR 0010).
+    sim.vote("Alice", "Carol", g).unwrap();
     sim.sync("Bob", g);
+    assert!(
+        sim.phone("Bob").groups[&g].is_active(carol),
+        "one vote isn't enough"
+    );
+    sim.vote("Bob", "Carol", g).unwrap();
+    assert!(!sim.phone("Bob").groups[&g].is_active(carol));
+    sim.sync("Alice", g);
 
     // Carol can no longer sync.
     sim.send("Alice", g, "secret plans");
@@ -298,9 +322,19 @@ fn removed_member_is_cut_off() {
     assert_eq!(report.denied_by, vec!["Alice", "Bob"]);
     assert!(!sim.texts("Carol", g).iter().any(|t| t.contains("secret")));
 
-    // A message Carol writes after removal is refused by the others.
+    // A message Carol writes after removal (her phone doesn't know yet, so
+    // it doesn't depend on the votes) is refused by the others.
     let carol_id = sim.phone("Carol").identity.clone();
-    let late = Envelope::new(&carol_id, g, 2, Body::Text("still here".into()));
+    let late = sim.phone("Carol").groups[&g]
+        .forge(
+            &carol_id,
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "still here".as_bytes().to_vec(),
+            }),
+        )
+        .expect("software keys always sign");
     let err = sim
         .phone("Bob")
         .groups
@@ -327,21 +361,23 @@ fn messages_from_a_new_member_wait_until_their_add_arrives() {
         .create_group("Alice", "Pizza", &["Bob", "Carol"])
         .unwrap();
     sim.add_member("Alice", "Dan", g).unwrap();
-    sim.send("Dan", g, "hey I'm new");
+    sim.send("Dan", g, "hey I'm new"); // Dan #2 (#1 is his `Seen`)
 
-    // Bob gets Dan's message before hearing that Dan was added.
+    // Bob gets Dan's messages before hearing that Dan was added.
     let dan = sim.id("Dan");
-    let dans_msg = sim.phone("Dan").groups[&g].range(dan, 1, 1);
+    let dans_msgs = sim.phone("Dan").groups[&g].range(dan, 1, 2);
     let bob = sim.phone("Bob").groups.get_mut(&g).unwrap();
-    bob.insert(dans_msg[0].clone()).unwrap();
-    assert_eq!(bob.pending_count(), 1);
-    assert!(bob.texts().is_empty());
+    for m in dans_msgs {
+        bob.insert(m).unwrap();
+    }
+    assert_eq!(bob.pending_count(), 2);
+    assert!(bob.chats().is_empty());
 
     // After syncing (which brings Alice's "Add Dan"), it shows up.
     sim.sync("Bob", g);
     assert!(sim
         .texts("Bob", g)
-        .contains(&"Dan#1: hey I'm new".to_string()));
+        .contains(&"Dan#2: hey I'm new".to_string()));
     assert_eq!(sim.phone("Bob").groups[&g].pending_count(), 0);
 }
 
@@ -354,7 +390,18 @@ fn same_number_different_content_is_caught() {
     sim.sync("Bob", g);
     // Alice's phone signs a different message #2 (a buggy or dishonest client).
     let alice = sim.phone("Alice").identity.clone();
-    let other = Envelope::new(&alice, g, 2, Body::Text("meet at 9".into()));
+    let other = alice
+        .envelope(
+            g,
+            2,
+            Default::default(),
+            0,
+            Body::Chat(Sealed {
+                session: [0; 32],
+                ciphertext: "meet at 9".as_bytes().to_vec(),
+            }),
+        )
+        .expect("software keys always sign");
     let err = sim
         .phone("Bob")
         .groups

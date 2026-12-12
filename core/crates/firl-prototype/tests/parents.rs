@@ -1,9 +1,9 @@
 //! Parent / child supervision: a child can only be connected with people a
 //! parent has approved, and every phone enforces it.
 
-use firl_prototype::message::{Body, Envelope};
+use firl_prototype::message::Body;
 use firl_prototype::sim::Sim;
-use firl_prototype::{Approval, Reject};
+use firl_prototype::Reject;
 
 fn not_approved(
     err: &Reject,
@@ -66,17 +66,19 @@ fn a_hacked_app_cannot_sneak_an_unapproved_person_in() {
     let stranger = sim.id("Stranger");
     let certs = sim.phone("Stranger").contacts.clone();
     let sam = sim.phone("Sam").identity.clone();
-    let cheat = Envelope::new(
-        &sam,
-        g,
-        1,
-        Body::Add {
-            member: stranger,
-            certs,
-            guardians: vec![],
-            approvals: vec![],
-        },
-    );
+    let cheat = sim.phone("Sam").groups[&g]
+        .forge(
+            &sam,
+            0,
+            Body::Add {
+                member: stranger,
+                certs,
+                guardians: vec![],
+                approvals: vec![],
+                recovery: vec![],
+            },
+        )
+        .expect("software keys always sign");
 
     // The child's phone refuses it, because the group knows Kid is supervised.
     let kid = sim.id("Kid");
@@ -93,18 +95,20 @@ fn only_the_real_parent_can_approve() {
     sim.meet("Kid", "Stranger");
 
     // The stranger signs an "approval" for themselves.
-    let fake = Approval::new(
-        &sim.phone("Stranger").identity.clone(),
-        sim.id("Kid"),
-        sim.id("Stranger"),
-    );
+    let fake = sim
+        .phone("Stranger")
+        .identity
+        .clone()
+        .approve(sim.id("Kid"), sim.id("Stranger"), 0)
+        .expect("software keys always sign");
     sim.phone("Kid").approvals.push(fake.clone());
     // And the kid tries to approve their own contact.
-    let selfie = Approval::new(
-        &sim.phone("Kid").identity.clone(),
-        sim.id("Kid"),
-        sim.id("Stranger"),
-    );
+    let selfie = sim
+        .phone("Kid")
+        .identity
+        .clone()
+        .approve(sim.id("Kid"), sim.id("Stranger"), 0)
+        .expect("software keys always sign");
     sim.phone("Kid").approvals.push(selfie);
 
     let err = sim

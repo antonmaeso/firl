@@ -55,6 +55,8 @@ follow the rule as closely as possible.
 - `docs/protocol/` for any record, encoding or version change.
 - `docs/running.md` when how to build, run or install something changes.
 - A new ADR for any significant decision (copy `docs/templates/adr.md`).
+- `docs/known-issues.md`: add any issue you find but deliberately leave for
+  later (where found, why it can wait, when to fix); remove entries you fix.
 - Regenerate `docs/architecture/dependencies.md`: `python3 scripts/gen-deps.py`.
 - New crate or changed crate dependencies → update `docs/architecture/allowed-deps.json` (and an ADR if it's a new boundary).
 - New module → new README from `docs/templates/module-readme.md`, and add it to
