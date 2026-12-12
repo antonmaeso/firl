@@ -36,3 +36,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0030](0030-sync-replies-sealed-per-hop.md) | Sync replies are sealed to the asking member over Olm | yes |
 | [0031](0031-carry-key-changes-into-new-groups.md) | Create and Add carry members' earlier key changes | yes |
 | [0032](0032-seeded-simulator-runs.md) | Simulator runs replay from one seed | no |
+| [0033](0033-iroh-transport-for-the-prototype.md) | Phones talk over iroh: endpoint certificates and network packets (proposed) | wire only |
