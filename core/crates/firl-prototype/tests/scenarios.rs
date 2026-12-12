@@ -113,6 +113,7 @@ fn every_phone_rejects_a_cheating_add() {
                 certs,
                 guardians: vec![],
                 approvals: vec![],
+                recovery: vec![],
             },
         )
         .expect("software keys always sign");

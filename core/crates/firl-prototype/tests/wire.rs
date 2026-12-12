@@ -5,7 +5,7 @@
 use firl_protocol::{
     from_frame, read_header, to_frame, FrameError, ProtocolVersion, Record, VersionError,
 };
-use firl_prototype::group::Replica;
+use firl_prototype::group::{Proofs, Replica};
 use firl_prototype::guardian::{Approval, GuardianCert};
 use firl_prototype::message::{Body, Envelope};
 use firl_prototype::metcert::MetCert;
@@ -151,7 +151,11 @@ fn a_met_cert_from_a_newer_app_does_not_count() {
     cert.sig_b = ib.sign(&bytes).unwrap();
     assert!(!cert.verify());
     // A group whose only proof is that cert is refused by the rules.
-    let err = Replica::create(&ia, "Pizza", vec![a, b], vec![cert], vec![], vec![], 0)
+    let proofs = Proofs {
+        certs: vec![cert],
+        ..Proofs::default()
+    };
+    let err = Replica::create(&ia, "Pizza", vec![a, b], proofs, 0)
         .err()
         .expect("refused");
     assert!(matches!(err, Reject::HaveNotMet(_, _)), "{err:?}");

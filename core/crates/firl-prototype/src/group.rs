@@ -12,7 +12,7 @@ use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::MetCert;
 use crate::sync::VersionVector;
 use firl_ports::SignError;
-use firl_protocol::records::RecordError;
+use firl_protocol::records::{RecordError, RecoveryCert};
 use firl_protocol::{FrameError, VersionError};
 pub use firl_rules::{Outcome, Status};
 
@@ -51,6 +51,14 @@ pub enum Reject {
     WrongRecord,
     /// A parent-only record from someone who isn't the child's guardian.
     NotGuardian,
+    /// The key already moved or was revoked.
+    KeyChanged(PublicId),
+    /// The key change's authority has no power over that key here.
+    NoAuthority,
+    /// A friends-signed change posted before its 48-hour wait ended.
+    NotYetEffective,
+    /// The old key cancelled this friends-signed change.
+    Cancelled,
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
     /// Written under a protocol version this phone can't handle.
@@ -79,8 +87,22 @@ impl From<firl_rules::Reject> for Reject {
             R::BadRecord(e) => Reject::BadRecord(e),
             R::WrongRecord => Reject::WrongRecord,
             R::NotGuardian => Reject::NotGuardian,
+            R::KeyChanged(k) => Reject::KeyChanged(k),
+            R::NoAuthority => Reject::NoAuthority,
+            R::NotYetEffective => Reject::NotYetEffective,
+            R::Cancelled => Reject::Cancelled,
         }
     }
+}
+
+/// What a phone hands over so others can check a group's rules: MetCerts,
+/// guardian links, parent approvals and recovery certs.
+#[derive(Clone, Debug, Default)]
+pub struct Proofs {
+    pub certs: Vec<MetCert>,
+    pub guardians: Vec<GuardianCert>,
+    pub approvals: Vec<Approval>,
+    pub recovery: Vec<RecoveryCert>,
 }
 
 /// One phone's copy of a group.
@@ -111,9 +133,7 @@ impl Replica {
         founder: &Identity,
         name: &str,
         mut members: Vec<PublicId>,
-        certs: Vec<MetCert>,
-        guardians: Vec<GuardianCert>,
-        approvals: Vec<Approval>,
+        proofs: Proofs,
         now: u64,
     ) -> Result<Replica, Reject> {
         if !members.contains(&founder.id()) {
@@ -121,8 +141,11 @@ impl Replica {
         }
         members.sort();
         members.dedup();
-        let certs = relevant_certs(&members, certs);
-        let (guardians, approvals) = relevant_supervision(&members, guardians, approvals);
+        let same = |k: PublicId| k;
+        let certs = relevant_certs(&members, proofs.certs, same);
+        let (guardians, approvals) =
+            relevant_supervision(&members, proofs.guardians, proofs.approvals, same);
+        let recovery = relevant_recovery(&members, proofs.recovery);
         let salt: [u8; 16] = crate::identity::random_bytes();
         let group = GroupId::derive(founder.id(), &salt, name);
         let env = founder
@@ -138,6 +161,7 @@ impl Replica {
                     certs,
                     guardians,
                     approvals,
+                    recovery,
                 },
             )
             .map_err(Reject::SigningFailed)?;
@@ -177,26 +201,27 @@ impl Replica {
     /// Proposes adding `member`, who supplies their MetCerts (and, if
     /// relevant, guardian links and parent approvals). Checked locally first,
     /// so you find out right away if a rule would be broken.
-    #[allow(clippy::too_many_arguments)]
     pub fn add(
         &mut self,
         me: &Identity,
         now: u64,
         member: PublicId,
-        certs: Vec<MetCert>,
-        guardians: Vec<GuardianCert>,
-        approvals: Vec<Approval>,
+        proofs: Proofs,
     ) -> Result<Envelope, Reject> {
         if self.is_active(member) {
             return Err(Reject::AlreadyMember(member));
         }
         let mut everyone = self.active_members();
         everyone.push(member);
-        let certs = relevant_certs(&everyone, certs)
+        // Records made with a key that has since moved count for the new key.
+        let cur = |k: PublicId| self.inner.current_key(k);
+        let certs = relevant_certs(&everyone, proofs.certs, cur)
             .into_iter()
-            .filter(|c| c.body.a == member || c.body.b == member)
+            .filter(|c| cur(c.body.a) == member || cur(c.body.b) == member)
             .collect();
-        let (guardians, approvals) = relevant_supervision(&everyone, guardians, approvals);
+        let (guardians, approvals) =
+            relevant_supervision(&everyone, proofs.guardians, proofs.approvals, cur);
+        let recovery = relevant_recovery(&[member], proofs.recovery);
         self.compose(
             me,
             now,
@@ -205,6 +230,7 @@ impl Replica {
                 certs,
                 guardians,
                 approvals,
+                recovery,
             },
         )
     }
@@ -266,6 +292,11 @@ impl Replica {
         self.is_active(me) && self.inner.needs_ack(me)
     }
 
+    /// The key `id` uses now in this group (after any moves).
+    pub fn current_key(&self, id: PublicId) -> PublicId {
+        self.inner.current_key(id)
+    }
+
     /// Is this revocation already in the group's log?
     pub fn has_revocation(&self, r: &firl_protocol::records::GroupRevocation) -> bool {
         self.inner.has_revocation(r)
@@ -281,16 +312,18 @@ fn relevant_supervision(
     members: &[PublicId],
     guardians: Vec<GuardianCert>,
     approvals: Vec<Approval>,
+    cur: impl Fn(PublicId) -> PublicId,
 ) -> (Vec<GuardianCert>, Vec<Approval>) {
     let mut g: Vec<GuardianCert> = Vec::new();
     for x in guardians {
-        if members.contains(&x.body.child) && x.verify() && !g.iter().any(|o| o.body == x.body) {
+        let inside = members.contains(&cur(x.body.child));
+        if inside && x.verify() && !g.iter().any(|o| o.body == x.body) {
             g.push(x);
         }
     }
     let mut a: Vec<Approval> = Vec::new();
     for x in approvals {
-        let inside = members.contains(&x.child) && members.contains(&x.contact);
+        let inside = members.contains(&cur(x.child)) && members.contains(&cur(x.contact));
         let dup = a.iter().any(|o| o.sig == x.sig);
         if inside && !dup && x.verify() {
             a.push(x);
@@ -299,13 +332,30 @@ fn relevant_supervision(
     (g, a)
 }
 
-/// Keeps only valid certs between pairs of `members`.
-fn relevant_certs(members: &[PublicId], certs: Vec<MetCert>) -> Vec<MetCert> {
+/// Keeps only valid certs between pairs of `members` (by current key).
+fn relevant_certs(
+    members: &[PublicId],
+    certs: Vec<MetCert>,
+    cur: impl Fn(PublicId) -> PublicId,
+) -> Vec<MetCert> {
     let mut out: Vec<MetCert> = Vec::new();
     for c in certs {
-        let inside = members.contains(&c.body.a) && members.contains(&c.body.b);
+        let inside = members.contains(&cur(c.body.a)) && members.contains(&cur(c.body.b));
         let dup = out.iter().any(|o| o.body == c.body);
         if inside && !dup && c.verify() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One valid recovery cert per member (the first given), only for `members`.
+fn relevant_recovery(members: &[PublicId], certs: Vec<RecoveryCert>) -> Vec<RecoveryCert> {
+    let mut out: Vec<RecoveryCert> = Vec::new();
+    for c in certs {
+        let inside = members.contains(&c.body.key);
+        let dup = out.iter().any(|o| o.body.key == c.body.key);
+        if inside && !dup && c.verify().is_ok() {
             out.push(c);
         }
     }

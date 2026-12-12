@@ -56,11 +56,15 @@ pub enum Domain {
     GuardianshipEnd,
     /// A member votes to remove another.
     RemovalVote,
+    /// `firl/recovery-cert`
+    RecoveryCert,
+    /// `firl/key-change-cancel`
+    KeyChangeCancel,
 }
 
 impl Domain {
     /// Every domain, for tests and docs.
-    pub const ALL: [Domain; 10] = [
+    pub const ALL: [Domain; 12] = [
         Domain::MetCert,
         Domain::Guardian,
         Domain::Approval,
@@ -71,6 +75,8 @@ impl Domain {
         Domain::ApprovalRevocation,
         Domain::GuardianshipEnd,
         Domain::RemovalVote,
+        Domain::RecoveryCert,
+        Domain::KeyChangeCancel,
     ];
 
     /// The label signed first. Fixed forever: changing one breaks every
@@ -87,6 +93,8 @@ impl Domain {
             Domain::ApprovalRevocation => "firl/approval-revocation",
             Domain::GuardianshipEnd => "firl/guardianship-end",
             Domain::RemovalVote => "firl/removal-vote",
+            Domain::RecoveryCert => "firl/recovery-cert",
+            Domain::KeyChangeCancel => "firl/key-change-cancel",
         }
     }
 }
@@ -127,11 +135,15 @@ pub enum RecordKind {
     GuardianshipEnd = 9,
     /// A vote to remove a group member.
     RemovalVote = 10,
+    /// "How this key can be recovered".
+    RecoveryCert = 11,
+    /// The old key stops a pending friends-signed change.
+    KeyChangeCancel = 12,
 }
 
 impl RecordKind {
     /// Every kind this build knows.
-    pub const ALL: [RecordKind; 10] = [
+    pub const ALL: [RecordKind; 12] = [
         RecordKind::MetCert,
         RecordKind::GuardianCert,
         RecordKind::Approval,
@@ -142,6 +154,8 @@ impl RecordKind {
         RecordKind::ApprovalRevocation,
         RecordKind::GuardianshipEnd,
         RecordKind::RemovalVote,
+        RecordKind::RecoveryCert,
+        RecordKind::KeyChangeCancel,
     ];
 
     /// The kind for a frame byte, if this build knows it.

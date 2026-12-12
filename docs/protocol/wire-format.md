@@ -52,6 +52,8 @@ Every signature covers `encode((label, version, fields))`:
 | `firl/approval-revocation` | parent | `(parent, child, contact, created_at)` |
 | `firl/guardianship-end` | parent | `(parent, child, created_at)` |
 | `firl/removal-vote` | voter | `(group, voter, target, created_at)` |
+| `firl/recovery-cert` | the key, and the recovery key if any | `RecoveryBody` |
+| `firl/key-change-cancel` | the key | `(key, created_at)` |
 
 So a signature for one record type or version can never be reused as another.
 

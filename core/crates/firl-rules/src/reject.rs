@@ -53,4 +53,14 @@ pub enum Reject {
     WrongRecord,
     /// A parent-only record from someone who isn't the child's guardian.
     NotGuardian,
+    /// This key already moved or was revoked (by an equal or higher
+    /// authority), or a moved/revoked key was to be added again.
+    KeyChanged(PublicKey),
+    /// The key change's authority has no power over that key in this group
+    /// (wrong recovery key, friends not chosen, not the parent).
+    NoAuthority,
+    /// A friends-signed change posted before its 48-hour wait ended.
+    NotYetEffective,
+    /// The old key cancelled this friends-signed change during its wait.
+    Cancelled,
 }

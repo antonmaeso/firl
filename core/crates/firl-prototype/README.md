@@ -16,7 +16,7 @@ numbered messages, and first-responder catch-up sync.
 **Not responsible for:** the group rules themselves (since 1.4 they are in
 `firl-rules`; `Replica` wraps `firl_rules::Group`), encryption, real
 networking, storage, real hardware keys (it signs through `DeviceSigner` with
-the dev-only `SoftwareSigner`), recovery. Those come in Phase 1–2 in the real crates.
+the dev-only `SoftwareSigner`). Recovery is simulated: a lookup among reachable phones stands in for the `MovedNotice` directory (roadmap 2.5).
 
 ## Public API
 - `identity`: `Identity` (`generate`, `from_signer`, `sign`, `envelope(group, seq, deps, sent_at, body)`, `approve(child, contact, now)`, `unfriend(other, now)`), `PublicId` (= `firl_types::PublicKey`)
@@ -25,9 +25,9 @@ the dev-only `SoftwareSigner`), recovery. Those come in Phase 1–2 in the real 
 - `message`: re-exports `Envelope`, `Body`, `GroupId`
 
 The record types live in `firl-protocol::records` (moved there in roadmap 1.3); this crate keeps the meeting exchange, the group rules, sync and the simulator.
-- `group`: `Replica` (one phone's copy of a group over `firl_rules::Group`: `create`, `add`, `compose` (checked on a copy first), `forge` (unchecked, for cheat tests), `insert`, `status`, `outcome`, `has`, `rules`), `Reject` (mapped from `firl_rules::Reject`), `Status`, `Outcome`
+- `group`: `Proofs` (MetCerts, guardian links, approvals, recovery certs a phone hands over), `Replica` (one phone's copy of a group over `firl_rules::Group`: `create`, `add`, `current_key`, `compose` (checked on a copy first), `forge` (unchecked, for cheat tests), `insert`, `status`, `outcome`, `has`, `rules`), `Reject` (mapped from `firl_rules::Reject`), `Status`, `Outcome`
 - `sync`: `VersionVector`, `Planner`, `respond`
-- `sim`: `Sim` (incl. `leave`, `vote`, `unfriend`, `revoke_approval`, `end_guardianship`, `post_held`, `ack`: honest phones post `Seen` after receiving a membership change), `Phone` (`held` revocations), `SyncReport`
+- `sim`: `Sim` (incl. `leave`, `vote`, `unfriend`, `revoke_approval`, `end_guardianship`, `post_held`, `ack`: honest phones post `Seen` after receiving a membership change; `lose_phone`, `recovery_words`, `recover_from_words`, `hold_key_change`; every phone sets up a recovery key at start and writes the words on `paper`), `RecoverError`, `setup_recovery`, `Phone` (`held` revocations), `SyncReport`
 
 ## Commands / events
 None (library API only).
@@ -55,7 +55,7 @@ None (library API only).
 `group::Reject` explains why a record was refused; `metcert::ExchangeError` why a meeting failed. Both have `SigningFailed(SignError)` for when the device won't sign. `Reject::UnsupportedVersion` and `Reject::Malformed` cover records from other protocol versions and bad bytes.
 
 ## Testing
-- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected), `tests/wire.rs` (7: every record round-trips as a frame; newer/older-version records refused; a newer peer is skipped in sync), `tests/rules.rs` (16: roadmap 1.4 rules, races and finality, each ending with every active phone agreeing).
+- Integration scenarios: `tests/scenarios.rs` (16), `tests/parents.rs` (10), `tests/signing.rs` (4: P-256 identities, a locked key sends nothing / can't meet, high-S copies rejected), `tests/wire.rs` (7: every record round-trips as a frame; newer/older-version records refused; a newer peer is skipped in sync), `tests/rules.rs` (16: roadmap 1.4 rules, races and finality, each ending with every active phone agreeing), `tests/recovery.rs` (6: roadmap 1.5: lose a phone, recover from words, keep chatting in every group; thief cut off; wrong words; nobody reachable).
 - Run: `cargo nextest run -p firl-prototype` (or `cargo test -p firl-prototype`).
 - Demo: `cargo run -p firl-prototype --example demo`.
 

@@ -5,14 +5,16 @@
 //! messages it passes on. `links` can restrict who can reach whom, e.g. to
 //! model "only Alice and Bob are in Bluetooth range, no internet".
 
-use crate::group::{Reject, Replica};
+use crate::group::{Proofs, Reject, Replica};
 use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
 use crate::sync::{respond, Fetch, Planner, Request, Response};
+use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_protocol::records::{
-    ApprovalRevocation, ContactRevocation, GroupRevocation, GuardianshipEnd, RemovalVote,
+    ApprovalRevocation, Authority, ContactRevocation, GroupRevocation, GuardianshipEnd, KeyChange,
+    KeyRotation, RecoveryBody, RecoveryCert, RemovalVote, RotationBody,
 };
 use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -40,6 +42,12 @@ pub struct Phone {
     /// Revocations this phone holds and posts into its groups wherever they
     /// apply (again after every sync, e.g. when someone is added later).
     pub held: Vec<GroupRevocation>,
+    /// This phone's own recovery cert (its recovery key; ADR 0023).
+    pub recovery_cert: Option<RecoveryCert>,
+    /// Recovery certs of the people this phone has met.
+    pub contact_recovery: Vec<RecoveryCert>,
+    /// Key changes this phone holds and posts into groups where they apply.
+    pub moves: Vec<KeyChange>,
 }
 
 /// What happened during one sync, in a readable form.
@@ -65,6 +73,9 @@ pub struct Sim {
     /// `None`: every online phone can reach every other (internet).
     /// `Some(pairs)`: only these pairs can reach each other (e.g. Bluetooth).
     pub links: Option<BTreeSet<(usize, usize)>>,
+    /// The recovery words each person wrote down at setup (kept off the
+    /// phone, so losing the phone doesn't lose them).
+    pub paper: HashMap<String, String>,
 }
 
 impl Sim {
@@ -86,13 +97,24 @@ impl Sim {
                 tamper: false,
                 newer_protocol: false,
                 held: Vec::new(),
+                recovery_cert: None,
+                contact_recovery: Vec::new(),
+                moves: Vec::new(),
             })
             .collect();
-        Sim {
+        let mut sim = Sim {
             phones,
             now: 1_000_000,
             links: None,
+            paper: HashMap::new(),
+        };
+        // Everyone sets up a recovery key and writes down the words.
+        for i in 0..sim.phones.len() {
+            let (cert, words) = setup_recovery(&sim.phones[i].identity, sim.now);
+            sim.phones[i].recovery_cert = Some(cert);
+            sim.paper.insert(sim.phones[i].name.clone(), words);
         }
+        sim
     }
 
     pub fn idx(&self, name: &str) -> usize {
@@ -161,6 +183,13 @@ impl Sim {
         assert_eq!(cert.body, cert_b.body);
         self.phones[ia].contacts.push(cert.clone());
         self.phones[ib].contacts.push(cert_b);
+        // Recovery public keys are exchanged at meetings too (PLAN.md §3.5).
+        let (ra, rb) = (
+            self.phones[ia].recovery_cert.clone(),
+            self.phones[ib].recovery_cert.clone(),
+        );
+        self.phones[ia].contact_recovery.extend(rb);
+        self.phones[ib].contact_recovery.extend(ra);
         Ok(cert)
     }
 
@@ -232,16 +261,18 @@ impl Sim {
             .iter()
             .flat_map(|&i| self.phones[i].approvals.clone())
             .collect();
+        let recovery = everyone
+            .iter()
+            .filter_map(|&i| self.phones[i].recovery_cert.clone())
+            .collect();
         let fi = self.idx(founder);
-        let replica = Replica::create(
-            &self.phones[fi].identity,
-            name,
-            ids,
+        let proofs = Proofs {
             certs,
             guardians,
             approvals,
-            self.now,
-        )?;
+            recovery,
+        };
+        let replica = Replica::create(&self.phones[fi].identity, name, ids, proofs, self.now)?;
         let group = replica.group;
         let create = replica.range(self.id(founder), 1, 1);
         self.phones[fi].groups.insert(group, replica);
@@ -269,12 +300,19 @@ impl Sim {
         // approved the newcomer, or approved the adder).
         let mut approvals = self.phones[ni].approvals.clone();
         approvals.extend(self.phones[ai].approvals.clone());
+        let recovery = self.phones[ni].recovery_cert.clone();
         let identity = self.phones[ai].identity.clone();
         let replica = self.phones[ai]
             .groups
             .get_mut(&group)
             .expect("adder in group");
-        replica.add(&identity, now, new_id, certs, guardians, approvals)?;
+        let proofs = Proofs {
+            certs,
+            guardians,
+            approvals,
+            recovery: recovery.into_iter().collect(),
+        };
+        replica.add(&identity, now, new_id, proofs)?;
         let history: Vec<_> = replica
             .version_vector()
             .0
@@ -425,6 +463,152 @@ impl Sim {
                 }
             }
         }
+        // Key changes go into every group where the changed key is still
+        // active (ADR 0023).
+        for change in self.phones[wi].moves.clone() {
+            let key = match &change {
+                KeyChange::Rotation { rotation, .. } => rotation.body.old,
+                KeyChange::Revocation(r) => r.body.key,
+                KeyChange::Cancel(_) => continue,
+            };
+            for g in &groups {
+                let rep = &self.phones[wi].groups[g];
+                if rep.is_active(me) && rep.is_active(key) {
+                    let _ = self.compose(who, *g, Body::KeyChange(change.clone()));
+                }
+            }
+        }
+    }
+
+    /// `who` loses their phone: a new, empty phone with a new key replaces
+    /// it. Returns the old phone's identity (e.g. for a thief to use).
+    pub fn lose_phone(&mut self, who: &str) -> Identity {
+        let i = self.idx(who);
+        let p = &mut self.phones[i];
+        let old = std::mem::replace(&mut p.identity, Identity::generate());
+        p.contacts.clear();
+        p.guardians.clear();
+        p.approvals.clear();
+        p.groups.clear();
+        p.held.clear();
+        p.moves.clear();
+        p.contact_recovery.clear();
+        p.recovery_cert = None;
+        old
+    }
+
+    /// The words `who` wrote down at setup.
+    pub fn recovery_words(&self, who: &str) -> String {
+        self.paper[who].clone()
+    }
+
+    /// `who`'s new phone restores from the recovery words (PLAN.md §3.5):
+    /// 1. it finds the old key: a reachable contact who holds a recovery
+    ///    cert for this recovery key hands it over (checked);
+    /// 2. it signs "old key → this phone's key" with the recovery key and
+    ///    its own key, and makes a fresh recovery cert for the new key;
+    /// 3. each reachable contact who knew the old key takes the move, posts
+    ///    it into the groups they share, and hands back their MetCert,
+    ///    their recovery cert and those groups' histories.
+    ///
+    /// Message history from before is not recovered (fresh start).
+    pub fn recover_from_words(&mut self, who: &str, words: &str) -> Result<(), RecoverError> {
+        let secret = RecoverySecret::from_words(words).map_err(RecoverError::Words)?;
+        let r = secret.public_key();
+        let wi = self.idx(who);
+        let reachable: Vec<usize> = (0..self.phones.len())
+            .filter(|&p| self.can_reach(wi, p))
+            .collect();
+        let old_cert = reachable
+            .iter()
+            .flat_map(|&p| self.phones[p].contact_recovery.iter())
+            .find(|c| c.body.recovery == Some(r) && c.verify().is_ok())
+            .cloned()
+            .ok_or(RecoverError::NobodyKnowsThisKey)?;
+        let old = old_cert.body.key;
+        let identity = self.phones[wi].identity.clone();
+        let new = identity.id();
+        let body = RotationBody {
+            version: ProtocolVersion::CURRENT,
+            old,
+            new,
+            created_at: self.now,
+            authority: Authority::RecoveryKey(r),
+        };
+        let rotation = KeyRotation::sign(body, |key, bytes| {
+            if key == r {
+                Ok(secret.sign(bytes).expect("infallible"))
+            } else {
+                identity.sign(bytes)
+            }
+        })
+        .map_err(|_| RecoverError::SigningFailed)?;
+        let rbody = RecoveryBody {
+            version: ProtocolVersion::CURRENT,
+            key: new,
+            recovery: Some(r),
+            friends: Vec::new(),
+            created_at: self.now,
+        };
+        let new_cert = RecoveryCert::sign(
+            rbody,
+            |b| identity.sign(b),
+            |b| Ok(secret.sign(b).expect("infallible")),
+        )
+        .map_err(|_| RecoverError::SigningFailed)?;
+        self.phones[wi].recovery_cert = Some(new_cert.clone());
+        let change = KeyChange::Rotation {
+            rotation,
+            recovery: Some(new_cert),
+        };
+        for p in reachable {
+            let knew = self.phones[p]
+                .contacts
+                .iter()
+                .find(|c| c.body.a == old || c.body.b == old);
+            let Some(cert) = knew.cloned() else { continue };
+            self.phones[p].moves.push(change.clone());
+            let name = self.phones[p].name.clone();
+            self.post_held(&name);
+            // Hand-over to the new phone.
+            let their_recovery = self.phones[p].recovery_cert.clone();
+            let histories: Vec<(GroupId, Vec<Envelope>)> = self.phones[p]
+                .groups
+                .iter()
+                .filter(|(_, rep)| rep.is_active(new))
+                .map(|(g, rep)| {
+                    let all = rep
+                        .version_vector()
+                        .0
+                        .iter()
+                        .flat_map(|(a, n)| rep.range(*a, 1, *n))
+                        .collect();
+                    (*g, all)
+                })
+                .collect();
+            let phone = &mut self.phones[wi];
+            phone.contacts.push(cert);
+            phone.contact_recovery.extend(their_recovery);
+            for (g, history) in histories {
+                let rep = phone.groups.entry(g).or_insert_with(|| Replica::new(g));
+                for env in history {
+                    let _ = rep.insert(env);
+                }
+            }
+        }
+        let groups: Vec<GroupId> = self.phones[wi].groups.keys().copied().collect();
+        for g in groups {
+            self.ack(who, g);
+        }
+        Ok(())
+    }
+
+    /// `who`'s phone makes and holds a key change (e.g. the device revoking
+    /// itself), posting it into its groups.
+    pub fn hold_key_change(&mut self, who: &str, change: KeyChange) {
+        let wi = self.idx(who);
+        self.phones[wi].moves.push(change);
+        self.post_held(who);
     }
 
     /// `who` syncs `group` with every phone it can reach.
@@ -592,4 +776,35 @@ impl Sim {
         out.sort();
         out
     }
+}
+
+/// Why recovering from words failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoverError {
+    /// The words are wrong (typo, wrong count, checksum).
+    Words(RecoveryError),
+    /// No reachable contact knows which key this recovery key belongs to.
+    NobodyKnowsThisKey,
+    /// The new phone refused to sign.
+    SigningFailed,
+}
+
+/// Sets up a recovery key for `identity`: returns its recovery cert and the
+/// 24 words to write down.
+pub fn setup_recovery(identity: &Identity, now: u64) -> (RecoveryCert, String) {
+    let secret = RecoverySecret::from_entropy(crate::identity::random_bytes());
+    let body = RecoveryBody {
+        version: ProtocolVersion::CURRENT,
+        key: identity.id(),
+        recovery: Some(secret.public_key()),
+        friends: Vec::new(),
+        created_at: now,
+    };
+    let cert = RecoveryCert::sign(
+        body,
+        |b| identity.sign(b),
+        |b| Ok(secret.sign(b).expect("infallible")),
+    )
+    .expect("software keys always sign");
+    (cert, secret.words().to_string())
 }

@@ -12,4 +12,5 @@ records must update the affected flows in the same change (`CLAUDE.md`).
 | `send-message.md` | design |
 | `sync-catch-up.md` | design (planner implemented in `firl-prototype`) |
 | `group-membership-change.md` | rules implemented in `firl-rules` (1.4); simulated in `firl-prototype` |
-| `receive-and-wake.md`, `create-group.md`, `guardian-link.md`, `guardian-approve-revoke.md`, `recovery-qr.md`, `recovery-social.md`, `key-revocation.md`, `session-rotation.md` | to write in Phase 1–2 |
+| `recovery-qr.md` | key and rules implemented (1.5); simulated in `firl-prototype` |
+| `receive-and-wake.md`, `create-group.md`, `guardian-link.md`, `guardian-approve-revoke.md`, `recovery-social.md`, `key-revocation.md`, `session-rotation.md` | to write in Phase 1–2 |

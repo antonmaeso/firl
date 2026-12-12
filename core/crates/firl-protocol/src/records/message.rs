@@ -3,8 +3,8 @@
 //! the signature proves who wrote them and that nobody changed them.
 
 use super::{
-    Approval, ApprovalRevocation, ContactRevocation, GuardianCert, GuardianshipEnd, MetCert,
-    RemovalVote,
+    Approval, ApprovalRevocation, ContactRevocation, GuardianCert, GuardianshipEnd,
+    KeyChangeCancel, KeyRevocation, KeyRotation, MetCert, RecoveryCert, RemovalVote,
 };
 use crate::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use firl_types::{PublicKey, Signature};
@@ -37,6 +37,9 @@ impl fmt::Debug for GroupId {
 
 /// What a message says. Membership changes are messages too, so they sync
 /// the same way as chat.
+// Records travel as bytes; their in-memory size doesn't matter, and boxing
+// would change nothing on the wire.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Body {
     /// Founder's first message: the group's name and starting members, plus
@@ -55,6 +58,9 @@ pub enum Body {
         guardians: Vec<GuardianCert>,
         /// Parent approvals those children need.
         approvals: Vec<Approval>,
+        /// Members' recovery certs (ADR 0023). The first cert for a key in
+        /// the group counts.
+        recovery: Vec<RecoveryCert>,
     },
     /// A chat message.
     Text(String),
@@ -69,6 +75,8 @@ pub enum Body {
         guardians: Vec<GuardianCert>,
         /// Parent approvals involved.
         approvals: Vec<Approval>,
+        /// The newcomer's recovery cert(s), if any (ADR 0023).
+        recovery: Vec<RecoveryCert>,
     },
     /// The author leaves the group. Anyone can always leave.
     Leave,
@@ -83,6 +91,27 @@ pub enum Body {
     /// learns of it. Inside the group log it is ordered against the group's
     /// other actions, which is how "revocations win" is decided.
     Revoke(GroupRevocation),
+    /// A member's key moved or died (recovery, lost phone; ADR 0023). Posted
+    /// by any member who learns of it, or by the new key itself.
+    KeyChange(KeyChange),
+}
+
+/// A key change carried into a group.
+#[allow(clippy::large_enum_variant)] // see `Body`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyChange {
+    /// Old key → new key. `recovery` is the new key's recovery cert (made on
+    /// the new phone), registered in the group with the move.
+    Rotation {
+        /// The signed rotation.
+        rotation: KeyRotation,
+        /// The new key's recovery cert, if any.
+        recovery: Option<RecoveryCert>,
+    },
+    /// A key is dead (lost or stolen phone).
+    Revocation(KeyRevocation),
+    /// The old key stops a pending friends-signed change.
+    Cancel(KeyChangeCancel),
 }
 
 /// The revocations that matter to a group (ADR 0022).

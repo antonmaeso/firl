@@ -52,6 +52,7 @@ fn history(steps: &[Step]) -> Vec<Envelope> {
                     .collect(),
                 guardians: vec![],
                 approvals: vec![],
+                recovery: vec![],
             },
             2 => Body::Leave,
             3 => Body::Vote(RemovalVote::sign(g, author.pk, t.pk, at, author.signer()).unwrap()),

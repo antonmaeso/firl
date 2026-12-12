@@ -1,6 +1,6 @@
 # Records
 
-**Status:** implemented in `firl-protocol::records` (roadmap 1.3; ADRs 0020, 0021, 0022). Applying them in a group is `firl-rules` (1.4, ADR 0022); `MovedNotice` comes with 1.5.
+**Status:** implemented in `firl-protocol::records` (roadmap 1.3; ADRs 0020, 0021, 0022, 0023). Applying them in a group is `firl-rules` (1.4, ADR 0022); `MovedNotice` comes with 1.5.
 
 Every record carries a signed `version` and travels as a frame of its kind
 (`wire-format.md`). Each record's `verify` checks **only itself** (version
@@ -21,6 +21,8 @@ Times are unix seconds, claimed by the signer.
 | 8 | `ApprovalRevocation` | `version, parent, child, contact, created_at` | parent | `child ≠ contact` | cancels approvals of that child+contact (from **any** parent) with `created_at ≤` its own |
 | 9 | `GuardianshipEnd` | `version, parent, child, created_at` | parent | `parent ≠ child` | ends that parent's links to the child created at or before it |
 | 10 | `RemovalVote` | `version, group, voter, target, created_at` | voter | `voter ≠ target` (to leave, just leave) | live from `created_at` for 7 days (`is_live_at`) |
+| 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts (ADR 0023) |
+| 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
 
 ## Group messages (`Body`)
 A message's `seq` counts from 1 per author per group. `deps` is what the
@@ -30,12 +32,13 @@ author's own `seq - 1` it fixes the message's place in causal order
 
 | Body | Meaning | Applied when (firl-rules) |
 |---|---|---|
-| `Create { name, salt, members, certs, guardians, approvals }` | starts the group; id = `GroupId::derive(author, salt, name)` | first in order, `seq` 1, id matches, `members` sorted, unique, include the author; all policies pass |
+| `Create { name, salt, members, certs, guardians, approvals, recovery }` | starts the group; id = `GroupId::derive(author, salt, name)` | first in order, `seq` 1, id matches, `members` sorted, unique, include the author; all policies pass |
 | `Text(s)` | chat | author active |
-| `Add { member, certs, guardians, approvals }` | adds `member` with proof they met everyone | author active, member not active, policies pass against all revocations the add hadn't been seen by |
+| `Add { member, certs, guardians, approvals, recovery }` | adds `member` with proof they met everyone | author active, member not active, policies pass against all revocations the add hadn't been seen by |
 | `Leave` | author leaves | author active |
 | `Seen` | no content: acknowledges what the author has seen (`deps`), so membership changes can become final | author active |
 | `Vote(RemovalVote)` | vote to remove `target` | author active and is the voter, right group, target active; removes when live votes > half the other active members |
+| `KeyChange(KeyChange)` | `Rotation { rotation, recovery? }`, `Revocation`, or `Cancel` of a key | rotation/revocation: the authority has power over the key in this group (registered recovery key; chosen friends after 48 h, not cancelled; guardian; or the key itself), ranked `Device` < `Friends` < `RecoveryKey` = `Parent`; posted by an active member or the new key (ADR 0023) |
 | `Revoke(GroupRevocation)` | carries a `ContactRevocation`, `ApprovalRevocation` or `GuardianshipEnd` into the group | record valid; parent records only from a guardian of the child (`GuardianCert` anywhere in the log) |
 
 ## Authority (key rotation and revocation)
@@ -51,4 +54,3 @@ author's own `seq - 1` it fixes the message's place in causal order
 | Record | Signed by | Purpose | When |
 |---|---|---|---|
 | `MovedNotice` | recovery key | "how to reach me now" after recovery | 1.5 / 2.5 |
-| rotation cancel | old key | stops a pending friends rotation | 1.5 |

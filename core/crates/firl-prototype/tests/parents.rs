@@ -75,6 +75,7 @@ fn a_hacked_app_cannot_sneak_an_unapproved_person_in() {
                 certs,
                 guardians: vec![],
                 approvals: vec![],
+                recovery: vec![],
             },
         )
         .expect("software keys always sign");

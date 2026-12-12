@@ -26,8 +26,9 @@
 use crate::policy::{standard_policies, Context};
 use crate::reject::Reject;
 use firl_protocol::records::{
-    Approval, ApprovalRevocation, Body, ContactRevocation, Envelope, GroupId, GroupRevocation,
-    GuardianCert, GuardianshipEnd, MetCert, RemovalVote,
+    Approval, ApprovalRevocation, Authority, Body, ContactRevocation, Envelope, GroupId,
+    GroupRevocation, GuardianCert, GuardianshipEnd, KeyChange, KeyChangeCancel, MetCert,
+    RecoveryCert, RemovalVote,
 };
 use firl_protocol::to_frame;
 use firl_types::PublicKey;
@@ -59,6 +60,11 @@ pub enum Status {
     Left,
     /// Removed by a majority vote.
     Removed,
+    /// Moved to a new key (recovery, new phone); the new key is a member
+    /// with the same standing (ADR 0023).
+    Moved,
+    /// The key was revoked (lost or stolen phone).
+    Revoked,
 }
 
 /// One phone's copy of one group.
@@ -82,6 +88,12 @@ struct State {
     outcomes: BTreeMap<Key, Outcome>,
     /// Each stored message's causal clock (filled after the replay).
     clocks: BTreeMap<Key, Clock>,
+    /// Old key → the key it moved to.
+    succ: BTreeMap<PublicKey, PublicKey>,
+    /// Rank of the authority that changed each moved / revoked key.
+    change_rank: BTreeMap<PublicKey, u8>,
+    /// Each key's recovery cert: the first one the group saw (ADR 0023).
+    registry: BTreeMap<PublicKey, RecoveryCert>,
 }
 
 impl Group {
@@ -181,14 +193,31 @@ impl Group {
                 return true;
             }
         }
-        self.log
-            .values()
-            .flat_map(|m| m.values())
-            .any(|x| match &x.body {
-                Body::Create { members, .. } => members.contains(&e.author),
-                Body::Add { member, .. } => *member == e.author,
-                _ => false,
-            })
+        let named = |who: PublicKey| {
+            self.log
+                .values()
+                .flat_map(|m| m.values())
+                .any(|x| match &x.body {
+                    Body::Create { members, .. } => members.contains(&who),
+                    Body::Add { member, .. } => *member == who,
+                    Body::KeyChange(KeyChange::Rotation { rotation, .. }) => {
+                        rotation.body.new == who
+                    }
+                    _ => false,
+                })
+        };
+        if named(e.author) {
+            return true;
+        }
+        // A new key may bring its own move into the group (ADR 0023).
+        match &e.body {
+            Body::KeyChange(KeyChange::Rotation { rotation, .. }) => {
+                rotation.body.new == e.author
+                    && named(rotation.body.old)
+                    && rotation.verify().is_ok()
+            }
+            _ => false,
+        }
     }
 
     // ───────────────────────── queries ─────────────────────────
@@ -206,6 +235,16 @@ impl Group {
     /// `id`'s standing, if they were ever a member.
     pub fn status(&self, id: PublicKey) -> Option<Status> {
         self.state.members.get(&id).copied()
+    }
+
+    /// The key `id` uses now: `id` itself, or where it moved to (ADR 0023).
+    pub fn current_key(&self, id: PublicKey) -> PublicKey {
+        canon(&self.state.succ, id)
+    }
+
+    /// `id`'s recovery cert as registered in this group, if any.
+    pub fn recovery_cert(&self, id: PublicKey) -> Option<&RecoveryCert> {
+        self.state.registry.get(&id)
     }
 
     /// Active members, sorted.
@@ -402,6 +441,7 @@ fn replay(
     let mut embedded: BTreeMap<Key, &Embedded> = BTreeMap::new();
     let mut record_error: BTreeMap<Key, Reject> = BTreeMap::new();
     let mut revs: Vec<(Key, &GroupRevocation)> = Vec::new();
+    let mut cancels: Vec<&KeyChangeCancel> = Vec::new();
     for k in &order {
         match (&checked[k], &entry(k).body) {
             (Checked::Carries(c), _) => {
@@ -411,6 +451,7 @@ fn replay(
                 record_error.insert(*k, r.clone());
             }
             (Checked::Ok, Body::Revoke(r)) => revs.push((*k, r)),
+            (Checked::Ok, Body::KeyChange(KeyChange::Cancel(c))) => cancels.push(c),
             (Checked::Ok, _) => {}
         }
     }
@@ -432,6 +473,7 @@ fn replay(
         embedded: &embedded,
         record_error: &record_error,
         last_seqs: &last_seqs,
+        cancels: &cancels,
     };
     let mut cutoffs: BTreeSet<Cutoff> = BTreeSet::new();
     let mut seen: BTreeSet<Cutoff> = BTreeSet::new();
@@ -467,6 +509,8 @@ struct Replay<'a, F: Fn(&Key) -> &'a Envelope> {
     record_error: &'a BTreeMap<Key, Reject>,
     /// Highest stored `seq` per author.
     last_seqs: &'a BTreeMap<PublicKey, u64>,
+    /// Valid cancels of delayed key changes, anywhere in the log.
+    cancels: &'a [&'a KeyChangeCancel],
 }
 
 /// The result of checking the records an entry embeds, done once when the
@@ -487,18 +531,38 @@ fn check_embedded(e: &Envelope) -> Checked {
             certs,
             guardians,
             approvals,
+            recovery,
             ..
         }
         | Body::Add {
             certs,
             guardians,
             approvals,
+            recovery,
             ..
         } => Checked::Carries(Embedded {
             certs: certs.iter().filter(|c| c.verify()).cloned().collect(),
             guardians: guardians.iter().filter(|g| g.verify()).cloned().collect(),
             approvals: approvals.iter().filter(|a| a.verify()).cloned().collect(),
+            recovery: recovery
+                .iter()
+                .filter(|r| r.verify().is_ok())
+                .cloned()
+                .collect(),
         }),
+        Body::KeyChange(change) => {
+            let result = match change {
+                KeyChange::Rotation { rotation, recovery } => rotation
+                    .verify()
+                    .and_then(|()| recovery.as_ref().map_or(Ok(()), RecoveryCert::verify)),
+                KeyChange::Revocation(r) => r.verify(),
+                KeyChange::Cancel(c) => c.verify(),
+            };
+            match result {
+                Ok(()) => Checked::Ok,
+                Err(e) => Checked::Bad(Reject::BadRecord(e)),
+            }
+        }
         Body::Vote(v) => match v.verify() {
             Ok(()) => Checked::Ok,
             Err(e) => Checked::Bad(Reject::BadRecord(e)),
@@ -524,6 +588,7 @@ struct Embedded {
     certs: Vec<MetCert>,
     guardians: Vec<GuardianCert>,
     approvals: Vec<Approval>,
+    recovery: Vec<RecoveryCert>,
 }
 
 /// What a pass accumulates while walking the order.
@@ -627,8 +692,10 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
     }
 
     /// Runs the policies for a membership change at `k`.
+    #[allow(clippy::too_many_arguments)]
     fn check_policies(
         &self,
+        succ: &BTreeMap<PublicKey, PublicKey>,
         pools: &Pools,
         extra: &Embedded,
         existing: &[PublicKey],
@@ -652,6 +719,25 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
         let members: Vec<PublicKey> = existing.iter().chain(newcomers).copied().collect();
         let (unfriends, approval_revocations, excused) = self.revocations_against(k, &members);
         let guardianship_ends = self.ends_before(k);
+        // Records made with a key that has since moved count for the new
+        // key: compare everyone by their current key (ADR 0023).
+        let c = |key: PublicKey| canon(succ, key);
+        let certs: Vec<MetCert> = certs.iter().map(|x| rekey_cert(x, c)).collect();
+        let guardians: Vec<GuardianCert> = guardians.iter().map(|x| rekey_link(x, c)).collect();
+        let approvals: Vec<Approval> = approvals.iter().map(|x| rekey_approval(x, c)).collect();
+        let unfriends: Vec<ContactRevocation> =
+            unfriends.iter().map(|x| rekey_unfriend(x, c)).collect();
+        let approval_revocations: Vec<ApprovalRevocation> = approval_revocations
+            .iter()
+            .map(|x| rekey_approval_revocation(x, c))
+            .collect();
+        let guardianship_ends: Vec<GuardianshipEnd> =
+            guardianship_ends.iter().map(|x| rekey_end(x, c)).collect();
+        let all_guardians: Vec<GuardianCert> = self
+            .all_guardians
+            .iter()
+            .map(|x| rekey_link(x, c))
+            .collect();
         let ctx = Context {
             certs: &certs,
             guardians: &guardians,
@@ -659,7 +745,7 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
             unfriends: &unfriends,
             approval_revocations: &approval_revocations,
             guardianship_ends: &guardianship_ends,
-            all_guardians: self.all_guardians,
+            all_guardians: &all_guardians,
             now,
         };
         for p in standard_policies() {
@@ -725,11 +811,13 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
                 return Err(Reject::BadCreate);
             }
             let carried = self.embedded[&k];
-            let excused = self.check_policies(pools, carried, &[], members, k, e.sent_at)?;
+            let excused =
+                self.check_policies(&st.succ, pools, carried, &[], members, k, e.sent_at)?;
             st.name = Some(name.clone());
             for m in members {
                 st.members.insert(*m, Status::Active);
             }
+            register(st, carried, members);
             self.apply_excused(st, found, &excused);
             extend_pools(pools, carried);
             return Ok(());
@@ -740,8 +828,13 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
         if let Some(r) = self.record_error.get(&k) {
             return Err(r.clone());
         }
+        let own_move = matches!(
+            &e.body,
+            Body::KeyChange(KeyChange::Rotation { rotation, .. }) if rotation.body.new == e.author
+        );
         match st.members.get(&e.author) {
             Some(Status::Active) => {}
+            None if own_move => {}
             Some(_) => {
                 return Err(Reject::Removed {
                     author: e.author,
@@ -760,9 +853,25 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
                 }
                 let existing = active(st);
                 let carried = self.embedded[&k];
-                let excused =
-                    self.check_policies(pools, carried, &existing, &[*member], k, e.sent_at)?;
+                if matches!(
+                    st.members.get(member),
+                    Some(Status::Moved | Status::Revoked)
+                ) {
+                    // A key that moved or was revoked can't come back
+                    // (someone who left or was voted out can).
+                    return Err(Reject::KeyChanged(*member));
+                }
+                let excused = self.check_policies(
+                    &st.succ,
+                    pools,
+                    carried,
+                    &existing,
+                    &[*member],
+                    k,
+                    e.sent_at,
+                )?;
                 st.members.insert(*member, Status::Active);
+                register(st, carried, &[*member]);
                 extend_pools(pools, carried);
                 self.apply_excused(st, found, &excused);
                 Ok(())
@@ -773,6 +882,140 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
             }
             Body::Vote(v) => self.vote(st, pools, found, e, k, v),
             Body::Revoke(r) => self.revoke(st, found, k, r),
+            Body::KeyChange(change) => self.key_change(st, found, e, k, change),
+        }
+    }
+
+    /// May `authority` change `key` in a message sent at `sent_at`? Returns
+    /// the authority's rank: when two changes of one key conflict, the higher
+    /// rank wins (ADR 0023).
+    fn authority_rank(
+        &self,
+        st: &State,
+        key: PublicKey,
+        authority: &Authority,
+        sent_at: u64,
+        created_at: u64,
+        effective_at: u64,
+    ) -> Result<u8, Reject> {
+        let cert = st.registry.get(&key).map(|c| &c.body);
+        match authority {
+            Authority::Device => Ok(0),
+            Authority::Friends(ks) => {
+                let chosen = cert.map(|c| &c.friends);
+                if !chosen.is_some_and(|f| ks.iter().all(|k| f.contains(k))) {
+                    return Err(Reject::NoAuthority);
+                }
+                if sent_at < effective_at {
+                    return Err(Reject::NotYetEffective);
+                }
+                if self
+                    .cancels
+                    .iter()
+                    .any(|c| c.cancels(key, created_at, effective_at))
+                {
+                    return Err(Reject::Cancelled);
+                }
+                Ok(1)
+            }
+            Authority::RecoveryKey(r) => {
+                if cert.and_then(|c| c.recovery) == Some(*r) {
+                    Ok(2)
+                } else {
+                    Err(Reject::NoAuthority)
+                }
+            }
+            Authority::Parent(p) => {
+                let is_parent = self.all_guardians.iter().any(|g| {
+                    canon(&st.succ, g.body.parent) == canon(&st.succ, *p)
+                        && canon(&st.succ, g.body.child) == key
+                });
+                if is_parent {
+                    Ok(2)
+                } else {
+                    Err(Reject::NoAuthority)
+                }
+            }
+        }
+    }
+
+    /// Makes room for a change of `key` with `rank`: fine if `key` is
+    /// active; if an earlier change of lower rank moved or revoked it, that
+    /// change is overruled and the key it moved to is revoked.
+    fn overrule(
+        &self,
+        st: &mut State,
+        found: &mut BTreeSet<Cutoff>,
+        key: PublicKey,
+        rank: u8,
+        k: Key,
+    ) -> Result<(), Reject> {
+        match st.members.get(&key) {
+            Some(Status::Active) => Ok(()),
+            Some(Status::Moved | Status::Revoked)
+                if st.change_rank.get(&key).is_some_and(|r| *r < rank) =>
+            {
+                if let Some(next) = st.succ.remove(&key) {
+                    if st.members.get(&next) == Some(&Status::Active) {
+                        self.take_out(st, found, next, Status::Revoked, k);
+                    }
+                }
+                Ok(())
+            }
+            Some(Status::Moved | Status::Revoked) => Err(Reject::KeyChanged(key)),
+            _ => Err(Reject::NotMember(key)),
+        }
+    }
+
+    fn key_change(
+        &self,
+        st: &mut State,
+        found: &mut BTreeSet<Cutoff>,
+        e: &Envelope,
+        k: Key,
+        change: &KeyChange,
+    ) -> Result<(), Reject> {
+        match change {
+            KeyChange::Rotation { rotation, recovery } => {
+                let b = &rotation.body;
+                let rank = self.authority_rank(
+                    st,
+                    b.old,
+                    &b.authority,
+                    e.sent_at,
+                    b.created_at,
+                    rotation.effective_at(),
+                )?;
+                if st.members.contains_key(&b.new) {
+                    return Err(Reject::AlreadyMember(b.new));
+                }
+                self.overrule(st, found, b.old, rank, k)?;
+                self.take_out(st, found, b.old, Status::Moved, k);
+                st.succ.insert(b.old, b.new);
+                st.change_rank.insert(b.old, rank);
+                st.members.insert(b.new, Status::Active);
+                if let Some(c) = recovery.as_ref().filter(|c| c.body.key == b.new) {
+                    st.registry.entry(b.new).or_insert_with(|| c.clone());
+                }
+                Ok(())
+            }
+            KeyChange::Revocation(r) => {
+                let b = &r.body;
+                let rank = self.authority_rank(
+                    st,
+                    b.key,
+                    &b.authority,
+                    e.sent_at,
+                    b.created_at,
+                    r.effective_at(),
+                )?;
+                self.overrule(st, found, b.key, rank, k)?;
+                self.take_out(st, found, b.key, Status::Revoked, k);
+                st.change_rank.insert(b.key, rank);
+                Ok(())
+            }
+            // Counted wherever it is in the log (see `authority_rank`).
+            KeyChange::Cancel(_) => Ok(()),
         }
     }
 
@@ -817,32 +1060,36 @@ impl<'a, F: Fn(&Key) -> &'a Envelope> Replay<'a, F> {
         k: Key,
         r: &GroupRevocation,
     ) -> Result<(), Reject> {
-        let is_active = |st: &State, p: &PublicKey| st.members.get(p) == Some(&Status::Active);
-        let guardian = |parent: PublicKey, child: PublicKey| {
-            self.all_guardians
-                .iter()
-                .any(|g| g.body.parent == parent && g.body.child == child)
+        let c = |st: &State, p: PublicKey| canon(&st.succ, p);
+        let is_active =
+            |st: &State, p: &PublicKey| st.members.get(&c(st, *p)) == Some(&Status::Active);
+        let guardian = |st: &State, parent: PublicKey, child: PublicKey| {
+            self.all_guardians.iter().any(|g| {
+                c(st, g.body.parent) == c(st, parent) && c(st, g.body.child) == c(st, child)
+            })
         };
         match r {
-            GroupRevocation::Contact(c) => {
+            GroupRevocation::Contact(u) => {
                 // ADR 0005: the unfriender leaves groups they share.
-                if is_active(st, &c.by) && is_active(st, &c.other) {
-                    self.take_out(st, found, c.by, Status::Left, k);
+                if is_active(st, &u.by) && is_active(st, &u.other) {
+                    let by = c(st, u.by);
+                    self.take_out(st, found, by, Status::Left, k);
                 }
                 Ok(())
             }
             GroupRevocation::Approval(a) => {
-                if !guardian(a.parent, a.child) {
+                if !guardian(st, a.parent, a.child) {
                     return Err(Reject::NotGuardian);
                 }
                 // ADR 0009: the child leaves groups containing that contact.
                 if is_active(st, &a.child) && is_active(st, &a.contact) {
-                    self.take_out(st, found, a.child, Status::Left, k);
+                    let child = c(st, a.child);
+                    self.take_out(st, found, child, Status::Left, k);
                 }
                 Ok(())
             }
             GroupRevocation::GuardianshipEnd(g) => {
-                if !guardian(g.parent, g.child) {
+                if !guardian(st, g.parent, g.child) {
                     return Err(Reject::NotGuardian);
                 }
                 Ok(())
@@ -863,4 +1110,76 @@ fn extend_pools(pools: &mut Pools, carried: &Embedded) {
     pools.certs.extend(carried.certs.iter().cloned());
     pools.guardians.extend(carried.guardians.iter().cloned());
     pools.approvals.extend(carried.approvals.iter().cloned());
+}
+
+/// The key `k` uses now: follows moves to the latest key.
+fn canon(succ: &BTreeMap<PublicKey, PublicKey>, mut k: PublicKey) -> PublicKey {
+    // Moves never form cycles (a moved key can't be a new key again), but
+    // stay bounded anyway.
+    for _ in 0..=succ.len() {
+        match succ.get(&k) {
+            Some(next) => k = *next,
+            None => break,
+        }
+    }
+    k
+}
+
+/// Registers the first recovery cert of each of `who` the group sees.
+fn register(st: &mut State, carried: &Embedded, who: &[PublicKey]) {
+    for c in &carried.recovery {
+        if who.contains(&c.body.key) {
+            st.registry.entry(c.body.key).or_insert_with(|| c.clone());
+        }
+    }
+}
+
+// Copies of already-verified records with every key replaced by its current
+// key. Only for comparisons: their signatures are never checked again.
+
+fn rekey_cert(x: &MetCert, c: impl Fn(PublicKey) -> PublicKey) -> MetCert {
+    let mut x = x.clone();
+    x.body.a = c(x.body.a);
+    x.body.b = c(x.body.b);
+    x
+}
+
+fn rekey_link(x: &GuardianCert, c: impl Fn(PublicKey) -> PublicKey) -> GuardianCert {
+    let mut x = x.clone();
+    x.body.parent = c(x.body.parent);
+    x.body.child = c(x.body.child);
+    x
+}
+
+fn rekey_approval(x: &Approval, c: impl Fn(PublicKey) -> PublicKey) -> Approval {
+    let mut x = x.clone();
+    x.parent = c(x.parent);
+    x.child = c(x.child);
+    x.contact = c(x.contact);
+    x
+}
+
+fn rekey_unfriend(x: &ContactRevocation, c: impl Fn(PublicKey) -> PublicKey) -> ContactRevocation {
+    let mut x = x.clone();
+    x.by = c(x.by);
+    x.other = c(x.other);
+    x
+}
+
+fn rekey_approval_revocation(
+    x: &ApprovalRevocation,
+    c: impl Fn(PublicKey) -> PublicKey,
+) -> ApprovalRevocation {
+    let mut x = x.clone();
+    x.parent = c(x.parent);
+    x.child = c(x.child);
+    x.contact = c(x.contact);
+    x
+}
+
+fn rekey_end(x: &GuardianshipEnd, c: impl Fn(PublicKey) -> PublicKey) -> GuardianshipEnd {
+    let mut x = x.clone();
+    x.parent = c(x.parent);
+    x.child = c(x.child);
+    x
 }

@@ -4,7 +4,7 @@
 
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
-| `firl-crypto` | yes | firl-types | blake3, p256 |
+| `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, serde |

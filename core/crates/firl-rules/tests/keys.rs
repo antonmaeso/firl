@@ -1,0 +1,385 @@
+//! Key changes in a group: recovery, lost phones, conflicts (ADR 0023).
+
+mod common;
+
+use common::{create_with_recovery, guardian, met, msg, recovery_cert, revocation, rotation, Key};
+use firl_protocol::records::{
+    Authority, Body, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
+};
+use firl_rules::{Group, Reject, Status};
+
+/// a, b, c in a group. a's recovery key is `r`; a's chosen friends are f1–f5.
+struct World {
+    a: Key,
+    b: Key,
+    c: Key,
+    r: Key,
+    friends: Vec<Key>,
+    g: GroupId,
+    group: Group,
+}
+
+fn world() -> World {
+    let (a, b, c, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(10));
+    let friends: Vec<Key> = (11..=15).map(Key::new).collect();
+    let fr: Vec<&Key> = friends.iter().collect();
+    let cert = recovery_cert(&a, Some(&r), &fr);
+    let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    World {
+        a,
+        b,
+        c,
+        r,
+        friends,
+        g,
+        group,
+    }
+}
+
+fn post(
+    group: &mut Group,
+    g: GroupId,
+    by: &Key,
+    seq: u64,
+    deps: &[(&Key, u64)],
+    at: u64,
+    change: KeyChange,
+) -> Result<(), Reject> {
+    group.insert(msg(by, g, seq, deps, at, Body::KeyChange(change)))
+}
+
+#[test]
+fn the_recovery_key_moves_a_member_to_a_new_key() {
+    let mut w = world();
+    let a2 = Key::new(20);
+    let mv = rotation(&w.a, &a2, 5, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    let (a, b) = (w.a.pk, w.b.pk);
+    post(&mut w.group, w.g, &Key::new(2), 1, &[(&w.a, 1)], 5, mv).unwrap();
+    assert_eq!(w.group.status(a), Some(Status::Moved));
+    assert!(w.group.is_active(a2.pk));
+    assert_eq!(w.group.current_key(a), a2.pk);
+    // The new key writes; the old key's racing message is void.
+    let hi = msg(
+        &a2,
+        w.g,
+        1,
+        &[(&w.a, 1), (&w.b, 1)],
+        6,
+        Body::Text("back!".into()),
+    );
+    w.group.insert(hi).unwrap();
+    let thief = msg(&w.a, w.g, 2, &[], 7, Body::Text("send money".into()));
+    assert!(matches!(w.group.insert(thief), Err(Reject::Removed { .. })));
+    let texts: Vec<String> = w.group.texts().into_iter().map(|t| t.2).collect();
+    assert_eq!(texts, vec!["back!"]);
+    assert!(w.group.is_active(b));
+}
+
+#[test]
+fn a_recovery_key_that_isnt_registered_has_no_power() {
+    let mut w = world();
+    let (a2, fake) = (Key::new(20), Key::new(99));
+    let mv = rotation(
+        &w.a,
+        &a2,
+        5,
+        Authority::RecoveryKey(fake.pk),
+        &[&fake],
+        None,
+    );
+    let b = Key::new(2);
+    assert_eq!(
+        post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], 5, mv),
+        Err(Reject::NoAuthority)
+    );
+    assert!(w.group.is_active(w.a.pk));
+    assert!(!w.group.is_active(a2.pk));
+}
+
+#[test]
+fn the_new_key_can_bring_its_own_move() {
+    let mut w = world();
+    let a2 = Key::new(20);
+    let mv = rotation(&w.a, &a2, 5, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    let a1 = Key::new(1);
+    post(&mut w.group, w.g, &a2, 1, &[(&a1, 1)], 5, mv).unwrap();
+    assert!(w.group.is_active(a2.pk));
+}
+
+#[test]
+fn a_stranger_cannot_bring_a_move_of_someone_not_in_the_group() {
+    let mut w = world();
+    let (x, x2) = (Key::new(50), Key::new(51));
+    let mv = rotation(&x, &x2, 5, Authority::Device, &[], None);
+    post(&mut w.group, w.g, &x2, 1, &[], 5, mv).unwrap();
+    assert!(!w.group.has(x2.pk, 1), "never stored");
+}
+
+/// The thief (holding a's phone) moves a to their key with `Device`; the
+/// owner moves a with the recovery key. `thief_first`: the owner's move saw
+/// the thief's.
+fn thief_vs_owner(thief_first: bool) -> (World, Key, Key) {
+    let mut w = world();
+    let (t, a2) = (Key::new(30), Key::new(20));
+    let steal = rotation(&w.a, &t, 5, Authority::Device, &[], None);
+    let rescue = rotation(&w.a, &a2, 6, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    let a1 = Key::new(1);
+    if thief_first {
+        post(&mut w.group, w.g, &t, 1, &[(&a1, 1)], 5, steal).unwrap();
+        post(
+            &mut w.group,
+            w.g,
+            &a2,
+            1,
+            &[(&a1, 1), (&Key::new(30), 1)],
+            6,
+            rescue,
+        )
+        .unwrap();
+    } else {
+        post(&mut w.group, w.g, &a2, 1, &[(&a1, 1)], 6, rescue).unwrap();
+        let r = post(
+            &mut w.group,
+            w.g,
+            &t,
+            1,
+            &[(&a1, 1), (&Key::new(20), 1)],
+            5,
+            steal,
+        );
+        assert_eq!(r, Err(Reject::KeyChanged(a1.pk)));
+    }
+    (w, t, a2)
+}
+
+#[test]
+fn the_recovery_key_beats_a_thief_with_the_old_phone_in_either_order() {
+    for thief_first in [true, false] {
+        let (w, t, a2) = thief_vs_owner(thief_first);
+        assert!(w.group.is_active(a2.pk), "thief_first={thief_first}");
+        assert!(!w.group.is_active(t.pk), "thief_first={thief_first}");
+        assert_eq!(w.group.current_key(w.a.pk), a2.pk);
+    }
+}
+
+#[test]
+fn a_device_rotation_cannot_overrule_a_recovery() {
+    let (mut w, _, a2) = thief_vs_owner(false);
+    // Even posted later, the thief's Device move of the old key is void.
+    let t2 = Key::new(31);
+    let steal = rotation(&w.a, &t2, 9, Authority::Device, &[], None);
+    let a1 = Key::new(1);
+    let r = post(&mut w.group, w.g, &t2, 1, &[(&a1, 1), (&a2, 1)], 9, steal);
+    assert_eq!(r, Err(Reject::KeyChanged(a1.pk)));
+    assert!(w.group.is_active(a2.pk));
+}
+
+fn friends_move(w: &World, created_at: u64, signers: &[usize]) -> (KeyChange, Key) {
+    let a2 = Key::new(20);
+    let mut ks: Vec<&Key> = signers.iter().map(|i| &w.friends[*i]).collect();
+    ks.sort_by_key(|k| k.pk);
+    let auth = Authority::Friends(ks.iter().map(|k| k.pk).collect());
+    (rotation(&w.a, &a2, created_at, auth, &ks, None), a2)
+}
+
+#[test]
+fn friends_need_to_wait_48_hours() {
+    let mut w = world();
+    let (mv, a2) = friends_move(&w, 100, &[0, 2, 4]);
+    let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
+    let b = Key::new(2);
+    assert_eq!(
+        post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], due - 1, mv.clone()),
+        Err(Reject::NotYetEffective)
+    );
+    post(&mut w.group, w.g, &b, 2, &[(&w.a, 1)], due, mv).unwrap();
+    assert!(w.group.is_active(a2.pk));
+}
+
+#[test]
+fn the_old_key_can_cancel_during_the_wait() {
+    let mut w = world();
+    let (mv, a2) = friends_move(&w, 100, &[0, 1, 2]);
+    let cancel = KeyChangeCancel::sign(w.a.pk, 200, w.a.signer()).unwrap();
+    let a1 = Key::new(1);
+    post(
+        &mut w.group,
+        w.g,
+        &a1,
+        2,
+        &[],
+        200,
+        KeyChange::Cancel(cancel),
+    )
+    .unwrap();
+    let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
+    let b = Key::new(2);
+    assert_eq!(
+        post(&mut w.group, w.g, &b, 1, &[(&a1, 2)], due, mv),
+        Err(Reject::Cancelled)
+    );
+    assert!(!w.group.is_active(a2.pk));
+}
+
+#[test]
+fn a_cancel_signed_before_the_move_does_not_count() {
+    // A thief can't pre-sign cancels for moves that don't exist yet.
+    let mut w = world();
+    let early = KeyChangeCancel::sign(w.a.pk, 50, w.a.signer()).unwrap();
+    let a1 = Key::new(1);
+    post(&mut w.group, w.g, &a1, 2, &[], 50, KeyChange::Cancel(early)).unwrap();
+    let (mv, a2) = friends_move(&w, 100, &[0, 1, 2]);
+    let b = Key::new(2);
+    post(
+        &mut w.group,
+        w.g,
+        &b,
+        1,
+        &[(&a1, 2)],
+        100 + SOCIAL_RECOVERY_DELAY_SECS,
+        mv,
+    )
+    .unwrap();
+    assert!(w.group.is_active(a2.pk));
+}
+
+#[test]
+fn friends_who_were_not_chosen_have_no_power() {
+    let mut w = world();
+    let outsiders: Vec<Key> = (60..63).map(Key::new).collect();
+    let mut ks: Vec<&Key> = outsiders.iter().collect();
+    ks.sort_by_key(|k| k.pk);
+    let auth = Authority::Friends(ks.iter().map(|k| k.pk).collect());
+    let mv = rotation(&w.a, &Key::new(20), 0, auth, &ks, None);
+    let b = Key::new(2);
+    let at = SOCIAL_RECOVERY_DELAY_SECS;
+    assert_eq!(
+        post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], at, mv),
+        Err(Reject::NoAuthority)
+    );
+}
+
+#[test]
+fn a_parent_can_move_their_child_and_nobody_else_can() {
+    let (p, kid, kid2, stranger) = (Key::new(40), Key::new(41), Key::new(42), Key::new(43));
+    let salt = [7; 16];
+    let g = GroupId::derive(p.pk, &salt, "Family");
+    let mut members = vec![p.pk, kid.pk];
+    members.sort();
+    let body = Body::Create {
+        name: "Family".into(),
+        salt,
+        members,
+        certs: vec![met(&p, &kid, 1)],
+        guardians: vec![guardian(&p, &kid)],
+        approvals: vec![],
+        recovery: vec![],
+    };
+    let mut group = Group::new(g);
+    group.insert(msg(&p, g, 1, &[], 1, body)).unwrap();
+    let fake = rotation(
+        &kid,
+        &kid2,
+        5,
+        Authority::Parent(stranger.pk),
+        &[&stranger],
+        None,
+    );
+    let env = msg(&p, g, 2, &[], 5, Body::KeyChange(fake));
+    assert_eq!(group.insert(env), Err(Reject::NoAuthority));
+    let real = rotation(&kid, &kid2, 6, Authority::Parent(p.pk), &[&p], None);
+    group
+        .insert(msg(&p, g, 3, &[], 6, Body::KeyChange(real)))
+        .unwrap();
+    assert!(group.is_active(kid2.pk));
+    assert_eq!(group.status(kid.pk), Some(Status::Moved));
+}
+
+#[test]
+fn a_revoked_key_is_out_and_its_later_messages_void() {
+    let mut w = world();
+    let dead = revocation(&w.a, 5, Authority::Device, &[]);
+    let b = Key::new(2);
+    post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], 5, dead).unwrap();
+    assert_eq!(w.group.status(w.a.pk), Some(Status::Revoked));
+    let late = msg(&w.a, w.g, 2, &[], 6, Body::Text("hi".into()));
+    assert!(matches!(w.group.insert(late), Err(Reject::Removed { .. })));
+}
+
+#[test]
+fn the_first_recovery_cert_for_a_key_wins() {
+    // d is added carrying a cert that claims a's recovery key is the
+    // attacker's: only the newcomer's own cert is registered.
+    let mut w = world();
+    let (d, evil) = (Key::new(4), Key::new(66));
+    let fake = recovery_cert(&w.a, Some(&evil), &[]);
+    let add = Body::Add {
+        member: d.pk,
+        certs: vec![met(&d, &w.a, 1), met(&d, &w.b, 1), met(&d, &w.c, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![fake, recovery_cert(&d, Some(&evil), &[])],
+    };
+    let b = Key::new(2);
+    w.group
+        .insert(msg(&b, w.g, 1, &[(&w.a, 1)], 2, add))
+        .unwrap();
+    assert_eq!(
+        w.group.recovery_cert(w.a.pk).unwrap().body.recovery,
+        Some(w.r.pk)
+    );
+    let mv = rotation(
+        &w.a,
+        &Key::new(67),
+        5,
+        Authority::RecoveryKey(evil.pk),
+        &[&evil],
+        None,
+    );
+    assert_eq!(
+        post(&mut w.group, w.g, &b, 2, &[(&w.a, 1)], 5, mv),
+        Err(Reject::NoAuthority)
+    );
+}
+
+#[test]
+fn meetings_with_the_old_key_count_for_the_new_one() {
+    let mut w = world();
+    let a2 = Key::new(20);
+    let mv = rotation(&w.a, &a2, 5, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    let b = Key::new(2);
+    post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], 5, mv).unwrap();
+    // d met a (old key), b and c: enough to join a group with a2.
+    let d = Key::new(4);
+    let add = Body::Add {
+        member: d.pk,
+        certs: vec![met(&d, &w.a, 1), met(&d, &w.b, 1), met(&d, &w.c, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![],
+    };
+    w.group
+        .insert(msg(&b, w.g, 2, &[(&w.a, 1)], 6, add))
+        .unwrap();
+    assert!(w.group.is_active(d.pk));
+}
+
+#[test]
+fn a_moved_key_cannot_be_added_back() {
+    let mut w = world();
+    let a2 = Key::new(20);
+    let mv = rotation(&w.a, &a2, 5, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    let b = Key::new(2);
+    post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], 5, mv).unwrap();
+    let add = Body::Add {
+        member: w.a.pk,
+        certs: vec![met(&w.a, &w.b, 1), met(&w.a, &w.c, 1), met(&w.a, &a2, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![],
+    };
+    let r = w.group.insert(msg(&b, w.g, 2, &[(&w.a, 1)], 6, add));
+    assert_eq!(r, Err(Reject::KeyChanged(w.a.pk)));
+}

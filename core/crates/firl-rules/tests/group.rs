@@ -139,6 +139,7 @@ fn adding_someone_who_hasnt_met_everyone_is_void() {
         certs: vec![met(&a, &c, 1)], // c never met b
         guardians: vec![],
         approvals: vec![],
+        recovery: vec![],
     };
     let err = group.insert(msg(&a, g, 2, &[], 2, add)).unwrap_err();
     assert!(matches!(err, Reject::HaveNotMet(_, _)));
@@ -162,6 +163,7 @@ fn approval_revocation_from_a_non_guardian_is_void() {
         certs: vec![met(&a, &b, 1), met(&a, &kid, 1), met(&b, &kid, 1)],
         guardians: vec![guardian(&mum, &kid)],
         approvals: vec![approve(&a), approve(&b)],
+        recovery: vec![],
     };
     let mut group = Group::new(g);
     group.insert(msg(&a, g, 1, &[], 1, body)).unwrap();
@@ -255,6 +257,7 @@ fn settled_add_then_stale_unfriend(with_b_ack: bool) -> (Group, [Key; 4]) {
         certs: vec![met(&d, &a, 1), met(&d, &b, 1), met(&d, &c, 1)],
         guardians: vec![],
         approvals: vec![],
+        recovery: vec![],
     };
     let mut group = Group::new(g);
     group.insert(create).unwrap();

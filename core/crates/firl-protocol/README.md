@@ -28,7 +28,7 @@ or behind (ADR 0020, `docs/protocol/wire-format.md`).
 - `encode`, `decode_canonical`.
 - `signing_bytes(domain, version, fields)`, `Domain`.
 - `records`: `CertBody`/`MetCert` (`verify`, `connects`), `GuardianBody`/`GuardianCert` (`sign`, `verify`), `Approval` (`sign`, `verify`), `Envelope` (`sign`, `verify_sig`, `signing_bytes`; signed `deps` and `sent_at` since 1.4), `Body` (`Create`, `Text`, `Add`, `Leave`, `Vote`, `Revoke`), `GroupRevocation`, `GroupId` (`derive`).
-- `records` (1.3): `KeyRotation`/`RotationBody` and `KeyRevocation`/`RevocationBody` (`sign`, `verify`, `effective_at`, `is_effective_at`), `Authority`; `ContactRevocation` (`revokes`), `ApprovalRevocation` (`revokes`), `GuardianshipEnd` (`ends`), `RemovalVote` (`expires_at`, `is_live_at`); `GuardianCert::is_active_at`; `RecordError`; constants `SOCIAL_RECOVERY_DELAY_SECS`, `MIN_RECOVERY_FRIENDS`, `VOTE_LIFETIME_SECS`.
+- `records` (1.3): `KeyRotation`/`RotationBody` and `KeyRevocation`/`RevocationBody` (`sign`, `verify`, `effective_at`, `is_effective_at`), `Authority`; `ContactRevocation` (`revokes`), `ApprovalRevocation` (`revokes`), `GuardianshipEnd` (`ends`), `RemovalVote` (`expires_at`, `is_live_at`); `GuardianCert::is_active_at`; (1.5) `RecoveryBody`/`RecoveryCert` (`sign`, `verify`), `KeyChangeCancel` (`sign`, `verify`, `cancels`), `Body::KeyChange(KeyChange)`, `recovery` certs in `Body::Create`/`Add`; `RecordError`; constants `SOCIAL_RECOVERY_DELAY_SECS`, `MIN_RECOVERY_FRIENDS`, `VOTE_LIFETIME_SECS`.
 
 ## Commands / events
 None.
@@ -42,6 +42,7 @@ None.
 - **Used by:** `firl-prototype`.
 
 ## Invariants & security guarantees
+- A recovery cert needs the identity key's and the recovery key's signatures, so nobody can name their own recovery key for someone else (`recovery_cert_needs_both_signatures`); a cancel only counts during the wait (`cancel_only_counts_during_the_wait`).
 - A newer or too-old version is refused before the record body is parsed (`newer_version_is_refused_before_reading_the_record`, `older_than_supported_is_refused`).
 - Only canonical bytes are accepted: over-long numbers, trailing bytes and unsorted maps are refused (`over_long_numbers_are_refused`, `trailing_bytes_are_refused`, `unsorted_map_is_refused`; property `accepted_bytes_are_canonical`).
 - Frame header and record must agree on the version (`header_and_record_must_agree_on_version`).
@@ -58,7 +59,7 @@ None.
 - `VersionError::TooNew` means the sender's app is newer: the app can suggest updating. `TooOld`: the sender's app is too old.
 
 ## Testing
-- Unit tests in `src/version.rs`; wire tests and property tests (1000 cases each) in `tests/wire.rs`; record self-checks in `tests/records.rs`, `tests/key_records.rs`, `tests/revocation_records.rs`, properties in `tests/record_properties.rs` (signer helper in `tests/common`).
+- Unit tests in `src/version.rs`; wire tests and property tests (1000 cases each) in `tests/wire.rs`; record self-checks in `tests/records.rs`, `tests/key_records.rs`, `tests/revocation_records.rs`, `tests/recovery_records.rs`, properties in `tests/record_properties.rs` (signer helper in `tests/common`).
 - Prototype-level: `core/crates/firl-prototype/tests/wire.rs`.
 - Run: `cd core && cargo nextest run -p firl-protocol`.
 

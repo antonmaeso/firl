@@ -22,13 +22,16 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   the child leaves when an approval is revoked (ADR 0009), revocations win
   over concurrent adds unless they were final, cut-off of removed members'
   racing messages.
+- Key changes (1.5, ADR 0023): rotations and revocations checked against the
+  key's authority in this group (registered recovery key, chosen friends
+  after 48 h unless cancelled, the parent, or the device), conflicts settled
+  by rank, and records made with an old key counting for the new one.
 
 **Not responsible for:**
 - Building and signing messages (the app layer / `firl-engine`; the prototype
   does it in `Replica`).
 - Fetching messages (sync: `firl-engine`), storing them (`Store` port, 1.7),
   encryption (1.6).
-- Key rotation and revocation effects in groups (1.5).
 
 ## Public API
 - `Group::new(group_id)`, `insert(envelope) -> Result<(), Reject>`.
@@ -36,7 +39,8 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   `active_members`, `outcome(author, seq)` (`Applied` / `Void(reason)`), `has`,
   `last_seq`, `version_vector` (also the next message's `deps`), `range`,
   `texts`, `pending_count`, `has_revocation`, `needs_ack` (post a `Seen`?),
-  `order`, `outcomes_in_order`.
+  `order`, `outcomes_in_order`, `current_key` (where a key moved to), `recovery_cert`.
+- `Status`: `Active`, `Left`, `Removed`, `Moved`, `Revoked`.
 - `policy::{Policy, Context, MeetPolicy, GuardianPolicy, standard_policies}`.
 - `Reject`: why a message was refused or is void.
 
@@ -77,6 +81,8 @@ None (library API; `firl-engine` will wrap it in commands and events).
   it, but still takes effect (`a_stale_unfriend_cannot_undo_an_add_everyone_acknowledged`,
   `an_unacknowledged_add_still_loses_to_a_concurrent_unfriend`).
 - Two people separated by an unfriend are never both active (property test).
+- A key moves only with power over it in this group (`a_recovery_key_that_isnt_registered_has_no_power`, `friends_who_were_not_chosen_have_no_power`, `a_parent_can_move_their_child_and_nobody_else_can`); the first recovery cert for a key can't be replaced (`the_first_recovery_cert_for_a_key_wins`).
+- The recovery key (or parent) beats a thief's device move, in either order (`the_recovery_key_beats_a_thief_with_the_old_phone_in_either_order`); a moved or revoked key's later messages are void (`a_revoked_key_is_out_and_its_later_messages_void`).
 
 ## Errors
 `Reject`. `WrongGroup`, `BadSignature`, `UnsupportedVersion`, `Equivocation`
@@ -87,6 +93,7 @@ would be void.
 
 ## Testing
 - `tests/group.rs` (17): storing, waiting, refusing, void cases, finality.
+- `tests/keys.rs` (15): recovery, friends' wait and cancel, parent, revocation, thief vs owner, first recovery cert wins, meetings carry over.
 - `tests/convergence.rs` (1 property test, 256 random concurrent histories,
   each delivered in three orders; checks agreement, all-pairs and that no
   unfriended pair ends up together).
@@ -95,4 +102,5 @@ would be void.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/group-membership-change.md`, `sync-catch-up.md`, `send-message.md`
-- ADRs: 0005, 0009, 0010, 0014, 0015, 0021, 0022
+- ADRs: 0005, 0008, 0009, 0010, 0014, 0015, 0021, 0022, 0023
+- Flows also: `recovery-qr.md`

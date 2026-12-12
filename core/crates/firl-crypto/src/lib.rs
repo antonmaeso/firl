@@ -23,6 +23,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod recovery;
+
 pub use firl_types::{PublicKey, Signature};
 
 use p256::ecdsa::signature::Verifier;
