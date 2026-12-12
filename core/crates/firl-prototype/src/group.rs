@@ -59,6 +59,9 @@ pub enum Reject {
     NotYetEffective,
     /// The old key cancelled this friends-signed change.
     Cancelled,
+    /// Dated before something it had seen, or carries a vote dated after
+    /// itself (ADR 0027).
+    Backdated,
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
     /// Written under a protocol version this phone can't handle.
@@ -91,6 +94,7 @@ impl From<firl_rules::Reject> for Reject {
             R::NoAuthority => Reject::NoAuthority,
             R::NotYetEffective => Reject::NotYetEffective,
             R::Cancelled => Reject::Cancelled,
+            R::Backdated => Reject::Backdated,
         }
     }
 }
@@ -191,6 +195,9 @@ impl Replica {
         if !self.is_active(me.id()) {
             return Err(Reject::NotMember(me.id()));
         }
+        // A phone whose clock is behind what it has seen uses the latest
+        // time seen instead, so its message isn't void (ADR 0027).
+        let now = now.max(self.inner.latest_time());
         let env = self.forge(me, now, body).map_err(Reject::SigningFailed)?;
         let mut trial = self.inner.clone();
         trial.insert(env.clone())?;

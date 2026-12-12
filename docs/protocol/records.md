@@ -14,13 +14,13 @@ Times are unix seconds, claimed by the signer.
 | 1 | `MetCert` | `CertBody { version, a, b, nonce_a, nonce_b, met_at }` | both people | `a < b` | — |
 | 2 | `GuardianCert` | `GuardianBody { version, parent, child, created_at, ends_at? }` | parent + child | `parent ≠ child`; `ends_at > created_at` | inactive from `ends_at` (`is_active_at`) |
 | 3 | `Approval` | `version, parent, child, contact, created_at` | parent | — | cancelled by a later-or-equal `ApprovalRevocation` |
-| 4 | `Message` (`Envelope`) | `version, group, author, seq, deps, sent_at, body` | author | — (`firl-rules` refuses `deps` naming the author) | `sent_at` is the time rules use for this message |
+| 4 | `Message` (`Envelope`) | `version, group, author, seq, deps, sent_at, body` | author | — (`firl-rules` refuses `deps` naming the author) | `sent_at` is the time rules use for this message; a message dated before anything in its causal past is void (ADR 0027) |
 | 5 | `KeyRotation` | `RotationBody { version, old, new, created_at, authority }` | each authority key, then `new` | `old ≠ new`; `new` a valid key; authority shape (below) | effective at `created_at` (+ 48 h for `Friends`) |
 | 6 | `KeyRevocation` | `RevocationBody { version, key, created_at, authority }` | each authority key | authority shape | effective at `created_at` (+ 48 h for `Friends`) |
 | 7 | `ContactRevocation` (unfriend) | `version, by, other, created_at` | `by` | `by ≠ other` | cancels MetCerts between them with `met_at ≤ created_at` |
 | 8 | `ApprovalRevocation` | `version, parent, child, contact, created_at` | parent | `child ≠ contact` | cancels approvals of that child+contact (from **any** parent) with `created_at ≤` its own |
 | 9 | `GuardianshipEnd` | `version, parent, child, created_at` | parent | `parent ≠ child` | ends that parent's links to the child created at or before it |
-| 10 | `RemovalVote` | `version, group, voter, target, created_at` | voter | `voter ≠ target` (to leave, just leave) | live from `created_at` for 7 days (`is_live_at`) |
+| 10 | `RemovalVote` | `version, group, voter, target, created_at` | voter | `voter ≠ target` (to leave, just leave) | live from `created_at` for 7 days (`is_live_at`); in a group, judged at the completing message's `sent_at`, and void if dated after its own message (ADR 0027) |
 | 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts (ADR 0023) |
 | 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
 | 13 | `DeviceKeys` | `version, key, curve25519, prekey, created_at` | `key` | — | the phone's Olm keys; a newer one replaces an older (ADR 0024) |
@@ -39,7 +39,7 @@ author's own `seq - 1` it fixes the message's place in causal order
 | `Add { member, certs, guardians, approvals, recovery }` | adds `member` with proof they met everyone | author active, member not active, policies pass against all revocations the add hadn't been seen by |
 | `Leave` | author leaves | author active |
 | `Seen` | no content: acknowledges what the author has seen (`deps`), so membership changes can become final | author active |
-| `Vote(RemovalVote)` | vote to remove `target` | author active and is the voter, right group, target active; removes when live votes > half the other active members |
+| `Vote(RemovalVote)` | vote to remove `target` | author active and is the voter, right group, target active; removes when votes live at this message's `sent_at` > half the other active members; void if the vote is dated after the message (ADR 0027) |
 | `KeyChange(KeyChange)` | `Rotation { rotation, recovery? }`, `Revocation`, or `Cancel` of a key | rotation/revocation: the authority has power over the key in this group (registered recovery key; chosen friends after 48 h, not cancelled; guardian; or the key itself), ranked `Device` < `Friends` < `RecoveryKey` = `Parent`; posted by an active member or the new key (ADR 0023) |
 | `Revoke(GroupRevocation)` | carries a `ContactRevocation`, `ApprovalRevocation` or `GuardianshipEnd` into the group | record valid; parent records only from a guardian of the child (`GuardianCert` anywhere in the log) |
 

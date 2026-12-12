@@ -29,6 +29,10 @@
 //! - **Leaving / removal cut-off:** a removed member's messages count only if
 //!   the removal had seen them. Later or racing ones are void, so a removed
 //!   member can't keep writing by pretending not to know.
+//!
+//! Times never go back along causality (K2, ADR 0027): a message whose
+//! `sent_at` is earlier than that of anything it had seen is void, and vote
+//! liveness is judged at the completing vote's `sent_at`.
 
 use crate::policy::{standard_policies, Context};
 use crate::reject::Reject;
@@ -99,6 +103,9 @@ struct Derived {
     order: Vec<Key>,
     /// Each stored message's causal clock.
     clocks: BTreeMap<Key, Clock>,
+    /// Each stored message's time floor: the latest `sent_at` in its causal
+    /// past, itself excluded (ADR 0027).
+    floors: BTreeMap<Key, u64>,
     /// Revocations whose own signatures are valid, in order.
     revs: Vec<(Key, GroupRevocation)>,
     /// Valid cancels of delayed key changes, in order.
@@ -263,8 +270,10 @@ impl Group {
         if !saw_everything {
             return false;
         }
+        let floor = time_floor(&self.derived.floors, |p| &self.log[&p.0][&p.1], e);
         self.derived.order.push(k);
         self.derived.clocks.insert(k, clock);
+        self.derived.floors.insert(k, floor);
         if let (Checked::Ok, Body::Revoke(r)) = (&self.checked[&k], &e.body) {
             self.derived.revs.push((k, r.clone()));
         }
@@ -404,6 +413,19 @@ impl Group {
     /// `deps` of the next message this phone writes (minus its own entry).
     pub fn version_vector(&self) -> Clock {
         self.log.keys().map(|a| (*a, self.last_seq(*a))).collect()
+    }
+
+    /// The latest `sent_at` among stored messages (0 if none). The next
+    /// message this phone writes depends on all of them, so its `sent_at`
+    /// must be at least this, or it is void (ADR 0027): an honest phone
+    /// whose clock is behind uses this time instead of its own.
+    pub fn latest_time(&self) -> u64 {
+        self.log
+            .values()
+            .flat_map(|m| m.values())
+            .map(|e| e.sent_at)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Stored messages `from..=to` by `author`.
@@ -554,6 +576,21 @@ fn clock_of(clocks: &BTreeMap<Key, Clock>, e: &Envelope) -> Clock {
     clock
 }
 
+/// `e`'s time floor: the latest `sent_at` in its causal past (itself
+/// excluded), whatever those messages' outcomes, from its parents' floors
+/// (all must be in `floors`).
+fn time_floor<'a>(
+    floors: &BTreeMap<Key, u64>,
+    entry: impl Fn(&Key) -> &'a Envelope,
+    e: &Envelope,
+) -> u64 {
+    parents(e)
+        .iter()
+        .map(|p| floors[p].max(entry(p).sent_at))
+        .max()
+        .unwrap_or(0)
+}
+
 /// Had `later` seen `earlier` when it was written?
 fn saw(clocks: &BTreeMap<Key, Clock>, earlier: Key, later: Key) -> bool {
     clocks[&later]
@@ -578,6 +615,11 @@ fn replay(
     checked: &BTreeMap<Key, Checked>,
 ) -> (Derived, State) {
     let (order, clocks) = linearize(log);
+    let mut floors: BTreeMap<Key, u64> = BTreeMap::new();
+    for k in &order {
+        let f = time_floor(&floors, |p| &log[&p.0][&p.1], &log[&k.0][&k.1]);
+        floors.insert(*k, f);
+    }
     // Embedded records were checked once, when each entry was stored; the
     // passes below and the policies only ever see valid ones.
     let mut revs = Vec::new();
@@ -600,6 +642,7 @@ fn replay(
     let derived = Derived {
         order,
         clocks,
+        floors,
         revs,
         cancels,
         all_guardians,
@@ -639,6 +682,8 @@ struct Replay<'a> {
     checked: &'a BTreeMap<Key, Checked>,
     order: &'a [Key],
     clocks: &'a BTreeMap<Key, Clock>,
+    /// Each entry's time floor (ADR 0027).
+    floors: &'a BTreeMap<Key, u64>,
     /// Revocations whose own signatures are valid, in order.
     revs: &'a [(Key, GroupRevocation)],
     /// Valid guardian links from anywhere in the log.
@@ -749,6 +794,7 @@ impl<'a> Replay<'a> {
             checked,
             order: &d.order,
             clocks: &d.clocks,
+            floors: &d.floors,
             revs: &d.revs,
             all_guardians: &d.all_guardians,
             last_seqs: log
@@ -1034,6 +1080,10 @@ impl<'a> Replay<'a> {
             }
             None => return Err(Reject::NotMember(e.author)),
         }
+        // Times never go back along causality (K2, ADR 0027).
+        if e.sent_at < self.floors[&k] {
+            return Err(Reject::Backdated);
+        }
 
         match &e.body {
             Body::Create { .. } => unreachable!("handled above"),
@@ -1222,18 +1272,23 @@ impl<'a> Replay<'a> {
         if v.voter != e.author || v.group != self.group {
             return Err(Reject::WrongRecord);
         }
+        // A vote dated after its message would stay live for longer.
+        if v.created_at > e.sent_at {
+            return Err(Reject::Backdated);
+        }
         if st.members.get(&v.target) != Some(&Status::Active) {
             return Err(Reject::NotMember(v.target));
         }
         pools.votes.push(v.clone());
         // More than half of the *other* active members, with votes still
-        // live at the time of this vote.
+        // live when this vote was posted: its message's `sent_at`, which
+        // can't be earlier than anything it had seen (K2, ADR 0027).
         let others: Vec<PublicKey> = active(st).into_iter().filter(|m| *m != v.target).collect();
         let voters: BTreeSet<PublicKey> = pools
             .votes
             .iter()
             .filter(|x| {
-                x.target == v.target && others.contains(&x.voter) && x.is_live_at(v.created_at)
+                x.target == v.target && others.contains(&x.voter) && x.is_live_at(e.sent_at)
             })
             .map(|x| x.voter)
             .collect();

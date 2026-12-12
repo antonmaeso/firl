@@ -30,3 +30,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0024](0024-encryption-sessions.md) | Encryption sessions: device keys, sealed chat, key sharing and rotation | yes |
 | [0025](0025-store-port-and-sqlcipher.md) | The `Store` port, the SQLCipher adapter and saving phone state | no |
 | [0026](0026-incremental-group-state.md) | Apply a message on top of the group state when it had seen everything | yes |
+| [0027](0027-message-times-never-go-back.md) | Message times never go back along causality; votes judged at their message's time | yes |

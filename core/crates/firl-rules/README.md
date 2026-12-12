@@ -24,6 +24,8 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   the child leaves when an approval is revoked (ADR 0009), revocations win
   over concurrent adds unless they were final, cut-off of removed members'
   racing messages.
+- Times (ADR 0027): a message dated before anything in its causal past is
+  void; votes are judged live at their message's `sent_at`.
 - Key changes (1.5, ADR 0023): rotations and revocations checked against the
   key's authority in this group (registered recovery key, chosen friends
   after 48 h unless cancelled, the parent, or the device), conflicts settled
@@ -42,7 +44,8 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   benchmarks).
 - Queries: `name`, `is_active`, `status` (`Active` / `Left` / `Removed`),
   `active_members`, `outcome(author, seq)` (`Applied` / `Void(reason)`), `has`,
-  `last_seq`, `version_vector` (also the next message's `deps`), `range`,
+  `last_seq`, `version_vector` (also the next message's `deps`), `latest_time`
+  (the next message's `sent_at` must be at least this), `range`,
   `texts`, `pending_count`, `has_revocation`, `needs_ack` (post a `Seen`?),
   `chats` (applied chat messages, still sealed), `envelopes` (every message held, for saving), `order`, `outcomes_in_order`, `current_key` (where a key moved to), `recovery_cert`.
 - `Status`: `Active`, `Left`, `Removed`, `Moved`, `Revoked`.
@@ -90,6 +93,12 @@ None (library API; `firl-engine` will wrap it in commands and events).
   it, but still takes effect (`a_stale_unfriend_cannot_undo_an_add_everyone_acknowledged`,
   `an_unacknowledged_add_still_loses_to_a_concurrent_unfriend`).
 - Two people separated by an unfriend are never both active (property test).
+- A message can't be dated before anything it had seen, and an expired vote
+  can't be revived by backdating (`a_message_dated_before_what_it_had_seen_is_void`,
+  `a_message_is_judged_by_everything_it_had_seen_not_only_its_deps`,
+  `a_backdated_vote_cannot_revive_an_expired_one`,
+  `vote_liveness_is_judged_at_the_posting_time`,
+  `a_vote_dated_after_its_message_is_void`; ADR 0027).
 - A key moves only with power over it in this group (`a_recovery_key_that_isnt_registered_has_no_power`, `friends_who_were_not_chosen_have_no_power`, `a_parent_can_move_their_child_and_nobody_else_can`); the first recovery cert for a key can't be replaced (`the_first_recovery_cert_for_a_key_wins`).
 - The recovery key (or parent) beats a thief's device move, in either order (`the_recovery_key_beats_a_thief_with_the_old_phone_in_either_order`); a moved or revoked key's later messages are void (`a_revoked_key_is_out_and_its_later_messages_void`).
 
@@ -101,7 +110,8 @@ should check a message on a copy before sending, so it never sends one that
 would be void.
 
 ## Testing
-- `tests/group.rs` (17): storing, waiting, refusing, void cases, finality.
+- `tests/group.rs` (23): storing, waiting, refusing, void cases, finality,
+  times (ADR 0027).
 - `tests/incremental.rs` (6 + 1 ignored benchmark): in-order messages
   applied without a replay, late and concurrent messages, guardian links,
   unfriends and removal cut-offs, each checked against a full replay.
@@ -111,10 +121,10 @@ would be void.
   each delivered in three orders; checks agreement, all-pairs, that no
   unfriended pair ends up together, and the state against a full replay
   after every insert).
-- Scenarios with simulated phones: `firl-prototype/tests/rules.rs` (16).
+- Scenarios with simulated phones: `firl-prototype/tests/rules.rs` (18).
 - Run: `cd core && cargo test -p firl-rules`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/group-membership-change.md`, `sync-catch-up.md`, `send-message.md`
-- ADRs: 0005, 0008, 0009, 0010, 0014, 0015, 0021, 0022, 0023, 0026
+- ADRs: 0005, 0008, 0009, 0010, 0014, 0015, 0021, 0022, 0023, 0026, 0027
 - Flows also: `recovery-qr.md`

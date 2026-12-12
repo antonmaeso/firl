@@ -326,3 +326,99 @@ fn needs_ack_until_a_message_has_seen_the_change() {
         .unwrap();
     assert!(!group.needs_ack(b.pk));
 }
+
+// ───────────────────────── times (K2) ─────────────────────────
+
+/// A four-member group (a founds it at time 1) where a voted against d at
+/// time 10, and c later posted a `Seen` at `seen_at`.
+fn vote_then_seen(seen_at: u64) -> (Group, firl_protocol::records::GroupId, [Key; 4]) {
+    let (a, b, c, d) = keys();
+    let (g, create) = create(&a, &[&a, &b, &c, &d], "Pizza");
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let v = RemovalVote::sign(g, a.pk, d.pk, 10, a.signer()).unwrap();
+    group.insert(msg(&a, g, 2, &[], 10, Body::Vote(v))).unwrap();
+    group
+        .insert(msg(&c, g, 1, &[(&a, 2)], seen_at, Body::Seen))
+        .unwrap();
+    (group, g, [a, b, c, d])
+}
+
+#[test]
+fn a_message_dated_before_what_it_had_seen_is_void() {
+    let (mut group, g, [a, b, c, _]) = vote_then_seen(500);
+    // b had seen c's Seen at 500, but claims 499.
+    let early = msg(&b, g, 1, &[(&a, 2), (&c, 1)], 499, Body::Seen);
+    assert_eq!(group.insert(early), Err(Reject::Backdated));
+    assert!(
+        group.has(b.pk, 1),
+        "kept in the log, like every void message"
+    );
+    // The same time as the latest thing seen is fine, and so is later.
+    let same = msg(&b, g, 2, &[(&a, 2), (&c, 1)], 500, chat("hi"));
+    assert_eq!(group.insert(same), Ok(()));
+    let later = msg(&b, g, 3, &[(&a, 2), (&c, 1)], 501, chat("hi again"));
+    assert_eq!(group.insert(later), Ok(()));
+    // Its own earlier messages count too: b's #4 can't go back before #3.
+    let own = msg(&b, g, 4, &[(&a, 2), (&c, 1)], 500, chat("back"));
+    assert_eq!(group.insert(own), Err(Reject::Backdated));
+}
+
+#[test]
+fn a_message_is_judged_by_everything_it_had_seen_not_only_its_deps() {
+    // c's Seen at 500 depends on a's vote at 10; b then depends only on c's
+    // Seen and must still be no earlier than 500 (and not earlier than a's
+    // messages, which it saw through c).
+    let (mut group, g, [_, b, c, _]) = vote_then_seen(500);
+    let early = msg(&b, g, 1, &[(&c, 1)], 400, Body::Seen);
+    assert_eq!(group.insert(early), Err(Reject::Backdated));
+}
+
+#[test]
+fn a_backdated_vote_cannot_revive_an_expired_one() {
+    use firl_protocol::records::VOTE_LIFETIME_SECS;
+    // a's vote (10) expired before c's Seen.
+    let late = 10 + VOTE_LIFETIME_SECS + 100;
+    let (mut group, g, [a, b, c, d]) = vote_then_seen(late);
+    // b completes the majority with a vote and a message both dated 20, as
+    // if a's vote were still live: void, d stays.
+    let v = RemovalVote::sign(g, b.pk, d.pk, 20, b.signer()).unwrap();
+    let backdated = msg(&b, g, 1, &[(&a, 2), (&c, 1)], 20, Body::Vote(v));
+    assert_eq!(group.insert(backdated), Err(Reject::Backdated));
+    assert_eq!(group.status(d.pk), Some(Status::Active));
+}
+
+#[test]
+fn vote_liveness_is_judged_at_the_posting_time() {
+    use firl_protocol::records::VOTE_LIFETIME_SECS;
+    let late = 10 + VOTE_LIFETIME_SECS + 100;
+    let (mut group, g, [a, b, c, d]) = vote_then_seen(late);
+    // An honest message time, but the vote record itself backdated to 20:
+    // a's vote is judged at the message's time, when it had expired.
+    let v = RemovalVote::sign(g, b.pk, d.pk, 20, b.signer()).unwrap();
+    let post = msg(&b, g, 1, &[(&a, 2), (&c, 1)], late, Body::Vote(v));
+    assert_eq!(group.insert(post), Ok(()));
+    assert_eq!(group.status(d.pk), Some(Status::Active), "1 live vote of 3");
+}
+
+#[test]
+fn a_vote_dated_after_its_message_is_void() {
+    // Dating the vote later than its post would keep it live for longer.
+    let (mut group, g, [a, b, c, d]) = vote_then_seen(500);
+    let v = RemovalVote::sign(g, b.pk, d.pk, 900, b.signer()).unwrap();
+    let post = msg(&b, g, 1, &[(&a, 2), (&c, 1)], 600, Body::Vote(v));
+    assert_eq!(group.insert(post), Err(Reject::Backdated));
+}
+
+#[test]
+fn honest_votes_at_the_posting_time_still_remove() {
+    let (mut group, g, [a, b, c, d]) = vote_then_seen(500);
+    let v = RemovalVote::sign(g, b.pk, d.pk, 600, b.signer()).unwrap();
+    let post = msg(&b, g, 1, &[(&a, 2), (&c, 1)], 600, Body::Vote(v));
+    assert_eq!(group.insert(post), Ok(()));
+    assert_eq!(
+        group.status(d.pk),
+        Some(Status::Removed),
+        "2 live votes of 3"
+    );
+}
