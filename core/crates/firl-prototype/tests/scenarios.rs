@@ -118,6 +118,7 @@ fn every_phone_rejects_a_cheating_add() {
                 guardians: vec![],
                 approvals: vec![],
                 recovery: vec![],
+                moves: Vec::new(),
             },
         )
         .expect("software keys always sign");

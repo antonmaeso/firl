@@ -61,6 +61,10 @@ pub enum Body {
         /// Members' recovery certs (ADR 0023). The first cert for a key in
         /// the group counts.
         recovery: Vec<RecoveryCert>,
+        /// Members' earlier key changes, so MetCerts and other records made
+        /// with an old key count for the member's current key (K15,
+        /// ADR 0031).
+        moves: Vec<CarriedMove>,
     },
     /// A chat message, encrypted with the author's Megolm session for this
     /// group (ADR 0024). Only members the author shared that session with
@@ -79,6 +83,8 @@ pub enum Body {
         approvals: Vec<Approval>,
         /// The newcomer's recovery cert(s), if any (ADR 0023).
         recovery: Vec<RecoveryCert>,
+        /// The newcomer's earlier key changes (K15, ADR 0031).
+        moves: Vec<CarriedMove>,
     },
     /// The author leaves the group. Anyone can always leave.
     Leave,
@@ -105,6 +111,20 @@ pub struct Sealed {
     pub session: [u8; 32],
     /// The Megolm message (vodozemac `MegolmMessage` bytes).
     pub ciphertext: Vec<u8>,
+}
+
+/// A member's earlier key change, carried in a `Create` or `Add` (K15,
+/// ADR 0031): the group never saw the old key, so records made with it
+/// (MetCerts, approvals) count for the new key only through this. It must
+/// stand on its own: a move by the old key itself (`Authority::Device`), or
+/// by its recovery key with `old_cert`, the old key's recovery cert naming
+/// that recovery key. Other authorities can't be carried.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarriedMove {
+    /// The signed rotation.
+    pub rotation: KeyRotation,
+    /// The old key's recovery cert, for a move by its recovery key.
+    pub old_cert: Option<RecoveryCert>,
 }
 
 /// A key change carried into a group.

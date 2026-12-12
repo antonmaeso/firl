@@ -2,7 +2,7 @@
 //! the kill-and-restart scenario.
 //!
 //! What's saved: contacts, guardian links, approvals, recovery certs, held
-//! revocations and key changes, encryption keys and sessions, and every
+//! revocations and key changes, this phone's own earlier key changes, encryption keys and sessions, and every
 //! group message (stored or still waiting). Group state isn't saved: it is
 //! rebuilt by replaying the messages (the rules are deterministic).
 //!
@@ -16,13 +16,15 @@ use crate::group::Replica;
 use crate::sim::Phone;
 use firl_engine::sessions::Sessions;
 use firl_ports::{Batch, Store, StoreError};
-use firl_protocol::records::{DeviceKeys, Envelope, GroupId, GroupRevocation, KeyChange};
+use firl_protocol::records::{
+    CarriedMove, DeviceKeys, Envelope, GroupId, GroupRevocation, KeyChange,
+};
 use firl_protocol::{decode_canonical, encode, from_frame, to_frame, Record};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::HashMap;
 
-const TABLES: [&str; 10] = [
+const TABLES: [&str; 11] = [
     "contacts",
     "guardians",
     "approvals",
@@ -30,6 +32,7 @@ const TABLES: [&str; 10] = [
     "own",
     "held",
     "moves",
+    "own_moves",
     "device",
     "crypto",
     "messages",
@@ -82,6 +85,7 @@ pub fn snapshot(phone: &Phone) -> Batch {
     }
     b = values(b, "held", &phone.held);
     b = values(b, "moves", &phone.moves);
+    b = values(b, "own_moves", &phone.own_moves);
     b = b.put("device", *b"keys", to_frame(&phone.device_keys));
     b = b.put("crypto", *b"sessions", phone.crypto.save(&phone.pickle_key));
     let mut groups: Vec<&GroupId> = phone.groups.keys().collect();
@@ -166,6 +170,7 @@ pub fn load(phone: &mut Phone) -> Result<(), LoadError> {
     phone.contact_recovery = read_frames(store, "contact_recovery")?;
     phone.held = read_values::<GroupRevocation>(store, "held")?;
     phone.moves = read_values::<KeyChange>(store, "moves")?;
+    phone.own_moves = read_values::<CarriedMove>(store, "own_moves")?;
     phone.recovery_cert = recovery_cert;
     phone.device_keys = device;
     phone.crypto = crypto;

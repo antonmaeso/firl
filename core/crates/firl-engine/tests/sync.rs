@@ -95,6 +95,7 @@ fn only_members_are_answered() {
             guardians: vec![],
             approvals: vec![],
             recovery: vec![],
+            moves: Vec::new(),
         },
         |b| sign(&sk, b),
     )
@@ -144,6 +145,7 @@ fn solo_group(sk: &SigningKey, founder: PublicKey) -> (GroupId, Group) {
             guardians: vec![],
             approvals: vec![],
             recovery: vec![],
+            moves: Vec::new(),
         },
         |b| sign(sk, b),
     )

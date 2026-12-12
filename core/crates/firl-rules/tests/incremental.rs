@@ -109,6 +109,7 @@ fn a_guardian_link_replays_the_log() {
         guardians: vec![guardian(a, &d)],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let _ = checked_insert(&mut group, msg(a, g, 3, &[(b, 1), (c, 1)], 20, add));
     assert_eq!(group.full_replays(), 1);

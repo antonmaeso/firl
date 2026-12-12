@@ -12,7 +12,7 @@ use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::MetCert;
 use crate::sync::VersionVector;
 use firl_ports::SignError;
-use firl_protocol::records::{RecordError, RecoveryCert};
+use firl_protocol::records::{CarriedMove, RecordError, RecoveryCert};
 use firl_protocol::{FrameError, VersionError};
 pub use firl_rules::{Outcome, Status};
 
@@ -107,6 +107,20 @@ pub struct Proofs {
     pub guardians: Vec<GuardianCert>,
     pub approvals: Vec<Approval>,
     pub recovery: Vec<RecoveryCert>,
+    /// Members' earlier key changes, carried so their old MetCerts count
+    /// (K15, ADR 0031).
+    pub moves: Vec<CarriedMove>,
+}
+
+/// Where each key moved to according to `moves` (followed to the end).
+fn moved(moves: &[CarriedMove], mut k: PublicId) -> PublicId {
+    for _ in 0..=moves.len() {
+        match moves.iter().find(|m| m.rotation.body.old == k) {
+            Some(m) => k = m.rotation.body.new,
+            None => break,
+        }
+    }
+    k
 }
 
 /// One phone's copy of a group.
@@ -151,7 +165,14 @@ impl Replica {
         }
         members.sort();
         members.dedup();
-        let same = |k: PublicId| k;
+        // Records made with a key that moved count for the new key, if the
+        // move is carried (K15).
+        let moves: Vec<CarriedMove> = proofs
+            .moves
+            .into_iter()
+            .filter(|m| members.contains(&m.rotation.body.new))
+            .collect();
+        let same = |k: PublicId| moved(&moves, k);
         let certs = relevant_certs(&members, proofs.certs, same);
         let (guardians, approvals) =
             relevant_supervision(&members, proofs.guardians, proofs.approvals, same);
@@ -172,6 +193,7 @@ impl Replica {
                     guardians,
                     approvals,
                     recovery,
+                    moves,
                 },
             )
             .map_err(Reject::SigningFailed)?;
@@ -226,8 +248,14 @@ impl Replica {
         }
         let mut everyone = self.active_members();
         everyone.push(member);
-        // Records made with a key that has since moved count for the new key.
-        let cur = |k: PublicId| self.inner.current_key(k);
+        // Records made with a key that has since moved count for the new
+        // key: moves the group knows, and the newcomer's carried ones (K15).
+        let moves: Vec<CarriedMove> = proofs
+            .moves
+            .into_iter()
+            .filter(|m| m.rotation.body.new == member)
+            .collect();
+        let cur = |k: PublicId| self.inner.current_key(moved(&moves, k));
         let certs = relevant_certs(&everyone, proofs.certs, cur)
             .into_iter()
             .filter(|c| cur(c.body.a) == member || cur(c.body.b) == member)
@@ -244,6 +272,7 @@ impl Replica {
                 guardians,
                 approvals,
                 recovery,
+                moves,
             },
         )
     }

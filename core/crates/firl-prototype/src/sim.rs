@@ -18,8 +18,9 @@ use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_engine::sessions::{Received, Sessions};
 use firl_ports::Store;
 use firl_protocol::records::{
-    ApprovalRevocation, Authority, ContactRevocation, DeviceKeys, Direct, GroupRevocation,
-    GuardianshipEnd, KeyChange, KeyRotation, RecoveryBody, RecoveryCert, RemovalVote, RotationBody,
+    ApprovalRevocation, Authority, CarriedMove, ContactRevocation, DeviceKeys, Direct,
+    GroupRevocation, GuardianshipEnd, KeyChange, KeyRotation, RecoveryBody, RecoveryCert,
+    RemovalVote, RotationBody,
 };
 use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -53,6 +54,9 @@ pub struct Phone {
     pub contact_recovery: Vec<RecoveryCert>,
     /// Key changes this phone holds and posts into groups where they apply.
     pub moves: Vec<KeyChange>,
+    /// This phone's own earlier key changes (its old keys' moves to it),
+    /// carried into new groups it joins so its old MetCerts count (K15).
+    pub own_moves: Vec<CarriedMove>,
     /// Encryption state: Olm and Megolm sessions (ADR 0024).
     pub crypto: Sessions,
     /// This phone's signed encryption keys, handed over at meetings.
@@ -96,6 +100,7 @@ impl Phone {
             recovery_cert: None,
             contact_recovery: Vec::new(),
             moves: Vec::new(),
+            own_moves: Vec::new(),
             crypto,
             device_keys,
             store: None,
@@ -438,12 +443,17 @@ impl Sim {
             .iter()
             .filter_map(|&i| self.phones[i].recovery_cert.clone())
             .collect();
+        let moves = everyone
+            .iter()
+            .flat_map(|&i| self.phones[i].own_moves.clone())
+            .collect();
         let fi = self.idx(founder);
         let proofs = Proofs {
             certs,
             guardians,
             approvals,
             recovery,
+            moves,
         };
         let replica = Replica::create(&self.phones[fi].identity, name, ids, proofs, self.now)?;
         let group = replica.group;
@@ -475,6 +485,7 @@ impl Sim {
         let mut approvals = self.phones[ni].approvals.clone();
         approvals.extend(self.phones[ai].approvals.clone());
         let recovery = self.phones[ni].recovery_cert.clone();
+        let moves = self.phones[ni].own_moves.clone();
         let identity = self.phones[ai].identity.clone();
         let replica = self.phones[ai]
             .groups
@@ -485,6 +496,7 @@ impl Sim {
             guardians,
             approvals,
             recovery: recovery.into_iter().collect(),
+            moves,
         };
         replica.add(&identity, now, new_id, proofs)?;
         let history: Vec<_> = replica
@@ -779,6 +791,12 @@ impl Sim {
         )
         .map_err(|_| RecoverError::SigningFailed)?;
         self.phones[wi].recovery_cert = Some(new_cert.clone());
+        // Kept to carry into new groups, so MetCerts made with the old key
+        // still count there (K15, ADR 0031).
+        self.phones[wi].own_moves = vec![CarriedMove {
+            rotation: rotation.clone(),
+            old_cert: Some(old_cert.clone()),
+        }];
         let change = KeyChange::Rotation {
             rotation,
             recovery: Some(new_cert),

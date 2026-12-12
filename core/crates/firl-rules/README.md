@@ -30,6 +30,9 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   key's authority in this group (registered recovery key, chosen friends
   after 48 h unless cancelled, the parent, or the device), conflicts settled
   by rank, and records made with an old key counting for the new one.
+  `Create`/`Add` may carry members' earlier moves that prove themselves
+  (by the old key, or its recovery key with the old key's recovery cert),
+  so groups made after a recovery count old MetCerts (K15, ADR 0031).
 
 **Not responsible for:**
 - Building and signing messages (the app layer / `firl-engine`; the prototype
@@ -116,7 +119,7 @@ would be void.
   applied without a replay, late and concurrent messages, guardian links,
   unfriends and removal cut-offs, each checked against a full replay.
   Benchmark: `cargo test --release -p firl-rules --test incremental -- --ignored --nocapture`.
-- `tests/keys.rs` (15, each key change checked against a full replay): recovery, friends' wait and cancel, parent, revocation, thief vs owner, first recovery cert wins, meetings carry over.
+- `tests/keys.rs` (22, each key change checked against a full replay): recovery, friends' wait and cancel, parent, revocation, thief vs owner, first recovery cert wins, meetings carry over; moves carried in a `Create`/`Add` (K15): old MetCerts count, the move must prove itself, the old key can't join or be overruled afterwards, moves of someone not joining are ignored.
 - `tests/convergence.rs` (1 property test, 256 random concurrent histories,
   each delivered in three orders; checks agreement, all-pairs, that no
   unfriended pair ends up together, and the state against a full replay
