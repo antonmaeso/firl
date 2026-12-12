@@ -1,26 +1,59 @@
-//! Roadmap 1.9: random runs with faults, each from one seed. A failure
-//! prints its seed and every step; replay it with
+//! Roadmaps 1.9 and 1.10: random runs with faults, each from one seed, as
+//! property tests. A failure prints its seed and every step; replay it with
 //! `FIRL_SIM_SEED=<seed> cargo test -p firl-prototype --test random_runs replay`.
-//! `FIRL_SIM_RUNS=<n>` runs more seeds (default 16).
+//! `FIRL_SIM_RUNS=<n>` runs more seeds (default 16), starting at
+//! `FIRL_SIM_FIRST` (default 0), spread over every CPU;
+//! `scripts/property-runs.sh` runs 10,000 in the seeded build.
 
-use firl_prototype::runs::{run, world, RunConfig};
+use firl_prototype::runs::{all_pairs_met, run, world, RunConfig};
 use firl_prototype::seed;
+use std::collections::BTreeSet;
 
 fn env(name: &str) -> Option<u64> {
     std::env::var(name).ok().and_then(|v| v.parse().ok())
 }
 
+/// Failures printed in full; the rest are listed by seed.
+const SHOWN: usize = 3;
+
 #[test]
 fn random_runs_keep_the_group_rules() {
     let runs = env("FIRL_SIM_RUNS").unwrap_or(16);
-    let config = RunConfig::default();
-    let mut failures = Vec::new();
-    for seed in 0..runs {
-        if let Err(f) = run(seed, &config) {
-            failures.push(f.to_string());
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let first = env("FIRL_SIM_FIRST").unwrap_or(0);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get() as u64)
+        .unwrap_or(1)
+        .min(runs.max(1));
+    // Each thread takes every `threads`-th seed. Seeding is per thread
+    // (ADR 0032), so runs side by side don't disturb each other.
+    let workers: Vec<_> = (0..threads)
+        .map(|t| {
+            std::thread::spawn(move || {
+                let config = RunConfig::default();
+                (first + t..first + runs)
+                    .step_by(threads as usize)
+                    .filter_map(|seed| run(seed, &config).err())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let mut failures: Vec<_> = workers
+        .into_iter()
+        .flat_map(|w| w.join().expect("worker threads catch panics"))
+        .collect();
+    failures.sort_by_key(|f| f.seed);
+    let seeds: Vec<u64> = failures.iter().map(|f| f.seed).collect();
+    assert!(
+        failures.is_empty(),
+        "{} of {runs} random runs failed, seeds {seeds:?}\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(SHOWN)
+            .map(|f| f.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }
 
 #[test]
@@ -46,6 +79,30 @@ fn a_run_does_something() {
     assert!(s.trace.len() > RunConfig::default().steps);
     assert!(s.trace.iter().any(|t| t.contains("sends")));
     assert!(s.rounds >= 1);
+}
+
+#[test]
+fn the_all_pairs_check_catches_members_who_never_met() {
+    // The check isn't vacuous: on a settled world with two or more members,
+    // forgetting one meeting between two of them makes it fail.
+    let mut trace = Vec::new();
+    let (w, pair) = (0..64)
+        .find_map(|seed| {
+            let w = world(seed, &RunConfig::default(), &mut trace).expect("run plays");
+            let r = w.sim.phones.iter().find_map(|p| p.groups.get(&w.group))?;
+            let people: BTreeSet<usize> = r.active_members().iter().map(|k| w.owner[k]).collect();
+            let people: Vec<usize> = people.into_iter().collect();
+            (people.len() >= 2)
+                .then(|| (people[0], people[1]))
+                .map(|p| (w, p))
+        })
+        .expect("some seed ends with two members");
+    let names: Vec<&str> = w.names.iter().map(String::as_str).collect();
+    all_pairs_met(&w.sim, w.group, &names, &w.owner, &w.met).expect("the real meetings pass");
+    let mut forgot = w.met.clone();
+    forgot.remove(&pair);
+    let err = all_pairs_met(&w.sim, w.group, &names, &w.owner, &forgot).unwrap_err();
+    assert!(err.contains("never met"), "{err}");
 }
 
 /// Everything a run produced, down to the bytes: the steps, every sealed
