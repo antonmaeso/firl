@@ -113,8 +113,7 @@ impl Replica {
         }
         let certs = relevant_certs(&members, certs);
         let (guardians, approvals) = relevant_supervision(&members, guardians, approvals);
-        let mut salt = [0u8; 16];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut salt);
+        let salt: [u8; 16] = crate::identity::random_bytes();
         let group = GroupId::derive(founder.id(), &salt, name);
         let env = Envelope::new(
             founder,

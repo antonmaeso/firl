@@ -6,10 +6,11 @@ publish.workspace = true
 description = "Chat core where you can only talk to people you have met in person"
 
 [dependencies]
-ed25519-dalek = { version = "2", features = ["rand_core", "serde"] }
-rand = "0.8"
+ed25519-dalek = { version = "3", features = ["serde"] }
+getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
-postcard = { version = "1", features = ["use-std"] }
+# default-features off: drops heapless 0.7 (RUSTSEC-2026-0574, -0581); we never use it.
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 blake3 = "1"
 
 [lints]

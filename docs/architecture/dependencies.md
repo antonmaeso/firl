@@ -4,7 +4,7 @@
 
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
-| `firl-prototype` | no | — | blake3, ed25519-dalek, postcard, rand, serde |
+| `firl-prototype` | no | — | blake3, ed25519-dalek, getrandom, postcard, serde |
 
 ```mermaid
 graph TD

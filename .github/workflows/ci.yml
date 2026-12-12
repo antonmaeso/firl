@@ -48,9 +48,12 @@ jobs:
         with:
           args: --offline --no-progress './**/*.md'
           fail: true
+      # Ubuntu 24.04 runners block Chrome's user-namespace sandbox, so the
+      # headless Chrome used by mermaid-cli runs with --no-sandbox. It only
+      # renders this repo's own diagram files, never outside content.
       - name: Mermaid diagrams render
         run: |
           for f in docs/architecture/flows/*.md docs/architecture/dependencies.md; do
             grep -q '```mermaid' "$f" || continue
-            npx -y @mermaid-js/mermaid-cli -i "$f" -o "/tmp/$(basename "$f")"
+            npx -y @mermaid-js/mermaid-cli -p .github/puppeteer-config.json -i "$f" -o "/tmp/$(basename "$f")"
           done

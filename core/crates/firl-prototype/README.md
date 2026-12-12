@@ -32,7 +32,7 @@ None (library API only).
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** no firl crates. External: ed25519-dalek, rand, serde, postcard, blake3.
+- **Depends on:** no firl crates. External: ed25519-dalek 3, getrandom (OS randomness), serde, postcard (default features off, so no heapless), blake3.
 - **Used by:** nothing (reference only).
 
 ## Invariants & security guarantees

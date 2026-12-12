@@ -42,10 +42,20 @@ pub struct Identity {
     key: SigningKey,
 }
 
+/// `N` random bytes from the operating system's secure random source.
+///
+/// Panics if the OS cannot provide randomness: carrying on without it
+/// would create predictable keys, so stopping is the safe choice.
+pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut out = [0u8; N];
+    getrandom::fill(&mut out).expect("OS random number generator unavailable");
+    out
+}
+
 impl Identity {
     pub fn generate() -> Self {
         Identity {
-            key: SigningKey::generate(&mut rand::rngs::OsRng),
+            key: SigningKey::from_bytes(&random_bytes::<32>()),
         }
     }
 

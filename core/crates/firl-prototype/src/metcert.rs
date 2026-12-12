@@ -19,7 +19,6 @@
 
 use crate::identity::{Identity, PublicId};
 use ed25519_dalek::Signature;
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 /// How long a QR code stays valid, in seconds.
@@ -100,8 +99,7 @@ pub struct Exchange {
 impl Exchange {
     /// Step 1: open "add contact" and get the QR code to display.
     pub fn start(me: &Identity, now: u64) -> Self {
-        let mut nonce = [0u8; 16];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        let nonce: [u8; 16] = crate::identity::random_bytes();
         Exchange {
             my_qr: QrPayload {
                 key: me.id(),
