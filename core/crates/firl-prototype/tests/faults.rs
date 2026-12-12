@@ -179,3 +179,71 @@ fn the_same_seed_replays_the_same_faults() {
     assert_eq!(schedule(11), schedule(11));
     assert_ne!(schedule(11), schedule(12));
 }
+
+#[test]
+fn a_phone_that_reboots_after_answering_keeps_its_session() {
+    // Found by random run seed 260: the phone asked sealed a reply (moving
+    // its Olm ratchet on), rebooted before saving, and the pair could
+    // never sync directly again.
+    let (mut sim, g) = hikers(7);
+    sim.attach_store("Bob", Box::new(MemoryStore::new()));
+    sim.send("Bob", g, "hi");
+    sim.only_links(&[("Alice", "Bob")]);
+    sim.faults.reboot_percent = 100; // Alice has no store: only Bob reboots
+    let r = sim.sync("Alice", g);
+    assert_eq!(r.peers_rebooted, vec!["Bob"]);
+
+    sim.faults = Faults::default();
+    let r = sim.sync("Alice", g);
+    assert!(r.unsealed.is_empty(), "session broken: {r:?}");
+    assert_eq!(r.responders, vec!["Bob"]);
+    assert_eq!(sim.texts("Alice", g), vec!["Bob#1: hi"]);
+}
+
+#[test]
+fn a_member_added_again_keeps_its_own_messages_and_numbers() {
+    // Found by random run seed 850: Carol added Dan while the network was
+    // split, Dan left, then Alice (who never heard of it) added Dan again.
+    // Dan's copy was replaced by Alice's, so Dan forgot its own messages
+    // and its next message reused number 1, which everyone else refused.
+    let mut sim = Sim::seeded(8, &ALL);
+    sim.all_meet(&ALL);
+    let g = sim
+        .create_group("Alice", "Hikers", &["Bob", "Carol"])
+        .unwrap();
+    sim.partition(&[&["Alice", "Bob"], &["Carol", "Dan"]]);
+    sim.add_member("Carol", "Dan", g).unwrap();
+    sim.leave("Dan", g).unwrap();
+    sim.add_member("Alice", "Dan", g).unwrap();
+    let dan = sim.id("Dan");
+    assert_eq!(
+        sim.phone("Dan").groups[&g].last_seq(dan),
+        1,
+        "Dan kept its leave"
+    );
+
+    sim.heal();
+    sim.tick(61);
+    sync_all(&mut sim, g, 2);
+    // Whether Dan ends up in depends on the order of the racing add and
+    // leave; what matters is that every phone agrees and nothing of
+    // Dan's is refused.
+    let r = view(&mut sim, "Alice", g);
+    for n in ALL {
+        let report = sim.sync(n, g);
+        assert!(report.rejected.is_empty(), "{n}: {:?}", report.rejected);
+        assert_eq!(view(&mut sim, n, g), r, "{n}");
+    }
+}
+
+/// A phone's version vector, outcomes and members for `g`, as text.
+fn view(sim: &mut Sim, who: &str, g: GroupId) -> String {
+    let r = &sim.phone(who).groups[&g];
+    let mut active = r.active_members();
+    active.sort();
+    format!(
+        "{:?} {:?} {active:?}",
+        r.version_vector(),
+        r.rules().outcomes_in_order()
+    )
+}

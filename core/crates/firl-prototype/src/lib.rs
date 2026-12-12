@@ -14,6 +14,7 @@
 //! - [`sync`]: catching up after being offline using version vectors, asking
 //!   whichever phone responds first (re-exported from `firl_engine::sync`).
 //! - [`sim`]: a simulated set of phones for testing all of the above.
+//! - [`runs`]: random runs from one seed, with faults, checked at the end.
 //! - [`seed`]: seeded randomness, so a simulator run replays from one number.
 //!
 //! Networking (iroh / Bluetooth) and encryption are not in this crate yet: the
@@ -25,6 +26,7 @@ pub mod identity;
 pub mod message;
 pub mod metcert;
 pub mod persist;
+pub mod runs;
 pub mod seed;
 pub mod sim;
 pub use firl_engine::sync;
