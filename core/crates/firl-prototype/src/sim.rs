@@ -10,6 +10,7 @@ use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
+use crate::seed::{random_bytes, Stream};
 use crate::sync::{
     admit, learn_exit, open_reply, respond, seal_reply, Fetch, Planner, Refused, ReplyError,
     Request, Response,
@@ -106,7 +107,7 @@ impl Phone {
             store: None,
             clock_offset: 0,
             ack_owed: BTreeMap::new(),
-            pickle_key: crate::identity::random_bytes(),
+            pickle_key: random_bytes(),
         }
     }
 }
@@ -159,6 +160,12 @@ pub struct Sim {
     /// Every sealed sync reply that crossed the network, as a passing phone
     /// or relay would see it (ADR 0030).
     pub wire: Vec<Direct>,
+    /// The seed this world was made from ([`Sim::seeded`]), if any.
+    pub seed: Option<u64>,
+    /// The simulator's own random choices (which phone, which fault), kept
+    /// apart from the stream that makes keys so that the two don't shift
+    /// each other.
+    pub world: Stream,
 }
 
 /// How long a phone waits, after receiving a membership change, for one
@@ -181,6 +188,8 @@ impl Sim {
             mail: Vec::new(),
             ack_delay_secs: ACK_DELAY_SECS,
             wire: Vec::new(),
+            seed: None,
+            world: Stream::new("firl-sim/world", u64::from_le_bytes(random_bytes())),
         };
         // Everyone sets up a recovery key and writes down the words.
         for i in 0..sim.phones.len() {
@@ -188,6 +197,18 @@ impl Sim {
             sim.phones[i].recovery_cert = Some(cert);
             sim.paper.insert(sim.phones[i].name.clone(), words);
         }
+        sim
+    }
+
+    /// Like [`Sim::new`], but every random value in the run (identity keys,
+    /// recovery words, nonces, salts, pickle keys and the simulator's own
+    /// choices) comes from `seed`, so the run can be replayed from that one
+    /// number. Seeds this thread ([`crate::seed::seed`]).
+    pub fn seeded(seed: u64, names: &[&str]) -> Self {
+        crate::seed::seed(seed);
+        let mut sim = Self::new(names);
+        sim.seed = Some(seed);
+        sim.world = Stream::new("firl-sim/world", seed);
         sim
     }
 
@@ -1118,7 +1139,7 @@ pub enum RecoverError {
 /// Sets up a recovery key for `identity`: returns its recovery cert and the
 /// 24 words to write down.
 pub fn setup_recovery(identity: &Identity, now: u64) -> (RecoveryCert, String) {
-    let secret = RecoverySecret::from_entropy(crate::identity::random_bytes());
+    let secret = RecoverySecret::from_entropy(random_bytes());
     let body = RecoveryBody {
         version: ProtocolVersion::CURRENT,
         key: identity.id(),
