@@ -41,6 +41,9 @@ pub struct Phone {
     pub latency_ms: u32,
     /// If set, answers this many fetches, then drops out (e.g. walks away).
     pub fetches_before_dropping: Option<usize>,
+    /// If set, this phone's app is killed after receiving this many
+    /// fetches of its own sync, and restarts from its store (roadmap 1.9).
+    pub reboot_after_fetches: Option<usize>,
     /// A malicious phone that edits the text of messages it passes on.
     pub tamper: bool,
     /// When this phone answers a sync, its frames carry a newer protocol
@@ -95,6 +98,7 @@ impl Phone {
             online: true,
             latency_ms,
             fetches_before_dropping: None,
+            reboot_after_fetches: None,
             tamper: false,
             newer_protocol: false,
             held: Vec::new(),
@@ -138,6 +142,32 @@ pub struct SyncReport {
     /// Phones skipped because there was no pairwise session to seal their
     /// reply with (ADR 0030).
     pub unsealed: Vec<String>,
+    /// Requests or replies lost on the way (`Faults::loss_percent`), by the
+    /// phone that was asked.
+    pub lost: Vec<String>,
+    /// This phone's app was killed mid-sync and restarted from its store;
+    /// the sync ended there (roadmap 1.9).
+    pub rebooted: bool,
+    /// Phones that were asked and rebooted mid-sync (they restart from
+    /// their store, and this sync asks someone else).
+    pub peers_rebooted: Vec<String>,
+}
+
+/// Network and device faults the simulator injects, drawn from
+/// [`Sim::world`] so a seeded run replays them exactly (roadmap 1.9).
+/// Pairwise (Olm) messages aren't lost: the transport retries them (QUIC,
+/// Bluetooth acknowledgements), and a sync just fails over to another phone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Faults {
+    /// Chance (in %) that a sync request or its reply is lost.
+    pub loss_percent: u8,
+    /// Up to this many ms added at random to a phone's answer time, so
+    /// "fastest first" changes from sync to sync.
+    pub jitter_ms: u32,
+    /// Chance (in %), per fetch, that the asking phone or the phone asked
+    /// is killed and restarts from its store. Only phones with a store
+    /// reboot (one without would lose everything, see `Sim::restart`).
+    pub reboot_percent: u8,
 }
 
 pub struct Sim {
@@ -166,6 +196,11 @@ pub struct Sim {
     /// apart from the stream that makes keys so that the two don't shift
     /// each other.
     pub world: Stream,
+    /// Faults to inject (none by default).
+    pub faults: Faults,
+    /// `Some(part)`: the network is split; phone `i` reaches only phones
+    /// with the same `part[i]` ([`Sim::partition`], [`Sim::heal`]).
+    pub partition: Option<Vec<usize>>,
 }
 
 /// How long a phone waits, after receiving a membership change, for one
@@ -190,6 +225,8 @@ impl Sim {
             wire: Vec::new(),
             seed: None,
             world: Stream::new("firl-sim/world", u64::from_le_bytes(random_bytes())),
+            faults: Faults::default(),
+            partition: None,
         };
         // Everyone sets up a recovery key and writes down the words.
         for i in 0..sim.phones.len() {
@@ -270,6 +307,45 @@ impl Sim {
             && self.phones[a].online
             && self.phones[b].online
             && self.links.as_ref().is_none_or(|l| l.contains(&(a, b)))
+            && self
+                .partition
+                .as_ref()
+                .is_none_or(|part| part[a] == part[b])
+    }
+
+    /// The network splits into `parts`: phones in different parts can't
+    /// reach each other until [`Sim::heal`]. Phones not named form one
+    /// more part of their own.
+    pub fn partition(&mut self, parts: &[&[&str]]) {
+        let mut part = vec![parts.len(); self.phones.len()];
+        for (k, names) in parts.iter().enumerate() {
+            for n in *names {
+                part[self.idx(n)] = k;
+            }
+        }
+        self.partition = Some(part);
+    }
+
+    /// The network is whole again.
+    pub fn heal(&mut self) {
+        self.partition = None;
+    }
+
+    /// Draws whether a fault with this chance happens now. Draws nothing
+    /// when the chance is 0, so turning one fault on doesn't shift the
+    /// others' draws in runs that don't use it.
+    fn fault(&mut self, percent: u8) -> bool {
+        percent > 0 && self.world.chance(percent)
+    }
+
+    /// `i`'s app is killed and restarts from its store, if it has one.
+    fn reboot(&mut self, i: usize) -> bool {
+        if self.phones[i].store.is_none() {
+            return false;
+        }
+        let name = self.phones[i].name.clone();
+        self.restart(&name).expect("own store loads");
+        true
     }
 
     /// Two people meet: mutual QR scan, then signatures over Bluetooth.
@@ -384,6 +460,7 @@ impl Sim {
         fresh.tamper = old.tamper;
         fresh.newer_protocol = old.newer_protocol;
         fresh.fetches_before_dropping = old.fetches_before_dropping;
+        fresh.reboot_after_fetches = old.reboot_after_fetches;
         fresh.clock_offset = old.clock_offset;
         let result = crate::persist::load(&mut fresh);
         self.phones[i] = fresh;
@@ -526,12 +603,18 @@ impl Sim {
             .iter()
             .flat_map(|(a, n)| replica.range(*a, 1, *n))
             .collect();
-        let mut r = Replica::new(group);
+        // A phone that was in the group before (it left, or was removed)
+        // keeps its copy and merges the history in: replacing it would
+        // forget its own messages, and its next one would reuse a number
+        // (found by a random run, roadmap 1.9).
+        let r = self.phones[ni]
+            .groups
+            .entry(group)
+            .or_insert_with(|| Replica::new(group));
         for env in history {
             // Void messages are part of the history too; only their effect is nil.
             let _ = r.insert(env);
         }
-        self.phones[ni].groups.insert(group, r);
         self.ack(new, group);
         self.persist_all();
         Ok(())
@@ -539,8 +622,15 @@ impl Sim {
 
     /// `who` posts a chat message, encrypted for the group's other active
     /// members (a new Megolm session, with keys sent over Olm, whenever they
-    /// changed). It only exists on their phone until others sync.
+    /// changed). It only exists on their phone until others sync. Panics if
+    /// the phone can't send (see [`Sim::try_send`]).
     pub fn send(&mut self, who: &str, group: GroupId, text: &str) {
+        self.try_send(who, group, text).expect("send works");
+    }
+
+    /// Like [`Sim::send`], but returns why the message wasn't sent, e.g.
+    /// the sync before sending showed `who` was removed.
+    pub fn try_send(&mut self, who: &str, group: GroupId, text: &str) -> Result<(), Reject> {
         // Catch up first, so a removal this phone hasn't heard of yet
         // doesn't get the new key (K21).
         self.sync(who, group);
@@ -553,11 +643,12 @@ impl Sim {
         let sealing = self.phones[i]
             .crypto
             .seal(group, &readers, now, text.as_bytes());
+        self.compose(who, group, Body::Chat(sealing.sealed))?;
         for d in sealing.shares {
             self.post_direct(d);
         }
-        self.compose(who, group, Body::Chat(sealing.sealed))
-            .expect("send works");
+        self.persist_all();
+        Ok(())
     }
 
     pub fn compose(&mut self, who: &str, group: GroupId, body: Body) -> Result<(), Reject> {
@@ -889,14 +980,33 @@ impl Sim {
         let mut peers: Vec<usize> = (0..self.phones.len())
             .filter(|&p| self.can_reach(me, p) && self.phones[p].groups.contains_key(&group))
             .collect();
-        peers.sort_by_key(|&p| (self.phones[p].latency_ms, p));
+        let jitter = self.faults.jitter_ms;
+        let answer_ms: Vec<u32> = (0..self.phones.len())
+            .map(|p| {
+                let extra = if jitter > 0 {
+                    self.world.below(u64::from(jitter) + 1) as u32
+                } else {
+                    0
+                };
+                self.phones[p].latency_ms + extra
+            })
+            .collect();
+        peers.sort_by_key(|&p| (answer_ms[p], p));
 
         let mut planner = Planner::new(self.phones[me].groups[&group].version_vector());
         let mut queue: VecDeque<Fetch> = VecDeque::new();
         let mut dropped: BTreeSet<usize> = BTreeSet::new();
 
         for &p in &peers {
+            if report.rebooted {
+                break;
+            }
             let name = self.phones[p].name.clone();
+            let loss = self.faults.loss_percent;
+            if self.fault(loss) {
+                report.lost.push(name);
+                continue;
+            }
             let Ok(resp) = self.ask(p, me, group, &Request::Summary) else {
                 // No pairwise session to seal the reply with: skip it.
                 report.unsealed.push(name);
@@ -933,6 +1043,11 @@ impl Sim {
             .iter()
             .map(|&p| self.phones[p].name.clone())
             .collect();
+        if report.rebooted {
+            // The app starts again; what it fetched and hadn't saved is
+            // gone, and a later sync fetches it again.
+            return report;
+        }
         // What arrived may make a held revocation apply (e.g. someone this
         // phone unfriended was just added).
         self.post_held(who);
@@ -974,6 +1089,33 @@ impl Sim {
             if gone {
                 self.phones[p].online = false;
                 dropped.insert(p);
+                queue.extend(planner.on_peer_failed(f.peer));
+                continue;
+            }
+
+            // Is either app killed now (roadmap 1.9)?
+            let reboots = self.faults.reboot_percent;
+            let me_now = match &mut self.phones[me].reboot_after_fetches {
+                Some(0) => true,
+                Some(n) => {
+                    *n -= 1;
+                    false
+                }
+                None => self.phones[me].store.is_some() && self.fault(reboots),
+            };
+            if me_now && self.reboot(me) {
+                self.phones[me].reboot_after_fetches = None;
+                report.rebooted = true;
+                return;
+            }
+            if self.phones[p].store.is_some() && self.fault(reboots) && self.reboot(p) {
+                report.peers_rebooted.push(peer_name);
+                queue.extend(planner.on_peer_failed(f.peer));
+                continue;
+            }
+            let loss = self.faults.loss_percent;
+            if self.fault(loss) {
+                report.lost.push(peer_name);
                 queue.extend(planner.on_peer_failed(f.peer));
                 continue;
             }
@@ -1072,8 +1214,19 @@ impl Sim {
         let (peer_id, my_id) = (self.phones[p].identity.id(), self.phones[me].identity.id());
         let reply = respond(self.phones[p].groups[&group].rules(), my_id, req);
         let sealed = seal_reply(&mut self.phones[p].crypto, my_id, group, &reply)?;
+        // Sealing moved `p`'s Olm ratchet on: it is saved before the reply
+        // leaves, or a crash would roll the ratchet back and break the
+        // session (found by a random run, roadmap 1.9).
+        Self::save(&mut self.phones[p]);
         self.wire.push(sealed.clone());
-        open_reply(&mut self.phones[me].crypto, peer_id, group, &sealed)
+        let opened = open_reply(&mut self.phones[me].crypto, peer_id, group, &sealed);
+        Self::save(&mut self.phones[me]);
+        opened
+    }
+
+    /// Saves one phone, if it has a store.
+    fn save(phone: &mut Phone) {
+        crate::persist::save(phone).expect("store works");
     }
 
     /// Chat texts `who` can read, as "Author#seq: text", sorted. Messages

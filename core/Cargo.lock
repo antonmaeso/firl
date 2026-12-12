@@ -574,6 +574,7 @@ dependencies = [
  "firl-store-sqlcipher",
  "firl-types",
  "getrandom",
+ "rand",
  "serde",
  "tempfile",
 ]

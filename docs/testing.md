@@ -11,6 +11,21 @@ cd core && cargo nextest run --workspace
 Today: the prototype's scenario tests (part of the command above).
 From Phase 1: simulator, property tests, port contract tests, FFI tests.
 
+### Random simulator runs (roadmap 1.9, ADR 0032)
+Each run plays a random world (meetings, chats, adds, leaves, votes,
+unfriends, offline phones, partitions, lost packets, reboots) from one seed,
+heals the network, and checks that every member agrees and the group rules
+held. The test suite runs 16 seeds; run more, or replay a failure:
+```bash
+cd core && FIRL_SIM_RUNS=2000 cargo test --release -p firl-prototype --test random_runs
+cd core && FIRL_SIM_SEED=260 cargo test -p firl-prototype --test random_runs replay -- --nocapture
+```
+A failure prints its seed and every step. In a normal build vodozemac's own
+randomness still varies (K19); for an exact replay, run the seeded build:
+```bash
+FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
+```
+
 ## End-to-end
 From Phase 3: Maestro flows on two emulators (`maestro test e2e/`) plus the real-device checklist.
 

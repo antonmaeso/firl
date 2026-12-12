@@ -8,7 +8,7 @@
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
-| `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, serde |
+| `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
 | `firl-rules` | yes | firl-crypto, firl-protocol, firl-types | — |
 | `firl-store-sqlcipher` | no | firl-ports | rusqlite, zeroize |
 | `firl-types` | yes | — | serde |
