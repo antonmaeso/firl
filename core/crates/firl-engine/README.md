@@ -38,16 +38,18 @@ shared only with the current readers and rotated when they change (PLAN.md
   `Planner::new(mine)`, `on_summary(peer, theirs) -> Vec<Fetch>`,
   `on_received(author, seq)`, `on_peer_failed(peer) -> Vec<Fetch>`,
   `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`;
-  `admit(&Group, &Envelope) -> Result<(), Refused>` (K4: run before
-  `Group::insert` on anything received; `PENDING_PER_AUTHOR` 1,000,
-  `PENDING_PER_GROUP` 5,000).
+  `admit(&Group, &Envelope, now) -> Result<(), Refused>` (run before
+  `Group::insert` on anything received: `Refused::FromTheFuture` for a
+  message dated more than `MAX_AHEAD_SECS` (5 min) after this phone's
+  clock, K29; `Refused::PendingFull` past `PENDING_PER_AUTHOR` (1,000) or
+  `PENDING_PER_GROUP` (5,000) waiting, K4).
 
 ## Commands / events
 None yet (the node will wrap these in commands/events).
 
 ## Ports
 - **Uses:** none directly: signing is passed in as a closure, time as an
-  argument. vodozemac takes randomness from the OS itself (ADR 0024, K19).
+  argument (also `admit`'s `now`). vodozemac takes randomness from the OS itself (ADR 0024, K19).
 - **Implements:** none.
 
 ## Depends on / used by
@@ -81,6 +83,10 @@ None yet (the node will wrap these in commands/events).
   that can be stored at once always pass, so the limit never changes the
   log phones agree on (`one_author_cant_fill_the_waiting_list`,
   `many_authors_cant_fill_the_waiting_list_either`).
+- A message dated more than 5 minutes ahead of this phone's clock is held
+  back (not stored, so not passed on) until its time, so one member can't
+  push honest phones' times forward (`messages_dated_far_ahead_wait_for_their_time`;
+  prototype `a_message_dated_far_ahead_doesnt_spread_until_its_time`).
 - Ciphertext and key shares reveal nothing to a passing phone
   (`passing_phones_see_no_content_or_keys`); session keys are never printed
   (`DirectBody`'s `Debug`).
@@ -96,8 +102,9 @@ None yet (the node will wrap these in commands/events).
   rotation, binding of keys to author and group, damage, forged keys, wrong
   sender, replay, missing sessions; saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (5): first responder asked, dropped peer's part moved on,
-  only members answered, waiting list limited per author and per group.
+- `tests/sync.rs` (6): first responder asked, dropped peer's part moved on,
+  only members answered, waiting list limited per author and per group,
+  far-future messages held back.
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
   `tests/scenarios.rs` (sync).
 - Run: `cd core && cargo nextest run -p firl-engine`.
