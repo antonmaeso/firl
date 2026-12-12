@@ -105,10 +105,11 @@ fn every_phone_rejects_a_cheating_add() {
     let eve = sim.id("Eve");
     let certs = sim.phone("Eve").contacts.clone();
     let alice = sim.phone("Alice").identity.clone();
+    let now = sim.now;
     let cheat = sim.phone("Alice").groups[&g]
         .forge(
             &alice,
-            0,
+            now,
             Body::Add {
                 member: eve,
                 certs,

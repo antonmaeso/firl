@@ -508,7 +508,13 @@ impl Sim {
     /// `voter` votes to remove `target` from `group` (ADR 0010).
     pub fn vote(&mut self, voter: &str, target: &str, group: GroupId) -> Result<(), Reject> {
         let (vi, target) = (self.idx(voter), self.id(target));
-        let now = self.now;
+        // The same time `compose` will give the message, so the vote is
+        // live when posted even if this phone's clock is behind (ADR 0026).
+        let seen = self.phones[vi]
+            .groups
+            .get(&group)
+            .map_or(0, |r| r.rules().latest_time());
+        let now = self.now.max(seen);
         let vote = RemovalVote::sign(group, self.id(voter), target, now, |b| {
             self.phones[vi].identity.sign(b)
         })

@@ -2,7 +2,7 @@
 //! ends by checking that every phone agrees (same log ⇒ same state).
 
 use firl_protocol::records::Sealed;
-use firl_protocol::records::{GroupRevocation, VOTE_LIFETIME_SECS};
+use firl_protocol::records::{GroupRevocation, RemovalVote, VOTE_LIFETIME_SECS};
 use firl_prototype::message::{Body, GroupId};
 use firl_prototype::sim::Sim;
 use firl_prototype::Reject;
@@ -316,6 +316,48 @@ fn votes_expire_after_seven_days() {
     sync_all(&mut sim, g, &FOUR);
     assert_eq!(status(&mut sim, "Carol", g, "Dan"), Some(Status::Active));
     sim.now += 60; // Bob's vote is still live
+    sim.vote("Carol", "Dan", g).unwrap();
+    sync_all(&mut sim, g, &FOUR);
+    assert_eq!(status(&mut sim, "Alice", g, "Dan"), Some(Status::Removed));
+    assert_agree(&mut sim, g, &["Alice", "Bob", "Carol"]);
+}
+
+#[test]
+fn a_backdated_vote_cannot_revive_an_expired_one() {
+    // K2 / ADR 0026: Bob's modified app dates his vote back to when Alice's
+    // vote was still live, after having seen newer messages.
+    let (mut sim, g) = four();
+    let voted_at = sim.now;
+    sim.vote("Alice", "Dan", g).unwrap();
+    sync_all(&mut sim, g, &FOUR);
+    sim.now += VOTE_LIFETIME_SECS + 60; // Alice's vote has expired
+    sim.send("Carol", g, "still here");
+    sync_all(&mut sim, g, &FOUR);
+    let (bob, dan) = (sim.phone("Bob").identity.clone(), sim.id("Dan"));
+    let vote = RemovalVote::sign(g, bob.id(), dan, voted_at + 1, |b| bob.sign(b)).unwrap();
+    let cheat = sim.phone("Bob").groups[&g]
+        .forge(&bob, voted_at + 1, Body::Vote(vote))
+        .unwrap();
+    let err = sim.phone("Alice").groups.get_mut(&g).unwrap().insert(cheat);
+    assert_eq!(err, Err(Reject::Backdated));
+    assert_eq!(status(&mut sim, "Alice", g, "Dan"), Some(Status::Active));
+}
+
+#[test]
+fn a_phone_whose_clock_is_behind_still_sends() {
+    // An honest phone never sends a void message: if its clock is behind
+    // what it has seen, it uses the latest time seen (ADR 0026).
+    let (mut sim, g) = four();
+    sim.send("Alice", g, "from the future");
+    sync_all(&mut sim, g, &FOUR);
+    sim.now -= 3600; // Bob's clock is an hour behind
+    sim.send("Bob", g, "hello");
+    sync_all(&mut sim, g, &FOUR);
+    let texts = sim.texts("Carol", g);
+    assert!(texts.iter().any(|t| t.ends_with("hello")), "{texts:?}");
+    // Its votes count too.
+    sim.vote("Bob", "Dan", g).unwrap();
+    sync_all(&mut sim, g, &FOUR);
     sim.vote("Carol", "Dan", g).unwrap();
     sync_all(&mut sim, g, &FOUR);
     assert_eq!(status(&mut sim, "Alice", g, "Dan"), Some(Status::Removed));

@@ -77,7 +77,8 @@ Embedded records are signature-checked once, when their message is stored.
   non-guardian is void.
 - **Votes:** a vote counts if posted by the voter, for this group, against
   an active member. The target is removed when distinct active members with
-  votes still live at the completing vote's `created_at` are **more than half
+  votes still live at the completing vote's `created_at` (since ADR 0026: at
+  its message's `sent_at`) are **more than half
   of the other active members**.
 - **Cut-off:** when someone leaves or is removed by message R, their messages
   that R hadn't seen are void, also ones earlier in the order (racing

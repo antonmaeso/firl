@@ -141,7 +141,8 @@ fn thief_vs_owner(thief_first: bool) -> (World, Key, Key) {
             &t,
             1,
             &[(&a1, 1), (&Key::new(20), 1)],
-            5,
+            // Posted after seeing the rescue (6), so not before it (ADR 0026).
+            6,
             steal,
         );
         assert_eq!(r, Err(Reject::KeyChanged(a1.pk)));
