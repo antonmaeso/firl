@@ -15,8 +15,9 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `sessions`: device keys, pairwise Olm sessions (Hello / reply), sealing and
   opening chat messages with Megolm, sharing session keys over Olm, rotation
   after 100 messages, 7 days, or any change of readers.
-- `sync` (1.8, ADR 0018): version vectors, the first-responder fetch
-  planner, and the responder that answers only current members.
+- `sync` (1.8, ADR 0018, ADR 0028): version vectors and summaries, the
+  first-responder fetch planner (membership changes first), and the
+  responder that answers only current members.
 
 **Not responsible for:**
 - Deciding who is a member (`firl-rules`), signing (`DeviceSigner` via a
@@ -34,8 +35,10 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `Sealing { sealed, rotated, shares, missing }`, `Received::{Hello,
   GroupKey}`, `SessionError`, `OpenError`.
 - `ROTATE_AFTER_MESSAGES` (100), `ROTATE_AFTER_SECS` (7 days).
-- `sync::{VersionVector, Request, Response, respond, Planner, Fetch}`:
-  `Planner::new(mine)`, `on_summary(peer, theirs) -> Vec<Fetch>`,
+- `sync::{VersionVector, Summary, Request, Response, respond, Planner, Fetch}`:
+  `Summary { have, membership }` (`Summary::of(&Group)`; ADR 0028),
+  `Planner::new(mine)`, `on_summary(peer, Summary) -> Vec<Fetch>` (membership
+  changes first),
   `on_received(author, seq)`, `on_peer_failed(peer) -> Vec<Fetch>`,
   `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`;
   `admit(&Group, &Envelope, now) -> Result<(), Refused>` (run before
@@ -104,7 +107,7 @@ None yet (the node will wrap these in commands/events).
   sender, replay, missing sessions and re-sharing their keys once a session
   appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (6): first responder asked, dropped peer's part moved on,
+- `tests/sync.rs` (7): membership changes fetched before chat, first responder asked, dropped peer's part moved on,
   only members answered, waiting list limited per author and per group,
   far-future messages held back.
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
@@ -114,4 +117,4 @@ None yet (the node will wrap these in commands/events).
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/send-message.md`, `session-rotation.md`,
   `meeting.md`, `recovery-qr.md`, `sync-catch-up.md`
-- ADRs: 0004, 0018, 0024, 0025
+- ADRs: 0004, 0018, 0024, 0025, 0028
