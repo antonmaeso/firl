@@ -1,5 +1,6 @@
 //! Property: phones that hold the same messages agree, whatever order they
-//! arrived in (ADR 0015, ADR 0022). Messages race: random authors write
+//! arrived in (ADR 0015, ADR 0022), and whether the state was built
+//! incrementally or by a full replay (ADR 0026). Messages race: random authors write
 //! having seen random prefixes of each other's messages, mixing texts,
 //! adds, leaves, votes and unfriends.
 
@@ -69,10 +70,13 @@ fn history(steps: &[Step]) -> Vec<Envelope> {
     all
 }
 
+/// Inserts `msgs` in this order. After every insert, the state (built
+/// incrementally where possible) must equal a full replay (ADR 0026).
 fn run(msgs: &[Envelope]) -> Group {
     let mut g = Group::new(msgs[0].group);
     for m in msgs {
         let _ = g.insert(m.clone());
+        assert!(g.matches_full_replay(), "incremental state != full replay");
     }
     g
 }

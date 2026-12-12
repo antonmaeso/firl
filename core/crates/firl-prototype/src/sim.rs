@@ -509,7 +509,7 @@ impl Sim {
     pub fn vote(&mut self, voter: &str, target: &str, group: GroupId) -> Result<(), Reject> {
         let (vi, target) = (self.idx(voter), self.id(target));
         // The same time `compose` will give the message, so the vote is
-        // live when posted even if this phone's clock is behind (ADR 0026).
+        // live when posted even if this phone's clock is behind (ADR 0027).
         let seen = self.phones[vi]
             .groups
             .get(&group)

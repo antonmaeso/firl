@@ -60,7 +60,7 @@ pub enum Reject {
     /// The old key cancelled this friends-signed change.
     Cancelled,
     /// Dated before something it had seen, or carries a vote dated after
-    /// itself (ADR 0026).
+    /// itself (ADR 0027).
     Backdated,
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
@@ -196,7 +196,7 @@ impl Replica {
             return Err(Reject::NotMember(me.id()));
         }
         // A phone whose clock is behind what it has seen uses the latest
-        // time seen instead, so its message isn't void (ADR 0026).
+        // time seen instead, so its message isn't void (ADR 0027).
         let now = now.max(self.inner.latest_time());
         let env = self.forge(me, now, body).map_err(Reject::SigningFailed)?;
         let mut trial = self.inner.clone();

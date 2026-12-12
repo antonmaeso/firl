@@ -324,7 +324,7 @@ fn votes_expire_after_seven_days() {
 
 #[test]
 fn a_backdated_vote_cannot_revive_an_expired_one() {
-    // K2 / ADR 0026: Bob's modified app dates his vote back to when Alice's
+    // K2 / ADR 0027: Bob's modified app dates his vote back to when Alice's
     // vote was still live, after having seen newer messages.
     let (mut sim, g) = four();
     let voted_at = sim.now;
@@ -346,7 +346,7 @@ fn a_backdated_vote_cannot_revive_an_expired_one() {
 #[test]
 fn a_phone_whose_clock_is_behind_still_sends() {
     // An honest phone never sends a void message: if its clock is behind
-    // what it has seen, it uses the latest time seen (ADR 0026).
+    // what it has seen, it uses the latest time seen (ADR 0027).
     let (mut sim, g) = four();
     sim.send("Alice", g, "from the future");
     sync_all(&mut sim, g, &FOUR);

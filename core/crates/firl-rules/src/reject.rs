@@ -63,7 +63,7 @@ pub enum Reject {
     NotYetEffective,
     /// The old key cancelled this friends-signed change during its wait.
     Cancelled,
-    /// Dated before something it had seen or carries (K2, ADR 0026): its
+    /// Dated before something it had seen or carries (K2, ADR 0027): its
     /// `sent_at` is earlier than the `sent_at` of a message in its causal
     /// past, or it carries a vote dated after the message itself.
     Backdated,

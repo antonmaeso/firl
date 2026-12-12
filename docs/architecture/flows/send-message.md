@@ -28,7 +28,7 @@ sequenceDiagram
 
 ## Steps
 1. `SendMessage` command. The engine encrypts with the sender's Megolm session for the readers `firl-rules` reports (the other active members), rotating it first if due and sending the new key to each reader over Olm (ADR 0004, ADR 0024; `session-rotation.md`). The record carries `Body::Chat(Sealed)`: there is no plaintext chat on the wire.
-2. The record (author, next per-author number, `deps` = what Alice has from everyone else, `sent_at` = her clock, or the latest `sent_at` she has seen if her clock is behind (ADR 0026), ciphertext) is checked against the rules on a copy of the group (`firl-rules`; a message that would be void is never sent; ADR 0022), signed via `DeviceSigner` and appended to the log. Event `MessageSent`.
+2. The record (author, next per-author number, `deps` = what Alice has from everyone else, `sent_at` = her clock, or the latest `sent_at` she has seen if her clock is behind (ADR 0027), ciphertext) is checked against the rules on a copy of the group (`firl-rules`; a message that would be void is never sent; ADR 0022), signed via `DeviceSigner` and appended to the log. Event `MessageSent`.
 3. The node offers the record to every reachable member over `Transport`.
 4. For unreachable members it sends their **sealed token** to the wake-up server (`WakeSender`); the server stores nothing (ADR 0007).
 5. Woken phones fetch the record directly from Alice (`sync-catch-up.md`). Event `DeliveryUpdated`.

@@ -49,7 +49,12 @@ fn post(
     at: u64,
     change: KeyChange,
 ) -> Result<(), Reject> {
-    group.insert(msg(by, g, seq, deps, at, Body::KeyChange(change)))
+    let r = group.insert(msg(by, g, seq, deps, at, Body::KeyChange(change)));
+    assert!(
+        group.matches_full_replay(),
+        "incremental state != full replay"
+    );
+    r
 }
 
 #[test]
@@ -141,7 +146,7 @@ fn thief_vs_owner(thief_first: bool) -> (World, Key, Key) {
             &t,
             1,
             &[(&a1, 1), (&Key::new(20), 1)],
-            // Posted after seeing the rescue (6), so not before it (ADR 0026).
+            // Posted after seeing the rescue (6), so not before it (ADR 0027).
             6,
             steal,
         );

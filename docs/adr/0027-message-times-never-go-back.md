@@ -1,4 +1,4 @@
-# ADR 0026: Message times never go back along causality
+# ADR 0027: Message times never go back along causality
 
 - **Status:** accepted (the user approved the K2 fix, 2026-12-12)
 - **Date:** 2026-12-12
