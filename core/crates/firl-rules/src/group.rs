@@ -37,8 +37,8 @@
 use crate::policy::{standard_policies, Context};
 use crate::reject::Reject;
 use firl_protocol::records::{
-    Approval, ApprovalRevocation, Authority, Body, ContactRevocation, Envelope, GroupId,
-    GroupRevocation, GuardianCert, GuardianshipEnd, KeyChange, KeyChangeCancel, MetCert,
+    Approval, ApprovalRevocation, Authority, Body, CarriedMove, ContactRevocation, Envelope,
+    GroupId, GroupRevocation, GuardianCert, GuardianshipEnd, KeyChange, KeyChangeCancel, MetCert,
     RecoveryCert, RemovalVote, Sealed,
 };
 use firl_protocol::to_frame;
@@ -819,6 +819,7 @@ fn check_embedded(e: &Envelope) -> Checked {
             guardians,
             approvals,
             recovery,
+            moves,
             ..
         }
         | Body::Add {
@@ -826,8 +827,13 @@ fn check_embedded(e: &Envelope) -> Checked {
             guardians,
             approvals,
             recovery,
+            moves,
             ..
         } => Checked::Carries(Embedded {
+            moves: moves
+                .iter()
+                .filter_map(|m| carried_rank(m, e.sent_at).map(|r| (m.clone(), r)))
+                .collect(),
             certs: certs.iter().filter(|c| c.verify()).cloned().collect(),
             guardians: guardians.iter().filter(|g| g.verify()).cloned().collect(),
             approvals: approvals.iter().filter(|a| a.verify()).cloned().collect(),
@@ -876,6 +882,83 @@ struct Embedded {
     guardians: Vec<GuardianCert>,
     approvals: Vec<Approval>,
     recovery: Vec<RecoveryCert>,
+    /// Carried key changes that stand on their own, with their authority's
+    /// rank (K15, ADR 0031).
+    moves: Vec<(CarriedMove, u8)>,
+}
+
+/// Can `m` be carried into a group, and with which authority rank? Only a
+/// move that proves itself without the group: by the old key itself
+/// (`Device`, rank 0), or by the recovery key that `old_cert`, the old key's
+/// own recovery cert, names (rank 2). It must be signed correctly and dated
+/// no later than the message carrying it (ADR 0027).
+fn carried_rank(m: &CarriedMove, sent_at: u64) -> Option<u8> {
+    let b = &m.rotation.body;
+    if m.rotation.verify().is_err() || b.created_at > sent_at {
+        return None;
+    }
+    match &b.authority {
+        Authority::Device => Some(0),
+        Authority::RecoveryKey(r) => m
+            .old_cert
+            .as_ref()
+            .filter(|c| c.body.key == b.old && c.body.recovery == Some(*r))
+            .filter(|c| c.verify().is_ok())
+            .map(|_| 2),
+        Authority::Friends(_) | Authority::Parent(_) => None,
+    }
+}
+
+/// The carried moves that apply to a `Create`/`Add` admitting `newcomers`:
+/// each old key new to the group (not a member, not moved here), the first
+/// move of each key, and only chains that end at a newcomer.
+fn applicable_moves<'a>(
+    st: &State,
+    carried: &'a Embedded,
+    newcomers: &[PublicKey],
+) -> Vec<&'a (CarriedMove, u8)> {
+    let mut first: BTreeMap<PublicKey, &(CarriedMove, u8)> = BTreeMap::new();
+    for m in &carried.moves {
+        let old = m.0.rotation.body.old;
+        if !st.members.contains_key(&old) && !st.succ.contains_key(&old) {
+            first.entry(old).or_insert(m);
+        }
+    }
+    let next: BTreeMap<PublicKey, PublicKey> = first
+        .iter()
+        .map(|(old, m)| (*old, m.0.rotation.body.new))
+        .collect();
+    first
+        .into_values()
+        .filter(|m| newcomers.contains(&canon(&next, m.0.rotation.body.new)))
+        .collect()
+}
+
+/// The group's moves with `moves` added, for checking a `Create`/`Add`.
+fn with_moves(
+    succ: &BTreeMap<PublicKey, PublicKey>,
+    moves: &[&(CarriedMove, u8)],
+) -> BTreeMap<PublicKey, PublicKey> {
+    let mut out = succ.clone();
+    for (m, _) in moves {
+        out.insert(m.rotation.body.old, m.rotation.body.new);
+    }
+    out
+}
+
+/// Records carried moves once their `Create`/`Add` took effect: each old
+/// key is moved in this group, with the move's rank (so a weaker change of
+/// it can't overrule the move later; ADR 0023), and its recovery cert.
+fn apply_moves(st: &mut State, moves: &[&(CarriedMove, u8)]) {
+    for (m, rank) in moves {
+        let b = &m.rotation.body;
+        st.succ.insert(b.old, b.new);
+        st.members.insert(b.old, Status::Moved);
+        st.change_rank.insert(b.old, *rank);
+        if let Some(c) = &m.old_cert {
+            st.registry.entry(b.old).or_insert_with(|| c.clone());
+        }
+    }
 }
 
 /// What a pass accumulates while walking the order.
@@ -1154,12 +1237,14 @@ impl<'a> Replay<'a> {
                 return Err(Reject::BadCreate);
             }
             let carried = self.embedded(k);
-            let excused =
-                self.check_policies(&st.succ, pools, carried, &[], members, k, e.sent_at)?;
+            let moves = applicable_moves(st, carried, members);
+            let succ = with_moves(&st.succ, &moves);
+            let excused = self.check_policies(&succ, pools, carried, &[], members, k, e.sent_at)?;
             st.name = Some(name.clone());
             for m in members {
                 st.members.insert(*m, Status::Active);
             }
+            apply_moves(st, &moves);
             register(st, carried, members);
             self.apply_excused(st, found, &excused);
             extend_pools(pools, carried);
@@ -1208,8 +1293,10 @@ impl<'a> Replay<'a> {
                     // (someone who left or was voted out can).
                     return Err(Reject::KeyChanged(*member));
                 }
+                let moves = applicable_moves(st, carried, &[*member]);
+                let succ = with_moves(&st.succ, &moves);
                 let excused = self.check_policies(
-                    &st.succ,
+                    &succ,
                     pools,
                     carried,
                     &existing,
@@ -1218,6 +1305,7 @@ impl<'a> Replay<'a> {
                     e.sent_at,
                 )?;
                 st.members.insert(*member, Status::Active);
+                apply_moves(st, &moves);
                 register(st, carried, &[*member]);
                 extend_pools(pools, carried);
                 self.apply_excused(st, found, &excused);

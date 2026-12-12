@@ -145,6 +145,7 @@ fn adding_someone_who_hasnt_met_everyone_is_void() {
         guardians: vec![],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let err = group.insert(msg(&a, g, 2, &[], 2, add)).unwrap_err();
     assert!(matches!(err, Reject::HaveNotMet(_, _)));
@@ -169,6 +170,7 @@ fn approval_revocation_from_a_non_guardian_is_void() {
         guardians: vec![guardian(&mum, &kid)],
         approvals: vec![approve(&a), approve(&b)],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let mut group = Group::new(g);
     group.insert(msg(&a, g, 1, &[], 1, body)).unwrap();
@@ -263,6 +265,7 @@ fn settled_add_then_stale_unfriend(with_b_ack: bool) -> (Group, [Key; 4]) {
         guardians: vec![],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let mut group = Group::new(g);
     group.insert(create).unwrap();
@@ -284,7 +287,14 @@ fn settled_add_then_stale_unfriend(with_b_ack: bool) -> (Group, [Key; 4]) {
         group
             .insert(msg(&b, g, 1, &[(&a, 1), (&c, 1)], 4, Body::Seen))
             .unwrap();
-        group.insert(stale).unwrap();
+        // Stored either way. Whether the stale message itself is applied
+        // or cut off depends on where the entry ids put it among the
+        // concurrent messages: its effect (a leaves at the add) is the same
+        // (K31).
+        match group.insert(stale) {
+            Ok(()) | Err(Reject::Removed { .. }) => {}
+            Err(e) => panic!("{e:?}"),
+        }
     } else {
         group.insert(stale).unwrap();
         // b's first message after the add has also seen the unfriend.

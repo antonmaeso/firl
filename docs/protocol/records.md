@@ -34,9 +34,9 @@ author's own `seq - 1` it fixes the message's place in causal order
 
 | Body | Meaning | Applied when (firl-rules) |
 |---|---|---|
-| `Create { name, salt, members, certs, guardians, approvals, recovery }` | starts the group; id = `GroupId::derive(author, salt, name)` | first in order, `seq` 1, id matches, `members` sorted, unique, include the author; all policies pass |
+| `Create { name, salt, members, certs, guardians, approvals, recovery, moves }` (`moves`: carried key changes, see `Add`) | starts the group; id = `GroupId::derive(author, salt, name)` | first in order, `seq` 1, id matches, `members` sorted, unique, include the author; all policies pass |
 | `Chat(Sealed { session, ciphertext })` | chat, encrypted with the author's Megolm session (ADR 0024); no plaintext chat exists on the wire | author active |
-| `Add { member, certs, guardians, approvals, recovery }` | adds `member` with proof they met everyone | author active, member not active, policies pass against all revocations the add hadn't been seen by |
+| `Add { member, certs, guardians, approvals, recovery, moves }` | adds `member` with proof they met everyone; `moves` are `CarriedMove { rotation, old_cert }`s: the newcomer's earlier key changes, so records made with an old key count (ADR 0031; only moves by the old key itself or its recovery key, proven by `old_cert`) | author active, member not active, policies pass against all revocations the add hadn't been seen by |
 | `Leave` | author leaves | author active |
 | `Seen` | no content: acknowledges what the author has seen (`deps`), so membership changes can become final | author active |
 | `Vote(RemovalVote)` | vote to remove `target` | author active and is the voter, right group, target active; removes when votes live at this message's `sent_at` > half the other active members; void if the vote is dated after the message (ADR 0027) |

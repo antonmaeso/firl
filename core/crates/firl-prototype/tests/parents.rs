@@ -77,6 +77,7 @@ fn a_hacked_app_cannot_sneak_an_unapproved_person_in() {
                 guardians: vec![],
                 approvals: vec![],
                 recovery: vec![],
+                moves: Vec::new(),
             },
         )
         .expect("software keys always sign");

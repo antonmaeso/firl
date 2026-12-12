@@ -78,6 +78,7 @@ pub fn create(founder: &Key, members: &[&Key], name: &str) -> (GroupId, Envelope
         guardians: vec![],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let env = msg(founder, group, 1, &[], 1, body);
     (group, env)
@@ -204,6 +205,7 @@ pub fn create_with_recovery(
         guardians,
         approvals,
         recovery,
+        moves: Vec::new(),
     };
     (g, msg(founder, g, 1, &[], 1, body))
 }

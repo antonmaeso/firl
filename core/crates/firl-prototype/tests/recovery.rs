@@ -200,3 +200,48 @@ fn a_contact_missed_at_recovery_gets_the_key_when_they_meet_again() {
     // What was sent before the key arrived stays locked.
     assert!(!texts.iter().any(|t| t.ends_with("while you were away")));
 }
+
+#[test]
+fn new_groups_after_recovery_need_no_new_meeting() {
+    // K15: after recovering, Alice's MetCerts are all with her old key. A
+    // group made afterwards never saw her move, so it gets it carried in
+    // its Create / Add (ADR 0031).
+    let (mut sim, _, _) = world();
+    let words = sim.recovery_words("Alice");
+    let old = sim.id("Alice");
+    sim.lose_phone("Alice");
+    sim.recover_from_words("Alice", &words).unwrap();
+    let new = sim.id("Alice");
+
+    // Bob founds a new group with Alice and Carol...
+    let g = sim
+        .create_group("Bob", "Bouldering", &["Alice", "Carol"])
+        .unwrap();
+    sim.send("Alice", g, "count me in");
+    sim.sync("Carol", g);
+    assert!(sim
+        .texts("Carol", g)
+        .iter()
+        .any(|t| t.ends_with("count me in")));
+    let r = &sim.phone("Carol").groups[&g];
+    assert!(r.is_active(new));
+    assert_eq!(r.status(old), Some(Status::Moved));
+
+    // ...and Dan adds her to a group of his.
+    let h = sim.create_group("Dan", "Chess", &["Bob"]).unwrap();
+    sim.add_member("Dan", "Alice", h).unwrap();
+    sim.sync("Bob", h);
+    assert!(sim.phone("Bob").groups[&h].is_active(new));
+}
+
+#[test]
+fn the_carried_move_survives_a_restart() {
+    let (mut sim, _, _) = world();
+    let words = sim.recovery_words("Alice");
+    sim.lose_phone("Alice");
+    sim.recover_from_words("Alice", &words).unwrap();
+    sim.attach_store("Alice", Box::new(firl_ports::MemoryStore::new()));
+    sim.restart("Alice").unwrap();
+    assert_eq!(sim.phone("Alice").own_moves.len(), 1);
+    sim.create_group("Alice", "Bouldering", &["Bob"]).unwrap();
+}

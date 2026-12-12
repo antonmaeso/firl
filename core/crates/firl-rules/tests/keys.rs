@@ -6,7 +6,8 @@ use common::{
     chat, create_with_recovery, guardian, met, msg, recovery_cert, revocation, rotation, texts, Key,
 };
 use firl_protocol::records::{
-    Authority, Body, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
+    Authority, Body, CarriedMove, GroupId, KeyChange, KeyChangeCancel, RecoveryCert,
+    SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_rules::{Group, Reject, Status};
 
@@ -277,6 +278,7 @@ fn a_parent_can_move_their_child_and_nobody_else_can() {
         guardians: vec![guardian(&p, &kid)],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let mut group = Group::new(g);
     group.insert(msg(&p, g, 1, &[], 1, body)).unwrap();
@@ -322,6 +324,7 @@ fn the_first_recovery_cert_for_a_key_wins() {
         guardians: vec![],
         approvals: vec![],
         recovery: vec![fake, recovery_cert(&d, Some(&evil), &[])],
+        moves: Vec::new(),
     };
     let b = Key::new(2);
     w.group
@@ -360,6 +363,7 @@ fn meetings_with_the_old_key_count_for_the_new_one() {
         guardians: vec![],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     w.group
         .insert(msg(&b, w.g, 2, &[(&w.a, 1)], 6, add))
@@ -380,7 +384,196 @@ fn a_moved_key_cannot_be_added_back() {
         guardians: vec![],
         approvals: vec![],
         recovery: vec![],
+        moves: Vec::new(),
     };
     let r = w.group.insert(msg(&b, w.g, 2, &[(&w.a, 1)], 6, add));
     assert_eq!(r, Err(Reject::KeyChanged(w.a.pk)));
+}
+
+// ── Carrying a move into a new group (K15, ADR 0031) ──
+
+/// a's move to `new`, as carried in a `Create`/`Add`.
+fn carried(change: KeyChange, old_cert: Option<RecoveryCert>) -> CarriedMove {
+    let KeyChange::Rotation { rotation, .. } = change else {
+        unreachable!()
+    };
+    CarriedMove { rotation, old_cert }
+}
+
+/// b founds a new group with `members`, whose MetCerts were all made with
+/// a's old key, carrying `moves`.
+fn found_after_move(
+    w: &World,
+    members: &[&Key],
+    moves: Vec<CarriedMove>,
+) -> (GroupId, Group, Result<(), Reject>) {
+    let salt = [8; 16];
+    let g = GroupId::derive(w.b.pk, &salt, "After");
+    let mut ids: Vec<_> = members.iter().map(|k| k.pk).collect();
+    ids.sort();
+    let body = Body::Create {
+        name: "After".into(),
+        salt,
+        members: ids,
+        certs: vec![met(&w.a, &w.b, 1), met(&w.a, &w.c, 1), met(&w.b, &w.c, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![],
+        moves,
+    };
+    let mut group = Group::new(g);
+    let r = group.insert(msg(&w.b, g, 1, &[], 10, body));
+    assert!(group.matches_full_replay());
+    (g, group, r)
+}
+
+fn recovery_move(w: &World, a2: &Key) -> CarriedMove {
+    let mv = rotation(&w.a, a2, 5, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    carried(mv, Some(recovery_cert(&w.a, Some(&w.r), &[])))
+}
+
+#[test]
+fn a_new_group_counts_metcerts_made_before_a_recovery() {
+    let w = world();
+    let a2 = Key::new(20);
+    let (_, group, r) = found_after_move(&w, &[&a2, &w.b, &w.c], vec![recovery_move(&w, &a2)]);
+    r.unwrap();
+    assert!(group.is_active(a2.pk));
+    assert_eq!(group.status(w.a.pk), Some(Status::Moved));
+    assert_eq!(group.current_key(w.a.pk), a2.pk);
+}
+
+#[test]
+fn without_the_move_old_metcerts_dont_count() {
+    let w = world();
+    let a2 = Key::new(20);
+    let (_, group, r) = found_after_move(&w, &[&a2, &w.b, &w.c], vec![]);
+    assert!(matches!(r, Err(Reject::HaveNotMet(_, _))));
+    assert!(!group.is_active(a2.pk));
+}
+
+#[test]
+fn a_carried_move_must_prove_itself() {
+    let w = world();
+    let a2 = Key::new(20);
+    let members = [&a2, &w.b, &w.c];
+    let by_r = |cert| {
+        let mv = rotation(&w.a, &a2, 5, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+        carried(mv, cert)
+    };
+    // No cert tying the recovery key to the old key.
+    assert!(found_after_move(&w, &members, vec![by_r(None)]).2.is_err());
+    // A cert naming another recovery key.
+    let other = Key::new(30);
+    let wrong = recovery_cert(&w.a, Some(&other), &[]);
+    assert!(found_after_move(&w, &members, vec![by_r(Some(wrong))])
+        .2
+        .is_err());
+    // A cert for another key.
+    let bs = recovery_cert(&w.b, Some(&w.r), &[]);
+    assert!(found_after_move(&w, &members, vec![by_r(Some(bs))])
+        .2
+        .is_err());
+    // Friends-signed moves need the group's view of cancels: not carried.
+    let fr: Vec<&Key> = w.friends.iter().take(3).collect();
+    let pks: Vec<_> = fr.iter().map(|k| k.pk).collect();
+    let mv = rotation(&w.a, &a2, 5, Authority::Friends(pks), &fr, None);
+    assert!(found_after_move(&w, &members, vec![carried(mv, None)])
+        .2
+        .is_err());
+    // Dated after the message carrying it (ADR 0027).
+    let mv = rotation(&w.a, &a2, 11, Authority::RecoveryKey(w.r.pk), &[&w.r], None);
+    let future = carried(mv, Some(recovery_cert(&w.a, Some(&w.r), &[])));
+    assert!(found_after_move(&w, &members, vec![future]).2.is_err());
+}
+
+#[test]
+fn a_move_by_the_old_key_itself_can_be_carried() {
+    let w = world();
+    let a2 = Key::new(20);
+    let mv = rotation(&w.a, &a2, 5, Authority::Device, &[], None);
+    let (_, group, r) = found_after_move(&w, &[&a2, &w.b, &w.c], vec![carried(mv, None)]);
+    r.unwrap();
+    assert_eq!(group.current_key(w.a.pk), a2.pk);
+}
+
+#[test]
+fn the_old_key_cant_join_once_its_move_was_carried() {
+    let w = world();
+    let a2 = Key::new(20);
+    let (g, mut group, r) = found_after_move(&w, &[&a2, &w.b, &w.c], vec![recovery_move(&w, &a2)]);
+    r.unwrap();
+    let add = Body::Add {
+        member: w.a.pk,
+        certs: vec![met(&w.a, &w.b, 1), met(&w.a, &w.c, 1), met(&w.a, &a2, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![],
+        moves: Vec::new(),
+    };
+    let r = group.insert(msg(&w.c, g, 1, &[(&w.b, 1)], 12, add));
+    assert_eq!(r, Err(Reject::KeyChanged(w.a.pk)));
+    // Nor can a weaker change of the old key overrule the carried move.
+    let thief = Key::new(40);
+    let grab = rotation(&w.a, &thief, 12, Authority::Device, &[], None);
+    let r = post(&mut group, g, &w.c, 2, &[(&w.b, 1)], 13, grab);
+    assert_eq!(r, Err(Reject::KeyChanged(w.a.pk)));
+    assert_eq!(group.current_key(w.a.pk), a2.pk);
+}
+
+#[test]
+fn an_add_can_carry_the_newcomers_move() {
+    let w = world();
+    let a2 = Key::new(20);
+    // b and c are in a group; a2 (a's new key) is added.
+    let salt = [9; 16];
+    let g = GroupId::derive(w.b.pk, &salt, "Two");
+    let mut ids = vec![w.b.pk, w.c.pk];
+    ids.sort();
+    let create = Body::Create {
+        name: "Two".into(),
+        salt,
+        members: ids,
+        certs: vec![met(&w.b, &w.c, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![],
+        moves: Vec::new(),
+    };
+    let mut group = Group::new(g);
+    group.insert(msg(&w.b, g, 1, &[], 10, create)).unwrap();
+    let add = |moves| Body::Add {
+        member: a2.pk,
+        certs: vec![met(&w.a, &w.b, 1), met(&w.a, &w.c, 1)],
+        guardians: vec![],
+        approvals: vec![],
+        recovery: vec![],
+        moves,
+    };
+    let mut without = group.clone();
+    let r = without.insert(msg(&w.c, g, 1, &[(&w.b, 1)], 11, add(vec![])));
+    assert!(matches!(r, Err(Reject::HaveNotMet(_, _))));
+    let r = group.insert(msg(
+        &w.c,
+        g,
+        1,
+        &[(&w.b, 1)],
+        11,
+        add(vec![recovery_move(&w, &a2)]),
+    ));
+    r.unwrap();
+    assert!(group.is_active(a2.pk));
+    assert!(group.matches_full_replay());
+}
+
+#[test]
+fn a_carried_move_of_someone_not_joining_is_ignored() {
+    // A move whose new key isn't being admitted changes nothing: here a
+    // joins with the old key itself.
+    let w = world();
+    let a2 = Key::new(20);
+    let (_, group, r) = found_after_move(&w, &[&w.a, &w.b, &w.c], vec![recovery_move(&w, &a2)]);
+    r.unwrap();
+    assert!(group.is_active(w.a.pk));
+    assert_eq!(group.status(a2.pk), None);
 }
