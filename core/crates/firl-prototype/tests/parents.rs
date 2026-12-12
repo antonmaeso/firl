@@ -98,7 +98,7 @@ fn only_the_real_parent_can_approve() {
         .phone("Stranger")
         .identity
         .clone()
-        .approve(sim.id("Kid"), sim.id("Stranger"))
+        .approve(sim.id("Kid"), sim.id("Stranger"), 0)
         .expect("software keys always sign");
     sim.phone("Kid").approvals.push(fake.clone());
     // And the kid tries to approve their own contact.
@@ -106,7 +106,7 @@ fn only_the_real_parent_can_approve() {
         .phone("Kid")
         .identity
         .clone()
-        .approve(sim.id("Kid"), sim.id("Stranger"))
+        .approve(sim.id("Kid"), sim.id("Stranger"), 0)
         .expect("software keys always sign");
     sim.phone("Kid").approvals.push(selfie);
 

@@ -191,7 +191,7 @@ impl Sim {
         let (pi, ci, oi) = (self.idx(parent), self.idx(child), self.idx(contact));
         let a = self.phones[pi]
             .identity
-            .approve(self.id(child), self.id(contact))
+            .approve(self.id(child), self.id(contact), self.now)
             .expect("software keys always sign");
         for i in [pi, ci, oi] {
             self.phones[i].approvals.push(a.clone());

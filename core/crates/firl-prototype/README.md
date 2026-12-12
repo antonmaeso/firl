@@ -18,7 +18,7 @@ keys (it signs through `DeviceSigner` with the dev-only `SoftwareSigner`),
 revocation, recovery. Those come in Phase 1–2 in the real crates.
 
 ## Public API
-- `identity`: `Identity` (`generate`, `from_signer`, `sign`, `envelope`, `approve`), `PublicId` (= `firl_types::PublicKey`)
+- `identity`: `Identity` (`generate`, `from_signer`, `sign`, `envelope`, `approve(child, contact, now)`), `PublicId` (= `firl_types::PublicKey`)
 - `metcert`: `Exchange`, `QrPayload`, `missing_meeting`; re-exports `MetCert`, `CertBody` from `firl-protocol`
 - `guardian`: `link`, `Supervision`; re-exports `GuardianCert`, `GuardianBody`, `Approval`
 - `message`: re-exports `Envelope`, `Body`, `GroupId`

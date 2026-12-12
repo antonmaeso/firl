@@ -52,6 +52,7 @@ fn guardian_cert_valid_forged_and_self_link() {
         parent: mum.pk,
         child: kid.pk,
         created_at: 5,
+        ends_at: None,
     };
     let cert = GuardianCert::sign(body.clone(), mum.signer(), kid.signer()).unwrap();
     assert!(cert.verify());
@@ -76,12 +77,12 @@ fn guardian_cert_valid_forged_and_self_link() {
 #[test]
 fn approval_valid_and_forged() {
     let (mum, kid, sam, mallory) = (Key::new(1), Key::new(2), Key::new(3), Key::new(4));
-    let a = Approval::sign(mum.pk, kid.pk, sam.pk, mum.signer()).unwrap();
+    let a = Approval::sign(mum.pk, kid.pk, sam.pk, 10, mum.signer()).unwrap();
     assert!(a.verify());
     round_trips(&a);
 
     // Signed by someone else but claiming to be Mum.
-    let forged = Approval::sign(mum.pk, kid.pk, sam.pk, mallory.signer()).unwrap();
+    let forged = Approval::sign(mum.pk, kid.pk, sam.pk, 10, mallory.signer()).unwrap();
     assert!(!forged.verify());
 
     // Re-pointed at another contact.

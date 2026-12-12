@@ -1,6 +1,6 @@
 # Wire format
 
-**Status:** encoding, frames, versions and signing bytes implemented in `firl-protocol` (ADR 0020, roadmap 1.2). Record fields are finalised with 1.3.
+**Status:** encoding, frames, versions and signing bytes implemented in `firl-protocol` (ADR 0020, roadmap 1.2). Record fields: `records.md`.
 
 ## Encoding
 - **postcard 1.x**, decoded **canonically**: bytes are accepted only if re-encoding the decoded value gives exactly the same bytes (no over-long varints, no trailing bytes, maps in key order). `firl_protocol::decode_canonical` for plain values, `from_frame` for records.
@@ -20,6 +20,12 @@ frame = version (varint u16) ‖ kind (1 byte) ‖ record (postcard)
 | 2 | `GuardianCert` |
 | 3 | `Approval` |
 | 4 | `Message` (group envelope) |
+| 5 | `KeyRotation` |
+| 6 | `KeyRevocation` |
+| 7 | `ContactRevocation` |
+| 8 | `ApprovalRevocation` |
+| 9 | `GuardianshipEnd` |
+| 10 | `RemovalVote` |
 
 A reader checks, in this order: header readable → **version supported** → kind known and the one expected → record parses → the record's own `version` equals the header's → canonical. A version newer than the reader's is refused **before the body is parsed**, so a newer phone's records are never misread. Errors: `FrameError::{Malformed, NonCanonical, Version, UnknownKind, WrongKind, VersionMismatch}`.
 
@@ -38,8 +44,14 @@ Every signature covers `encode((label, version, fields))`:
 |---|---|---|
 | `firl/metcert` | both people | `CertBody` |
 | `firl/guardian` | parent and child | `GuardianBody` |
-| `firl/approval` | parent | `(parent, child, contact)` |
+| `firl/approval` | parent | `(parent, child, contact, created_at)` |
 | `firl/msg` | author | `(group, author, seq, body)` |
+| `firl/key-rotation` | each authority key, then the new key | `RotationBody` |
+| `firl/key-revocation` | each authority key | `RevocationBody` |
+| `firl/unfriend` | `by` | `(by, other, created_at)` |
+| `firl/approval-revocation` | parent | `(parent, child, contact, created_at)` |
+| `firl/guardianship-end` | parent | `(parent, child, created_at)` |
+| `firl/removal-vote` | voter | `(group, voter, target, created_at)` |
 
 So a signature for one record type or version can never be reused as another.
 

@@ -54,8 +54,13 @@ impl Identity {
         Envelope::sign(self.id(), group, seq, body, |b| self.sign(b))
     }
 
-    /// As a parent: approves `contact` for `child`.
-    pub fn approve(&self, child: PublicId, contact: PublicId) -> Result<Approval, SignError> {
-        Approval::sign(self.id(), child, contact, |b| self.sign(b))
+    /// As a parent: approves `contact` for `child` at time `now`.
+    pub fn approve(
+        &self,
+        child: PublicId,
+        contact: PublicId,
+        now: u64,
+    ) -> Result<Approval, SignError> {
+        Approval::sign(self.id(), child, contact, now, |b| self.sign(b))
     }
 }

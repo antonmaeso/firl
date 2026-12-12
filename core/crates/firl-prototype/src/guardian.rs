@@ -25,6 +25,7 @@ pub fn link(parent: &Identity, child: &Identity, now: u64) -> Result<GuardianCer
         parent: parent.id(),
         child: child.id(),
         created_at: now,
+        ends_at: None,
     };
     GuardianCert::sign(body, |b| parent.sign(b), |b| child.sign(b))
 }

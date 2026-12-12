@@ -15,6 +15,9 @@ pub struct GuardianBody {
     pub child: PublicKey,
     /// When the link was made (unix seconds).
     pub created_at: u64,
+    /// Optional end date set at creation (unix seconds): from then on the
+    /// child is unsupervised (PLAN.md §4 "guardianship ended").
+    pub ends_at: Option<u64>,
 }
 
 impl GuardianBody {
@@ -58,6 +61,16 @@ impl GuardianCert {
             && self.body.parent != self.body.child
             && firl_crypto::is_valid(&self.body.parent, &bytes, &self.sig_parent)
             && firl_crypto::is_valid(&self.body.child, &bytes, &self.sig_child)
+            && self
+                .body
+                .ends_at
+                .is_none_or(|end| end > self.body.created_at)
+    }
+
+    /// Is the link in force at time `t` (before its end date, if any)?
+    /// A `GuardianshipEnd` record can end it earlier.
+    pub fn is_active_at(&self, t: u64) -> bool {
+        self.body.ends_at.is_none_or(|end| t < end)
     }
 }
 
@@ -79,6 +92,9 @@ pub struct Approval {
     pub child: PublicKey,
     /// The contact being approved.
     pub contact: PublicKey,
+    /// When (unix seconds). An `ApprovalRevocation` cancels approvals made
+    /// at or before it; a later approval counts again.
+    pub created_at: u64,
     /// The parent's signature.
     pub sig: Signature,
 }
@@ -89,6 +105,7 @@ impl Approval {
         parent: PublicKey,
         child: PublicKey,
         contact: PublicKey,
+        created_at: u64,
         parent_sign: impl FnOnce(&[u8]) -> Result<Signature, E>,
     ) -> Result<Self, E> {
         let mut a = Approval {
@@ -96,6 +113,7 @@ impl Approval {
             parent,
             child,
             contact,
+            created_at,
             sig: Signature([0; 64]),
         };
         a.sig = parent_sign(&a.signing_bytes())?;
@@ -107,7 +125,7 @@ impl Approval {
         signing_bytes(
             Domain::Approval,
             self.version,
-            &(self.parent, self.child, self.contact),
+            &(self.parent, self.child, self.contact, self.created_at),
         )
     }
 

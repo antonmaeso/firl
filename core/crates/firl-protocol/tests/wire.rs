@@ -79,6 +79,12 @@ fn record_kinds_are_fixed() {
     assert_eq!(RecordKind::GuardianCert as u8, 2);
     assert_eq!(RecordKind::Approval as u8, 3);
     assert_eq!(RecordKind::Message as u8, 4);
+    assert_eq!(RecordKind::KeyRotation as u8, 5);
+    assert_eq!(RecordKind::KeyRevocation as u8, 6);
+    assert_eq!(RecordKind::ContactRevocation as u8, 7);
+    assert_eq!(RecordKind::ApprovalRevocation as u8, 8);
+    assert_eq!(RecordKind::GuardianshipEnd as u8, 9);
+    assert_eq!(RecordKind::RemovalVote as u8, 10);
     for k in RecordKind::ALL {
         assert_eq!(RecordKind::from_byte(k as u8), Some(k));
     }

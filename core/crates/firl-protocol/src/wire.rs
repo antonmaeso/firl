@@ -44,15 +44,33 @@ pub enum Domain {
     Approval,
     /// An author signs a group message (chat or membership change).
     Message,
+    /// Authority and new key sign a key rotation.
+    KeyRotation,
+    /// Authority signs a key revocation.
+    KeyRevocation,
+    /// Someone unfriends someone.
+    ContactRevocation,
+    /// A parent withdraws an approval.
+    ApprovalRevocation,
+    /// A parent ends a guardianship.
+    GuardianshipEnd,
+    /// A member votes to remove another.
+    RemovalVote,
 }
 
 impl Domain {
     /// Every domain, for tests and docs.
-    pub const ALL: [Domain; 4] = [
+    pub const ALL: [Domain; 10] = [
         Domain::MetCert,
         Domain::Guardian,
         Domain::Approval,
         Domain::Message,
+        Domain::KeyRotation,
+        Domain::KeyRevocation,
+        Domain::ContactRevocation,
+        Domain::ApprovalRevocation,
+        Domain::GuardianshipEnd,
+        Domain::RemovalVote,
     ];
 
     /// The label signed first. Fixed forever: changing one breaks every
@@ -63,6 +81,12 @@ impl Domain {
             Domain::Guardian => "firl/guardian",
             Domain::Approval => "firl/approval",
             Domain::Message => "firl/msg",
+            Domain::KeyRotation => "firl/key-rotation",
+            Domain::KeyRevocation => "firl/key-revocation",
+            Domain::ContactRevocation => "firl/unfriend",
+            Domain::ApprovalRevocation => "firl/approval-revocation",
+            Domain::GuardianshipEnd => "firl/guardianship-end",
+            Domain::RemovalVote => "firl/removal-vote",
         }
     }
 }
@@ -91,15 +115,33 @@ pub enum RecordKind {
     Approval = 3,
     /// A signed group message.
     Message = 4,
+    /// "Old key → new key".
+    KeyRotation = 5,
+    /// "This key is dead".
+    KeyRevocation = 6,
+    /// Unfriend.
+    ContactRevocation = 7,
+    /// A parent withdraws an approval.
+    ApprovalRevocation = 8,
+    /// A parent ends a guardianship.
+    GuardianshipEnd = 9,
+    /// A vote to remove a group member.
+    RemovalVote = 10,
 }
 
 impl RecordKind {
     /// Every kind this build knows.
-    pub const ALL: [RecordKind; 4] = [
+    pub const ALL: [RecordKind; 10] = [
         RecordKind::MetCert,
         RecordKind::GuardianCert,
         RecordKind::Approval,
         RecordKind::Message,
+        RecordKind::KeyRotation,
+        RecordKind::KeyRevocation,
+        RecordKind::ContactRevocation,
+        RecordKind::ApprovalRevocation,
+        RecordKind::GuardianshipEnd,
+        RecordKind::RemovalVote,
     ];
 
     /// The kind for a frame byte, if this build knows it.
