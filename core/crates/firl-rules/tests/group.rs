@@ -93,11 +93,16 @@ fn messages_wait_for_what_they_depend_on() {
     let a2 = msg(&a, g, 2, &[], 2, chat("a2"));
     let b1 = msg(&b, g, 1, &[(&a, 2)], 3, chat("b1"));
     let mut group = Group::new(g);
-    group.insert(b1).unwrap();
+    assert!(group.would_wait(&b1));
+    group.insert(b1.clone()).unwrap();
     group.insert(a2).unwrap();
     assert_eq!(group.pending_count(), 2, "nothing without the Create");
+    assert_eq!((group.pending_by(a.pk), group.pending_by(b.pk)), (1, 1));
+    assert!(group.is_pending(b.pk, 1) && !group.is_pending(b.pk, 2));
+    assert!(!group.would_wait(&create), "the Create needs nothing");
     group.insert(create).unwrap();
     assert_eq!(group.pending_count(), 0);
+    assert!(!group.is_pending(b.pk, 1) && !group.would_wait(&b1));
     assert_eq!(group.chats().len(), 2);
 }
 
