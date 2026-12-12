@@ -168,3 +168,35 @@ fn recovering_with_nobody_reachable_waits() {
         Err(RecoverError::NobodyKnowsThisKey)
     );
 }
+
+#[test]
+fn a_contact_missed_at_recovery_gets_the_key_when_they_meet_again() {
+    // K22: Carol is away when Alice recovers, so Alice's new phone has no
+    // pairwise session with her and her first session's key can't reach
+    // Carol. When they meet again, the key is sent without a rotation.
+    let (mut sim, climbing, _) = world();
+    let words = sim.recovery_words("Alice");
+    sim.lose_phone("Alice");
+    sim.phone("Carol").online = false;
+    sim.recover_from_words("Alice", &words).unwrap();
+    sim.send("Alice", climbing, "while you were away");
+    sim.phone("Carol").online = true;
+    sync(&mut sim, &[climbing]);
+    let alice = sim.id("Alice");
+    assert!(sim.phone("Carol").groups[&climbing].is_active(alice));
+    assert!(sim
+        .locked("Carol", climbing)
+        .iter()
+        .any(|m| m.starts_with("Alice#")));
+
+    sim.meet("Alice", "Carol");
+    sim.send("Alice", climbing, "now you can read me");
+    sync(&mut sim, &[climbing]);
+    let texts = sim.texts("Carol", climbing);
+    assert!(
+        texts.iter().any(|t| t.ends_with("now you can read me")),
+        "{texts:?}"
+    );
+    // What was sent before the key arrived stays locked.
+    assert!(!texts.iter().any(|t| t.ends_with("while you were away")));
+}

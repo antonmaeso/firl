@@ -64,6 +64,9 @@ struct Outbound {
     readers: BTreeSet<PublicKey>,
     started_at: u64,
     sent: u32,
+    /// Readers who had no pairwise session when this session started, so
+    /// haven't got its key yet; [`Sessions::reshare`] sends it once they do.
+    unshared: BTreeSet<PublicKey>,
 }
 
 /// The result of sealing a chat message.
@@ -76,7 +79,8 @@ pub struct Sealing {
     /// New session keys to deliver, one per reader (empty unless `rotated`).
     pub shares: Vec<Direct>,
     /// Readers with no pairwise session yet: they can't read this session
-    /// until they get its key (see `docs/known-issues.md`).
+    /// until they get its key, which [`Sessions::reshare`] sends once a
+    /// pairwise session with them is set up (K22).
     pub missing: Vec<PublicKey>,
 }
 
@@ -150,6 +154,8 @@ struct SavedOutbound {
     readers: BTreeSet<PublicKey>,
     started_at: u64,
     sent: u32,
+    #[serde(default)]
+    unshared: BTreeSet<PublicKey>,
 }
 
 /// Why a chat message couldn't be opened.
@@ -384,6 +390,7 @@ impl Sessions {
                     readers,
                     started_at: now,
                     sent: 0,
+                    unshared: missing.iter().copied().collect(),
                 },
             );
         }
@@ -399,6 +406,43 @@ impl Sessions {
             shares,
             missing,
         }
+    }
+
+    /// Sends `peer` the current key of each of this phone's sending sessions
+    /// that `peer` should read but never got, because there was no pairwise
+    /// session with them when it started (K22). Call it when a pairwise
+    /// session with `peer` appears (after [`start`](Self::start), or a
+    /// [`Received::Hello`]); returns the key shares to deliver.
+    ///
+    /// The key is shared as it is now, so `peer` reads this session's
+    /// messages from here on; the ones sent before stay locked, as for a
+    /// newcomer. Each key is shared once.
+    pub fn reshare(&mut self, peer: PublicKey) -> Vec<Direct> {
+        if !self.has_session(peer) {
+            return Vec::new();
+        }
+        let mut groups: Vec<GroupId> = self
+            .outbound
+            .iter()
+            .filter(|(_, o)| o.unshared.contains(&peer))
+            .map(|(g, _)| *g)
+            .collect();
+        groups.sort();
+        let mut shares = Vec::new();
+        for group in groups {
+            let o = self.outbound.get_mut(&group).expect("listed above");
+            let session_key = o.session.session_key().to_bytes();
+            let body = DirectBody::GroupKey { group, session_key };
+            if let Ok(d) = self.direct(peer, body) {
+                self.outbound
+                    .get_mut(&group)
+                    .expect("listed above")
+                    .unshared
+                    .remove(&peer);
+                shares.push(d);
+            }
+        }
+        shares
     }
 
     /// Decrypts `author`'s chat message in `group`.
@@ -444,6 +488,7 @@ impl Sessions {
                 readers: o.readers.clone(),
                 started_at: o.started_at,
                 sent: o.sent,
+                unshared: o.unshared.clone(),
             })
             .collect();
         outbound.sort_by_key(|o| o.group);
@@ -507,6 +552,7 @@ impl Sessions {
                     readers: o.readers,
                     started_at: o.started_at,
                     sent: o.sent,
+                    unshared: o.unshared,
                 },
             );
         }

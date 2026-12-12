@@ -233,6 +233,50 @@ fn readers_without_a_session_are_reported_missing() {
 }
 
 #[test]
+fn a_reader_gets_the_key_once_a_session_appears() {
+    // K22: b had no pairwise session when a's session started.
+    let (mut a, mut b) = (Phone::new(1), Phone::new(2));
+    let before = a.s.seal(G, &readers(&[&b]), 1, b"before");
+    assert_eq!(before.missing, vec![b.pk]);
+    assert!(a.s.reshare(b.pk).is_empty(), "still no session");
+    meet(&mut a, &mut b);
+    let shares = a.s.reshare(b.pk);
+    assert_eq!(shares.len(), 1);
+    deliver(&shares, &mut [&mut b]);
+    assert!(a.s.reshare(b.pk).is_empty(), "shared once");
+    // The same session goes on (no rotation), and b reads from here on;
+    // what was sent before the key arrived stays locked.
+    let after = a.s.seal(G, &readers(&[&b]), 2, b"after");
+    assert!(!after.rotated && after.shares.is_empty());
+    assert_eq!(b.s.open(G, a.pk, &after.sealed).unwrap(), b"after");
+    assert!(b.s.open(G, a.pk, &before.sealed).is_err());
+}
+
+#[test]
+fn the_other_side_of_a_new_session_reshares_too() {
+    // b's session started while b had no session with a; a sets one up.
+    let (mut a, mut b) = (Phone::new(1), Phone::new(2));
+    b.s.seal(G, &readers(&[&a]), 1, b"hi");
+    meet(&mut a, &mut b); // a's Hello reaches b: b now has a session
+    let shares = b.s.reshare(a.pk);
+    deliver(&shares, &mut [&mut a]);
+    let s = b.s.seal(G, &readers(&[&a]), 2, b"now you can read");
+    assert_eq!(a.s.open(G, b.pk, &s.sealed).unwrap(), b"now you can read");
+}
+
+#[test]
+fn nobody_gets_a_key_reshared_after_leaving_the_readers() {
+    let (mut a, b, mut c) = (Phone::new(1), Phone::new(2), Phone::new(3));
+    meet(&mut a, &mut c);
+    a.s.seal(G, &readers(&[&b, &c]), 1, b"hi");
+    // b is removed before a session with b appears: a new session starts.
+    a.s.seal(G, &readers(&[&c]), 2, b"without b");
+    let mut b = b;
+    meet(&mut a, &mut b);
+    assert!(a.s.reshare(b.pk).is_empty());
+}
+
+#[test]
 fn the_sender_never_shares_with_itself() {
     let (mut a, b, _) = three();
     let mut r = readers(&[&b]);
@@ -302,4 +346,15 @@ fn restoring_with_the_wrong_key_or_identity_fails() {
     assert!(Sessions::restore(Phone::new(2).pk, &saved, &PICKLE_KEY).is_err());
     let cut = &saved[..saved.len() - 1];
     assert!(Sessions::restore(a.pk, cut, &PICKLE_KEY).is_err());
+}
+
+#[test]
+fn a_key_still_owed_survives_a_restart() {
+    let (mut a, mut b) = (Phone::new(1), Phone::new(2));
+    a.s.seal(G, &readers(&[&b]), 1, b"hi");
+    restart(&mut a);
+    meet(&mut a, &mut b);
+    let shares = a.s.reshare(b.pk);
+    assert_eq!(shares.len(), 1, "K22 share still owed after the restart");
+    deliver(&shares, &mut [&mut b]);
 }
