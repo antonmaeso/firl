@@ -73,6 +73,44 @@ pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response 
     }
 }
 
+/// At most this many messages by one author may wait for what they depend
+/// on in one group (K4). A catch-up fetches whole ranges, so an honest
+/// author rarely has more than a few hundred waiting at once.
+pub const PENDING_PER_AUTHOR: usize = 1_000;
+
+/// At most this many messages may wait in one group, whoever wrote them.
+pub const PENDING_PER_GROUP: usize = 5_000;
+
+/// Why a received message was turned away before reaching the group log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// It would wait for something it depends on, and its author (or the
+    /// whole group) already has the most messages allowed waiting. Nothing
+    /// is lost: it stays missing and is fetched again by a later sync,
+    /// once what it depends on has arrived.
+    PendingFull,
+}
+
+/// Checks a message received by sync before it is given to the group's
+/// [`insert`](Group::insert): limits how many correctly signed messages may
+/// wait for their dependencies, so a member (or a stranger's messages
+/// passed on by one) can't fill a phone's memory and storage (K4).
+///
+/// A local limit only: messages that would be stored or applied at once,
+/// and ones already held, always pass, so every phone still ends with the
+/// same log and state.
+pub fn admit(group: &Group, env: &Envelope) -> Result<(), Refused> {
+    if group.is_pending(env.author, env.seq) || !group.would_wait(env) {
+        return Ok(());
+    }
+    if group.pending_by(env.author) >= PENDING_PER_AUTHOR
+        || group.pending_count() >= PENDING_PER_GROUP
+    {
+        return Err(Refused::PendingFull);
+    }
+    Ok(())
+}
+
 /// A request to send to one phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {

@@ -1,6 +1,9 @@
 //! The sync planner and responder (ADR 0018, roadmap 1.8).
 
-use firl_engine::sync::{respond, Fetch, Planner, Request, Response, VersionVector};
+use firl_engine::sync::{
+    admit, respond, Fetch, Planner, Refused, Request, Response, VersionVector, PENDING_PER_AUTHOR,
+    PENDING_PER_GROUP,
+};
 use firl_protocol::records::{Body, Envelope, GroupId};
 use firl_rules::Group;
 use firl_types::{PublicKey, Signature};
@@ -112,4 +115,102 @@ fn only_members_are_answered() {
         panic!("a member gets messages")
     };
     assert_eq!(m.len(), 1);
+}
+
+/// A one-member group founded by `sk`/`founder`.
+fn solo_group(sk: &SigningKey, founder: PublicKey) -> (GroupId, Group) {
+    let salt = [3; 16];
+    let id = GroupId::derive(founder, &salt, "solo");
+    let create = Envelope::sign(
+        founder,
+        id,
+        1,
+        Default::default(),
+        100,
+        Body::Create {
+            name: "solo".into(),
+            salt,
+            members: vec![founder],
+            certs: vec![],
+            guardians: vec![],
+            approvals: vec![],
+            recovery: vec![],
+        },
+        |b| sign(sk, b),
+    )
+    .unwrap();
+    let mut g = Group::new(id);
+    g.insert(create).unwrap();
+    (id, g)
+}
+
+fn chat_msg(sk: &SigningKey, author: PublicKey, group: GroupId, seq: u64) -> Envelope {
+    Envelope::sign(
+        author,
+        group,
+        seq,
+        Default::default(),
+        100 + seq,
+        Body::Seen,
+        |b| sign(sk, b),
+    )
+    .unwrap()
+}
+
+/// Inserts `env` the way sync does: through `admit` first.
+fn receive(g: &mut Group, env: Envelope) -> Result<(), Refused> {
+    admit(g, &env)?;
+    let _ = g.insert(env);
+    Ok(())
+}
+
+#[test]
+fn one_author_cant_fill_the_waiting_list() {
+    let (sk, a) = key(1);
+    let (id, mut g) = solo_group(&sk, a);
+    // Message 2 is withheld, so 3, 4, … all wait.
+    let n = PENDING_PER_AUTHOR as u64;
+    for seq in 3..3 + n {
+        receive(&mut g, chat_msg(&sk, a, id, seq)).unwrap();
+    }
+    assert_eq!(g.pending_by(a), PENDING_PER_AUTHOR);
+    let over = chat_msg(&sk, a, id, 3 + n);
+    assert_eq!(receive(&mut g, over), Err(Refused::PendingFull));
+    assert_eq!(g.pending_by(a), PENDING_PER_AUTHOR, "nothing more kept");
+    // A duplicate of a waiting message, and a message that can be stored
+    // at once, still get through; the latter releases the rest.
+    receive(&mut g, chat_msg(&sk, a, id, 3)).unwrap();
+    receive(&mut g, chat_msg(&sk, a, id, 2)).unwrap();
+    assert_eq!(g.pending_count(), 0);
+    assert_eq!(g.last_seq(a), 2 + n);
+    // The one turned away is accepted on the next try.
+    receive(&mut g, chat_msg(&sk, a, id, 3 + n)).unwrap();
+    assert_eq!(g.last_seq(a), 3 + n);
+}
+
+#[test]
+fn many_authors_cant_fill_the_waiting_list_either() {
+    let (sk, a) = key(1);
+    let (id, mut g) = solo_group(&sk, a);
+    // Strangers' messages wait (their authors aren't named in the group).
+    let per = PENDING_PER_AUTHOR as u64;
+    let authors = (PENDING_PER_GROUP / PENDING_PER_AUTHOR) as u8;
+    let mut strangers = Vec::new();
+    for i in 0..=authors {
+        strangers.push(key(10 + i));
+    }
+    for (sk_s, s) in &strangers[..authors as usize] {
+        for seq in 1..=per {
+            receive(&mut g, chat_msg(sk_s, *s, id, seq)).unwrap();
+        }
+    }
+    assert_eq!(g.pending_count(), PENDING_PER_GROUP);
+    let (sk_s, s) = &strangers[authors as usize];
+    assert_eq!(
+        receive(&mut g, chat_msg(sk_s, *s, id, 1)),
+        Err(Refused::PendingFull)
+    );
+    // The member's own next message is stored at once, so it still passes.
+    receive(&mut g, chat_msg(&sk, a, id, 2)).unwrap();
+    assert_eq!(g.last_seq(a), 2);
 }

@@ -485,6 +485,26 @@ impl Group {
         self.pending.len()
     }
 
+    /// How many of the waiting messages are by `author`.
+    pub fn pending_by(&self, author: PublicKey) -> usize {
+        self.pending.iter().filter(|e| e.author == author).count()
+    }
+
+    /// Is `author`'s message number `seq` waiting for something it depends on?
+    pub fn is_pending(&self, author: PublicKey, seq: u64) -> bool {
+        self.pending
+            .iter()
+            .any(|e| e.author == author && e.seq == seq)
+    }
+
+    /// Would [`insert`](Self::insert) put `env` in the waiting list (its
+    /// author's earlier messages or its `deps` aren't all stored, or its
+    /// author isn't named in the group yet)? A query only: it changes
+    /// nothing, and doesn't check the signature.
+    pub fn would_wait(&self, env: &Envelope) -> bool {
+        !self.has(env.author, env.seq) && !self.is_ready(env)
+    }
+
     /// The deterministic order of all stored messages (for tests, debugging
     /// and audits).
     pub fn order(&self) -> Vec<Key> {

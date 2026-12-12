@@ -10,7 +10,7 @@ use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
-use crate::sync::{respond, Fetch, Planner, Request, Response};
+use crate::sync::{admit, respond, Fetch, Planner, Request, Response};
 use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_engine::sessions::{Received, Sessions};
 use firl_ports::Store;
@@ -106,6 +106,9 @@ pub struct SyncReport {
     /// Messages refused: (from phone, author, seq, reason)
     pub rejected: Vec<(String, String, u64, Reject)>,
     pub received: usize,
+    /// Messages left for a later sync because too many were already
+    /// waiting for their dependencies (K4, `firl_engine::sync::admit`).
+    pub turned_away: usize,
 }
 
 pub struct Sim {
@@ -888,6 +891,12 @@ impl Sim {
                 };
                 let (author, seq) = (m.author, m.seq);
                 let replica = self.phones[me].groups.get_mut(&group).unwrap();
+                // Too many already waiting (K4): leave it missing; a later
+                // sync fetches it again. The peer did nothing wrong.
+                if admit(replica.rules(), &m).is_err() {
+                    report.turned_away += 1;
+                    continue;
+                }
                 let result = replica.insert(m);
                 // Stored (applied, void, or waiting for its dependencies):
                 // void messages are part of everyone's log too.

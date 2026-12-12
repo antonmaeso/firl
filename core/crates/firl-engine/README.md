@@ -37,7 +37,10 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `sync::{VersionVector, Request, Response, respond, Planner, Fetch}`:
   `Planner::new(mine)`, `on_summary(peer, theirs) -> Vec<Fetch>`,
   `on_received(author, seq)`, `on_peer_failed(peer) -> Vec<Fetch>`,
-  `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`.
+  `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`;
+  `admit(&Group, &Envelope) -> Result<(), Refused>` (K4: run before
+  `Group::insert` on anything received; `PENDING_PER_AUTHOR` 1,000,
+  `PENDING_PER_GROUP` 5,000).
 
 ## Commands / events
 None yet (the node will wrap these in commands/events).
@@ -73,6 +76,11 @@ None yet (the node will wrap these in commands/events).
   and a phone that drops out hands its part to the next
   (`the_first_responder_is_asked_for_what_it_has`,
   `a_dropped_peers_part_goes_to_the_next_responder`).
+- At most 1,000 messages per author and 5,000 per group wait for their
+  dependencies; more are turned away (fetched again later), while messages
+  that can be stored at once always pass, so the limit never changes the
+  log phones agree on (`one_author_cant_fill_the_waiting_list`,
+  `many_authors_cant_fill_the_waiting_list_either`).
 - Ciphertext and key shares reveal nothing to a passing phone
   (`passing_phones_see_no_content_or_keys`); session keys are never printed
   (`DirectBody`'s `Debug`).
@@ -88,8 +96,8 @@ None yet (the node will wrap these in commands/events).
   rotation, binding of keys to author and group, damage, forged keys, wrong
   sender, replay, missing sessions; saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (3): first responder asked, dropped peer's part moved on,
-  only members answered.
+- `tests/sync.rs` (5): first responder asked, dropped peer's part moved on,
+  only members answered, waiting list limited per author and per group.
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
   `tests/scenarios.rs` (sync).
 - Run: `cd core && cargo nextest run -p firl-engine`.
