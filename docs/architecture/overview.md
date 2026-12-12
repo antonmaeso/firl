@@ -33,7 +33,7 @@ Rust core
 | `firl-prototype` | existing | no | Phase-0 reference prototype of the rules + simulator |
 | `firl-types` | existing (keys, signatures) | yes | ids, public keys, time, errors |
 | `firl-crypto` | existing (P-256 verify, parsing) | yes | P-256 verify, hashing, Noise wrapper |
-| `firl-protocol` | existing (versions, frames, signing bytes) | yes | wire encoding, protocol versions, signed records |
+| `firl-protocol` | existing (versions, frames, signing bytes, records) | yes | wire encoding, protocol versions, signed records |
 | `firl-ports` | existing (`DeviceSigner`) | no | port traits + in-memory adapters |
 | `firl-rules` | planned | yes | policy engine, policies, group state |
 | `firl-engine` | planned | yes | sync, handshake, sessions (vodozemac), recovery |

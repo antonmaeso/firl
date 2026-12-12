@@ -13,112 +13,20 @@
 //! A child's own parent never needs approving.
 
 use crate::identity::{Identity, PublicId};
-use firl_crypto::Signature;
 use firl_ports::SignError;
-use firl_protocol::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
-use serde::{Deserialize, Serialize};
+pub use firl_protocol::records::{Approval, GuardianBody, GuardianCert};
+use firl_protocol::ProtocolVersion;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GuardianBody {
-    /// Protocol version this link was made under (signed).
-    pub version: ProtocolVersion,
-    pub parent: PublicId,
-    pub child: PublicId,
-    pub created_at: u64,
-}
-
-/// "`parent` supervises `child`", signed by both (done in person).
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct GuardianCert {
-    pub body: GuardianBody,
-    pub sig_parent: Signature,
-    pub sig_child: Signature,
-}
-
-impl GuardianCert {
-    /// Both phones sign. In the app this happens in person, like meeting.
-    pub fn create(parent: &Identity, child: &Identity, now: u64) -> Result<Self, SignError> {
-        let body = GuardianBody {
-            version: ProtocolVersion::CURRENT,
-            parent: parent.id(),
-            child: child.id(),
-            created_at: now,
-        };
-        let bytes = guardian_bytes(&body);
-        Ok(GuardianCert {
-            sig_parent: parent.sign(&bytes)?,
-            sig_child: child.sign(&bytes)?,
-            body,
-        })
-    }
-
-    pub fn verify(&self) -> bool {
-        let bytes = guardian_bytes(&self.body);
-        self.body.version.is_supported()
-            && self.body.parent != self.body.child
-            && self.body.parent.verify(&bytes, &self.sig_parent)
-            && self.body.child.verify(&bytes, &self.sig_child)
-    }
-}
-
-fn guardian_bytes(body: &GuardianBody) -> Vec<u8> {
-    signing_bytes(Domain::Guardian, body.version, body)
-}
-
-/// "`parent` approves `contact` for `child`", signed by the parent.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Approval {
-    /// Protocol version this approval was made under (signed).
-    pub version: ProtocolVersion,
-    pub parent: PublicId,
-    pub child: PublicId,
-    pub contact: PublicId,
-    pub sig: Signature,
-}
-
-impl Approval {
-    pub fn new(parent: &Identity, child: PublicId, contact: PublicId) -> Result<Self, SignError> {
-        let version = ProtocolVersion::CURRENT;
-        let sig = parent.sign(&approval_bytes(version, parent.id(), child, contact))?;
-        Ok(Approval {
-            version,
-            parent: parent.id(),
-            child,
-            contact,
-            sig,
-        })
-    }
-
-    pub fn verify(&self) -> bool {
-        self.version.is_supported()
-            && self.parent.verify(
-                &approval_bytes(self.version, self.parent, self.child, self.contact),
-                &self.sig,
-            )
-    }
-}
-
-fn approval_bytes(
-    version: ProtocolVersion,
-    parent: PublicId,
-    child: PublicId,
-    contact: PublicId,
-) -> Vec<u8> {
-    signing_bytes(Domain::Approval, version, &(parent, child, contact))
-}
-
-impl Record for GuardianCert {
-    const KIND: RecordKind = RecordKind::GuardianCert;
-    fn version(&self) -> ProtocolVersion {
-        self.body.version
-    }
-}
-
-impl Record for Approval {
-    const KIND: RecordKind = RecordKind::Approval;
-    fn version(&self) -> ProtocolVersion {
-        self.version
-    }
+/// Parent and child link their phones (both sign). In the app this happens
+/// in person, like meeting. Approvals: [`Identity::approve`].
+pub fn link(parent: &Identity, child: &Identity, now: u64) -> Result<GuardianCert, SignError> {
+    let body = GuardianBody {
+        version: ProtocolVersion::CURRENT,
+        parent: parent.id(),
+        child: child.id(),
+        created_at: now,
+    };
+    GuardianCert::sign(body, |b| parent.sign(b), |b| child.sign(b))
 }
 
 /// The supervision facts known in some context (e.g. one group).

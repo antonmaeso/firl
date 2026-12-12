@@ -8,6 +8,7 @@ description = "firl's consensus-critical cryptography: P-256 ECDSA verification 
 [dependencies]
 firl-types = { path = "../firl-types" }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+blake3 = "1"
 
 [dev-dependencies]
 proptest = "1"

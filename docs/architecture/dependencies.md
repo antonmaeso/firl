@@ -4,10 +4,10 @@
 
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
-| `firl-crypto` | yes | firl-types | p256 |
+| `firl-crypto` | yes | firl-types | blake3, p256 |
 | `firl-ports` | no | firl-types | getrandom, p256 |
-| `firl-protocol` | yes | — | postcard, serde |
-| `firl-prototype` | no | firl-crypto, firl-ports, firl-protocol, firl-types | blake3, getrandom, serde |
+| `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
+| `firl-prototype` | no | firl-crypto, firl-ports, firl-protocol, firl-types | getrandom, serde |
 | `firl-types` | yes | — | serde |
 
 ```mermaid
@@ -19,6 +19,8 @@ graph TD
     firl_types["firl-types"]
     firl_crypto --> firl_types
     firl_ports --> firl_types
+    firl_protocol --> firl_crypto
+    firl_protocol --> firl_types
     firl_prototype --> firl_crypto
     firl_prototype --> firl_ports
     firl_prototype --> firl_protocol

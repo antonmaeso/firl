@@ -20,7 +20,8 @@
 use crate::identity::{Identity, PublicId};
 use firl_crypto::Signature;
 use firl_ports::SignError;
-use firl_protocol::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
+pub use firl_protocol::records::{CertBody, MetCert};
+use firl_protocol::ProtocolVersion;
 use serde::{Deserialize, Serialize};
 
 /// How long a QR code stays valid, in seconds.
@@ -28,63 +29,12 @@ pub const QR_LIFETIME_SECS: u64 = 30;
 /// Weakest Bluetooth signal (RSSI, dBm) accepted. About 1-2 metres.
 pub const MIN_BLE_RSSI: i16 = -75;
 
-impl Record for MetCert {
-    const KIND: RecordKind = RecordKind::MetCert;
-    fn version(&self) -> ProtocolVersion {
-        self.body.version
-    }
-}
-
 /// What the QR code on screen contains.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QrPayload {
     pub key: PublicId,
     pub nonce: [u8; 16],
     pub created_at: u64,
-}
-
-/// The statement both people sign: "a and b met".
-/// `a` is always the smaller key, so both phones build identical bytes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CertBody {
-    /// Protocol version this meeting was signed under.
-    pub version: ProtocolVersion,
-    pub a: PublicId,
-    pub b: PublicId,
-    pub nonce_a: [u8; 16],
-    pub nonce_b: [u8; 16],
-    pub met_at: u64,
-}
-
-impl CertBody {
-    /// The bytes both people sign (`firl_protocol::signing_bytes`).
-    pub fn signing_bytes(&self) -> Vec<u8> {
-        signing_bytes(Domain::MetCert, self.version, self)
-    }
-}
-
-/// Proof that two people met, signed by both of them.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct MetCert {
-    pub body: CertBody,
-    pub sig_a: Signature,
-    pub sig_b: Signature,
-}
-
-impl MetCert {
-    /// Both signatures are valid and the keys are in canonical order.
-    pub fn verify(&self) -> bool {
-        let bytes = self.body.signing_bytes();
-        self.body.version.is_supported()
-            && self.body.a < self.body.b
-            && self.body.a.verify(&bytes, &self.sig_a)
-            && self.body.b.verify(&bytes, &self.sig_b)
-    }
-
-    /// Does this cert say `x` and `y` met (in either order)?
-    pub fn connects(&self, x: PublicId, y: PublicId) -> bool {
-        (self.body.a == x && self.body.b == y) || (self.body.a == y && self.body.b == x)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

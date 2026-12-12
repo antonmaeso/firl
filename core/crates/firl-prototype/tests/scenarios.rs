@@ -1,6 +1,6 @@
 //! Each test is one rule of the design, played out with simulated phones.
 
-use firl_prototype::message::{Body, Envelope};
+use firl_prototype::message::Body;
 use firl_prototype::metcert::{ExchangeError, QR_LIFETIME_SECS};
 use firl_prototype::sim::Sim;
 use firl_prototype::Reject;
@@ -104,18 +104,18 @@ fn every_phone_rejects_a_cheating_add() {
     let eve = sim.id("Eve");
     let certs = sim.phone("Eve").contacts.clone();
     let alice = sim.phone("Alice").identity.clone();
-    let cheat = Envelope::new(
-        &alice,
-        g,
-        2,
-        Body::Add {
-            member: eve,
-            certs,
-            guardians: vec![],
-            approvals: vec![],
-        },
-    )
-    .expect("software keys always sign");
+    let cheat = alice
+        .envelope(
+            g,
+            2,
+            Body::Add {
+                member: eve,
+                certs,
+                guardians: vec![],
+                approvals: vec![],
+            },
+        )
+        .expect("software keys always sign");
 
     let bob = sim.phone("Bob").groups.get_mut(&g).unwrap();
     let err = bob.insert(cheat).unwrap_err();
@@ -301,7 +301,8 @@ fn removed_member_is_cut_off() {
 
     // A message Carol writes after removal is refused by the others.
     let carol_id = sim.phone("Carol").identity.clone();
-    let late = Envelope::new(&carol_id, g, 2, Body::Text("still here".into()))
+    let late = carol_id
+        .envelope(g, 2, Body::Text("still here".into()))
         .expect("software keys always sign");
     let err = sim
         .phone("Bob")
@@ -356,7 +357,8 @@ fn same_number_different_content_is_caught() {
     sim.sync("Bob", g);
     // Alice's phone signs a different message #2 (a buggy or dishonest client).
     let alice = sim.phone("Alice").identity.clone();
-    let other = Envelope::new(&alice, g, 2, Body::Text("meet at 9".into()))
+    let other = alice
+        .envelope(g, 2, Body::Text("meet at 9".into()))
         .expect("software keys always sign");
     let err = sim
         .phone("Bob")

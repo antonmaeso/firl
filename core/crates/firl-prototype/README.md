@@ -18,9 +18,12 @@ keys (it signs through `DeviceSigner` with the dev-only `SoftwareSigner`),
 revocation, recovery. Those come in Phase 1–2 in the real crates.
 
 ## Public API
-- `metcert`: `Exchange`, `MetCert`, `missing_meeting`
-- `guardian`: `GuardianCert`, `Approval`, `Supervision`
-- `message`: `Envelope`, `Body`, `GroupId`
+- `identity`: `Identity` (`generate`, `from_signer`, `sign`, `envelope`, `approve`), `PublicId` (= `firl_types::PublicKey`)
+- `metcert`: `Exchange`, `QrPayload`, `missing_meeting`; re-exports `MetCert`, `CertBody` from `firl-protocol`
+- `guardian`: `link`, `Supervision`; re-exports `GuardianCert`, `GuardianBody`, `Approval`
+- `message`: re-exports `Envelope`, `Body`, `GroupId`
+
+The record types live in `firl-protocol::records` (moved there in roadmap 1.3); this crate keeps the meeting exchange, the group rules, sync and the simulator.
 - `group`: `Replica` (one phone's copy of a group), `Reject`
 - `sync`: `VersionVector`, `Planner`, `respond`
 - `sim`: `Sim`, `Phone`, `SyncReport`
@@ -33,7 +36,7 @@ None (library API only).
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-protocol` (versions, frames, signing bytes), `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde, blake3.
+- **Depends on:** `firl-types`, `firl-crypto` (P-256 verify), `firl-protocol` (versions, frames, signing bytes), `firl-ports` (feature `dev`, for `SoftwareSigner`). External: getrandom (OS randomness for nonces and salts), serde.
 - **Used by:** nothing (reference only).
 
 ## Invariants & security guarantees

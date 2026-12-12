@@ -335,6 +335,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 name = "firl-crypto"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "firl-types",
  "p256",
  "proptest",
@@ -354,6 +355,9 @@ dependencies = [
 name = "firl-protocol"
 version = "0.1.0"
 dependencies = [
+ "firl-crypto",
+ "firl-types",
+ "p256",
  "postcard",
  "proptest",
  "serde",
@@ -363,7 +367,6 @@ dependencies = [
 name = "firl-prototype"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "firl-crypto",
  "firl-ports",
  "firl-protocol",

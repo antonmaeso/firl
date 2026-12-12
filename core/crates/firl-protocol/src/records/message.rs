@@ -1,0 +1,138 @@
+//! Group messages. Each is signed by its author and numbered in the author's
+//! own sequence (1, 2, 3, ...), so any phone can pass on anyone's messages:
+//! the signature proves who wrote them and that nobody changed them.
+
+use super::{Approval, GuardianCert, MetCert};
+use crate::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
+use firl_types::{PublicKey, Signature};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// A group's id: a hash of the founder's key, a random salt and the name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct GroupId(pub [u8; 32]);
+
+impl GroupId {
+    /// `BLAKE3("firl/group/v1" ‖ founder (33 bytes) ‖ salt (16) ‖ name)`.
+    pub fn derive(founder: PublicKey, salt: &[u8; 16], name: &str) -> Self {
+        GroupId(firl_crypto::hash(&[
+            b"firl/group/v1",
+            founder.as_bytes(),
+            salt,
+            name.as_bytes(),
+        ]))
+    }
+}
+
+impl fmt::Debug for GroupId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hex: String = self.0[..4].iter().map(|b| format!("{b:02x}")).collect();
+        write!(f, "GroupId({hex})")
+    }
+}
+
+/// What a message says. Membership changes are messages too, so they sync
+/// the same way as chat.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Body {
+    /// Founder's first message: the group's name and starting members, plus
+    /// MetCerts proving every pair of them has met. Supervised children
+    /// bring their GuardianCerts and their parents' Approvals.
+    Create {
+        /// The group's name.
+        name: String,
+        /// Random salt that went into the group id.
+        salt: [u8; 16],
+        /// Starting members, founder included.
+        members: Vec<PublicKey>,
+        /// MetCerts for every pair of members.
+        certs: Vec<MetCert>,
+        /// Guardian links of supervised members.
+        guardians: Vec<GuardianCert>,
+        /// Parent approvals those children need.
+        approvals: Vec<Approval>,
+    },
+    /// A chat message.
+    Text(String),
+    /// Add someone. `certs` must show they've met every current member, and
+    /// any parent approvals needed for supervised children.
+    Add {
+        /// Who is added.
+        member: PublicKey,
+        /// MetCerts between them and every current member.
+        certs: Vec<MetCert>,
+        /// Guardian links involved.
+        guardians: Vec<GuardianCert>,
+        /// Parent approvals involved.
+        approvals: Vec<Approval>,
+    },
+    /// Remove someone. Their messages numbered after `last_seq` are refused.
+    Remove {
+        /// Who is removed.
+        member: PublicKey,
+        /// Their last message that still counts.
+        last_seq: u64,
+    },
+}
+
+/// A signed message as it travels between phones.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Envelope {
+    /// Protocol version the author wrote this under (signed).
+    pub version: ProtocolVersion,
+    /// The group it belongs to.
+    pub group: GroupId,
+    /// Who wrote it.
+    pub author: PublicKey,
+    /// The author's message number in this group (1, 2, 3, ...).
+    pub seq: u64,
+    /// The content.
+    pub body: Body,
+    /// The author's signature over everything above.
+    pub sig: Signature,
+}
+
+impl Envelope {
+    /// Builds and signs a message with the author's key.
+    pub fn sign<E>(
+        author: PublicKey,
+        group: GroupId,
+        seq: u64,
+        body: Body,
+        author_sign: impl FnOnce(&[u8]) -> Result<Signature, E>,
+    ) -> Result<Self, E> {
+        let mut env = Envelope {
+            version: ProtocolVersion::CURRENT,
+            group,
+            author,
+            seq,
+            body,
+            sig: Signature([0; 64]),
+        };
+        env.sig = author_sign(&env.signing_bytes())?;
+        Ok(env)
+    }
+
+    /// Supported version and the author really signed exactly this content.
+    pub fn verify_sig(&self) -> bool {
+        self.version.is_supported()
+            && firl_crypto::is_valid(&self.author, &self.signing_bytes(), &self.sig)
+    }
+
+    /// The bytes the author signs: domain, version, and every field but the
+    /// signature.
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        signing_bytes(
+            Domain::Message,
+            self.version,
+            &(self.group, self.author, self.seq, &self.body),
+        )
+    }
+}
+
+impl Record for Envelope {
+    const KIND: RecordKind = RecordKind::Message;
+    fn version(&self) -> ProtocolVersion {
+        self.version
+    }
+}

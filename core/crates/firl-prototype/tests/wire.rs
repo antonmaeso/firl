@@ -78,7 +78,8 @@ fn records_are_written_under_the_current_version() {
 fn message_from_app_version(sim: &mut Sim, v: ProtocolVersion) -> Envelope {
     let g = *sim.phone("Alice").groups.keys().next().unwrap();
     let alice = sim.phone("Alice").identity.clone();
-    let mut env = Envelope::new(&alice, g, 3, Body::Text("from the future".into()))
+    let mut env = alice
+        .envelope(g, 3, Body::Text("from the future".into()))
         .expect("software keys always sign");
     env.version = v;
     env.sig = alice.sign(&env.signing_bytes()).unwrap();

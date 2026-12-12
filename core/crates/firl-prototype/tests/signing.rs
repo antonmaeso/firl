@@ -38,7 +38,7 @@ fn identities_are_p256_keys() {
     let sim = Sim::new(&["Alice"]);
     let id = sim.id("Alice");
     assert_eq!(id.as_bytes().len(), 33);
-    assert_eq!(firl_crypto::parse_public_key(id.as_bytes()), Ok(id.0));
+    assert_eq!(firl_crypto::parse_public_key(id.as_bytes()), Ok(id));
 }
 
 #[test]

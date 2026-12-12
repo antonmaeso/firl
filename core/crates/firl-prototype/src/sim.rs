@@ -175,7 +175,7 @@ impl Sim {
     /// supervised by the parent.
     pub fn make_guardian(&mut self, parent: &str, child: &str) {
         let (pi, ci) = (self.idx(parent), self.idx(child));
-        let cert = GuardianCert::create(
+        let cert = crate::guardian::link(
             &self.phones[pi].identity,
             &self.phones[ci].identity,
             self.now,
@@ -189,7 +189,9 @@ impl Sim {
     /// the child and the contact so either can show it later.
     pub fn approve(&mut self, parent: &str, child: &str, contact: &str) {
         let (pi, ci, oi) = (self.idx(parent), self.idx(child), self.idx(contact));
-        let a = Approval::new(&self.phones[pi].identity, self.id(child), self.id(contact))
+        let a = self.phones[pi]
+            .identity
+            .approve(self.id(child), self.id(contact))
             .expect("software keys always sign");
         for i in [pi, ci, oi] {
             self.phones[i].approvals.push(a.clone());

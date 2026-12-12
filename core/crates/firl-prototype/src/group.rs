@@ -123,20 +123,20 @@ impl Replica {
         let (guardians, approvals) = relevant_supervision(&members, guardians, approvals);
         let salt: [u8; 16] = crate::identity::random_bytes();
         let group = GroupId::derive(founder.id(), &salt, name);
-        let env = Envelope::new(
-            founder,
-            group,
-            1,
-            Body::Create {
-                name: name.to_string(),
-                salt,
-                members,
-                certs,
-                guardians,
-                approvals,
-            },
-        )
-        .map_err(Reject::SigningFailed)?;
+        let env = founder
+            .envelope(
+                group,
+                1,
+                Body::Create {
+                    name: name.to_string(),
+                    salt,
+                    members,
+                    certs,
+                    guardians,
+                    approvals,
+                },
+            )
+            .map_err(Reject::SigningFailed)?;
         let mut replica = Replica::new(group);
         replica.insert(env)?;
         Ok(replica)
@@ -153,7 +153,9 @@ impl Replica {
             return Err(Reject::NotMember(me.id()));
         }
         let seq = self.last_seq(me.id()) + 1;
-        let env = Envelope::new(me, self.group, seq, body).map_err(Reject::SigningFailed)?;
+        let env = me
+            .envelope(self.group, seq, body)
+            .map_err(Reject::SigningFailed)?;
         self.insert(env.clone())?;
         Ok(env)
     }

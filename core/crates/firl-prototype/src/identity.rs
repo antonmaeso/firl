@@ -4,43 +4,11 @@
 
 use firl_crypto::{PublicKey, Signature};
 use firl_ports::{DeviceSigner, SignError, SoftwareSigner};
-use serde::{Deserialize, Serialize};
-use std::fmt;
+use firl_protocol::records::{Approval, Body, Envelope, GroupId};
 use std::sync::Arc;
 
 /// A public key. This is how everyone else knows you.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct PublicId(pub PublicKey);
-
-impl PublicId {
-    /// Checks that `sig` is this key's signature over `msg` (P-256, low S:
-    /// the rules in `firl-crypto`).
-    pub fn verify(&self, msg: &[u8], sig: &Signature) -> bool {
-        firl_crypto::is_valid(&self.0, msg, sig)
-    }
-
-    /// The raw key bytes (SEC1 compressed).
-    pub fn as_bytes(&self) -> &[u8] {
-        self.0.as_bytes()
-    }
-
-    /// Four bytes as hex, for display.
-    pub fn short(&self) -> String {
-        self.0.short()
-    }
-}
-
-impl fmt::Debug for PublicId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "PublicId({})", self.short())
-    }
-}
-
-impl fmt::Display for PublicId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.short())
-    }
-}
+pub type PublicId = PublicKey;
 
 /// The private half, reached only through the [`DeviceSigner`]: the key
 /// itself never leaves the signer.
@@ -72,12 +40,22 @@ impl Identity {
     }
 
     pub fn id(&self) -> PublicId {
-        PublicId(self.signer.public_key())
+        self.signer.public_key()
     }
 
     /// Signs with the device key. Fails if the device refuses (e.g. the user
     /// needs to authenticate first).
     pub fn sign(&self, msg: &[u8]) -> Result<Signature, SignError> {
         self.signer.sign(msg)
+    }
+
+    /// Writes and signs group message number `seq`.
+    pub fn envelope(&self, group: GroupId, seq: u64, body: Body) -> Result<Envelope, SignError> {
+        Envelope::sign(self.id(), group, seq, body, |b| self.sign(b))
+    }
+
+    /// As a parent: approves `contact` for `child`.
+    pub fn approve(&self, child: PublicId, contact: PublicId) -> Result<Approval, SignError> {
+        Approval::sign(self.id(), child, contact, |b| self.sign(b))
     }
 }

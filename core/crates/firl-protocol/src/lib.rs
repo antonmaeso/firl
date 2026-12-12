@@ -12,12 +12,12 @@
 //! - [`encode`] / [`decode_canonical`]: the same encoding for values that
 //!   aren't framed records (e.g. QR payloads).
 //!
-//! The record types themselves still live in `firl-prototype`; they move
-//! here with roadmap task 1.3.
+//! - [`records`]: the signed records and their self-checks.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod records;
 mod version;
 mod wire;
 

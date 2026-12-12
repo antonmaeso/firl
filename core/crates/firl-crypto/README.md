@@ -13,15 +13,17 @@ the single place where that rule lives (ADR 0019).
 - Verify ECDSA P-256 signatures over SHA-256, **low S only**.
 - Parse SEC1 public keys (standard prefixes only) into compressed form.
 - Convert hardware signatures (DER from Android, raw from iPhone) into the canonical low-S `r ‖ s`.
+- `hash`: BLAKE3 over concatenated parts (group ids).
 
 **Not responsible for:**
 - Holding private keys or signing (`DeviceSigner` in `firl-ports`).
-- Hashing, Noise and encryption sessions (later Phase 1–2 tasks).
+- Noise and encryption sessions (later Phase 1–2 tasks).
 
 ## Public API
 - `verify(key, msg, sig) -> Result<(), VerifyError>`; `is_valid(...) -> bool`.
 - `parse_public_key(sec1) -> Result<PublicKey, ParseError>`.
 - `signature_from_der(der)`, `signature_from_raw(raw) -> Result<Signature, ParseError>`.
+- `hash(parts) -> [u8; 32]` (BLAKE3).
 - Re-exports `PublicKey`, `Signature` from `firl-types`.
 
 ## Commands / events
@@ -32,8 +34,8 @@ None.
 - **Implements:** none.
 
 ## Depends on / used by
-- **Depends on:** `firl-types`. External: `p256` 0.14 (features `ecdsa`, `std`; RustCrypto, pure Rust). Dev: `proptest`.
-- **Used by:** `firl-prototype`; `firl-ports` (dev-dependency, contract tests).
+- **Depends on:** `firl-types`. External: `p256` 0.14 (features `ecdsa`, `std`; RustCrypto, pure Rust), `blake3` 1. Dev: `proptest`.
+- **Used by:** `firl-protocol`, `firl-prototype`; `firl-ports` (dev-dependency, contract tests).
 
 ## Invariants & security guarantees
 - High-S twins of valid signatures are rejected (`rfc6979_vector_in_high_s_form_is_rejected`, property `the_high_s_twin_of_a_valid_signature_is_rejected`).

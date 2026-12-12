@@ -13,7 +13,6 @@ firl-protocol = { path = "../firl-protocol" }
 firl-ports = { path = "../firl-ports", features = ["dev"] }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
-blake3 = "1"
 
 [lints]
 workspace = true

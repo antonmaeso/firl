@@ -14,6 +14,9 @@
 //! - [`signature_from_der`] turns the DER signatures that hardware keystores
 //!   produce into the canonical low-S raw form.
 //!
+//! - [`hash`]: BLAKE3 over a list of byte strings (used for ids such as
+//!   group ids).
+//!
 //! The crate never creates keys or signs: that's the `DeviceSigner` port
 //! (`firl-ports`), so private keys stay in the phone's secure hardware.
 
@@ -113,6 +116,19 @@ pub fn parse_public_key(sec1: &[u8]) -> Result<PublicKey, ParseError> {
         .try_into()
         .map_err(|_| ParseError::InvalidKey)?;
     Ok(PublicKey(bytes))
+}
+
+/// BLAKE3 hash of `parts` concatenated in order.
+///
+/// No separators are added: callers must make the split unambiguous (fixed
+/// lengths, or at most one variable-length part, placed last) and start with
+/// a domain label.
+pub fn hash(parts: &[&[u8]]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    for p in parts {
+        h.update(p);
+    }
+    *h.finalize().as_bytes()
 }
 
 /// Converts a DER-encoded ECDSA P-256 signature (what Android Keystore's
@@ -332,6 +348,15 @@ mod tests {
             signature_from_raw(&[0; 64]),
             Err(ParseError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn hash_is_blake3_of_the_concatenation() {
+        // BLAKE3 of the empty input (from the BLAKE3 test vectors).
+        let empty = hex("AF1349B9F5F9A1A6A0404DEA36DCC9499BCB25C9ADC112B7CC9A93CAE41F3262");
+        assert_eq!(hash(&[]).to_vec(), empty);
+        assert_eq!(hash(&[b"ab", b"c"]), hash(&[b"abc"]));
+        assert_ne!(hash(&[b"abc"]), hash(&[b"abd"]));
     }
 
     #[test]
