@@ -266,6 +266,10 @@ impl Sim {
         let to = self.phones[b].identity.id();
         let hello = self.phones[a].crypto.start(to).expect("keys added");
         self.post_direct(hello);
+        // Session keys `a` owed `b` (sessions started without one; K22).
+        for share in self.phones[a].crypto.reshare(to) {
+            self.post_direct(share);
+        }
     }
 
     /// Sends a pairwise message: delivered now if the receiver is
@@ -278,6 +282,10 @@ impl Sim {
             (Some(f), Some(t)) if self.can_reach(f, t) => {
                 if let Ok(Received::Hello { reply: Some(r) }) = self.phones[t].crypto.receive(&d) {
                     self.post_direct(r);
+                    // A new session: keys it was owed go out now (K22).
+                    for share in self.phones[t].crypto.reshare(d.from) {
+                        self.post_direct(share);
+                    }
                 }
             }
             (_, Some(_)) => self.mail.push(d),

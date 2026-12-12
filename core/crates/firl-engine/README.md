@@ -29,7 +29,7 @@ shared only with the current readers and rotated when they change (PLAN.md
 ## Public API
 - `sessions::Sessions`: `new(me)`, `device_keys(created_at, sign)`,
   `add_peer(DeviceKeys)`, `start(peer) -> Direct`, `has_session(peer)`,
-  `receive(&Direct) -> Received`, `seal(group, readers, now, plaintext) ->
+  `receive(&Direct) -> Received`, `reshare(peer) -> Vec<Direct>` (K22: keys owed to a reader who had no pairwise session when a session started; call when a session with them appears), `seal(group, readers, now, plaintext) ->
   Sealing`, `open(group, author, &Sealed)`, `end_group(group)`, `save(pickle_key)` / `restore(me, bytes, pickle_key)` (1.7: every vodozemac state as an encrypted pickle; `RestoreError`).
 - `Sealing { sealed, rotated, shares, missing }`, `Received::{Hello,
   GroupKey}`, `SessionError`, `OpenError`.
@@ -71,6 +71,7 @@ None yet (the node will wrap these in commands/events).
   from other keys are refused (`forged_device_keys_are_refused`,
   `a_hello_from_keys_other_than_the_senders_is_refused`); a replayed Hello
   can't break a session (`a_replayed_hello_doesnt_break_the_session`).
+- A reader who had no pairwise session when a session started gets its key once a session appears, once, and only while still a reader (`a_reader_gets_the_key_once_a_session_appears`, `nobody_gets_a_key_reshared_after_leaving_the_readers`).
 - Rotation after 100 messages or 7 days (`sessions_rotate_after_100_messages_or_7_days`).
 - Saved sessions are encrypted under the pickle key and restore only with it, for the same identity (`saved_sessions_reveal_no_keys_or_content`, `restoring_with_the_wrong_key_or_identity_fails`); a restart loses nothing (`sessions_carry_on_after_a_restart`).
 - Sync answers only current members of the group (`only_members_are_answered`);
@@ -98,9 +99,10 @@ None yet (the node will wrap these in commands/events).
   key not arrived yet); `Undecryptable`: drop it.
 
 ## Testing
-- `tests/sessions.rs` (16): pairwise set-up, reading, removal, newcomers,
+- `tests/sessions.rs` (20): pairwise set-up, reading, removal, newcomers,
   rotation, binding of keys to author and group, damage, forged keys, wrong
-  sender, replay, missing sessions; saving and restoring (sessions carry on,
+  sender, replay, missing sessions and re-sharing their keys once a session
+  appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
 - `tests/sync.rs` (6): first responder asked, dropped peer's part moved on,
   only members answered, waiting list limited per author and per group,
