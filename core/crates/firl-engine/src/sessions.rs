@@ -99,6 +99,24 @@ pub enum Received {
         /// The group.
         group: GroupId,
     },
+    /// A sync reply for `group`, sealed to this phone (ADR 0030); see
+    /// `firl_engine::sync::open_reply`.
+    Sync {
+        /// The group.
+        group: GroupId,
+        /// The encoded reply.
+        payload: Payload,
+    },
+}
+
+/// Decrypted bytes that may hold group content: never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Payload(pub Vec<u8>);
+
+impl std::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Payload({} bytes)", self.0.len())
+    }
 }
 
 /// Why a session operation failed. Every case means "drop the message".
@@ -338,6 +356,10 @@ impl Sessions {
                 self.inbound.entry((group, d.from, id)).or_insert(session);
                 Ok(Received::GroupKey { group })
             }
+            DirectBody::Sync { group, payload } => Ok(Received::Sync {
+                group,
+                payload: Payload(payload),
+            }),
         }
     }
 
@@ -406,6 +428,17 @@ impl Sessions {
             shares,
             missing,
         }
+    }
+
+    /// Seals `payload` (a sync reply about `group`) to `peer` over the
+    /// pairwise session (ADR 0030). Fails with `NoSession` if there is none.
+    pub fn seal_sync(
+        &mut self,
+        peer: PublicKey,
+        group: GroupId,
+        payload: Vec<u8>,
+    ) -> Result<Direct, SessionError> {
+        self.direct(peer, DirectBody::Sync { group, payload })
     }
 
     /// Sends `peer` the current key of each of this phone's sending sessions

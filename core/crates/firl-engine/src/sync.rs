@@ -17,7 +17,9 @@
 //! in tests, and a real transport (iroh, Bluetooth) can drive it the same way
 //! (ADR 0018; moved here from `firl-prototype` in roadmap 1.8).
 
-use firl_protocol::records::Envelope;
+use crate::sessions::{Received, SessionError, Sessions};
+use firl_protocol::records::{Direct, Envelope, GroupId};
+use firl_protocol::{decode_canonical, encode};
 use firl_rules::Group;
 use firl_types::PublicKey as PublicId;
 use serde::{Deserialize, Serialize};
@@ -179,6 +181,50 @@ pub fn learn_exit(group: &mut Group, me: PublicId, proof: Vec<Envelope>, now: u6
         }
     }
     group.was_named(me) && !group.is_active(me)
+}
+
+/// Why a sealed sync reply couldn't be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyError {
+    /// No pairwise session with the other phone, or the message doesn't
+    /// decrypt: ask someone else.
+    Session(SessionError),
+    /// From someone other than the phone asked, about another group, not a
+    /// sync reply, or not a valid reply inside.
+    Unexpected,
+}
+
+/// Seals `reply` (about `group`) to `requester` over the pairwise Olm
+/// session, so the group's log never crosses the network in the clear,
+/// membership messages included (K23, ADR 0030).
+pub fn seal_reply(
+    sessions: &mut Sessions,
+    requester: PublicId,
+    group: GroupId,
+    reply: &Response,
+) -> Result<Direct, ReplyError> {
+    sessions
+        .seal_sync(requester, group, encode(reply))
+        .map_err(ReplyError::Session)
+}
+
+/// Opens a reply sealed by [`seal_reply`], checking it comes from `peer`
+/// (the phone asked) and is about `group`.
+pub fn open_reply(
+    sessions: &mut Sessions,
+    peer: PublicId,
+    group: GroupId,
+    sealed: &Direct,
+) -> Result<Response, ReplyError> {
+    if sealed.from != peer {
+        return Err(ReplyError::Unexpected);
+    }
+    match sessions.receive(sealed).map_err(ReplyError::Session)? {
+        Received::Sync { group: g, payload } if g == group => {
+            decode_canonical(&payload.0).map_err(|_| ReplyError::Unexpected)
+        }
+        _ => Err(ReplyError::Unexpected),
+    }
 }
 
 /// A request to send to one phone.

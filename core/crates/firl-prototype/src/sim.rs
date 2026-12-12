@@ -10,7 +10,10 @@ use crate::guardian::{Approval, GuardianCert};
 use crate::identity::{Identity, PublicId};
 use crate::message::{Body, Envelope, GroupId};
 use crate::metcert::{Exchange, ExchangeError, MetCert};
-use crate::sync::{admit, learn_exit, respond, Fetch, Planner, Refused, Request, Response};
+use crate::sync::{
+    admit, learn_exit, open_reply, respond, seal_reply, Fetch, Planner, Refused, ReplyError,
+    Request, Response,
+};
 use firl_crypto::recovery::{RecoveryError, RecoverySecret};
 use firl_engine::sessions::{Received, Sessions};
 use firl_ports::Store;
@@ -126,6 +129,9 @@ pub struct SyncReport {
     /// A refusal's proof showed this phone it is no longer a member (K5):
     /// the app tells the user.
     pub out: bool,
+    /// Phones skipped because there was no pairwise session to seal their
+    /// reply with (ADR 0030).
+    pub unsealed: Vec<String>,
 }
 
 pub struct Sim {
@@ -145,6 +151,9 @@ pub struct Sim {
     /// acknowledgement before posting a separate `Seen` (K9). Default
     /// [`ACK_DELAY_SECS`].
     pub ack_delay_secs: u64,
+    /// Every sealed sync reply that crossed the network, as a passing phone
+    /// or relay would see it (ADR 0030).
+    pub wire: Vec<Direct>,
 }
 
 /// How long a phone waits, after receiving a membership change, for one
@@ -166,6 +175,7 @@ impl Sim {
             paper: HashMap::new(),
             mail: Vec::new(),
             ack_delay_secs: ACK_DELAY_SECS,
+            wire: Vec::new(),
         };
         // Everyone sets up a recovery key and writes down the words.
         for i in 0..sim.phones.len() {
@@ -847,12 +857,12 @@ impl Sim {
         let mut dropped: BTreeSet<usize> = BTreeSet::new();
 
         for &p in &peers {
-            let resp = respond(
-                self.phones[p].groups[&group].rules(),
-                my_id,
-                &Request::Summary,
-            );
             let name = self.phones[p].name.clone();
+            let Ok(resp) = self.ask(p, me, group, &Request::Summary) else {
+                // No pairwise session to seal the reply with: skip it.
+                report.unsealed.push(name);
+                continue;
+            };
             match resp {
                 Response::Summary(summary) => {
                     report.responders.push(name);
@@ -901,7 +911,6 @@ impl Sim {
         dropped: &mut BTreeSet<usize>,
         report: &mut SyncReport,
     ) {
-        let my_id = self.phones[me].identity.id();
         let clock = self.clock(me);
         while let Some(f) = queue.pop_front() {
             let p = self
@@ -935,9 +944,7 @@ impl Sim {
                 from: f.from,
                 to: f.to,
             };
-            let Response::Messages(mut msgs) =
-                respond(self.phones[p].groups[&group].rules(), my_id, &req)
-            else {
+            let Ok(Response::Messages(mut msgs)) = self.ask(p, me, group, &req) else {
                 queue.extend(planner.on_peer_failed(f.peer));
                 continue;
             };
@@ -1011,6 +1018,23 @@ impl Sim {
                 queue.extend(planner.on_peer_failed(f.peer));
             }
         }
+    }
+
+    /// Phone `p` answers phone `me`'s sync request about `group`, sealed to
+    /// `me` over their Olm session (K23, ADR 0030); the sealed reply is
+    /// what crosses the network (kept in `wire`).
+    fn ask(
+        &mut self,
+        p: usize,
+        me: usize,
+        group: GroupId,
+        req: &Request,
+    ) -> Result<Response, ReplyError> {
+        let (peer_id, my_id) = (self.phones[p].identity.id(), self.phones[me].identity.id());
+        let reply = respond(self.phones[p].groups[&group].rules(), my_id, req);
+        let sealed = seal_reply(&mut self.phones[p].crypto, my_id, group, &reply)?;
+        self.wire.push(sealed.clone());
+        open_reply(&mut self.phones[me].crypto, peer_id, group, &sealed)
     }
 
     /// Chat texts `who` can read, as "Author#seq: text", sorted. Messages

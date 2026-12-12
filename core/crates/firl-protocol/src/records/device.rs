@@ -123,6 +123,15 @@ pub enum DirectBody {
         /// The exported Megolm session key (vodozemac `SessionKey` bytes).
         session_key: Vec<u8>,
     },
+    /// A sync reply for `group`, sealed to the member who asked (roadmap
+    /// 1.8, ADR 0030): what the group's log holds never crosses the
+    /// network in the clear, not even its membership messages.
+    Sync {
+        /// The group the reply is about.
+        group: GroupId,
+        /// The encoded reply (`firl_engine::sync::Response`).
+        payload: Vec<u8>,
+    },
 }
 
 // Session keys are secrets: never printed.
@@ -131,6 +140,9 @@ impl std::fmt::Debug for DirectBody {
         match self {
             DirectBody::Hello => f.write_str("Hello"),
             DirectBody::GroupKey { group, .. } => write!(f, "GroupKey({group:?}, ..)"),
+            DirectBody::Sync { group, payload } => {
+                write!(f, "Sync({group:?}, {} bytes)", payload.len())
+            }
         }
     }
 }

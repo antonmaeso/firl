@@ -24,7 +24,7 @@ Times are unix seconds, claimed by the signer.
 | 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts (ADR 0023) |
 | 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
 | 13 | `DeviceKeys` | `version, key, curve25519, prekey, created_at` | `key` | — | the phone's Olm keys; a newer one replaces an older (ADR 0024) |
-| 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } }` | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
+| 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } \| Sync { group, payload } }` (`Sync`: a sync reply sealed to the member who asked, ADR 0030) | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
 
 ## Group messages (`Body`)
 A message's `seq` counts from 1 per author per group. `deps` is what the

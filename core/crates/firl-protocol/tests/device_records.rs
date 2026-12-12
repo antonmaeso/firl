@@ -93,3 +93,21 @@ fn session_keys_are_never_printed() {
     let shown = format!("{body:?}");
     assert!(!shown.contains("171") && !shown.contains("ab"), "{shown}");
 }
+
+#[test]
+fn sync_replies_round_trip_and_are_never_printed() {
+    let p = DirectPlain {
+        version: ProtocolVersion::CURRENT,
+        body: DirectBody::Sync {
+            group: GroupId([5; 32]),
+            payload: vec![0xab; 12],
+        },
+    };
+    let bytes = encode(&p);
+    assert_eq!(decode_canonical::<DirectPlain>(&bytes).unwrap(), p);
+    let shown = format!("{:?}", p.body);
+    assert!(
+        shown.contains("12 bytes") && !shown.contains("171"),
+        "{shown}"
+    );
+}
