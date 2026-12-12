@@ -541,6 +541,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "firl-node"
+version = "0.1.0"
+dependencies = [
+ "firl-crypto",
+ "firl-engine",
+ "firl-ports",
+ "firl-protocol",
+ "firl-rules",
+ "firl-store-sqlcipher",
+ "firl-types",
+ "getrandom",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "firl-ports"
 version = "0.1.0"
 dependencies = [

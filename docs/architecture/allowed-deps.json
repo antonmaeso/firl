@@ -81,7 +81,7 @@
       ]
     },
     "firl-node": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-types",

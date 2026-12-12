@@ -1,0 +1,33 @@
+[package]
+name = "firl-node"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "One phone's firl core: state on a Store, driving the engine, talking through a Transport"
+
+[features]
+# Dev-only: software keys and the pasted-code meeting (ADR 0033). Never in
+# release builds.
+dev = ["firl-ports/dev"]
+
+[dependencies]
+firl-types = { path = "../firl-types" }
+firl-crypto = { path = "../firl-crypto" }
+firl-protocol = { path = "../firl-protocol" }
+firl-ports = { path = "../firl-ports" }
+firl-rules = { path = "../firl-rules" }
+firl-engine = { path = "../firl-engine" }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+firl-ports = { path = "../firl-ports", features = ["dev"] }
+firl-store-sqlcipher = { path = "../firl-store-sqlcipher" }
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "node"
+required-features = ["dev"]
