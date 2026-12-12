@@ -35,6 +35,28 @@ ADR 0022), even the order of concurrent messages could differ (K19).
   them, and they wait in `Sim::mail` while the receiver is unreachable.
   A fault with chance 0 draws nothing, so turning one on doesn't shift the
   others' draws.
+- **Random runs** (`firl_prototype::runs::run(seed, config)`): from a seed,
+  3 to 6 phones meet, one group forms, and 40 random actions follow
+  (send, sync, add, leave, vote, unfriend, meet, time passing, partitions,
+  offline phones, restarts, fault changes). Then the network heals and
+  everyone syncs until nothing changes, and the run checks: the phones that
+  think they're members agree on the log and its outcomes and are exactly
+  the members; every pair of members met; no unfriended pair shares the
+  group. A panic counts as a failure. A failure prints its seed, a replay
+  command and every step. The test suite runs 16 seeds; `FIRL_SIM_RUNS`
+  runs more. 1.10's property tests build on this.
+- The first runs found two bugs in how the simulator plays a phone, both
+  of which a real phone must avoid too:
+  - seed 260: a phone answering a sync moved its Olm ratchet on and
+    rebooted before saving, so the pair could never sync directly again.
+    The simulator now saves a phone's sessions before a sealed reply
+    leaves; `firl-node` must do the same (K32).
+  - seed 850: a member added again by someone who never heard of its
+    earlier add got a fresh copy of the group, forgot its own messages and
+    reused number 1, which everyone else refused (two messages with one
+    number), so phones disagreed for good. The newcomer now merges the
+    history into the copy it has; `firl-node` must never let a phone's own
+    numbers go back (K33).
 - vodozemac's own randomness (K19) is handled separately (roadmap 1.9,
   follow-up change), since it needs a hook into `getrandom` or a fork.
 
@@ -53,8 +75,8 @@ ADR 0022), even the order of concurrent messages could differ (K19).
   then makes an unseeded `Sim::new` on it gets deterministic keys (harmless
   in tests). The stream is predictable by design, so it must never reach a
   real phone: it lives only in the never-shipped prototype crate.
-- Follow-up work: a random scenario runner on top (roadmap 1.9);
-  vodozemac's randomness (K19).
+- Follow-up work: vodozemac's randomness (K19); 1.10 runs 10,000+ seeds
+  and adds more invariants (removed members can't read new messages).
 
 ## Affected modules, flows and docs
 - Modules: `firl-prototype` (`seed`, `sim`, `identity`)

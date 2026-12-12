@@ -603,12 +603,18 @@ impl Sim {
             .iter()
             .flat_map(|(a, n)| replica.range(*a, 1, *n))
             .collect();
-        let mut r = Replica::new(group);
+        // A phone that was in the group before (it left, or was removed)
+        // keeps its copy and merges the history in: replacing it would
+        // forget its own messages, and its next one would reuse a number
+        // (found by a random run, roadmap 1.9).
+        let r = self.phones[ni]
+            .groups
+            .entry(group)
+            .or_insert_with(|| Replica::new(group));
         for env in history {
             // Void messages are part of the history too; only their effect is nil.
             let _ = r.insert(env);
         }
-        self.phones[ni].groups.insert(group, r);
         self.ack(new, group);
         self.persist_all();
         Ok(())
@@ -616,8 +622,15 @@ impl Sim {
 
     /// `who` posts a chat message, encrypted for the group's other active
     /// members (a new Megolm session, with keys sent over Olm, whenever they
-    /// changed). It only exists on their phone until others sync.
+    /// changed). It only exists on their phone until others sync. Panics if
+    /// the phone can't send (see [`Sim::try_send`]).
     pub fn send(&mut self, who: &str, group: GroupId, text: &str) {
+        self.try_send(who, group, text).expect("send works");
+    }
+
+    /// Like [`Sim::send`], but returns why the message wasn't sent, e.g.
+    /// the sync before sending showed `who` was removed.
+    pub fn try_send(&mut self, who: &str, group: GroupId, text: &str) -> Result<(), Reject> {
         // Catch up first, so a removal this phone hasn't heard of yet
         // doesn't get the new key (K21).
         self.sync(who, group);
@@ -630,11 +643,12 @@ impl Sim {
         let sealing = self.phones[i]
             .crypto
             .seal(group, &readers, now, text.as_bytes());
+        self.compose(who, group, Body::Chat(sealing.sealed))?;
         for d in sealing.shares {
             self.post_direct(d);
         }
-        self.compose(who, group, Body::Chat(sealing.sealed))
-            .expect("send works");
+        self.persist_all();
+        Ok(())
     }
 
     pub fn compose(&mut self, who: &str, group: GroupId, body: Body) -> Result<(), Reject> {
@@ -1200,8 +1214,19 @@ impl Sim {
         let (peer_id, my_id) = (self.phones[p].identity.id(), self.phones[me].identity.id());
         let reply = respond(self.phones[p].groups[&group].rules(), my_id, req);
         let sealed = seal_reply(&mut self.phones[p].crypto, my_id, group, &reply)?;
+        // Sealing moved `p`'s Olm ratchet on: it is saved before the reply
+        // leaves, or a crash would roll the ratchet back and break the
+        // session (found by a random run, roadmap 1.9).
+        Self::save(&mut self.phones[p]);
         self.wire.push(sealed.clone());
-        open_reply(&mut self.phones[me].crypto, peer_id, group, &sealed)
+        let opened = open_reply(&mut self.phones[me].crypto, peer_id, group, &sealed);
+        Self::save(&mut self.phones[me]);
+        opened
+    }
+
+    /// Saves one phone, if it has a store.
+    fn save(phone: &mut Phone) {
+        crate::persist::save(phone).expect("store works");
     }
 
     /// Chat texts `who` can read, as "Author#seq: text", sorted. Messages
