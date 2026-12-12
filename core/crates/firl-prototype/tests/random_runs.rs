@@ -5,7 +5,7 @@
 //! `FIRL_SIM_FIRST` (default 0), spread over every CPU;
 //! `scripts/property-runs.sh` runs 10,000 in the seeded build.
 
-use firl_prototype::runs::{all_pairs_met, run, world, RunConfig};
+use firl_prototype::runs::{all_pairs_met, keys_reach_only_readers, run, world, RunConfig};
 use firl_prototype::seed;
 use std::collections::BTreeSet;
 
@@ -30,17 +30,38 @@ fn random_runs_keep_the_group_rules() {
         .map(|t| {
             std::thread::spawn(move || {
                 let config = RunConfig::default();
-                (first + t..first + runs)
-                    .step_by(threads as usize)
-                    .filter_map(|seed| run(seed, &config).err())
-                    .collect::<Vec<_>>()
+                let (mut failed, mut excused) = (Vec::new(), Vec::new());
+                for seed in (first + t..first + runs).step_by(threads as usize) {
+                    match run(seed, &config) {
+                        Ok(s) => excused.extend(s.excused.into_iter().map(|e| (seed, e))),
+                        Err(f) => failed.push(f),
+                    }
+                }
+                (failed, excused)
             })
         })
         .collect();
-    let mut failures: Vec<_> = workers
-        .into_iter()
-        .flat_map(|w| w.join().expect("worker threads catch panics"))
-        .collect();
+    let (mut failures, mut excused) = (Vec::new(), Vec::new());
+    for w in workers {
+        let (f, e) = w.join().expect("worker threads catch panics");
+        failures.extend(f);
+        excused.extend(e);
+    }
+    // Known issues the runs ran into, by K-number (see `--nocapture`).
+    excused.sort();
+    let mut by_issue: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+    for (seed, e) in &excused {
+        let k = e.split(':').next().unwrap_or("?").to_string();
+        by_issue.entry(k).or_default().push(*seed);
+    }
+    println!("{runs} random runs from seed {first}");
+    for (k, seeds) in &by_issue {
+        let shown: Vec<_> = seeds.iter().take(10).collect();
+        println!(
+            "  known issue {k}: {} runs, e.g. seeds {shown:?}",
+            seeds.len()
+        );
+    }
     failures.sort_by_key(|f| f.seed);
     let seeds: Vec<u64> = failures.iter().map(|f| f.seed).collect();
     assert!(
@@ -103,6 +124,34 @@ fn the_all_pairs_check_catches_members_who_never_met() {
     forgot.remove(&pair);
     let err = all_pairs_met(&w.sim, w.group, &names, &w.owner, &forgot).unwrap_err();
     assert!(err.contains("never met"), "{err}");
+}
+
+#[test]
+fn the_key_check_catches_a_phone_reading_what_wasnt_sealed_for_it() {
+    // The check isn't vacuous: pretend a message wasn't sealed for one of
+    // the phones that can read it, and it fails.
+    let mut trace = Vec::new();
+    let (mut w, at, reader) = (0..64)
+        .find_map(|seed| {
+            let mut w = world(seed, &RunConfig::default(), &mut trace).expect("run plays");
+            let log = w.sim.sealed_log.clone();
+            for (at, m) in log.iter().enumerate() {
+                for p in w.sim.phones.iter_mut() {
+                    let id = p.identity.id();
+                    if m.readers.contains(&id)
+                        && p.crypto.open(m.group, m.author, &m.sealed).is_ok()
+                    {
+                        return Some((w, at, id));
+                    }
+                }
+            }
+            None
+        })
+        .expect("some seed has a message its reader can read");
+    keys_reach_only_readers(&mut w.sim).expect("the real readers pass");
+    w.sim.sealed_log[at].readers.remove(&reader);
+    let err = keys_reach_only_readers(&mut w.sim).unwrap_err();
+    assert!(err.contains("wasn't sealed for it"), "{err}");
 }
 
 /// Everything a run produced, down to the bytes: the steps, every sealed
