@@ -1,0 +1,92 @@
+package dev.firl.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import uniffi.firl_ffi.Event
+import uniffi.firl_ffi.EventListener
+import uniffi.firl_ffi.FirlException
+import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Person as CorePerson
+
+private val ME = CorePerson("aa", "me", true)
+private val ANA = CorePerson("bb", "contact-bb", false)
+
+/** A core that answers from fixed data and records what it was asked. */
+private class FakeNode : FirlNodeInterface {
+    var listener: EventListener? = null
+    val sent = mutableListOf<Pair<String, String>>()
+    var refuse: FirlException? = null
+    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true)
+
+    override suspend fun addMember(chatId: String, contactId: String) = Unit
+    override fun chats() = listOf(chat, CoreChat("c2", "Allotment", listOf(ME, ANA), true))
+    override fun contacts() = listOf(ANA)
+    override suspend fun createChat(name: String, contactIds: List<String>): CoreChat {
+        refuse?.let { throw it }
+        return chat
+    }
+    override fun localAddress(): String? = null
+    override fun me() = ME
+    override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
+    override fun meetCode() = "my-code"
+    override fun messages(chatId: String): List<CoreMessage> {
+        if (chatId != "c1") throw FirlException.NotFound()
+        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), CoreMessage("m2", ANA, 1_800_000_001uL, null))
+    }
+    override fun reachDirectly(address: String) = Unit
+    override suspend fun send(chatId: String, text: String) {
+        sent += chatId to text
+    }
+    override fun start(listener: EventListener) {
+        this.listener = listener
+    }
+    override suspend fun stop() = Unit
+}
+
+class FirlMessengerTest {
+    @Test
+    fun recordsBecomePlainModels() {
+        val m = FirlMessenger(FakeNode())
+        assertEquals(Person("aa", "me", true), m.me())
+        assertEquals(listOf("Allotment", "pals"), m.chats().map { it.name })
+        assertEquals(
+            listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
+            m.messages("c1"),
+        )
+    }
+
+    @Test
+    fun coreErrorsBecomeProblems() = runTest {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        assertEquals(FirlProblem.Kind.NOT_FOUND, assertFailsWith<FirlProblem> { m.messages("nope") }.kind)
+        node.refuse = FirlException.NotAllowed("bb and cc haven't met")
+        val p = assertFailsWith<FirlProblem> { m.createChat("x", listOf("bb")) }
+        assertEquals(FirlProblem.Kind.NOT_ALLOWED, p.kind)
+        assertEquals("bb and cc haven't met", p.reason)
+    }
+
+    @Test
+    fun codesAreTrimmedBeforeMeeting() = runTest {
+        val m = FirlMessenger(FakeNode())
+        assertEquals("bb", m.meet("  their-code\n")?.id)
+        assertEquals(null, m.meet("other"))
+        assertEquals("my-code", m.meetCode())
+    }
+
+    @Test
+    fun coreEventsArriveAsChanges() = runTest {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { m.changes.first() }
+        node.listener!!.onEvent(Event.ChatChanged("c1"))
+        assertEquals(Change.ChatChanged("c1"), first.await())
+    }
+}

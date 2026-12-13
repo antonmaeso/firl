@@ -1,0 +1,21 @@
+// Interfaces to what only the phone can do (PLAN.md 17.5). No Android
+// imports: implementations live in :platform-android.
+plugins {
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "dev.firl.platform"
+    compileSdk = 36
+    defaultConfig { minSdk = 28 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    api(libs.compose.runtime)
+}

@@ -1,0 +1,33 @@
+package dev.firl.app
+
+import dev.firl.domain.Messenger
+import dev.firl.domain.PhoneSession
+import dev.firl.feature.chat.ChatViewModel
+import dev.firl.feature.chat.ChatsViewModel
+import dev.firl.feature.groups.NewGroupViewModel
+import dev.firl.feature.meet.MeetViewModel
+import dev.firl.feature.onboarding.SetupViewModel
+import dev.firl.platform.AppFolder
+import dev.firl.platform.QrScanner
+import dev.firl.platform.Settings
+import dev.firl.platform.android.FilesFolder
+import dev.firl.platform.android.PrefsSettings
+import dev.firl.platform.android.ZxingQrScanner
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.module
+
+/** What every variant shares. The variant adds its [dev.firl.domain.PhoneOpener]. */
+val appModule = module {
+    single<Settings> { PrefsSettings(androidContext()) }
+    single<AppFolder> { FilesFolder(androidContext()) }
+    single<QrScanner> { ZxingQrScanner() }
+    single { PhoneSession(get()) }
+    // Screens after set-up only: the phone is open by then.
+    factory<Messenger> { get<PhoneSession>().require() }
+    viewModel { SetupViewModel(get(), get()) }
+    viewModel { ChatsViewModel(get()) }
+    viewModel { MeetViewModel(get()) }
+    viewModel { NewGroupViewModel(get()) }
+    viewModel { params -> ChatViewModel(get(), params.get()) }
+}

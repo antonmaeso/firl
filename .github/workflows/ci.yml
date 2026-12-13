@@ -72,6 +72,37 @@ jobs:
         working-directory: core
       - run: scripts/test-ffi.sh
 
+  android:
+    name: Android app, dev variant (B.3, ADR 0036)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      # The core for phones (K27: SQLCipher's OpenSSL cross-compiled by the NDK).
+      - run: scripts/build-android.sh
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      - run: ./gradlew --console=plain test konsistTest assembleDevDebug
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firl-dev-apk
+          path: app/app/build/outputs/apk/dev/debug/*.apk
+          retention-days: 14
+
   docs:
     name: Docs and module boundaries
     runs-on: ubuntu-latest

@@ -1,0 +1,43 @@
+package dev.firl.domain
+
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * One opened phone, as the screens see it. Queries read the encrypted
+ * database: call them off the main thread. Commands throw [FirlProblem].
+ */
+interface Messenger {
+    /** Changes from now on. */
+    val changes: Flow<Change>
+
+    /** This phone's owner. */
+    fun me(): Person
+
+    /** Everyone met. */
+    fun contacts(): List<Person>
+
+    /** Every chat, by name. */
+    fun chats(): List<Chat>
+
+    /** One chat, or null. */
+    fun chat(chatId: String): Chat?
+
+    /** A chat's messages, oldest first. */
+    fun messages(chatId: String): List<Message>
+
+    /** Starts a chat with [memberIds] (everyone must have met everyone). */
+    suspend fun createChat(name: String, memberIds: List<String>): Chat
+
+    /** Sends [text] to a chat. */
+    suspend fun send(chatId: String, text: String)
+
+    /** A code for someone else to take (valid 2 minutes, once). */
+    fun meetCode(): String
+
+    /**
+     * Takes someone else's code. Returns them, or null when they haven't
+     * taken this phone's code yet: their turn completes the meeting, and a
+     * [Change.ContactAdded] follows.
+     */
+    suspend fun meet(code: String): Person?
+}
