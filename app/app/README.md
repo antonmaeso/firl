@@ -40,7 +40,7 @@ Opening fails with `CANNOT_START` and is shown on the set-up screen.
 
 ## Testing
 - `src/test`: `RoutesTest`.
-- Whole app: `cd app && ./gradlew assembleDevDebug`; by hand on two phones: `docs/manual-testing.md`, B1–B6.
+- Whole app: `cd app && ./gradlew assembleDevDebug`; on two real phones: `scripts/phone-tests.py` (`docs/testing.md`) and cases B1–B11 in `docs/manual-testing.md`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.

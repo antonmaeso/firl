@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""End-to-end tests of the Android app on two real phones.
+
+    python3 scripts/phone-tests.py
+    python3 scripts/phone-tests.py --relay http://192.168.1.50:3340
+    python3 scripts/phone-tests.py --only chat restart
+    python3 scripts/phone-tests.py --restore
+
+Run by hand, never in CI: it needs two phones connected with adb, the dev
+build on both, and a relay they can reach (by default the one the first phone
+already uses). The computer must be a Mac with Xcode's command line tools,
+which read the QR codes in screenshots. It taps and types like a person and reads the screen; nothing
+is faked. Where a third person is needed, it's the `firl` terminal client on
+this computer.
+
+What firl already holds on the phones is set aside first and put back at the
+end, also after a failure. If a phone is unplugged half way, `--restore`
+puts it back. Don't use firl on the phones while this runs.
+"""
+import argparse
+import concurrent.futures
+import importlib.util
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+HERE = pathlib.Path(__file__).resolve().parent
+APP = "dev.firl.dev"
+ACTIVITY = f"{APP}/dev.firl.app.MainActivity"
+DUMP = "/data/local/tmp/firl-phone-tests.xml"
+CODE = re.compile(r"^[0-9a-f]{100,}$")
+CODE_LASTS = 120  # seconds; firl_node::meet::QR_LIFETIME_SECS
+
+# The terminal client's driver is shared with the two-computer tests.
+_spec = importlib.util.spec_from_file_location("two_computers", HERE / "two-computers.py")
+two_computers = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(two_computers)
+Failed, expect = two_computers.Failed, two_computers.expect
+
+
+class Skipped(Exception):
+    """This scenario can't run with what is connected."""
+
+
+def build_reader(folder):
+    """Builds the program that reads screenshots."""
+    if not shutil.which("swiftc"):
+        sys.exit("needs a Mac with Xcode or its command line tools, to read the phones' screenshots")
+    reader = f"{folder}/read-screen"
+    subprocess.run(["swiftc", "-O", "-o", reader, str(HERE / "read-screen.swift")], check=True)
+    return reader
+
+
+def find_adb():
+    sdk = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Library/Android/sdk")
+    adb = shutil.which("adb") or f"{sdk}/platform-tools/adb"
+    if not os.path.exists(adb):
+        sys.exit("adb not found: install the Android platform tools (docs/running.md §5)")
+    return adb
+
+
+# ---------- a phone ----------
+
+# Run inside the app's own folder. Each step is a rename, and can be repeated
+# after an interruption: something is only deleted once its original is safe
+# in `e2e-kept` (`<name>.none`: there was no original).
+SET_ASIDE = """mkdir -p e2e-kept
+for d in files shared_prefs; do
+  if [ -e e2e-kept/$d ] || [ -e e2e-kept/$d.none ]; then rm -rf $d
+  elif [ -e $d ]; then mv $d e2e-kept/$d
+  else mkdir e2e-kept/$d.none; fi
+done"""
+PUT_BACK = """for d in files shared_prefs; do
+  if [ -e e2e-kept/$d ]; then rm -rf $d && mv e2e-kept/$d $d
+  elif [ -e e2e-kept/$d.none ]; then rm -rf $d && rmdir e2e-kept/$d.none; fi
+done
+if [ -e e2e-kept ]; then rmdir e2e-kept; fi"""
+
+
+class Phone:
+    """The app on one phone, driven through adb."""
+
+    def __init__(self, adb, serial):
+        self.adb, self.serial = adb, serial
+        self.model = self.sh("getprop ro.product.model")
+        self.name = self.model
+        self.contact = None  # what others call this phone, from the first meeting on
+        self.screen_timeout = None
+        self.reader = None
+
+    @property
+    def on_usb(self):
+        """Not over Wi-Fi: adb survives switching the phone's Wi-Fi off."""
+        return "_adb-tls-" not in self.serial and ":" not in self.serial
+
+    def sh(self, command, timeout=60, check=True):
+        try:
+            r = subprocess.run([self.adb, "-s", self.serial, "exec-out", command + "; echo; echo =$?"],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Failed(f"{self.serial}: no answer from the phone in {timeout} s")
+        out, _, status = r.stdout.decode("utf-8", "replace").rstrip().rpartition("=")
+        if r.returncode or not status.isdigit():
+            raise Failed(f"{self.serial}: adb lost the phone: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        if check and status != "0":
+            raise Failed(f"{self.serial}: `{command[:60]}` failed: {out.strip()[:200]}")
+        return out.strip()
+
+    def in_app_folder(self, script):
+        return self.sh(f"run-as {APP} sh -c {shlex.quote(script)}")
+
+    # Before and after the tests.
+
+    def saved_relay(self):
+        found = self.in_app_folder("cat shared_prefs/*.xml e2e-kept/shared_prefs/*.xml 2>/dev/null || true")
+        m = re.search(r">(https?://[^<]+)<", found)
+        return m and m[1]
+
+    def set_aside(self):
+        self.close()
+        self.in_app_folder(SET_ASIDE)
+        self.screen_timeout = self.sh("settings get system screen_off_timeout")
+        self.sh("settings put system screen_off_timeout 1800000")
+
+    def put_back(self):
+        self.close()
+        self.in_app_folder(PUT_BACK)
+        if (self.screen_timeout or "").isdigit():
+            self.sh(f"settings put system screen_off_timeout {self.screen_timeout}")
+
+    # The app.
+
+    def open(self):
+        self.sh("input keyevent KEYCODE_WAKEUP")
+        self.sh(f"am start -W -n {ACTIVITY}")
+        if "mInTouchMode=false" in self.sh("dumpsys window | grep mInTouchMode", check=False):
+            # Keys came last, so the app opened with its field focused (see
+            # `nodes`). A touch in an empty spot ends that for good.
+            w, h = self.size()
+            self.sh(f"input tap {w // 2} {h * 85 // 100}")
+            self.close()
+            self.sh(f"am start -W -n {ACTIVITY}")
+
+    def close(self):
+        self.sh(f"am force-stop {APP}")
+
+    def nodes(self, tries=3):
+        """What the app shows now: (text, class, enabled, bounds), top to bottom.
+
+        Nothing, after 10 s a try, on Android 9 while a text field has the
+        focus: its blinking cursor means the screen is never idle, which
+        uiautomator waits for. So the steps below find what they will tap
+        before they type.
+        """
+        for _ in range(tries):
+            out = self.sh(f"uiautomator dump {DUMP} >/dev/null 2>&1; cat {DUMP}; rm -f {DUMP}", check=False)
+            start, end = out.find("<?xml"), out.rfind("</hierarchy>")
+            if start >= 0 and end >= 0:
+                break
+            time.sleep(0.5)  # it was moving
+        else:
+            return []
+        found = []
+
+        def walk(node, enabled):
+            # A button's text is inside it: the text itself always says enabled.
+            enabled = enabled and node.get("enabled") != "false"
+            box = [int(n) for n in re.findall(r"\d+", node.get("bounds", ""))]
+            if node.get("package") == APP and len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+                found.append((node.get("text", ""), node.get("class", ""), enabled, box))
+            for child in node:
+                walk(child, enabled)
+
+        walk(ET.fromstring(out[start:end + len("</hierarchy>")]), True)
+        return sorted(found, key=lambda n: n[3][1])
+
+    def texts(self):
+        return [n[0] for n in self.nodes() if n[0]]
+
+    def look(self, choose, what, timeout, scroll=False):
+        """Looks until `choose(nodes)` finds something."""
+        end = time.time() + timeout
+        while True:
+            nodes = self.nodes()
+            found = choose(nodes)
+            if found:
+                return found
+            if time.time() > end:
+                said = [n[0][:80] for n in nodes if n[0]] or "nothing from firl (is the phone unlocked?)"
+                raise Failed(f"{self.name}: no {what} in {timeout} s; it shows {said}")
+            if scroll:
+                self.hide_keyboard()
+                self.scroll_down()
+            else:
+                time.sleep(0.5)
+
+    def size(self):
+        return [int(n) for n in re.findall(r"(\d+)x(\d+)", self.sh("wm size"))[-1]]
+
+    def see(self, pattern, timeout=30):
+        """The first match of `pattern` in a text on the screen."""
+        return self.look(lambda ns: next((m for n in ns if (m := re.search(pattern, n[0]))), None),
+                         f"“{pattern}”", timeout)
+
+    def tap_box(self, box):
+        self.sh(f"input tap {(box[0] + box[2]) // 2} {(box[1] + box[3]) // 2}")
+
+    def tap(self, text, timeout=20, scroll=False):
+        self.tap_box(self.look(lambda ns: next((n[3] for n in ns if n[0] == text and n[2]), None),
+                               f"“{text}” to tap", timeout, scroll))
+
+    def field(self, timeout=20, scroll=False):
+        """The screen's text field: every screen has one at most."""
+        return self.look(lambda ns: next((n for n in ns if n[1].endswith("EditText") and n[2]), None),
+                         "text field", timeout, scroll)
+
+    def hide_keyboard(self):
+        if self.keyboard():
+            self.sh("input keyevent KEYCODE_BACK")
+            for _ in range(10):
+                if not self.keyboard():
+                    break
+                time.sleep(0.3)
+            time.sleep(0.3)
+
+    def keyboard(self):
+        return "mInputShown=true" in self.sh("dumpsys input_method | grep mInputShown", check=False)
+
+    def type(self, text, scroll=False):
+        """Types into the screen's empty field, which keeps the focus."""
+        self.tap_box(self.field(scroll=scroll)[3])
+        time.sleep(0.5)
+        # In pieces: of a long text, the end gets lost. `input` reads %s as a space.
+        for at in range(0, len(text), 100):
+            self.sh(f"input text {shlex.quote(text[at:at + 100].replace(' ', '%s'))}")
+        self.hide_keyboard()
+
+    def button(self, text):
+        """Where a button is, pressable or not."""
+        return self.look(lambda ns: next((n[3] for n in ns if n[0] == text), None), f"“{text}”", 20)
+
+    # What people do in it.
+
+    def start(self, relay):
+        self.open()
+        self.see(r"^Relay, e\.g\.")
+        start = self.button("Start")
+        self.type(relay)
+        self.tap_box(start)
+        self.see("^You are me · 0 contacts$", 60)
+
+    def to_chats(self):
+        """Back to the chats screen."""
+        for _ in range(4):
+            texts = self.texts()
+            if any(t.startswith("You are ") for t in texts):
+                return
+            self.sh("input keyevent KEYCODE_BACK")
+            time.sleep(0.7)
+        self.see("^You are ")
+
+    def contacts(self, count):
+        self.to_chats()
+        self.see(rf"^You are me · {count} contacts$")
+
+    def code(self):
+        """Opens the Meet screen and reads the QR code it shows.
+
+        From a screenshot, like a camera would: Android lets nobody read the
+        clipboard over adb, and the code is nowhere on the screen as text.
+        """
+        self.to_chats()
+        self.tap("Meet someone")
+        self.see("^Copy my code$")
+        for _ in range(3):
+            code = (self.picture("qr") or "").lower()  # in capitals, to be smaller
+            if CODE.match(code):
+                return code
+            time.sleep(1)
+        raise Failed(f"{self.name}: can't read its QR code")
+
+    def picture(self, *what):
+        """What scripts/read-screen.swift reads in a screenshot, or None."""
+        with tempfile.NamedTemporaryFile(suffix=".png") as f:
+            subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p"],
+                           stdin=subprocess.DEVNULL, stdout=f, timeout=60)
+            read = subprocess.run([self.reader, what[0], f.name, *what[1:]], capture_output=True, text=True)
+        return read.stdout.strip() if read.returncode == 0 else None
+
+    def type_code(self, code):
+        self.type(code, scroll=True)
+
+    def use_code(self):
+        """Presses "Use code", found in a screenshot: its field has the focus
+        (see `nodes`). Pressing it takes the focus away."""
+        for _ in range(8):
+            self.hide_keyboard()
+            at = self.picture("find", "Use code")
+            if at:
+                return self.sh(f"input tap {at}")
+            self.scroll_down()
+        raise Failed(f"{self.name}: no “Use code” to tap")
+
+    def scroll_down(self):
+        # In the empty margin: over the field it can bring the keyboard up.
+        w, h = self.size()
+        self.sh(f"input swipe {w // 40} {h * 3 // 4} {w // 40} {h * 2 // 5} 300")
+        time.sleep(0.5)
+
+    def result(self, pattern, timeout=40):
+        """The meeting's outcome, at the bottom of the screen."""
+        return self.look(lambda ns: next((m for n in ns if (m := re.search(pattern, n[0]))), None),
+                         f"“{pattern}”", timeout, scroll=True)
+
+    def new_chat(self, people, name=None):
+        self.to_chats()
+        self.tap("New chat")
+        for p in people:
+            self.tap(p)
+        start = self.button("Start chat")
+        if name:
+            self.type(name)
+        self.tap_box(start)
+
+    def open_chat(self, name, timeout=60):
+        self.to_chats()
+        self.tap(name, timeout)
+
+    def say(self, text, chat="e2e", timeout=60):
+        """Sends `text` in the open chat, and waits until it's in the list."""
+        send = self.button("Send")
+        self.type(text)
+        self.tap_box(send)
+
+        def sent(nodes):
+            return any(n[0] == text and not n[1].endswith("EditText") for n in nodes)
+
+        end = time.time() + timeout
+        while time.time() < end:
+            nodes = self.nodes(tries=1)
+            if sent(nodes):
+                break
+            if not nodes:
+                # Unreadable (see `nodes`): it has had 10 s to go. Opening
+                # the chat again leaves the field without the focus.
+                break
+        self.reopen_chat(chat)
+        self.look(sent, f"“{text}” sent", 10)
+
+    def reopen_chat(self, name):
+        self.sh("input keyevent KEYCODE_BACK")
+        self.see("^You are ")
+        self.tap(name)
+        self.see("^Send$")
+
+    def messages(self, pattern):
+        """Messages on the screen that match, oldest first."""
+        return [n[0] for n in self.nodes() if re.search(pattern, n[0]) and not n[1].endswith("EditText")]
+
+    def wait_messages(self, pattern, count, timeout=90):
+        """`count` messages that match, oldest first."""
+        def enough(nodes):
+            got = [n[0] for n in nodes if re.search(pattern, n[0]) and not n[1].endswith("EditText")]
+            return got if len(got) >= count else None
+        return self.look(enough, f"{count} messages like “{pattern}”", timeout)
+
+
+# ---------- the test run ----------
+
+def both(f, *phones):
+    """Does the same on every phone at the same time."""
+    with concurrent.futures.ThreadPoolExecutor(len(phones)) as pool:
+        return list(pool.map(f, phones))
+
+
+class Run:
+    def __init__(self, a, b, relay, folder):
+        self.a, self.b, self.relay, self.folder = a, b, relay, folder
+
+
+# Scenarios: one function each, run in this order. The docstring is the name;
+# (B…) is the manual case it automates (docs/manual-testing.md).
+
+def start(r):
+    """both phones start with the relay (B1)"""
+    both(lambda p: p.start(r.relay), r.a, r.b)
+
+
+def bad_codes(r):
+    """🔒 a wrong code and one older than 2 minutes are refused (B4)"""
+    code, _ = both(lambda p: p.code(), r.a, r.b)
+    shown = time.time()
+    r.b.type_code("00" * 60)
+    r.b.use_code()
+    r.b.result("^Meeting failed: not a meeting code")
+    # Opening the screen again empties the field.
+    r.b.to_chats()
+    r.b.tap("Meet someone")
+    r.b.type_code(code)
+    time.sleep(max(0, shown + CODE_LASTS + 10 - time.time()))
+    r.b.use_code()
+    r.b.result("^Meeting failed: code expired")
+    both(lambda p: p.contacts(0), r.a, r.b)
+
+
+def meet(r):
+    """the phones meet by pasted codes (B3)"""
+    code_a, code_b = both(lambda p: p.code(), r.a, r.b)
+    both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
+    r.b.use_code()
+    r.b.result("^Now let them take your code$")
+    r.a.use_code()
+    r.b.contact = r.a.result(r"^Met (contact-\w+)$")[1]
+    r.a.contact = r.b.result(r"^Met (contact-\w+)$")[1]
+    expect(r.a.contact != r.b.contact, "both phones have the same key")
+    both(lambda p: p.contacts(1), r.a, r.b)
+
+
+def chat(r):
+    """a new chat and its first message arrive (B5)"""
+    time.sleep(5)  # a message in the first seconds can stay locked (K40)
+    r.a.new_chat([r.b.contact], "e2e")
+    r.a.see("^Message$")
+    r.a.say("hello")
+    sent = time.time()
+    r.b.open_chat("e2e")
+    r.b.see("^hello$", 60)
+    r.b.see(f"^{r.a.contact}$")
+    return f"on the other phone's screen after {time.time() - sent:.0f} s"
+
+
+def order(r):
+    """both write at once: same messages, same order (B6)"""
+    def write(p):
+        for i in range(1, 4):
+            p.say(f"{'A' if p is r.a else 'B'} says {i}")
+    both(write, r.a, r.b)
+    both(lambda p: p.wait_messages(r"^[AB] says \d$", 6), r.a, r.b)
+    time.sleep(3)
+    one, two = both(lambda p: p.messages(r"^[AB] says \d$"), r.a, r.b)
+    expect(one == two, f"{r.a.name} shows {one}, {r.b.name} shows {two}")
+    expect(len(one) == 6, f"repeated or missing: {one}")
+    for who in "AB":
+        expect([m for m in one if m[0] == who] == [f"{who} says {i}" for i in (1, 2, 3)], f"out of order: {one}")
+
+
+def restart(r):
+    """a closed app opens straight to its chats and catches up (B9)"""
+    r.b.close()
+    r.a.say("while you were closed")
+    r.b.open()
+    r.b.see("^You are me · 1 contacts$", 60)
+    r.b.open_chat("e2e")
+    r.b.see("^while you were closed$", 90)
+    expect(len(r.b.messages(r"^[AB] says \d$")) >= 3, "the old messages are gone")
+
+
+def offline(r):
+    """a phone without network gets what it missed, in order (B8)"""
+    away = next((p for p in (r.b, r.a) if p.on_usb), None)
+    if not away:
+        raise Skipped("needs one phone on a USB cable: switching Wi-Fi off cuts wireless adb")
+    other = r.a if away is r.b else r.b
+    data = away.sh("settings get global mobile_data") == "1"
+    away.sh("svc data disable")
+    away.sh("svc wifi disable")
+    try:
+        time.sleep(5)
+        route = away.sh("ip route get 1.1.1.1 2>&1", check=False)
+        expect("unreachable" in route, f"{away.name} is still online: {route[:80]}")
+        for i in (1, 2):
+            other.say(f"missed {i}", timeout=120)
+        time.sleep(5)
+        expect(not away.messages("^missed"), "it wasn't offline")
+    finally:
+        away.sh("svc wifi enable")
+        if data:
+            away.sh("svc data enable")
+    back = time.time()
+    got = away.wait_messages("^missed", 2, 180)
+    expect(got == ["missed 1", "missed 2"], f"got {got}")
+    return f"caught up {time.time() - back:.0f} s after Wi-Fi was switched on"
+
+
+def strangers(r):
+    """🔒 no chat with two people who haven't met (B10)"""
+    if not two_computers.FIRL.exists():
+        raise Skipped("needs the third person: cd core && cargo build --release -p firl-cli")
+    carol = two_computers.Phone("Carol", two_computers.firl_args(f"{r.folder}/carol", r.relay, True))
+    try:
+        carol.start()
+        started = carol.wait(r"^firl \(dev\) — key (\w+)\.|^! (.*)")
+        expect(started[1], f"Carol didn't start: {started[2]}")
+        name = f"contact-{started[1]}"
+        theirs = r.a.code()
+        r.a.type_code(carol.ask("code", r"^([0-9a-f]{100,})$")[1])
+        carol.ask(f"meet {theirs}", "^(Waiting|Met)")
+        r.a.use_code()
+        r.a.result(f"^Met {name}$")
+        r.a.contacts(2)
+        r.a.new_chat([r.b.contact, name])  # named after both
+        r.a.see("^Not allowed: ", 60)
+        time.sleep(10)  # time for it to arrive, if it had been made
+        both(lambda p: p.to_chats(), r.a, r.b)
+        for p in (r.a, r.b):
+            expect(not any(", contact-" in t for t in p.texts()), f"{p.name} shows the chat")
+        since = len(carol.lines)
+        carol.type("groups")
+        time.sleep(2)
+        expect(not any("members)" in l for l in carol.lines[since:]), "Carol is in a chat")
+    finally:
+        carol.close()
+
+
+SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers]
+NEEDED = [start, meet, chat]  # the others build on these
+
+
+def run_all(r, only):
+    failed = 0
+    for s in SCENARIOS:
+        if only and s.__name__ not in only and s not in NEEDED:
+            continue
+        begun = time.time()
+        try:
+            note, mark = s(r), "ok  "
+        except Skipped as e:
+            note, mark = str(e), "skip"
+        except (Failed, OSError) as e:
+            note, mark = str(e), "FAIL"
+            failed += 1
+        print(f"{mark} {s.__doc__}  ({time.time() - begun:.0f} s)" + (f"\n       {note}" if note else ""), flush=True)
+        if mark == "FAIL" and s in NEEDED:
+            print("     the rest needs this one: stopping here")
+            break
+    print(f"\n{'All passed.' if not failed else f'{failed} failed.'}")
+    return failed
+
+
+def connected(adb, wanted):
+    out = subprocess.run([adb, "devices"], capture_output=True, text=True, check=True).stdout
+    states = dict(l.split("\t") for l in out.splitlines() if "\t" in l)
+    serials = wanted or [s for s, state in states.items() if state == "device"]
+    if len(serials) != 2 or any(states.get(s) != "device" for s in serials):
+        sys.exit(f"exactly two connected phones are needed (or choose with --phones); adb lists {states or 'none'}")
+    phones = [Phone(adb, s) for s in serials]
+    for p in phones:
+        if not p.sh(f"pm path {APP}", check=False):
+            sys.exit(f"{p.model}: install the dev build first (docs/running.md §5)")
+    if phones[0].name == phones[1].name:
+        phones[0].name, phones[1].name = (f"{p.model} ({p.serial[:12]})" for p in phones)
+    return phones
+
+
+def put_back(phones):
+    """Every phone is tried, whatever happens to the others."""
+    lost = []
+    for p in phones:
+        try:
+            p.put_back()
+        except Failed as e:
+            lost.append(p)
+            print(f"! {p.name}: its own firl data is still set aside: {e}", flush=True)
+    if lost:
+        print("! Reconnect and run: python3 scripts/phone-tests.py --restore", flush=True)
+    return lost
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--phones", nargs=2, metavar="SERIAL", help="which two, as `adb devices` lists them")
+    ap.add_argument("--relay", help="e.g. http://192.168.1.50:3340 (default: the one the first phone uses)")
+    ap.add_argument("--only", nargs="+", choices=[s.__name__ for s in SCENARIOS],
+                    help="run just these, and the ones they build on")
+    ap.add_argument("--restore", action="store_true", help="only put back what an interrupted run set aside")
+    args = ap.parse_args()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    phones = connected(find_adb(), args.phones)
+    if args.restore:
+        return put_back(phones) or print("Both phones have their own firl data.")
+    relay = args.relay or phones[0].saved_relay()
+    if not relay:
+        sys.exit("--relay is needed: the first phone has none saved")
+    two_computers.check_relay(relay)
+    a, b = phones
+    print(f"A is {a.name}, B is {b.name}, through {relay}.\n", flush=True)
+    with tempfile.TemporaryDirectory(prefix="firl-phones-") as folder:
+        for p in phones:
+            p.reader = build_reader(folder) if p is a else a.reader
+        try:
+            for p in phones:
+                p.set_aside()
+            failed = run_all(Run(a, b, relay, folder), args.only)
+        finally:
+            lost = put_back(phones)
+    return failed or lost
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(1 if main() else 0)
+    except Failed as e:
+        sys.exit(f"Failed: {e}")
+    except KeyboardInterrupt:
+        sys.exit(130)
