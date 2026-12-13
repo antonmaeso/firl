@@ -174,6 +174,26 @@ Phones on the same network (or computer) find each other through the relay
 and then talk directly. To send everything through the relay, add
 `--relay-only` on each phone.
 
+### See it in the browser
+Two throwaway phones on this computer, chatting only through the relay:
+```bash
+python3 scripts/relay-demo.py http://192.168.1.50:3340
+```
+**Cut connection** breaks their link to the relay (the relay itself keeps
+running) and **Restore connection** brings it back. Ctrl-C stops it and
+deletes the phones.
+
+### Logs on the Pi
+Who connects and disconnects (never content: the relay can't read it):
+```bash
+RUST_LOG=iroh_relay=debug iroh-relay --dev
+```
+Live traffic counters, in a second terminal on the Pi (needs metrics on,
+so leave out `enable_metrics = false`):
+```bash
+watch -n1 "curl -s localhost:9090/metrics | grep -E '^relay.*(bytes_(sent|recv)|accepts|disconnects)_total'"
+```
+
 No relay at all (same network): start each with `--bind <its-ip>:47001`,
 type `id` on each, and give the other `direct <endpoint> <ip>:47001`
 before `meet`.

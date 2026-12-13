@@ -7,7 +7,8 @@ use firl_node::{Identity, Node};
 use firl_ports::{
     Address, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport, TransportError,
 };
-use firl_protocol::records::GroupId;
+use firl_protocol::records::{GroupId, Packet, PacketFrame};
+use firl_protocol::{from_frame, to_frame};
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -28,6 +29,14 @@ fn block_on<F: Future>(f: F) -> F::Output {
 struct World {
     phones: BTreeMap<[u8; 32], Arc<dyn Inbound>>,
     offline: BTreeSet<[u8; 32]>,
+    /// Requests that reached nobody.
+    refused: usize,
+    /// Who answered, in order.
+    reached: Vec<[u8; 32]>,
+    /// Phones that never answer and never fail: the caller waits.
+    stuck: BTreeSet<[u8; 32]>,
+    /// How long every request takes, on this clock.
+    slow: Option<(Arc<AtomicU64>, u64)>,
 }
 
 /// An in-memory network shared by every phone.
@@ -44,11 +53,19 @@ impl Transport for Net {
         cert: Vec<u8>,
         request: Vec<u8>,
     ) -> BoxFuture<'a, Result<Vec<u8>, TransportError>> {
+        if self.world.lock().unwrap().stuck.contains(&to.endpoint) {
+            return Box::pin(std::future::pending());
+        }
         let target = {
-            let w = self.world.lock().unwrap();
+            let mut w = self.world.lock().unwrap();
             if w.offline.contains(&to.endpoint) || w.offline.contains(&self.me) {
+                w.refused += 1;
                 None
             } else {
+                w.reached.push(to.endpoint);
+                if let Some((clock, secs)) = &w.slow {
+                    clock.fetch_add(*secs, Ordering::SeqCst);
+                }
                 w.phones.get(&to.endpoint).cloned()
             }
         };
@@ -170,6 +187,7 @@ impl Sim {
         for _ in 0..6 {
             for p in &self.phones {
                 block_on(p.driver.step());
+                block_on(p.driver.retry());
             }
         }
     }
@@ -180,6 +198,22 @@ impl Sim {
         let node = Node::open(p.identity.clone(), Box::new(p.store.clone()), p.pickle).unwrap();
         let driver = self.attach(node, p.endpoint);
         self.phones[i].driver = driver;
+    }
+
+    /// Requests that reached nobody so far.
+    fn refused(&self) -> usize {
+        self.net.world.lock().unwrap().refused
+    }
+
+    /// What `to` answers when `from` sends it `packet` by hand.
+    fn hand_over(&self, from: usize, to: usize, packet: Packet) -> Option<Packet> {
+        let cert = self.d(from).node().endpoint().cloned().unwrap();
+        let answer = self.d(to).answer(
+            self.phones[from].endpoint,
+            &to_frame(&PacketFrame::new(Packet::Cert(cert))),
+            &to_frame(&PacketFrame::new(packet)),
+        )?;
+        Some(from_frame::<PacketFrame>(&answer).unwrap().packet)
     }
 
     fn texts(&self, i: usize, g: GroupId) -> Vec<String> {
@@ -428,4 +462,268 @@ fn a_group_needs_everyone_to_have_met() {
     // 1 and 2 never met.
     let r = block_on(sim.d(0).create_group("no", &[sim.id(1), sim.id(2)]));
     assert!(r.is_err(), "{r:?}");
+}
+
+/// Two phones in a group with nothing left to acknowledge, so no later
+/// `Seen` can wake the other phone by accident (which hides K36).
+fn quiet_pair() -> (Sim, GroupId) {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    for _ in 0..3 {
+        sim.settle();
+        sim.later(60);
+    }
+    sim.settle();
+    (sim, g)
+}
+
+/// K36: the poke failed because the other phone was out of reach. It must
+/// get the message once it's back, without anyone doing anything.
+#[test]
+fn a_missed_poke_is_retried_k36() {
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "are you there?")).unwrap();
+    sim.settle();
+    assert!(sim.texts(1, g).is_empty());
+
+    sim.set_online(1, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["are you there?"]);
+}
+
+/// K36: the sender is killed while the poke still waits.
+#[test]
+fn a_missed_poke_survives_a_restart_k36() {
+    let (mut sim, g) = quiet_pair();
+    sim.set_online(0, false);
+    block_on(sim.d(0).send(g, "sent in a tunnel")).unwrap();
+    sim.restart(0);
+    sim.set_online(0, true);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["sent in a tunnel"]);
+}
+
+/// K36: the poke arrived, but the connection broke before the receiver
+/// could fetch what it was about.
+#[test]
+fn a_sync_that_fails_after_a_poke_is_retried_k36() {
+    let (sim, g) = quiet_pair();
+    block_on(sim.d(0).send(g, "look at this")).unwrap();
+    sim.set_online(0, false);
+    sim.settle();
+    assert!(sim.texts(1, g).is_empty());
+
+    sim.set_online(0, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["look at this"]);
+}
+
+/// K36: a phone that stays away is tried less and less often, not on every
+/// round, and someone else's messages still get through meanwhile.
+#[test]
+fn a_phone_that_stays_away_is_not_hammered() {
+    let (sim, g) = group_of_three();
+    sim.set_online(2, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    let before = sim.net.world.lock().unwrap().refused;
+    for _ in 0..50 {
+        block_on(sim.d(0).retry()); // the clock stands still
+    }
+    let tries = sim.net.world.lock().unwrap().refused - before;
+    assert_eq!(tries, 0, "no try before its wait is over");
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["one"]);
+}
+
+/// Review of K36, 1: retrying a phone that's away is slow (a whole timeout
+/// each time), so it mustn't happen in `step`, which serves everyone.
+#[test]
+fn step_never_waits_for_a_phone_being_retried() {
+    let (sim, g) = quiet_pair();
+    block_on(sim.d(0).send(g, "look at this")).unwrap();
+    sim.set_online(0, false);
+    block_on(sim.d(1).step());
+    let before = sim.refused();
+    assert!(before > 0, "the first try is made, and fails");
+    for _ in 0..5 {
+        sim.later(60);
+        block_on(sim.d(1).step());
+    }
+    assert_eq!(sim.refused(), before);
+}
+
+/// Review of K36, 2 (attack): a contact pokes about many made-up groups and
+/// then never answers. It may cost this phone one try in `step`, then one
+/// per retry round, for a limited number of groups and a limited time.
+#[test]
+fn made_up_groups_cant_keep_a_phone_busy() {
+    let (sim, g) = quiet_pair();
+    for i in 0..50 {
+        let made_up = Packet::Poke {
+            group: GroupId([i; 32]),
+        };
+        assert!(sim.hand_over(0, 1, made_up).is_some());
+    }
+    sim.set_online(0, false);
+    let before = sim.refused();
+    block_on(sim.d(1).step());
+    assert_eq!(sim.refused() - before, 1, "one try, not fifty");
+
+    sim.later(60);
+    let before = sim.refused();
+    block_on(sim.d(1).retry());
+    assert_eq!(sim.refused() - before, 1, "one try per round");
+
+    // Only a few of the fifty are remembered.
+    sim.set_online(0, true);
+    sim.later(60);
+    let before = sim.net.world.lock().unwrap().reached.len();
+    block_on(sim.d(1).retry());
+    let asked = sim.net.world.lock().unwrap().reached.len() - before;
+    assert!((1..=8).contains(&asked), "asked about {asked} groups");
+    assert_eq!(sim.d(1).node().groups().count(), 1);
+
+    // And they're forgotten in the end, while a real group isn't.
+    let made_up = Packet::Poke {
+        group: GroupId([99; 32]),
+    };
+    sim.hand_over(0, 1, made_up);
+    block_on(sim.d(0).send(g, "a real one")).unwrap();
+    sim.set_online(0, false);
+    block_on(sim.d(1).step());
+    sim.later(2 * 24 * 60 * 60);
+    block_on(sim.d(1).retry());
+    sim.set_online(0, true);
+    sim.later(60);
+    let before = sim.net.world.lock().unwrap().reached.len();
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["a real one"]);
+    assert!(sim.net.world.lock().unwrap().reached.len() > before);
+    assert_eq!(sim.d(1).node().groups().count(), 1);
+}
+
+/// A contact who answers, but slowly, can't stretch a round of retries: the
+/// rest waits for the next round.
+#[test]
+fn a_slow_contact_cant_stretch_a_round() {
+    let (sim, _) = quiet_pair();
+    for i in 0..8 {
+        let made_up = Packet::Poke {
+            group: GroupId([i; 32]),
+        };
+        sim.hand_over(0, 1, made_up);
+    }
+    sim.set_online(0, false);
+    block_on(sim.d(1).step());
+    sim.set_online(0, true);
+    sim.later(60);
+    {
+        let mut w = sim.net.world.lock().unwrap();
+        w.slow = Some((sim.clock.clone(), 14));
+        w.reached.clear();
+    }
+    let start = sim.now();
+    block_on(sim.d(1).retry());
+    assert!(sim.now() - start <= 45, "took {} s", sim.now() - start);
+    // Nothing is lost: later rounds get through the rest.
+    for _ in 0..5 {
+        sim.later(60);
+        block_on(sim.d(1).retry());
+    }
+    assert_eq!(sim.net.world.lock().unwrap().reached.len(), 8);
+}
+
+/// The limits above must not lose a real invitation to a new group.
+#[test]
+fn an_invitation_cut_short_is_retried() {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.set_online(0, false);
+    sim.settle();
+    assert!(sim.d(1).node().group(g).is_none());
+    sim.later(60 * 60);
+    sim.settle();
+    sim.set_online(0, true);
+    sim.later(60);
+    sim.settle();
+    assert!(sim.d(1).node().group(g).is_some());
+}
+
+/// Review of K36, 3: retries go out side by side.
+#[test]
+fn a_stuck_phone_doesnt_delay_retries_to_the_others() {
+    for (stuck, other) in [(1, 2), (2, 1)] {
+        let (sim, g) = group_of_three();
+        sim.set_online(1, false);
+        sim.set_online(2, false);
+        block_on(sim.d(0).send(g, "anyone?")).unwrap();
+        sim.set_online(1, true);
+        sim.set_online(2, true);
+        sim.later(60);
+        {
+            let mut w = sim.net.world.lock().unwrap();
+            w.stuck.insert(sim.phones[stuck].endpoint);
+            w.reached.clear();
+        }
+        let mut retry = std::pin::pin!(sim.d(0).retry());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(retry.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(
+            sim.net.world.lock().unwrap().reached,
+            vec![sim.phones[other].endpoint]
+        );
+    }
+}
+
+/// Review of K36, 5: two contacts poke about a group this phone doesn't
+/// have yet, and the first can't be reached. The second must be asked.
+#[test]
+fn every_poker_is_asked() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let g = block_on(sim.d(0).create_group("friends", &[sim.id(1), sim.id(2)])).unwrap();
+    // Phone 1 fetches the group and, later, pokes about its `Seen`.
+    block_on(sim.d(1).step());
+    sim.later(60);
+    block_on(sim.d(1).step());
+    sim.set_online(0, false);
+    assert!(sim.d(2).node().group(g).is_none());
+    block_on(sim.d(2).step());
+    assert!(sim.d(2).node().group(g).is_some());
+}
+
+/// Retries run beside `step`, so two syncs of a group can overlap: one that
+/// finds nothing drops the empty copy while the other still needs it.
+#[test]
+fn overlapping_syncs_of_a_new_group_are_safe() {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    let now = sim.now();
+    let mut first = sim.d(1).node().begin_sync(g, Some(sim.id(0)));
+    let mut second = sim.d(1).node().begin_sync(g, Some(sim.id(0)));
+    let mut third = sim.d(1).node().begin_sync(g, Some(sim.id(0)));
+    for run in [&mut first, &mut third] {
+        run.next_request().unwrap();
+        sim.d(1).node().on_sync_reply(run, None, now).unwrap();
+    }
+    sim.d(1).node().finish_sync(first, now);
+    sim.d(1).node().finish_sync(third, now);
+    while let Some((_, ask)) = second.next_request() {
+        let answer = sim.hand_over(1, 0, ask);
+        sim.d(1)
+            .node()
+            .on_sync_reply(&mut second, answer, now)
+            .unwrap();
+    }
+    let report = sim.d(1).node().finish_sync(second, now);
+    assert!(report.received > 0);
+    assert!(sim.d(1).node().group(g).is_some());
 }

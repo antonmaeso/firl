@@ -289,6 +289,15 @@ async fn main() {
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });
+    // Apart from the loop above: waiting for a phone that's away mustn't
+    // delay messages from the others.
+    let retries = phone.clone();
+    tokio::spawn(async move {
+        loop {
+            retries.retry().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         match run(&phone, &line).await {

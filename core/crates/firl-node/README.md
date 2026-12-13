@@ -36,9 +36,9 @@ packets over the network (ADR 0033).
   votes; the simulator still covers those (`firl-prototype`, K10).
 
 ## Public API
-- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `tick(now)` (due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `outbox_peers`, `outbox_for`, `proofs_for`.
+- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `tick(now)` (due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `outbox_peers`, `outbox_for`, `proofs_for`.
 - `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
-- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
+- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 - `host` (features `dev` + `host`): `open_dev_phone(dir, relay, bind, relay_only)`: a phone in a folder (software key and keys in a 0600 file, SQLCipher database, iroh endpoint), for `firl-cli`; `HostError`. Re-exports `GroupId`, `PublicKey`, `IrohNetHandle`.
@@ -60,13 +60,18 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Only members are answered sync, sealed to the asker (`firl-engine`, ADR 0018/0030).
 - Saves before sending: `a_responder_restarted_after_answering_can_still_answer_k32`, `undelivered_keys_survive_a_restart_k28`, `own_numbers_never_go_back_k33`, `a_restarted_phone_keeps_contacts_groups_and_sessions`.
 - Never sends a message the rules would refuse (checked on a copy; `a_group_needs_everyone_to_have_met`).
+- A message reaches a contact who was out of reach without anyone acting: failed pokes, and syncs whose poker couldn't be reached, are retried after 2 to 30 s, and a restarted phone pokes everyone once (`a_missed_poke_is_retried_k36`, `a_missed_poke_survives_a_restart_k36`, `a_sync_that_fails_after_a_poke_is_retried_k36`, `every_poker_is_asked`, `a_phone_that_stays_away_is_not_hammered`).
+- Retrying a contact who is away doesn't delay the others (`step_never_waits_for_a_phone_being_retried`, `a_stuck_phone_doesnt_delay_retries_to_the_others`).
+- A contact can't keep the phone busy: at most 8 groups not shared with them are retried, for a day, and a contact gets about 30 s per round (`made_up_groups_cant_keep_a_phone_busy`, `a_slow_contact_cant_stretch_a_round`); real invitations still get through (`an_invitation_cut_short_is_retried`).
+- A phone that left a group pokes nobody about it (`a_phone_that_left_a_group_pokes_nobody_about_it`).
 - Meeting codes expire (`a_stale_meeting_code_is_refused`).
 
 ## Errors
 `NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
 
 ## Testing
-- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, strangers and replayed certs.
+- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, strangers and replayed certs.
+- `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
