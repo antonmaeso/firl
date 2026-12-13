@@ -44,7 +44,7 @@ sequenceDiagram
     participant NA as Alice: NfcTouch
     participant NB as Bob: NfcTouch
     participant B as Bob: feature-meet
-    Note over NA,NB: the phones touch; whoever sees the other first reads
+    Note over NA,NB: the phones touch, and whoever sees the other first reads
     NA->>A: mine()
     A-->>NA: fresh meeting code
     NB->>B: mine()
