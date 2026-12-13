@@ -258,6 +258,15 @@ If it fails:
 | `Bob didn't start: … Connection refused` or `timed out` | Check the address, and on the Linux computer: `sudo systemctl enable --now ssh` |
 | `Bob didn't start: firl isn't built here` | Run `--setup` (step 3) |
 
+### Several phones from a script
+Runs phones on this computer, without a relay, and prints the conversation:
+```bash
+(cd core && cargo build -p firl-cli)
+python3 .claude/skills/run-firl/driver.py smoke
+```
+To write your own script, see `.claude/skills/run-firl/SKILL.md` (Claude Code
+also loads it as `/run-firl`).
+
 ### From Kotlin, as the app will
 Needs Gradle and Java 17+ (`brew install gradle`). Builds the Rust library,
 writes its Kotlin files to `core/target/kotlin` and runs two phones from
