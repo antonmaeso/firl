@@ -7,7 +7,7 @@ import dev.firl.domain.Message
 import dev.firl.domain.Person
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
-import kotlin.test.Test
+import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher

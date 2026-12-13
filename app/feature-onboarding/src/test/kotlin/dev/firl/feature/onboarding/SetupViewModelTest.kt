@@ -5,7 +5,7 @@ import dev.firl.domain.PhoneSession
 import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
-import kotlin.test.Test
+import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
