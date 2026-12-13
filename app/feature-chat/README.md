@@ -1,0 +1,46 @@
+# :feature-chat
+
+> The chats list and one chat.
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+One feature of the prototype app (fast track B.3): its screens and view models.
+
+## Responsibilities
+- `ChatsScreen` + `ChatsViewModel`: chats, contact count, buttons to meet and start a chat; reads again on every change.
+- `ChatScreen` + `ChatViewModel`: messages oldest first (locked ones say so), sending; reads again when this chat changes.
+
+**Not responsible for:**
+- Other features (navigation between them is `:app`'s).
+- Any rule: the core decides.
+
+## Public API
+`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model)`, `ChatsViewModel(messenger)`, `ChatViewModel(messenger, chatId)`.
+
+## Commands / events
+Command: send. Listens to every `Change`.
+
+## Ports
+- **Uses:** `Messenger` (`:domain`).
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** `:domain`, `:designsystem`, `:platform-api` (external: Compose, lifecycle).
+- **Used by:** `:app`.
+
+## Invariants & security guarantees
+- A failed send keeps the draft (`aFailedSendKeepsTheDraft`).
+- Only this chat's changes make it read again (`onlyThisChatsChangesAreRead`).
+- No Android imports, no other feature (`:architecture-tests`).
+
+## Errors
+Errors are shown with `forPeople()`; nothing is thrown to the screen.
+
+## Testing
+- `src/test`: ``ChatViewModelsTest`` against `FakeMessenger` (`:testing`).
+- Run: `cd app && ./gradlew :feature-chat:test`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
+- ADRs: 0033, 0035, 0036.

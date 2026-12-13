@@ -87,6 +87,23 @@ S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
 `spikes/s1-uniffi/README.md` → Findings and tick the S1 gate in
 `docs/ROADMAP.md`.
 
+## Android app on two phones (dev build, fast track B.3)
+
+Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
+
+| # | Steps | Expected |
+|---|---|---|
+| B1 | Install on A and B, type the relay, **Start** | Chats screen: "You are contact-…", 0 contacts |
+| B2 | A: **Meet someone**, B: **Meet someone**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code", then both "Met contact-…"; the chats screen says 1 contact |
+| B3 | Same as B2, but copy A's code and paste it on B (e.g. through a note app), and back | Same result |
+| B4 🔒 | On B, take a code A showed more than 2 minutes ago (a screenshot) | "Meeting failed"; no contact |
+| B5 | A: **New chat**, tick B, **Start chat**, write "hello" | The chat opens on A; within a few seconds it appears on B with "hello" |
+| B6 | B answers; both write several messages quickly | Same messages, same order on both |
+| B7 | Turn B's Wi-Fi off (mobile data on), A writes, B reads | Arrives over mobile data (the Pi reachable from outside) |
+| B8 | B in airplane mode; A writes twice; B back online and opens the app | B gets both, in order |
+| B9 | Close B from recents, reopen | Opens straight to the chats; old messages there, not shown as new |
+| B10 🔒 | Three phones: A met B and C, B and C haven't met; A starts a chat with B and C | "Not allowed: …"; no chat appears anywhere |
+
 ---
 
 ## Later phases (to be filled in when they land)

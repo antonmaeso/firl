@@ -1,0 +1,44 @@
+# :feature-groups
+
+> Starting a chat: one contact for 1-to-1, more for a group.
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+One feature of the prototype app (fast track B.3): its screens and view models.
+
+## Responsibilities
+- `NewGroupScreen` + `NewGroupViewModel`: choose contacts and a name (default: their names); the core refuses a group whose members haven't all met, and the reason is shown.
+
+**Not responsible for:**
+- Other features (navigation between them is `:app`'s).
+- Any rule: the core decides.
+
+## Public API
+`NewGroupScreen(model, onCreated)`, `NewGroupViewModel(messenger)`.
+
+## Commands / events
+Command: create chat.
+
+## Ports
+- **Uses:** `Messenger` (`:domain`).
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** `:domain`, `:designsystem`, `:platform-api` (external: Compose, lifecycle).
+- **Used by:** `:app`.
+
+## Invariants & security guarantees
+- The all-pairs rule is the core's; a refusal is shown, no chat appears (`aRefusalIsShown`).
+- No Android imports, no other feature (`:architecture-tests`).
+
+## Errors
+Errors are shown with `forPeople()`; nothing is thrown to the screen.
+
+## Testing
+- `src/test`: ``NewGroupViewModelTest`` against `FakeMessenger` (`:testing`).
+- Run: `cd app && ./gradlew :feature-groups:test`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
+- ADRs: 0033, 0035, 0036.

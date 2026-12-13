@@ -1,0 +1,47 @@
+# :app
+
+> The entry point: Koin wiring, navigation, and the dev variant's core.
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+Joins the modules into an app: which implementation serves which interface, which screen follows which. Only a `dev` variant exists until the hardware-key one (Phase 3).
+
+## Responsibilities
+- `FirlApp`: starts Koin (`appModule` + the variant's `variantModule`).
+- `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}`.
+- `src/dev`: `DevPhoneOpener` opens a phone with software keys (`FirlNode.openDev`), and the core for phones in `src/dev/jniLibs` (built by `scripts/build-android.sh`, not committed).
+- Manifest: internet only (the camera is asked for by the scanner), backups off.
+
+**Not responsible for:**
+- Screens (feature modules).
+- Any rule.
+
+## Public API
+`Routes`, `appModule`, `variantModule`.
+
+## Commands / events
+None of its own.
+
+## Ports
+- **Uses:** all of `:platform-api` through `:platform-android`; `PhoneOpener` (`:domain`).
+- **Implements:** `PhoneOpener` (dev).
+
+## Depends on / used by
+- **Depends on:** everything.
+- **Used by:** —
+
+## Invariants & security guarantees
+- Only a `dev` variant: software keys, pasted/scanned codes (ADR 0033, 0036). It must never be published.
+- No backups or device transfer of the app's data (`res/xml/no_backup.xml`, K26).
+
+## Errors
+Opening fails with `CANNOT_START` and is shown on the set-up screen.
+
+## Testing
+- `src/test`: `RoutesTest`.
+- Whole app: `cd app && ./gradlew assembleDevDebug`; by hand on two phones: `docs/manual-testing.md`, B1–B6.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
+- ADRs: 0033, 0035, 0036.
