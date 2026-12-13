@@ -262,6 +262,10 @@ impl<T: Transport> Driver<T> {
             .get(&peer)
             .map(|r| r.syncs.clone())
             .unwrap_or_default();
+        if !groups.is_empty() {
+            // As in `step`: without a waiting Hello they'd refuse.
+            self.deliver_outbox(peer).await;
+        }
         for (group, since) in groups {
             let now = self.now();
             if now > until {
@@ -445,6 +449,9 @@ impl<T: Transport> Driver<T> {
             let unreachable = match asked {
                 Some((_, r)) => r.unreachable.contains(&via),
                 None => {
+                    // A Hello may be waiting for them: without it they can't
+                    // seal their reply, and refuse.
+                    self.deliver_outbox(via).await;
                     let r = self.sync(group, Some(via)).await;
                     let unreachable = r.unreachable.contains(&via);
                     reports.push((group, r));

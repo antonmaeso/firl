@@ -258,6 +258,15 @@ If it fails:
 | `Bob didn't start: … Connection refused` or `timed out` | Check the address, and on the Linux computer: `sudo systemctl enable --now ssh` |
 | `Bob didn't start: firl isn't built here` | Run `--setup` (step 3) |
 
+### From Kotlin, as the app will
+Needs Gradle and Java 17+ (`brew install gradle`). Builds the Rust library,
+writes its Kotlin files to `core/target/kotlin` and runs two phones from
+Kotlin:
+```bash
+FIRL_TEST_RELAY=http://192.168.1.50:3340 scripts/test-ffi.sh
+```
+Without `FIRL_TEST_RELAY`, the relay test is skipped.
+
 ### Logs on the Pi
 Who connects and disconnects (never content: the relay can't read it):
 ```bash

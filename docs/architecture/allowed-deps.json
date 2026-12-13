@@ -95,7 +95,7 @@
       ]
     },
     "firl-ffi": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
         "firl-node",

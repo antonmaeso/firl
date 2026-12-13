@@ -1,0 +1,41 @@
+[package]
+name = "firl-ffi"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "What the Kotlin app can call: a thin UniFFI layer over firl-node (ADR 0035)"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Dev-only: phones with software keys that meet by pasted codes (ADR 0033,
+# K26). Never in release builds. Without it there is no way to open a phone
+# yet: the hardware-key one comes in Phase 3.
+dev = ["firl-node/dev"]
+# The tool that writes the Kotlin files; not part of the library.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+firl-node = { path = "../firl-node", features = ["host"] }
+firl-types = { path = "../firl-types" }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+uniffi = "0.33"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[[test]]
+name = "two_phones"
+required-features = ["dev"]
+
+# No `[lints] workspace = true`: UniFFI's generated glue needs `unsafe`, which
+# the workspace forbids. This crate's own code is checked below.
+[lints.rust]
+missing_docs = "warn"

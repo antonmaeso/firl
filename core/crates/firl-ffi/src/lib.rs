@@ -1,0 +1,466 @@
+//! # firl-ffi
+//!
+//! What the Kotlin app can call (ADR 0035): a thin layer over `firl-node`.
+//! Ids are hex text, records are plain data, and changes arrive through an
+//! [`EventListener`]. No rules live here.
+//!
+//! Threads: queries read the encrypted database and commands marked `async`
+//! use the network. Call queries off the UI thread. Commands run on this
+//! library's own threads, so cancelling the Kotlin coroutine that waits for
+//! one doesn't stop it halfway.
+
+uniffi::setup_scaffolding!();
+
+use firl_node::driver::Driver;
+use firl_node::watch::{self, Watcher};
+use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey};
+use std::future::Future;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+use tokio::runtime::Runtime;
+use tokio::task::JoinHandle;
+
+/// How often the background work runs.
+const TICK: Duration = Duration::from_secs(2);
+
+static RUNTIME: LazyLock<Runtime> =
+    LazyLock::new(|| Runtime::new().expect("the system can start threads"));
+
+/// Runs `work` on this library's threads, to the end.
+async fn run<T: Send + 'static>(
+    work: impl Future<Output = Result<T, FirlError>> + Send + 'static,
+) -> Result<T, FirlError> {
+    RUNTIME.spawn(work).await.unwrap_or_else(|e| {
+        Err(FirlError::Failed {
+            reason: e.to_string(),
+        })
+    })
+}
+
+/// Why a command failed. `reason` is for logs and developers, not users.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+pub enum FirlError {
+    /// The phone couldn't start (folder, database or network).
+    CannotStart {
+        /// What went wrong.
+        reason: String,
+    },
+    /// No contact or chat has this id.
+    NotFound,
+    /// The group rules don't allow it, e.g. two people haven't met.
+    NotAllowed {
+        /// Which rule.
+        reason: String,
+    },
+    /// The meeting failed, e.g. the code expired.
+    MeetingFailed {
+        /// What went wrong.
+        reason: String,
+    },
+    /// This phone must first get back its own earlier messages. It's
+    /// catching up: try again soon.
+    CatchingUp,
+    /// The database or something inside failed. Nothing was sent.
+    Failed {
+        /// What went wrong.
+        reason: String,
+    },
+}
+
+impl std::fmt::Display for FirlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FirlError::CannotStart { reason } => write!(f, "can't start: {reason}"),
+            FirlError::NotFound => f.write_str("not found"),
+            FirlError::NotAllowed { reason } => write!(f, "not allowed: {reason}"),
+            FirlError::MeetingFailed { reason } => f.write_str(reason),
+            FirlError::CatchingUp => f.write_str("catching up, try again soon"),
+            FirlError::Failed { reason } => write!(f, "failed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for FirlError {}
+
+impl From<NodeError> for FirlError {
+    fn from(e: NodeError) -> Self {
+        let reason = e.to_string();
+        match e {
+            NodeError::Compose(_) => FirlError::NotAllowed { reason },
+            NodeError::UnknownGroup | NodeError::NotAContact => FirlError::NotFound,
+            NodeError::Meet(_) => FirlError::MeetingFailed { reason },
+            NodeError::Behind => FirlError::CatchingUp,
+            _ => FirlError::Failed { reason },
+        }
+    }
+}
+
+/// A person: this phone's owner, or someone met.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Person {
+    /// Their identity key, in hex.
+    pub id: String,
+    /// The name this phone shows for them.
+    pub name: String,
+    /// Is it this phone's owner?
+    pub is_me: bool,
+}
+
+/// A chat: a group of two or more.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Chat {
+    /// Its id, in hex.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Who is in it now.
+    pub members: Vec<Person>,
+    /// Is this phone's owner still in it? If not, it's read-only.
+    pub active: bool,
+}
+
+/// A message in a chat.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Message {
+    /// Unique within its chat, the same on every phone.
+    pub id: String,
+    /// Who wrote it.
+    pub author: Person,
+    /// When they say they wrote it, in unix seconds.
+    pub sent_at: u64,
+    /// The text, or nothing if this phone has no key for it (yet).
+    pub text: Option<String>,
+}
+
+/// Something changed.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Event {
+    /// A new contact.
+    ContactAdded {
+        /// Who.
+        contact: Person,
+    },
+    /// A new chat: someone added this phone, or it started one.
+    ChatAdded {
+        /// The chat.
+        chat: Chat,
+    },
+    /// Messages or members changed: read the chat again.
+    ChatChanged {
+        /// Its id.
+        chat_id: String,
+    },
+    /// Someone else's message arrived. Once per message, and never for
+    /// those already there when the phone was opened.
+    MessageReceived {
+        /// The chat's id.
+        chat_id: String,
+        /// The message.
+        message: Message,
+    },
+}
+
+/// Receives events, one at a time, on one of this library's threads: hand
+/// them over and return quickly. If it throws, that event is lost and the
+/// next ones still come.
+#[uniffi::export(with_foreign)]
+pub trait EventListener: Send + Sync {
+    /// Something changed.
+    fn on_event(&self, event: Event);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn person(node: &Node, key: &PublicKey) -> Person {
+    let is_me = *key == node.id();
+    let name = match node.contact(*key) {
+        Some(c) => c.name.clone(),
+        None if is_me => "me".into(),
+        None => format!("unknown-{}", hex(&key.as_bytes()[1..5])),
+    };
+    Person {
+        id: hex(key.as_bytes()),
+        name,
+        is_me,
+    }
+}
+
+fn chat(node: &Node, id: GroupId) -> Option<Chat> {
+    let g = node.group(id)?;
+    // An empty copy while a first sync runs isn't a chat yet.
+    g.was_named(node.id()).then(|| Chat {
+        id: hex(&id.0),
+        name: g.name().unwrap_or_default().to_string(),
+        members: g.active_members().iter().map(|k| person(node, k)).collect(),
+        active: g.is_active(node.id()),
+    })
+}
+
+fn message(node: &Node, line: ChatLine) -> Message {
+    let author = person(node, &line.author);
+    Message {
+        id: format!("{}-{}", author.id, line.seq),
+        author,
+        sent_at: line.sent_at,
+        text: line.text,
+    }
+}
+
+fn event(node: &Node, e: watch::Event) -> Option<Event> {
+    Some(match e {
+        watch::Event::ContactAdded(k) => Event::ContactAdded {
+            contact: person(node, &k),
+        },
+        watch::Event::ChatAdded(g) => Event::ChatAdded {
+            chat: chat(node, g)?,
+        },
+        watch::Event::ChatChanged(g) => Event::ChatChanged { chat_id: hex(&g.0) },
+        watch::Event::MessageReceived(g, line) => Event::MessageReceived {
+            chat_id: hex(&g.0),
+            message: message(node, line),
+        },
+    })
+}
+
+type Phone = Arc<Driver<IrohNetHandle>>;
+
+/// One running phone.
+#[derive(uniffi::Object)]
+pub struct FirlNode {
+    phone: Phone,
+    watcher: Arc<Mutex<Watcher>>,
+    background: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl FirlNode {
+    fn group(&self, id: &str) -> Result<GroupId, FirlError> {
+        let node = self.phone.node();
+        let found = node.groups().map(|(g, _)| *g).find(|g| hex(&g.0) == id);
+        found.ok_or(FirlError::NotFound)
+    }
+
+    fn contact(&self, id: &str) -> Result<PublicKey, FirlError> {
+        let node = self.phone.node();
+        let found = node
+            .contacts()
+            .map(|c| c.id())
+            .find(|k| hex(k.as_bytes()) == id);
+        found.ok_or(FirlError::NotFound)
+    }
+}
+
+#[uniffi::export]
+impl FirlNode {
+    /// This phone's owner.
+    pub fn me(&self) -> Person {
+        let node = self.phone.node();
+        person(&node, &node.id())
+    }
+
+    /// Everyone met.
+    pub fn contacts(&self) -> Vec<Person> {
+        let node = self.phone.node();
+        node.contacts().map(|c| person(&node, &c.id())).collect()
+    }
+
+    /// Every chat, in no particular order.
+    pub fn chats(&self) -> Vec<Chat> {
+        let node = self.phone.node();
+        node.groups().filter_map(|(g, _)| chat(&node, *g)).collect()
+    }
+
+    /// A chat's messages, in the order every phone shows them.
+    pub fn messages(&self, chat_id: String) -> Result<Vec<Message>, FirlError> {
+        let group = self.group(&chat_id)?;
+        let mut node = self.phone.node();
+        let lines = node.messages(group)?;
+        Ok(lines.into_iter().map(|l| message(&node, l)).collect())
+    }
+
+    /// Starts a chat with contacts. Everyone must have met everyone.
+    pub async fn create_chat(
+        &self,
+        name: String,
+        contact_ids: Vec<String>,
+    ) -> Result<Chat, FirlError> {
+        let members = contact_ids
+            .iter()
+            .map(|c| self.contact(c))
+            .collect::<Result<Vec<_>, _>>()?;
+        let phone = self.phone.clone();
+        run(async move {
+            let g = phone.create_group(&name, &members).await?;
+            let made = chat(&phone.node(), g);
+            made.ok_or(FirlError::NotFound)
+        })
+        .await
+    }
+
+    /// Adds a contact to a chat. Everyone in it must have met them.
+    pub async fn add_member(&self, chat_id: String, contact_id: String) -> Result<(), FirlError> {
+        let (group, newcomer) = (self.group(&chat_id)?, self.contact(&contact_id)?);
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.add_member(group, newcomer).await?) }).await
+    }
+
+    /// Sends a message. Returns once members in reach were told, which can
+    /// take a while if someone is away; they get it when they're back.
+    pub async fn send(&self, chat_id: String, text: String) -> Result<(), FirlError> {
+        let group = self.group(&chat_id)?;
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.send(group, &text).await?) }).await
+    }
+
+    /// Starts the background work (catching up, receiving, retrying) and
+    /// reports changes to `listener`. Calling it again replaces both.
+    pub fn start(&self, listener: Arc<dyn EventListener>) {
+        let mut background = self.background.lock().unwrap_or_else(|e| e.into_inner());
+        for task in background.drain(..) {
+            task.abort();
+        }
+        let (phone, watcher) = (self.phone.clone(), self.watcher.clone());
+        background.push(RUNTIME.spawn(async move {
+            phone.sync_all().await;
+            loop {
+                phone.step().await;
+                tokio::time::sleep(TICK).await;
+            }
+        }));
+        // Apart, so waiting for someone who is away doesn't delay these.
+        let retrying = self.phone.clone();
+        background.push(RUNTIME.spawn(async move {
+            loop {
+                retrying.retry().await;
+                tokio::time::sleep(TICK).await;
+            }
+        }));
+        let phone = self.phone.clone();
+        background.push(RUNTIME.spawn(async move {
+            loop {
+                let events: Vec<Event> = {
+                    let mut node = phone.node();
+                    let mut w = watcher.lock().unwrap_or_else(|e| e.into_inner());
+                    let changes = w.changes(&mut node);
+                    changes
+                        .into_iter()
+                        .filter_map(|e| event(&node, e))
+                        .collect()
+                };
+                // No lock is held here: the listener may call back.
+                for e in events {
+                    // A crash in the app's code mustn't end all later events.
+                    let call = std::panic::AssertUnwindSafe(|| listener.on_event(e));
+                    let _ = std::panic::catch_unwind(call);
+                }
+                tokio::time::sleep(TICK / 4).await;
+            }
+        }));
+    }
+
+    /// Stops the background work and the network. Everything is already
+    /// saved. Call it before opening the same folder again.
+    pub async fn stop(&self) {
+        for task in self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            task.abort();
+        }
+        let phone = self.phone.clone();
+        let _ = run(async move {
+            phone.net().close().await;
+            Ok(())
+        })
+        .await;
+    }
+}
+
+impl Drop for FirlNode {
+    fn drop(&mut self) {
+        for task in self
+            .background
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            task.abort();
+        }
+    }
+}
+
+/// **Dev only** (ADR 0033): software keys and pasted codes.
+#[cfg(feature = "dev")]
+#[uniffi::export]
+impl FirlNode {
+    /// Opens (or creates) the phone kept in `folder`. The keys sit in a
+    /// plain file there (K26). With `relay_only` it never connects directly.
+    #[uniffi::constructor]
+    pub async fn open_dev(
+        folder: String,
+        relay: Option<String>,
+        relay_only: bool,
+    ) -> Result<Arc<Self>, FirlError> {
+        run(async move {
+            let folder = std::path::PathBuf::from(folder);
+            let phone =
+                firl_node::host::open_dev_phone(&folder, relay.as_deref(), None, relay_only)
+                    .await
+                    .map_err(|e| FirlError::CannotStart {
+                        reason: e.to_string(),
+                    })?;
+            let watcher = Watcher::new(&mut phone.node());
+            Ok(Arc::new(FirlNode {
+                phone,
+                watcher: Arc::new(Mutex::new(watcher)),
+                background: Mutex::default(),
+            }))
+        })
+        .await
+    }
+
+    /// A meeting code to show or send (valid 2 minutes, works once).
+    pub fn meet_code(&self) -> Result<String, FirlError> {
+        let now = (firl_node::driver::system_clock())();
+        Ok(self.phone.node().meet_code(now)?)
+    }
+
+    /// Takes the other phone's code. Returns the new contact, or nothing if
+    /// they haven't taken this phone's code yet: their turn completes it,
+    /// and a [`Event::ContactAdded`] follows here.
+    pub async fn meet(&self, code: String) -> Result<Option<Person>, FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            let met = phone.meet(&code).await?;
+            let node = phone.node();
+            Ok(met.map(|c| person(&node, &c.id())))
+        })
+        .await
+    }
+
+    /// Where this phone can be reached without a relay, on this computer:
+    /// for [`FirlNode::reach_directly`] on another one, in tests.
+    pub fn local_address(&self) -> Option<String> {
+        let net = self.phone.net();
+        let port = net.local_addrs().iter().find(|a| a.is_ipv4())?.port();
+        Some(format!("{}@127.0.0.1:{port}", hex(&net.endpoint_id())))
+    }
+
+    /// Takes another phone's [`FirlNode::local_address`].
+    pub fn reach_directly(&self, address: String) -> Result<(), FirlError> {
+        let parse = || {
+            let (id, addr) = address.split_once('@')?;
+            let bytes: Vec<u8> = (0..id.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(id.get(i..i + 2)?, 16).ok())
+                .collect::<Option<_>>()?;
+            Some((<[u8; 32]>::try_from(bytes).ok()?, addr.parse().ok()?))
+        };
+        let (endpoint, addr) = parse().ok_or(FirlError::NotFound)?;
+        self.phone.net().add_direct(endpoint, addr);
+        Ok(())
+    }
+}

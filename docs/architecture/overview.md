@@ -40,7 +40,7 @@ Rust core
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3) | no | `Transport` + `Discovery` adapters |
 | `firl-node` | existing (one phone's state, sync over a `Transport`, dev meeting; fast track A.2) | no | orchestrator, commands/events/queries |
-| `firl-ffi` | planned | no | UniFFI facade |
+| `firl-ffi` | existing (prototype API, ADR 0035; fast track B.2) | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
 | `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4) | no | terminal client |
 | `firl-wake-server` | planned | no | stateless wake-up server |

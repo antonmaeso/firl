@@ -170,6 +170,12 @@ impl Sim {
 
     /// `i` and `j` meet with pasted codes (j pastes first).
     fn meet(&self, i: usize, j: usize) {
+        self.just_meet(i, j);
+        self.settle();
+    }
+
+    /// The same, without giving anyone time for background work.
+    fn just_meet(&self, i: usize, j: usize) {
         let now = self.now();
         let ci = self.d(i).node().meet_code(now).unwrap();
         let cj = self.d(j).node().meet_code(now).unwrap();
@@ -179,7 +185,6 @@ impl Sim {
         let c = block_on(self.d(i).meet(&cj)).unwrap().expect("met");
         assert_eq!(c.id(), self.id(j));
         assert!(self.d(j).node().contact(self.id(i)).is_some());
-        self.settle();
     }
 
     /// Everyone does their background work until nothing changes.
@@ -245,6 +250,55 @@ fn two_phones_meet_and_set_up_a_pairwise_session() {
     assert_eq!(sim.d(1).contacts().len(), 1);
     assert!(sim.d(0).node().outbox_peers().is_empty(), "Hello delivered");
     assert!(sim.d(1).node().outbox_peers().is_empty(), "reply delivered");
+}
+
+/// A group made right after meeting, before the other phone's background
+/// work delivered its Hello: without a session the maker refuses the sync,
+/// and nothing tried it again. Whose key is smaller decides who says Hello.
+#[test]
+fn a_group_made_right_after_meeting_arrives() {
+    let mut orders = BTreeSet::new();
+    while orders.len() < 2 {
+        let sim = Sim::new(2);
+        let maker_says_hello = sim.id(0) < sim.id(1);
+        if !orders.insert(maker_says_hello) {
+            continue;
+        }
+        sim.just_meet(0, 1);
+        let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+        block_on(sim.d(0).send(g, "hi")).unwrap();
+        sim.settle();
+        assert!(
+            sim.d(1).node().group(g).is_some(),
+            "no group (maker says Hello: {maker_says_hello})"
+        );
+        // Written before there was a session: locked for good (K40).
+        let first = if maker_says_hello { "hi" } else { "<locked>" };
+        block_on(sim.d(0).send(g, "hi again")).unwrap();
+        sim.settle();
+        assert_eq!(sim.texts(1, g), vec![first, "hi again"]);
+    }
+}
+
+/// The same when the Hello has to wait because the maker was out of reach.
+#[test]
+fn a_group_made_right_after_meeting_survives_a_bad_connection() {
+    let sim = loop {
+        let sim = Sim::new(2);
+        if sim.id(1) < sim.id(0) {
+            break sim;
+        }
+    };
+    sim.just_meet(0, 1);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.set_online(0, false);
+    sim.settle();
+    sim.set_online(0, true);
+    sim.later(60);
+    // `retry` comes first here: it runs apart from `step`.
+    block_on(sim.d(1).retry());
+    sim.settle();
+    assert!(sim.d(1).node().group(g).is_some(), "no group");
 }
 
 #[test]
@@ -791,4 +845,52 @@ fn overlapping_syncs_of_a_new_group_are_safe() {
     let report = sim.d(1).node().finish_sync(second, now);
     assert!(report.received > 0);
     assert!(sim.d(1).node().group(g).is_some());
+}
+
+/// Only what's new is reported, once, and not again after a restart.
+#[test]
+fn the_watcher_reports_each_change_once() {
+    use firl_node::watch::{Event, Watcher};
+    let mut sim = Sim::new(2);
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    sim.meet(0, 1);
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::ContactAdded(sim.id(0))]);
+
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.settle();
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::ChatAdded(g)]);
+
+    block_on(sim.d(0).send(g, "hi")).unwrap();
+    sim.settle();
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news[0], Event::ChatChanged(g));
+    assert!(
+        matches!(&news[1], Event::MessageReceived(id, l) if *id == g && l.text.as_deref() == Some("hi"))
+    );
+    assert_eq!(news.len(), 2);
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+
+    // One's own message changes the chat but isn't received.
+    block_on(sim.d(1).send(g, "hello")).unwrap();
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::ChatChanged(g)]);
+
+    sim.restart(1);
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+}
+
+/// A contact poking about a made-up group doesn't show up as a chat.
+#[test]
+fn the_watcher_ignores_groups_this_phone_isnt_in() {
+    use firl_node::watch::Watcher;
+    let (sim, _) = quiet_pair();
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    let made_up = GroupId([7; 32]);
+    let run = sim.d(1).node().begin_sync(made_up, Some(sim.id(0)));
+    assert!(sim.d(1).node().group(made_up).is_some(), "an empty copy");
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+    sim.d(1).node().finish_sync(run, sim.now());
 }

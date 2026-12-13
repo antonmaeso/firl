@@ -18,4 +18,15 @@ cargo build --release -p firl-cli
 if grep -qaE "testcode|TEST BUILD" target/release/firl; then
   echo "✗ the release firl contains test codes"; exit 1
 fi
-echo "✓ release builds have no hour-long test codes"
+
+# The app's library without `dev`: no software-key phones, no pasted codes
+# (ADR 0035).
+cargo build --release -p firl-ffi
+for lib in target/release/libfirl_ffi.so target/release/libfirl_ffi.dylib; do
+  [ -f "$lib" ] || continue
+  if grep -qaE "open_dev|meet_code|reach_directly" "$lib"; then
+    echo "✗ $lib contains dev-only calls"; exit 1
+  fi
+  grep -qa "create_chat" "$lib" || { echo "✗ $lib: can't find its calls, so this check is blind"; exit 1; }
+done
+echo "✓ release builds have no hour-long test codes and no dev-only calls"

@@ -41,6 +41,7 @@ packets over the network (ADR 0033).
 - `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
+- `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, chats and messages since the last look).
 - `host` (features `dev` + `host`): `open_dev_phone(dir, relay, bind, relay_only)`: a phone in a folder (software key and keys in a 0600 file, SQLCipher database, iroh endpoint), for `firl-cli`; `HostError`. Re-exports `GroupId`, `PublicKey`, `IrohNetHandle`.
 
 ## Commands / events
@@ -53,7 +54,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 
 ## Depends on / used by
 - **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`; with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`.
-- **Used by:** `firl-cli` (fast track A.4); `firl-ffi` later.
+- **Used by:** `firl-cli` (fast track A.4); `firl-ffi` (the Kotlin app).
 
 ## Invariants & security guarantees
 - Answers nothing to a stream whose cert isn't a valid cert of a contact naming the calling endpoint (`a_stranger_gets_no_answer`, `a_contacts_cert_from_another_endpoint_gets_no_answer`).
@@ -70,7 +71,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 `NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
 
 ## Testing
-- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, strangers and replayed certs.
+- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
