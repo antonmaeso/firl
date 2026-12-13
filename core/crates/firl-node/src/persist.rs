@@ -184,7 +184,8 @@ pub(crate) fn load(
         );
     }
     // Every group is rebuilt from its messages (the rules are
-    // deterministic). Each group is filled in one pass per group (K3).
+    // deterministic), inserting them one at a time in stored order; a
+    // batch insert is still open (K3).
     let mut groups: BTreeMap<GroupId, Group> = BTreeMap::new();
     for (_, v) in store.scan("messages", b"")? {
         let env: Envelope = from_frame(&v).map_err(|_| LoadError::Damaged("message"))?;
