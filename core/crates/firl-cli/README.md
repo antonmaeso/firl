@@ -28,7 +28,8 @@ The `firl` binary: `firl --dir <folder> [--relay <url>] [--relay-only] [--bind <
 `--relay-only` never connects directly, to prove a relay works.
 
 ## Commands / events
-The terminal commands above.
+The terminal commands above, and `testcode` with the feature `test-codes`
+(ADR 0034; only with `--profile testing`).
 
 ## Ports
 - **Uses:** everything through `firl-node` (`host`): `DeviceSigner` (software), `Store` (SQLCipher), `Transport` (iroh).

@@ -19,6 +19,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 type Phone = Arc<Driver<firl_node::IrohNetHandle>>;
 
+#[cfg(feature = "test-codes")]
+const TEST_HELP: &str = "
+  testcode                    TEST ONLY: a code valid for an hour, for other test builds";
+#[cfg(not(feature = "test-codes"))]
+const TEST_HELP: &str = "";
+
 const HELP: &str = "\
 commands:
   id                          this phone's key, endpoint and relay
@@ -143,7 +149,7 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
             .unwrap_or(0)
     };
     match cmd {
-        "help" => println!("{HELP}"),
+        "help" => println!("{HELP}{TEST_HELP}"),
         "quit" | "exit" => return Ok(false),
         "id" => {
             let node = phone.node();
@@ -162,6 +168,14 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
         "code" => {
             let code = phone.node().meet_code(now()).map_err(|e| e.to_string())?;
             println!("Your code (send it to the other phone; valid 2 minutes):\n{code}");
+        }
+        #[cfg(feature = "test-codes")]
+        "testcode" => {
+            let code = phone
+                .node()
+                .test_meet_code(now())
+                .map_err(|e| e.to_string())?;
+            println!("Your TEST code (valid 1 hour, while this stays open; works once):\n{code}");
         }
         "meet" => {
             let code = words.next().ok_or("paste their code after meet")?;
@@ -276,6 +290,8 @@ async fn main() {
         }
     };
     println!("firl (dev) — key {}. Type help.", short(&phone.node().id()));
+    #[cfg(feature = "test-codes")]
+    println!("TEST BUILD: accepts meeting codes that last an hour. Never ship it.");
     // Background: catch up on start, then every two seconds deliver what
     // waits, sync what contacts poked about, and print what arrived.
     let bg = phone.clone();

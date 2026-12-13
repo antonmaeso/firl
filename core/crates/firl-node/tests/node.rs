@@ -257,6 +257,71 @@ fn a_stale_meeting_code_is_refused() {
     assert!(block_on(sim.d(0).meet(&c1)).is_err());
 }
 
+/// ADR 0034: a build without `test-codes` can't even read a test code.
+#[cfg(not(feature = "test-codes"))]
+#[test]
+fn a_normal_build_refuses_a_test_code() {
+    let sim = Sim::new(2);
+    let c1 = sim.d(1).node().meet_code(sim.now()).unwrap();
+    sim.d(0).node().meet_code(sim.now()).unwrap();
+    let e = block_on(sim.d(0).meet(&format!("test-{c1}"))).unwrap_err();
+    assert_eq!(e.to_string(), "meeting failed: not a meeting code");
+}
+
+/// ADR 0034: hour-long codes, in builds made for testing only.
+#[cfg(feature = "test-codes")]
+mod test_codes {
+    use super::*;
+    use firl_node::meet::{QR_LIFETIME_SECS, TEST_CODE_LIFETIME_SECS};
+
+    #[test]
+    fn a_test_code_lasts_an_hour_and_no_longer() {
+        assert_eq!(TEST_CODE_LIFETIME_SECS, 3600);
+        for (wait, ok) in [
+            (TEST_CODE_LIFETIME_SECS, true),
+            (TEST_CODE_LIFETIME_SECS + 1, false),
+        ] {
+            let sim = Sim::new(2);
+            let c0 = sim.d(0).node().test_meet_code(sim.now()).unwrap();
+            let c1 = sim.d(1).node().test_meet_code(sim.now()).unwrap();
+            assert!(c0.starts_with("test-"));
+            sim.later(wait);
+            let first = block_on(sim.d(1).meet(&c0));
+            let second = block_on(sim.d(0).meet(&c1));
+            assert_eq!(first.is_ok(), ok);
+            assert_eq!(second.is_ok_and(|c| c.is_some()), ok);
+            assert_eq!(sim.d(1).node().contact(sim.id(0)).is_some(), ok);
+        }
+    }
+
+    #[test]
+    fn a_normal_code_still_expires_after_two_minutes() {
+        let sim = Sim::new(2);
+        let c1 = sim.d(1).node().meet_code(sim.now()).unwrap();
+        sim.d(0).node().test_meet_code(sim.now()).unwrap();
+        sim.later(QR_LIFETIME_SECS + 1);
+        let e = block_on(sim.d(0).meet(&c1)).unwrap_err();
+        assert_eq!(e.to_string(), "meeting failed: code expired");
+    }
+
+    /// Someone puts the test label on a normal code to use it later. The
+    /// phone that showed it knows better.
+    #[test]
+    fn a_relabelled_code_is_refused_by_its_owner() {
+        let sim = Sim::new(2);
+        let c0 = sim.d(0).node().test_meet_code(sim.now()).unwrap();
+        let c1 = sim.d(1).node().meet_code(sim.now()).unwrap();
+        assert!(block_on(sim.d(1).meet(&c0)).unwrap().is_none());
+        sim.later(10 * 60);
+        assert!(block_on(sim.d(0).meet(&format!("test-{c1}")))
+            .unwrap()
+            .is_none());
+        for (i, j) in [(0, 1), (1, 0)] {
+            assert!(sim.d(i).node().contact(sim.id(j)).is_none());
+        }
+    }
+}
+
 #[test]
 fn three_friends_chat_in_a_group() {
     let (sim, g) = group_of_three();

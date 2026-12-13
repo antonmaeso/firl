@@ -32,4 +32,25 @@ for cfg in ROOT.glob("**/.cargo/config*"):
 for src in ROOT.glob("core/crates/*/src/**/*.rs"):
     if "__getrandom_v03_custom" in src.read_text() and src.relative_to(ROOT).parts[2] != "firl-prototype":
         errors.append(f"{src.relative_to(ROOT)}: only firl-prototype may hold the seeded getrandom hook")
+# Hour-long meeting codes (ADR 0034): only these two lines may name the
+# feature, so nothing turns it on by default, and the release profile must
+# keep refusing it.
+TEST_CODES = {
+    "core/crates/firl-node/Cargo.toml": 'test-codes = ["dev"]',
+    "core/crates/firl-cli/Cargo.toml": 'test-codes = ["firl-node/test-codes"]',
+}
+for manifest in [ROOT / "core/Cargo.toml", *ROOT.glob("core/crates/*/Cargo.toml")]:
+    name = str(manifest.relative_to(ROOT))
+    section = ""
+    for line in manifest.read_text().splitlines():
+        line = line.split("#")[0].strip()
+        if line.startswith("["):
+            section = line
+        if "test-codes" in line and line != TEST_CODES.get(name):
+            errors.append(f"{name}: `{line}` must not turn on test-codes (ADR 0034)")
+        if section.startswith("[profile.release") and "debug-assertions" in line:
+            errors.append(f"{name}: the release profile must not set debug-assertions (it keeps test-codes out, ADR 0034)")
+for f in (ROOT / "app").glob("**/*"):
+    if f.is_file() and f.suffix in {".kts", ".gradle", ".sh", ".toml", ".properties"} and "test-codes" in f.read_text(errors="ignore"):
+        errors.append(f"{f.relative_to(ROOT)}: the app must not use test-codes (ADR 0034)")
 fail(errors, "crate dependency boundaries")

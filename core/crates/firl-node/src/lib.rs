@@ -10,6 +10,13 @@
 
 #![deny(missing_docs)]
 
+// ADR 0034: hour-long meeting codes must never reach a release build.
+#[cfg(all(feature = "test-codes", not(debug_assertions)))]
+compile_error!(
+    "`test-codes` is for testing only and can't be in a release build; \
+     use `--profile testing` instead of `--release`"
+);
+
 pub mod driver;
 #[cfg(all(feature = "dev", feature = "host"))]
 pub mod host;

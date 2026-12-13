@@ -30,6 +30,11 @@ jobs:
       - run: cargo nextest run --workspace
       # firl-node's network tests need its dev-only meeting (ADR 0033).
       - run: cargo nextest run -p firl-node --features dev
+      # Hour-long meeting codes: they work in test builds, never in release
+      # ones (ADR 0034).
+      - run: cargo clippy -p firl-node -p firl-cli --features firl-cli/test-codes --all-targets -- -D warnings
+      - run: cargo nextest run -p firl-node --features test-codes
+      - run: ../scripts/check-test-codes.sh
       - run: cargo audit
 
   seeded-sim:
