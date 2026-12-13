@@ -57,7 +57,7 @@ and its findings go to `known-issues.md` and the Gate 1 review.
 | B.1 | S1 on a real phone | Rust result shown on a phone |
 | B.2 | Minimal UniFFI surface (slice of 1.12): start node, meet, send, chats, new-message events | Kotlin tests pass against it |
 | B.3 | Android shell, `dev` variant only: software keys, QR show/scan or paste, chats list, chat, new group (built: `app/`, ADR 0036; manual cases B1–B10) | Two phones meet by QR and chat through the Pi, on Wi-Fi and on mobile data |
-| B.4 | `firl-store-sqlcipher` for `aarch64-linux-android` (K27); dev-only fallback store if it fails | Builds and keeps state across restarts on a phone |
+| B.4 | `firl-store-sqlcipher` for `aarch64-linux-android` (K27); dev-only fallback store if it fails. Since B.3 the app already opens its state in this store (`firl_node::host::open_dev_phone`) and CI builds it for Android; left: see it on a phone (manual case B9) and close K27 | Builds and keeps state across restarts on a phone |
 
 ### Deferred until after the prototype
 1.10's 10k-run gate, 1.11, the full 1.12 review, the Gate 1 review decisions

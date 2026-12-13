@@ -17,6 +17,7 @@ Install only what the section you want needs.
 | Doc checks | Python 3.9+ (already on macOS and most Linux) |
 | Faster test runner (optional; CI uses it) | `cargo install cargo-nextest --locked` |
 | Spike S1 on the desktop | A JDK 17+ and Gradle: `brew install gradle` (Mac) or `sdk install gradle` (Linux, via SDKMAN). The spike builds with Java 21: Gradle downloads it if it is missing (or `brew install --cask temurin@21`) |
+| The Android app (`app/`) | Android Studio + NDK, Rust's Android targets, `cargo-ndk`, `adb` and Java on `PATH` (§5, One-time setup) |
 | Spike S1 on a phone | Android Studio + NDK, `rustup target add aarch64-linux-android`, `cargo install cargo-ndk` (see `spikes/s1-uniffi/README.md`) |
 
 ## 1. Automated checks (run before every change is "done")
@@ -28,17 +29,12 @@ cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets 
 python3 scripts/check-docs.py && python3 scripts/check-deps.py && python3 scripts/gen-deps.py --check && python3 scripts/check-flows.py
 ```
 
-Expected: no clippy warnings, **258 tests passed**, and four lines starting
-with ✓. The tests by crate: `firl-prototype` 74 (16 `scenarios`, 10 `parents`,
-4 `signing`, 7 `wire`, 16 `rules`, 6 `recovery`, 9 `encryption`, 6 `restart`),
-`firl-engine` 16 (`sessions`: Olm/Megolm, rotation, binding, replay, save/restore),
-`firl-store-sqlcipher` 6 (contract, nothing readable on disk, wrong key), `firl-rules` 33 (17 `group`,
-15 `keys`, 1 convergence property test over 256 random concurrent histories,
-~10 s), `firl-crypto` 32 (16 unit incl. RFC 6979 vectors, 7 property tests,
-9 recovery-key tests), `firl-protocol` 81 (3 unit, 20 wire incl.
-3 property tests, 5 records, 17 key records, 18 revocation records,
-7 recovery records, 6 device records, 5 record property tests), `firl-ports` 10 (5 unit, 4 `DeviceSigner` contract, 1 `Store` contract),
-`firl-types` 6.
+Expected: no clippy warnings, **all tests passed** (373 on 2026-12-13, in
+12 crates; `cargo test` prints a `test result` line per test file), and four
+lines starting with ✓. CI also runs `firl-node` with the `dev` and
+`test-codes` features, and `cargo audit`. The slowest are the random
+simulator runs (`firl-prototype`, `random_runs`) and the convergence property
+test (`firl-rules`, ~10 s).
 
 Run one crate (the `firl-ports` contract tests need the `dev` feature):
 ```bash
@@ -295,14 +291,53 @@ the Pi. Not for real use (ADR 0036).
 
 ### One-time setup
 1. Android Studio: **Settings → Languages & Frameworks → Android SDK → SDK
-   Tools**, tick **NDK (Side by side)**, Apply.
-2. Rust for phones:
+   Tools**, tick **NDK (Side by side)** and **Android SDK Platform-Tools**
+   (that is `adb`), Apply.
+2. Put `adb` and Java on the terminal's path. Android Studio installs `adb`
+   but doesn't add it to `PATH`, and `./gradlew` needs a Java (17 or newer;
+   CI uses 21). The Java that comes with Android Studio is enough. On a Mac,
+   add to `~/.zshrc`, then open a new terminal:
+   ```bash
+   export ANDROID_HOME="$HOME/Library/Android/sdk"
+   export PATH="$PATH:$ANDROID_HOME/platform-tools"
+   export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+   ```
+   On Linux the SDK is in `~/Android/Sdk` and Android Studio's Java in
+   `<where you unpacked it>/jbr`. Check with `adb version` and
+   `java -version`. Or install a Java 21 yourself:
+   `brew install --cask temurin@21` (Mac; then
+   `export JAVA_HOME="$(/usr/libexec/java_home -v 21)"`) or
+   `sudo apt install openjdk-21-jdk` (Linux). `scripts/build-android.sh` finds
+   the newest NDK by itself (or set `ANDROID_NDK_HOME`).
+3. Rust for phones:
    ```bash
    rustup target add aarch64-linux-android x86_64-linux-android
    cargo install cargo-ndk
    ```
-3. On each phone: **Settings → About phone →** tap **Build number** 7 times,
-   then **Developer options → USB debugging** on.
+4. On each phone: **Settings → About phone →** tap **Build number** 7 times,
+   then **Developer options → USB debugging** on. Plug it in with a cable
+   and accept the prompt on the phone; `adb devices` lists it as `device`
+   (`unauthorized` means the prompt is still waiting).
+
+### Phones over Wi-Fi instead of a cable (Android 11+)
+The phone and the computer must be on the same Wi-Fi.
+1. On the phone: **Developer options → Wireless debugging** on, then tap
+   **Pair device with pairing code**. It shows an address, e.g.
+   `192.168.1.23:37099`, and a six-digit code.
+2. On the computer, with that address and code:
+   ```bash
+   adb pair 192.168.1.23:37099
+   ```
+3. The **Wireless debugging** screen itself shows another address (a
+   different port, e.g. `192.168.1.23:41235`); connect to that one:
+   ```bash
+   adb connect 192.168.1.23:41235
+   adb devices
+   ```
+Pairing is kept; after the phone restarts or Wi-Fi changes, only step 3 is
+needed again (the port changes each time). The offline case of
+`scripts/phone-tests.py` (B8) needs one phone on a cable, because switching
+its Wi-Fi off also cuts wireless adb.
 
 ### Build and install
 ```bash
@@ -317,12 +352,28 @@ cd app && ./gradlew installDevDebug          # every phone plugged in
 ```
 Rebuild with `scripts/build-android.sh` after any change in `core/`.
 
-Without building: every CI run of a pull request keeps the APK for 14 days
-(**Actions → the run → Artifacts → firl-dev-apk**); install it with
-`adb install -r app-dev-debug.apk`.
+### Without building: the APK from CI
+Every CI run (each push to any branch, `main` included, and each pull
+request) keeps the dev APK for 14 days. Downloading needs a GitHub sign-in.
+- **In the browser:** GitHub → **Actions** → the **ci** workflow → a green
+  run (for the latest `main`, filter by branch `main`) → **Artifacts** at the
+  bottom of its summary → **firl-dev-apk**. That downloads
+  `firl-dev-apk.zip`; unzip it to get `app-dev-debug.apk`.
+- **In a terminal** with the GitHub CLI (`brew install gh`, then
+  `gh auth login`); this unzips by itself:
+  ```bash
+  RUN=$(gh run list -R antonmaeso/firl -w ci -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+  gh run download "$RUN" -R antonmaeso/firl -n firl-dev-apk -D /tmp/firl-apk
+  ```
+
+Then, with each phone connected (`adb devices`; with two, pick one with
+`-s <serial>`):
+```bash
+adb install -r /tmp/firl-apk/app-dev-debug.apk
+```
 If that says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed one was built
-on another computer (K42): `adb uninstall dev.firl.dev` first, which deletes
-firl's contacts and chats on that phone.
+on another computer or by another CI run (K42): `adb uninstall dev.firl.dev`
+first, which deletes firl's contacts and chats on that phone.
 
 ### Use it
 1. Start the relay on the Pi (§4). On each phone, first screen: type the
@@ -346,4 +397,9 @@ Logs: Android Studio **Logcat**, or `adb logcat --pid=$(adb shell pidof dev.firl
 | `cargo ndk`: "Could not find any NDK" | Install the NDK in Android Studio (SDK Tools tab) and set `ANDROID_NDK_HOME` (see `spikes/s1-uniffi/README.md`) |
 | Kotlin: `Unresolved reference: uniffi` | The bindings weren't generated into `app/src/main/java/uniffi/`; re-run `build-rust.sh`, then **File → Sync Project with Gradle Files** |
 | Checksum / "UniFFI API checksum mismatch" | The `.so` and the generated Kotlin are from different builds; re-run `build-rust.sh` (it does both) |
+| `adb: command not found` | Put the platform tools on `PATH` (§5, One-time setup, step 2) |
+| `Unable to locate a Java Runtime` / `JAVA_HOME is not set` from `./gradlew` | Set `JAVA_HOME` (§5, step 2), then open a new terminal |
+| `/usr/libexec/java_home -v 17` finds nothing after `brew install openjdk@17` | Homebrew's `openjdk` isn't registered with macOS; use Android Studio's Java or `brew install --cask temurin@21` (§5, step 2) |
+| `adb devices` shows `unauthorized` | Unlock the phone and accept the USB debugging prompt; if none appears, **Developer options → Revoke USB debugging authorizations** and plug in again |
+| `adb pair` says `Failed: Wrong password` or times out | Use the address and code from the **Pair device with pairing code** popup, not the main Wireless debugging screen; same Wi-Fi on both |
 | `check-docs.py` fails | Read the message: it names the file and the missing heading or doc |

@@ -546,14 +546,8 @@ In short: Phase 0 experiments → Rust core v2 → networking & devnet → Andro
 MVP app → friends test (**MVP**) → v1 features → security audit → Android launch
 → iPhone.
 
----|---|---|
-| **0. Spikes** (~1–2 wks) | UniFFI "hello" in a Compose app; Android Keystore signing called from Rust; iroh running on an Android phone; **iPhone link test:** Rust core → Kotlin/Native (Gobley) → a Compose Multiplatform screen on an iPhone, plus Secure Enclave signing | A signature from the Android phone's hardware key verifies on a laptop, and a "decide KMP vs SwiftUI for iPhone" note is written from the iPhone test |
-| **1. Core v2** | `DeviceSigner` trait + P-256; key rotation + revocation records; approval revocation; ordering rules; SQLCipher storage; vodozemac; protocol versioning; expanded simulator + property tests | All rules covered by laptop tests, fuzzers running |
-| **2. Transports** | iroh transport, Bluetooth `Transport` trait, Noise meeting handshake, CLI app, docker scenarios | Full chat works between CLI "phones" through a local relay |
-| **3. App MVP** | Onboarding (keys, recovery QR), meet flow, contacts, groups, chat, parent dashboard, push | Two real phones of each platform can meet, chat, go offline and catch up |
-| **4. Hardening** | Threat model, fuzzing in CI, attestation, abuse reporting, external audit | Audit findings fixed |
-| **5. Beta** | TestFlight + Play closed test (≥14 days) | Crash-free and no security issues from testers |
-| **6. Launch** | Store listings, staged rollout | 🚀 |
+Since 2026-12-12 a fast track to a working prototype (two computers, then two
+Android phones, through a Raspberry Pi relay) comes first: `ROADMAP.md` §1a.
 
 ---
 
@@ -665,7 +659,8 @@ Containers: **Rancher Desktop** (already installed). In Rancher Desktop →
 Preferences → Container Engine, choose **dockerd (moby)** so the normal `docker`
 and `docker compose` commands work.
 ```bash
-brew install scrcpy openjdk@17
+brew install scrcpy
+brew install --cask temurin@21
 ```
 
 Maestro (UI test runner):
@@ -681,13 +676,18 @@ Then, by hand:
 2. **Android Studio** → SDK Manager → SDK Tools: tick **NDK (Side by side)** and
    **Android SDK Platform-Tools**. Then Device Manager → create an emulator
    (a recent Pixel, ARM image).
-3. Add to `~/.zshrc` (adjust the NDK version to the one installed):
+3. Add to `~/.zshrc` (adjust the NDK version to the one installed), then
+   open a new terminal and check with `adb version` and `java -version`:
    ```bash
    export ANDROID_HOME="$HOME/Library/Android/sdk"
    export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<version>"
    export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
-   export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+   export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
    ```
+   Java 21 is what CI and the S1 spike use. Homebrew's `openjdk` formula
+   isn't found by `java_home`; the `temurin@21` cask is. Android Studio's
+   own Java works too: `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`.
+   Phones over Wi-Fi instead of a cable: `docs/running.md` §5.
 4. **Rancher Desktop** (already installed): set the container engine to
    **dockerd (moby)** as above, and give it at least 4 GB of memory.
 5. Editors:

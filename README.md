@@ -4,7 +4,10 @@ A peer-to-peer chat app where you can only talk to people you've met in
 person. Groups require everyone to have met everyone, and parents can opt in
 to approve their child's contacts.
 
-**Status:** Phase 0 (foundations and experiments). See `docs/ROADMAP.md`.
+**Status:** fast track to a working prototype (`docs/ROADMAP.md` §1a):
+two computers chat through a Raspberry Pi relay (milestone A), and a dev-only
+Android app meets and chats on two phones (B.3). Next: B.4, state kept
+across restarts on a phone. Then Phase 1 resumes (1.11 fuzzing, 1.12, Gate 1).
 
 | Where | What |
 |---|---|
@@ -16,16 +19,16 @@ to approve their child's contacts.
 | `docs/adr/` | Architecture decision records |
 | `CLAUDE.md` | Rules for AI agents (and a good checklist for humans) |
 | `core/` | Rust workspace |
-| `app/` | Android app (Phase 3) |
+| `app/` | Android app: dev-only shell for now (fast track B.3, ADR 0036) |
 | `spikes/` | Phase 0 throwaway experiments |
 | `devnet/` | Local test network (Phase 2) |
-| `scripts/` | Doc and boundary checks |
+| `scripts/` | Doc and boundary checks, Android build, test drivers |
 
 ## Quick start
 ```bash
 cd core && cargo run --example demo
 ```
-More (spikes, phones, troubleshooting): `docs/running.md`.
+More (two computers, the Android app on phones, troubleshooting): `docs/running.md`.
 
 ## Quick checks
 ```bash

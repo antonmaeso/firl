@@ -70,10 +70,16 @@ cd core && cargo fmt --all -- --check && cargo clippy --workspace --all-targets 
 ```bash
 python3 scripts/check-docs.py && python3 scripts/check-deps.py && python3 scripts/gen-deps.py --check && python3 scripts/check-flows.py
 ```
-If `app/` or the FFI changed (from Phase 3):
+If the FFI changed:
 ```bash
-cd app && ./gradlew test konsistTest
+scripts/test-ffi.sh
 ```
+If `app/` or the FFI changed (the app exists since fast track B.3; Android
+parts need the Android SDK, so may only build in CI):
+```bash
+scripts/build-android.sh && cd app && ./gradlew test konsistTest assembleDevDebug
+```
+From Phase 3 (instrumented and Maestro tests don't exist yet):
 ```bash
 cd app && ./gradlew connectedCheck
 ```
