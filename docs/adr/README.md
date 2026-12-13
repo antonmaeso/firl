@@ -40,3 +40,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0034](0034-hour-long-test-codes.md) | Meeting codes that last an hour, in test builds only | no |
 | [0035](0035-uniffi-facade.md) | The Kotlin app calls the core through one small UniFFI object | no |
 | [0036](0036-android-dev-shell.md) | The Android prototype is a dev-only shell over the UniFFI object | no |
+| [0037](0037-meet-by-touch.md) | People meet by touching phones (NFC), not by scanning (**proposed**) | step 2 |

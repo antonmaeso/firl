@@ -7,7 +7,7 @@ without anyone choosing which phone goes first?
 small swap. 4 KB takes too long to hold still for.
 
 Throwaway code, not part of `app/` or `core/`. It sends random bytes, no keys.
-Nothing in firl's design changes until an ADR is agreed.
+Nothing in firl's design changes until ADR 0037 is agreed.
 
 ## How it works
 NFC has a reader, which speaks first, and a card, which answers. Android by
