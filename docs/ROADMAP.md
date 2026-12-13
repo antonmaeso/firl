@@ -193,6 +193,13 @@ Each experiment ("spike") is small, throwaway code, with a clear pass/fail check
   Multiplatform. If it was painful or fragile, iPhone = SwiftUI + UniFFI Swift
   bindings. Either way, Phases 1–8 are unaffected.
 
+### 0.7 Spike S6: meeting by touching phones (NFC)
+- Could replace the QR scan (and Bluetooth) of `PLAN.md` §6 on Android. An
+  ADR decides after the spike; until then the plan stands.
+- One touch: the phones settle who reads, then swap 400 bytes and 4 KB each way.
+- **Pass:** 19 of 20 touches finish on both phones, typically under 1.5 s
+  (`spikes/s6-nfc/README.md`).
+
 ### Gate 0
 - [ ] S1–S4 pass (S5 produces a written decision, whichever way it goes)
 - [ ] Project layout and CI in place
