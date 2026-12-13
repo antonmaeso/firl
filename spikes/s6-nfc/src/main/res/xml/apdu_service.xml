@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/app"
+    android:requireDeviceUnlock="false">
+    <!-- F0 (private) + "FIRLS6" -->
+    <aid-group android:category="other" android:description="@string/app">
+        <aid-filter android:name="F04649524C5336" />
+    </aid-group>
+</host-apdu-service>

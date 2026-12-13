@@ -16,6 +16,7 @@ import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.groups.NewGroupScreen
 import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.SetupScreen
+import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -68,7 +69,7 @@ private fun Screens() {
             )
         }
         composable(Routes.MEET) {
-            MeetScreen(koinViewModel(), koinInject<QrScanner>()) { nav.popBackStack() }
+            MeetScreen(koinViewModel(), koinInject<QrScanner>(), koinInject<PhoneTouch>()) { nav.popBackStack() }
         }
         composable(Routes.NEW_CHAT) {
             NewGroupScreen(koinViewModel(), onBack = { nav.popBackStack() }) { id ->

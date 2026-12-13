@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.firl.domain.Change
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Person
+import dev.firl.platform.TouchProblem
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
@@ -104,7 +105,7 @@ class MeetViewModelTest {
         assertEquals("code-2", model.ui.value.myCode)
         assertEquals(null, model.ui.value.status)
         assertEquals(null, model.ui.value.secondsLeft)
-        assertEquals("Time ran out: take each other's code again", model.ui.value.problem)
+        assertEquals("Time ran out: start again on both phones", model.ui.value.problem)
     }
 
     @Test
@@ -138,6 +139,141 @@ class MeetViewModelTest {
         assertEquals("Met contact-bb", model.ui.value.status)
         assertEquals(null, model.ui.value.secondsLeft)
         assertEquals(null, model.ui.value.problem)
+    }
+
+    // Meeting by touch (ADR 0037).
+
+    private val bo = Person("cc", "contact-cc", false)
+    private fun hexPhone() = FakeMessenger().apply {
+        codeText = { "%04x".format(it) }
+        ownerOf["beef"] = ana
+        ownerOf["beef01"] = ana
+        ownerOf["cafe"] = bo
+    }
+    private fun bytes(hex: String) = hex.hexToByteArray()
+
+    /** 🔒 A touch alone takes nothing: the person has to confirm. */
+    @Test
+    fun aTouchAsksFirst() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        runCurrent()
+        assertEquals("0002", model.codeForTouch()?.toHexString(), "a fresh code for every touch")
+        model.touched(bytes("beef"))
+        runCurrent()
+        assertEquals(ana, model.ui.value.confirm)
+        assertEquals(phone.me.firstName, model.ui.value.myName)
+        assertEquals(110, model.ui.value.secondsLeft)
+        assertEquals(emptyList(), phone.taken)
+        assertEquals("0002", model.codeForTouch()?.toHexString(), "the same one while they may still need it")
+        model.confirm()
+        runCurrent()
+        assertEquals(listOf("beef"), phone.taken)
+        assertEquals(null, model.ui.value.confirm)
+        assertEquals("Waiting for contact-bb to confirm", model.ui.value.status)
+        phone.emit(Change.ContactAdded(ana))
+        runCurrent()
+        assertEquals("Met contact-bb", model.ui.value.status)
+        assertEquals(null, model.ui.value.secondsLeft)
+    }
+
+    @Test
+    fun confirmingSecondMeetsAtOnce() = meetTest {
+        val phone = hexPhone().apply { codesOf["beef"] = ana }
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.confirm()
+        runCurrent()
+        assertEquals("Met contact-bb", model.ui.value.status)
+    }
+
+    /** 🔒 Someone else can't change who is on the screen just before the tap. */
+    @Test
+    fun anotherTouchCantSwapThePerson() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.touched(bytes("cafe"))
+        runCurrent()
+        assertEquals(ana, model.ui.value.confirm)
+        model.confirm()
+        runCurrent()
+        model.touched(bytes("cafe"))
+        runCurrent()
+        assertEquals(null, model.ui.value.confirm, "nor while waiting for the first one")
+        assertEquals(listOf("beef"), phone.taken)
+    }
+
+    /** They started again, so their code is new; a mere second touch changes nothing. */
+    @Test
+    fun theSamePersonMayTouchAgain() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.confirm()
+        runCurrent()
+        model.touched(bytes("beef"))
+        runCurrent()
+        assertEquals("Waiting for contact-bb to confirm", model.ui.value.status)
+        model.touched(bytes("beef01"))
+        runCurrent()
+        assertEquals(ana, model.ui.value.confirm)
+        model.confirm()
+        runCurrent()
+        assertEquals(listOf("beef", "beef01"), phone.taken)
+    }
+
+    /** 🔒 Saying no takes nothing, and the code they were given is dead. */
+    @Test
+    fun notThemDropsIt() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        runCurrent()
+        model.codeForTouch()
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.notThem()
+        runCurrent()
+        assertEquals(null, model.ui.value.confirm)
+        assertEquals(null, model.ui.value.secondsLeft)
+        assertEquals("0003", model.ui.value.myCode)
+        model.confirm() // a late tap
+        runCurrent()
+        assertEquals(emptyList(), phone.taken)
+    }
+
+    @Test
+    fun askingEndsWithTheCode() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        advanceTimeBy(120_001)
+        assertEquals(null, model.ui.value.confirm)
+        assertEquals("Time ran out: start again on both phones", model.ui.value.problem)
+        assertEquals(emptyList(), phone.taken)
+    }
+
+    @Test
+    fun aTouchThatGaveNothingSaysWhatToDo() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        runCurrent()
+        model.touchFailed(TouchProblem.BROKEN)
+        assertEquals("Too quick: touch again and hold still", model.ui.value.problem)
+        model.touchFailed(TouchProblem.NOT_READY)
+        assertEquals("Open “Meet someone” on the other phone too", model.ui.value.problem)
+        model.touched(bytes("0bad"))
+        runCurrent()
+        assertEquals("Meeting failed: not a meeting code", model.ui.value.problem)
+        assertEquals(null, model.ui.value.confirm)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.touchFailed(TouchProblem.BROKEN)
+        assertEquals(null, model.ui.value.problem, "they have each other's code already")
     }
 
     @Test

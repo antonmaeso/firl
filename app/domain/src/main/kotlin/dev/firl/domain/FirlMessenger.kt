@@ -40,6 +40,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override fun meetCode(): String = translate { node.meetCode() }
 
+    override fun whoseCode(code: String): Person = translate { node.whoseCode(code.trim()).toDomain() }
+
     override suspend fun meet(code: String): Person? = translate { node.meet(code.trim())?.toDomain() }
 }
 

@@ -21,7 +21,7 @@ what counts as new (`firl_node::watch`); the app's screens and Flows
 
 ## Public API
 - `FirlNode`: `me`, `contacts`, `chats`, `messages(chat_id)`, `create_chat`, `add_member`, `send`, `start(listener)`, `stop`.
-- Feature `dev` only: `FirlNode::open_dev(folder, relay, relay_only)`, `meet_code`, `meet(code)`, and for tests without a relay `local_address`, `reach_directly`.
+- Feature `dev` only: `FirlNode::open_dev(folder, relay, relay_only)`, `meet_code`, `whose_code(code)` (asks, takes nothing), `meet(code)`, and for tests without a relay `local_address`, `reach_directly`.
 - Records `Person`, `Chat`, `Message`; `FirlError`.
 - Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files.
 
@@ -55,4 +55,4 @@ messages already there when the phone was opened).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`.
-- ADRs: 0033, 0035.
+- ADRs: 0033, 0035, 0037.

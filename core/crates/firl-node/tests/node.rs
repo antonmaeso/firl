@@ -317,6 +317,44 @@ fn a_code_replaced_between_the_scans_only_needs_another_scan() {
     assert_eq!(sim.d(1).node().contacts().count(), 1);
 }
 
+/// ADR 0037: after a touch the app shows who it was, and only a tap on
+/// Confirm takes the code.
+#[test]
+fn asking_whose_code_it_is_signs_and_starts_nothing() {
+    let sim = Sim::new(2);
+    let c0 = sim.d(0).node().meet_code(sim.now()).unwrap();
+    let c1 = sim.d(1).node().meet_code(sim.now()).unwrap();
+    let (key, name) = sim.d(0).node().whose_code(&c1, sim.now()).unwrap();
+    assert_eq!(key, sim.d(1).node().id());
+    // Phone 1 takes phone 0's code: refused, phone 0 hasn't taken phone 1's.
+    assert!(block_on(sim.d(1).meet(&c0)).unwrap().is_none());
+    assert_eq!(sim.d(0).node().contacts().count(), 0);
+    assert_eq!(sim.d(1).node().contacts().count(), 0);
+    let met = block_on(sim.d(0).meet(&c1)).unwrap().unwrap();
+    assert_eq!((met.id(), met.name), (key, name));
+}
+
+/// 🔒 Nobody is shown for a code that couldn't be taken anyway.
+#[test]
+fn a_bad_code_is_nobodys() {
+    let sim = Sim::new(2);
+    let mine = sim.d(0).node().meet_code(sim.now()).unwrap();
+    let theirs = sim.d(1).node().meet_code(sim.now()).unwrap();
+    let why = |code: &str| {
+        let r = sim.d(0).node().whose_code(code, sim.now());
+        r.unwrap_err().to_string()
+    };
+    assert_eq!(why("nonsense"), "meeting failed: not a meeting code");
+    assert_eq!(why(&mine), "meeting failed: that's your own code");
+    // Someone else's key put into a real code: the parts no longer match.
+    let key = |code: &str| code[2..68].to_string();
+    let forged = theirs.replacen(&key(&theirs), &key(&mine), 1);
+    assert_ne!(forged, theirs);
+    assert_eq!(why(&forged), "meeting failed: code doesn't check out");
+    sim.clock.fetch_add(121, Ordering::SeqCst);
+    assert_eq!(why(&theirs), "meeting failed: code expired");
+}
+
 /// The app's QR codes are in capitals, which QR packs tighter.
 #[test]
 fn a_code_in_capitals_is_the_same_code() {

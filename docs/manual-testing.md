@@ -87,6 +87,22 @@ S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
 `spikes/s1-uniffi/README.md` → Findings and tick the S1 gate in
 `docs/ROADMAP.md`.
 
+## Meeting by touch (dev build, ADR 0037)
+
+Two phones A and B with NFC on, the relay running, both on **Meet someone**.
+A touch can't be automated: these are always by hand. Cases on, if you use them.
+
+| # | Steps | Expected |
+|---|---|---|
+| T1 🔒 | Touch them back to back until both ask. Compare the names: each phone also shows its owner's | "Is this contact-…?" on both, names matching crosswise; 0 contacts until confirmed |
+| T2 | After T1, **Confirm** on A, then on B | A: "Waiting for contact-… to confirm"; then both "Met contact-…", 1 contact each |
+| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | B is back to its code at once; A waits, then "Time ran out: start again on both phones"; nobody is added |
+| T4 | Pull the phones apart at once | "Too quick: touch again and hold still", or nothing; the next touch works |
+| T5 🔒 | B on the chats screen, A on Meet someone; touch | A: "Open “Meet someone” on the other phone too", or nothing; B shows nothing |
+| T6 🔒 | Three phones: A asks about B; touch A with C before tapping | A still asks about B |
+| T7 | Switch NFC off on A, then on again, without closing firl | A says "NFC is off", then "Touch phones to meet"; a touch works |
+| T8 | Meet by touch 10 times (**Not them** each time) | Note how many touches worked at once |
+
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
@@ -99,7 +115,7 @@ mobile data (B7), B11, and how it feels.
 | # | Steps | Expected |
 |---|---|---|
 | B1 | Install on A and B, type the relay, **Start** | Chats screen: "You are me · 0 contacts" |
-| B2 | A: **Meet someone**, B: **Meet someone**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code" and about how long is left, then both "Met contact-…"; the chats screen says 1 contact |
+| B2 | A and B: **Meet someone**, **Use a code instead**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code" and about how long is left, then both "Met contact-…"; the chats screen says 1 contact |
 | B3 | Same as B2, but copy A's code and paste it on B (e.g. through a note app), and back | Same result |
 | B4 🔒 | On B, take a code A showed more than 2 minutes ago (a screenshot) | "Meeting failed"; no contact |
 | B5 | A: **New chat**, tick B, **Start chat**, write "hello" | The chat opens on A; within a few seconds it appears on B with "hello" |
@@ -108,7 +124,7 @@ mobile data (B7), B11, and how it feels.
 | B8 | B in airplane mode; A writes twice; B back online and opens the app | B gets both, in order |
 | B9 | Close B from recents, reopen | Opens straight to the chats; old messages there, not shown as new |
 | B10 🔒 | Three phones: A met B and C, B and C haven't met; A starts a chat with B and C | "Not allowed: …"; no chat appears anywhere |
-| B11 | Like B2, but after B scanned A, wait until B says the time ran out, then scan both ways again | B keeps its QR code until then, and says "Time ran out: take each other's code again"; the second try meets |
+| B11 | Like B2, but after B scanned A, wait until B says the time ran out, then scan both ways again | B keeps its QR code until then, and says "Time ran out: start again on both phones"; the second try meets |
 | B12 | Open each screen in light, then dark mode (system setting) | Navy top bar with a gold line under it, serif titles; maroon buttons, my messages maroon and theirs on paper; light status-bar icons; all text readable in both modes |
 
 ---
