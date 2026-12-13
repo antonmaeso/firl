@@ -170,6 +170,12 @@ impl Sim {
 
     /// `i` and `j` meet with pasted codes (j pastes first).
     fn meet(&self, i: usize, j: usize) {
+        self.just_meet(i, j);
+        self.settle();
+    }
+
+    /// The same, without giving anyone time for background work.
+    fn just_meet(&self, i: usize, j: usize) {
         let now = self.now();
         let ci = self.d(i).node().meet_code(now).unwrap();
         let cj = self.d(j).node().meet_code(now).unwrap();
@@ -179,7 +185,6 @@ impl Sim {
         let c = block_on(self.d(i).meet(&cj)).unwrap().expect("met");
         assert_eq!(c.id(), self.id(j));
         assert!(self.d(j).node().contact(self.id(i)).is_some());
-        self.settle();
     }
 
     /// Everyone does their background work until nothing changes.
@@ -245,6 +250,55 @@ fn two_phones_meet_and_set_up_a_pairwise_session() {
     assert_eq!(sim.d(1).contacts().len(), 1);
     assert!(sim.d(0).node().outbox_peers().is_empty(), "Hello delivered");
     assert!(sim.d(1).node().outbox_peers().is_empty(), "reply delivered");
+}
+
+/// A group made right after meeting, before the other phone's background
+/// work delivered its Hello: without a session the maker refuses the sync,
+/// and nothing tried it again. Whose key is smaller decides who says Hello.
+#[test]
+fn a_group_made_right_after_meeting_arrives() {
+    let mut orders = BTreeSet::new();
+    while orders.len() < 2 {
+        let sim = Sim::new(2);
+        let maker_says_hello = sim.id(0) < sim.id(1);
+        if !orders.insert(maker_says_hello) {
+            continue;
+        }
+        sim.just_meet(0, 1);
+        let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+        block_on(sim.d(0).send(g, "hi")).unwrap();
+        sim.settle();
+        assert!(
+            sim.d(1).node().group(g).is_some(),
+            "no group (maker says Hello: {maker_says_hello})"
+        );
+        // Written before there was a session: locked for good (K40).
+        let first = if maker_says_hello { "hi" } else { "<locked>" };
+        block_on(sim.d(0).send(g, "hi again")).unwrap();
+        sim.settle();
+        assert_eq!(sim.texts(1, g), vec![first, "hi again"]);
+    }
+}
+
+/// The same when the Hello has to wait because the maker was out of reach.
+#[test]
+fn a_group_made_right_after_meeting_survives_a_bad_connection() {
+    let sim = loop {
+        let sim = Sim::new(2);
+        if sim.id(1) < sim.id(0) {
+            break sim;
+        }
+    };
+    sim.just_meet(0, 1);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.set_online(0, false);
+    sim.settle();
+    sim.set_online(0, true);
+    sim.later(60);
+    // `retry` comes first here: it runs apart from `step`.
+    block_on(sim.d(1).retry());
+    sim.settle();
+    assert!(sim.d(1).node().group(g).is_some(), "no group");
 }
 
 #[test]

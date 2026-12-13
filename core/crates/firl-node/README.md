@@ -71,7 +71,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 `NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
 
 ## Testing
-- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, strangers and replayed certs.
+- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
