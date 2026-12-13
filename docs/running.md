@@ -288,6 +288,50 @@ home address, ports 80 and 443 forwarded to the Pi, and a TLS config
 instead of `--dev` (`[tls] cert_mode = "LetsEncrypt"` with your hostname,
 see `iroh-relay --help`). Then use `--relay https://<your-domain>`.
 
+## 5. The Android app on two phones (fast track B.3)
+
+The dev build: software keys, meeting by QR or pasted code, chats through
+the Pi. Not for real use (ADR 0036).
+
+### One-time setup
+1. Android Studio: **Settings → Languages & Frameworks → Android SDK → SDK
+   Tools**, tick **NDK (Side by side)**, Apply.
+2. Rust for phones:
+   ```bash
+   rustup target add aarch64-linux-android x86_64-linux-android
+   cargo install cargo-ndk
+   ```
+3. On each phone: **Settings → About phone →** tap **Build number** 7 times,
+   then **Developer options → USB debugging** on.
+
+### Build and install
+```bash
+scripts/build-android.sh                    # the core for phones + the Kotlin bindings
+FIRL_ANDROID_TARGETS=arm64-v8a scripts/build-android.sh   # phones only (faster)
+```
+Then open the `app/` folder in Android Studio, pick the `devDebug` variant
+(**Build → Select Build Variant**), plug in a phone and press **Run ▶**. Or
+from a terminal:
+```bash
+cd app && ./gradlew installDevDebug          # every phone plugged in
+```
+Rebuild with `scripts/build-android.sh` after any change in `core/`.
+
+Without building: every CI run of a pull request keeps the APK for 14 days
+(**Actions → the run → Artifacts → firl-dev-apk**); install it with
+`adb install -r app-dev-debug.apk`.
+
+### Use it
+1. Start the relay on the Pi (§4). On each phone, first screen: type the
+   relay, e.g. `http://192.168.1.50:3340`, tap **Start**. On mobile data
+   the Pi must be reachable from outside (§4, "Later").
+2. **Meet someone** on both phones; on one, **Scan their code** and point at
+   the other's screen; then the other scans back. Both show "Met …".
+3. **New chat**, tick the contact, **Start chat**, write.
+4. Do cases B1–B8 in `docs/manual-testing.md`.
+
+Logs: Android Studio **Logcat**, or `adb logcat --pid=$(adb shell pidof dev.firl.dev)`.
+
 ## Troubleshooting
 
 | Symptom | Fix |

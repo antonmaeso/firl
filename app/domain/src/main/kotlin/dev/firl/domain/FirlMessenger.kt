@@ -1,0 +1,73 @@
+package dev.firl.domain
+
+import dev.firl.bridge.CoreEvents
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import uniffi.firl_ffi.Event
+import uniffi.firl_ffi.FirlException
+import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Person as CorePerson
+
+/**
+ * [Messenger] over the real core. Built against the dev library: meeting by
+ * pasted or scanned code is dev-only (ADR 0033), and a release library will
+ * bring the real meeting (Phase 3).
+ */
+class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
+    private val events = CoreEvents(node).also { it.start() }
+
+    override val changes: Flow<Change> = events.events.map { it.toChange() }
+
+    override fun me(): Person = node.me().toDomain()
+
+    override fun contacts(): List<Person> = node.contacts().map { it.toDomain() }
+
+    override fun chats(): List<Chat> = node.chats().map { it.toDomain() }.sortedBy { it.name.lowercase() }
+
+    override fun chat(chatId: String): Chat? = chats().firstOrNull { it.id == chatId }
+
+    override fun messages(chatId: String): List<Message> = translate {
+        node.messages(chatId).map { it.toDomain() }
+    }
+
+    override suspend fun createChat(name: String, memberIds: List<String>): Chat = translate {
+        node.createChat(name, memberIds).toDomain()
+    }
+
+    override suspend fun send(chatId: String, text: String) = translate { node.send(chatId, text) }
+
+    override fun meetCode(): String = translate { node.meetCode() }
+
+    override suspend fun meet(code: String): Person? = translate { node.meet(code.trim())?.toDomain() }
+}
+
+internal inline fun <T> translate(f: () -> T): T = try {
+    f()
+} catch (e: FirlException) {
+    throw e.toProblem()
+}
+
+internal fun FirlException.toProblem(): FirlProblem = when (this) {
+    is FirlException.CannotStart -> FirlProblem(FirlProblem.Kind.CANNOT_START, reason)
+    is FirlException.NotFound -> FirlProblem(FirlProblem.Kind.NOT_FOUND, "not found")
+    is FirlException.NotAllowed -> FirlProblem(FirlProblem.Kind.NOT_ALLOWED, reason)
+    is FirlException.MeetingFailed -> FirlProblem(FirlProblem.Kind.MEETING_FAILED, reason)
+    is FirlException.CatchingUp -> FirlProblem(FirlProblem.Kind.CATCHING_UP, "catching up")
+    is FirlException.Failed -> FirlProblem(FirlProblem.Kind.FAILED, reason)
+}
+
+internal fun CorePerson.toDomain() = Person(id = id, name = name, isMe = isMe)
+
+internal fun CoreChat.toDomain() = Chat(id = id, name = name, members = members.map { it.toDomain() }, active = active)
+
+internal fun CoreMessage.toDomain() =
+    Message(id = id, author = author.toDomain(), sentAtSecs = sentAt.toLong(), text = text)
+
+internal fun Event.toChange(): Change = when (this) {
+    is Event.ContactAdded -> Change.ContactAdded(contact.toDomain())
+    is Event.ChatAdded -> Change.ChatAdded(chat.toDomain())
+    is Event.ChatChanged -> Change.ChatChanged(chatId)
+    is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain())
+}

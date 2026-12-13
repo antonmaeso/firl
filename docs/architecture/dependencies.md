@@ -62,3 +62,64 @@ graph TD
     firl_rules --> firl_types
     firl_store_sqlcipher --> firl_ports
 ```
+
+## Android modules
+
+| Module | Depends on |
+|---|---|
+| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:platform-android`, `:platform-api` |
+| `:architecture-tests` | — |
+| `:core-bridge` | — |
+| `:designsystem` | — |
+| `:domain` | `:core-bridge` |
+| `:feature-chat` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:feature-groups` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:feature-meet` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:feature-onboarding` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:platform-android` | `:platform-api` |
+| `:platform-api` | — |
+| `:testing` | `:domain` |
+
+```mermaid
+graph TD
+    a_app[":app"]
+    a_architecture_tests[":architecture-tests"]
+    a_core_bridge[":core-bridge"]
+    a_designsystem[":designsystem"]
+    a_domain[":domain"]
+    a_feature_chat[":feature-chat"]
+    a_feature_groups[":feature-groups"]
+    a_feature_meet[":feature-meet"]
+    a_feature_onboarding[":feature-onboarding"]
+    a_platform_android[":platform-android"]
+    a_platform_api[":platform-api"]
+    a_testing[":testing"]
+    a_app --> a_core_bridge
+    a_app --> a_designsystem
+    a_app --> a_domain
+    a_app --> a_feature_chat
+    a_app --> a_feature_groups
+    a_app --> a_feature_meet
+    a_app --> a_feature_onboarding
+    a_app --> a_platform_android
+    a_app --> a_platform_api
+    a_domain --> a_core_bridge
+    a_feature_chat --> a_designsystem
+    a_feature_chat --> a_domain
+    a_feature_chat --> a_platform_api
+    a_feature_chat --> a_testing
+    a_feature_groups --> a_designsystem
+    a_feature_groups --> a_domain
+    a_feature_groups --> a_platform_api
+    a_feature_groups --> a_testing
+    a_feature_meet --> a_designsystem
+    a_feature_meet --> a_domain
+    a_feature_meet --> a_platform_api
+    a_feature_meet --> a_testing
+    a_feature_onboarding --> a_designsystem
+    a_feature_onboarding --> a_domain
+    a_feature_onboarding --> a_platform_api
+    a_feature_onboarding --> a_testing
+    a_platform_android --> a_platform_api
+    a_testing --> a_domain
+```

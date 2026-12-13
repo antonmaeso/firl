@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Generates docs/architecture/dependencies.md from cargo metadata.
+"""Generates docs/architecture/dependencies.md from cargo metadata and the
+Android modules' build.gradle.kts files.
 `--check` fails if the committed file is out of date."""
+import re
 import sys
 from _common import DOCS, allowed, workspace_crates, fail
 
@@ -31,6 +33,18 @@ for name in sorted(crates):
 for a, b in edges:
     lines.append(f"    {a.replace('-', '_')} --> {b.replace('-', '_')}")
 lines += ["```", ""]
+
+# Android modules (app/*/build.gradle.kts): their project(":x") dependencies.
+app = DOCS.parent / "app"
+gradle = {d.name: sorted(set(re.findall(r'project\(":([a-z-]+)"\)', (d / "build.gradle.kts").read_text())))
+          for d in sorted(app.iterdir()) if (d / "build.gradle.kts").exists()}
+if gradle:
+    lines += ["## Android modules", "", "| Module | Depends on |", "|---|---|"]
+    lines += [f"| `:{m}` | {', '.join(f'`:{d}`' for d in deps) or '—'} |" for m, deps in gradle.items()]
+    lines += ["", "```mermaid", "graph TD"]
+    lines += [f"    a_{m.replace('-', '_')}[\":{m}\"]" for m in gradle]
+    lines += [f"    a_{m.replace('-', '_')} --> a_{d.replace('-', '_')}" for m, deps in gradle.items() for d in deps]
+    lines += ["```", ""]
 text = "\n".join(lines)
 
 if "--check" in sys.argv:

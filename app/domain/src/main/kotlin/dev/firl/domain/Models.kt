@@ -1,0 +1,49 @@
+package dev.firl.domain
+
+/** A person: this phone's owner, or someone met in person. */
+data class Person(val id: String, val name: String, val isMe: Boolean)
+
+/** A chat of two or more people. Read-only once this phone's owner left it. */
+data class Chat(val id: String, val name: String, val members: List<Person>, val active: Boolean)
+
+/** A message. [text] is null while this phone has no key for it yet. */
+data class Message(val id: String, val author: Person, val sentAtSecs: Long, val text: String?)
+
+/** Something changed in the core. */
+sealed interface Change {
+    /** Met someone (also when they completed the meeting). */
+    data class ContactAdded(val contact: Person) : Change
+
+    /** Added to a chat, or started one. */
+    data class ChatAdded(val chat: Chat) : Change
+
+    /** A chat's messages or members changed: read it again. */
+    data class ChatChanged(val chatId: String) : Change
+
+    /** Someone else's message arrived. */
+    data class MessageReceived(val chatId: String, val message: Message) : Change
+}
+
+/** Why a command didn't work. [reason] is for developers, not users. */
+class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reason") {
+    /** What went wrong. */
+    enum class Kind {
+        /** The phone couldn't be opened. */
+        CANNOT_START,
+
+        /** No such chat or contact. */
+        NOT_FOUND,
+
+        /** The rules don't allow it (e.g. not everyone has met everyone). */
+        NOT_ALLOWED,
+
+        /** The meeting code was wrong, too old or already used. */
+        MEETING_FAILED,
+
+        /** Still catching up on this chat: try again in a moment. */
+        CATCHING_UP,
+
+        /** Anything else. */
+        FAILED,
+    }
+}

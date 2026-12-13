@@ -1,0 +1,46 @@
+# :platform-api
+
+> Interfaces to what only the phone itself can do.
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+Features must not import Android (PLAN.md 17.5), but they need the camera, settings and a folder. They use these interfaces; `:platform-android` implements them.
+
+## Responsibilities
+- `QrScanner`: open the camera and get a code back.
+- `Settings`: the relay address.
+- `AppFolder`: where the phone's data lives.
+
+**Not responsible for:**
+- Implementations (`:platform-android`).
+- Later ports from PLAN.md 17.5 (`DeviceSigner`, `BleTransport`, `PushService`, `DbKeyProvider`) arrive with their phases.
+
+## Public API
+- `QrScanner.rememberScan(onCode)` (composable).
+- `Settings.relayUrl`.
+- `AppFolder.path()`.
+
+## Commands / events
+None.
+
+## Ports
+- **Uses:** none.
+- **Implements:** none (defines them).
+
+## Depends on / used by
+- **Depends on:** none (external: Compose runtime).
+- **Used by:** `:platform-android`, the feature modules, `:app`.
+
+## Invariants & security guarantees
+- No Android imports (`:architecture-tests`).
+
+## Errors
+None.
+
+## Testing
+- Interfaces only; their implementations are tested through the app (`docs/manual-testing.md`, B cases).
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
+- ADRs: 0033, 0035, 0036.

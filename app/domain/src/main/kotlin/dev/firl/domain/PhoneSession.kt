@@ -1,0 +1,43 @@
+package dev.firl.domain
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Opens this phone's data. The app provides it (dev only for now: software keys). */
+fun interface PhoneOpener {
+    /** Opens or creates the phone, reaching others through [relayUrl] (or only directly). */
+    suspend fun open(relayUrl: String?): Messenger
+}
+
+/** The phone, once opened. Opened once per app run. */
+class PhoneSession(private val opener: PhoneOpener) {
+    private val lock = Mutex()
+    private val current = MutableStateFlow<Messenger?>(null)
+
+    /** The open phone, or null before [open]. */
+    val messenger: StateFlow<Messenger?> = current.asStateFlow()
+
+    /** Opens the phone, unless it's open already. */
+    suspend fun open(relayUrl: String?): Messenger = lock.withLock {
+        current.value ?: opener.open(relayUrl).also { current.value = it }
+    }
+
+    /** The open phone; only screens after set-up ask. */
+    fun require(): Messenger = checkNotNull(current.value) { "the phone isn't open yet" }
+}
+
+/** A short text for a person to read. */
+fun Throwable.forPeople(): String = when (this) {
+    is FirlProblem -> when (kind) {
+        FirlProblem.Kind.CANNOT_START -> "Couldn't start: $reason"
+        FirlProblem.Kind.NOT_FOUND -> "Not found"
+        FirlProblem.Kind.NOT_ALLOWED -> "Not allowed: $reason"
+        FirlProblem.Kind.MEETING_FAILED -> "Meeting failed: $reason"
+        FirlProblem.Kind.CATCHING_UP -> "Catching up, try again in a moment"
+        FirlProblem.Kind.FAILED -> "Something went wrong: $reason"
+    }
+    else -> "Something went wrong: ${message ?: javaClass.simpleName}"
+}

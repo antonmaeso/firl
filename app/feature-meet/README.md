@@ -1,0 +1,45 @@
+# :feature-meet
+
+> Meeting in person (dev: codes shown as QR, scanned or pasted, ADR 0033).
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+One feature of the prototype app (fast track B.3): its screens and view models.
+
+## Responsibilities
+- `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting.
+
+**Not responsible for:**
+- Other features (navigation between them is `:app`'s).
+- Any rule: the core decides.
+
+## Public API
+`MeetScreen(model, scanner, onDone)`, `MeetViewModel(messenger)`.
+
+## Commands / events
+Command: meet. Listens to `ContactAdded`.
+
+## Ports
+- **Uses:** `Messenger` (`:domain`), `QrScanner` (`:platform-api`).
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** `:domain`, `:designsystem`, `:platform-api` (external: Compose, lifecycle).
+- **Used by:** `:app`.
+
+## Invariants & security guarantees
+- A new code is shown before the old one expires (`aFreshCodeIsShownBeforeTheOldOneExpires`).
+- A failed code stays in the field and the reason is shown (`aBadCodeIsShown`).
+- No Android imports, no other feature (`:architecture-tests`).
+
+## Errors
+Errors are shown with `forPeople()`; nothing is thrown to the screen.
+
+## Testing
+- `src/test`: ``MeetViewModelTest`` against `FakeMessenger` (`:testing`).
+- Run: `cd app && ./gradlew :feature-meet:test`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
+- ADRs: 0033, 0035, 0036.

@@ -45,8 +45,19 @@ Rust core
 | `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4) | no | terminal client |
 | `firl-wake-server` | planned | no | stateless wake-up server |
 
-Android modules (planned, `docs/PLAN.md` 17.5): `:core-bridge`, `:domain`,
-`:platform-api`, `:platform-android`, `:designsystem`, `:feature-*`, `:app`.
+Android modules (`app/`, `docs/PLAN.md` 17.5; dev-only prototype, ADR 0036):
+
+| Module | Status | Job |
+|---|---|---|
+| `:core-bridge` | existing | generated UniFFI bindings; the core's events as a Flow |
+| `:domain` | existing | plain models, `Messenger`, `PhoneSession` |
+| `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`) | interfaces to the phone |
+| `:platform-android` | existing | their Android implementations |
+| `:designsystem` | existing | theme, QR code, error line |
+| `:feature-onboarding`, `:feature-meet`, `:feature-chat`, `:feature-groups` | existing (B.3) | screens + view models |
+| `:feature-contacts`, `:feature-guardian`, `:feature-recovery`, `:feature-settings` | planned | |
+| `:app` | existing (`dev` flavor only) | Koin wiring, navigation, the core for phones |
+| `:testing`, `:architecture-tests` | existing | test helpers; Konsist module rules |
 
 ## Consensus-critical vs local
 Consensus-critical modules must behave identically on every phone. Changes need

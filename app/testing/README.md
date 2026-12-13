@@ -1,0 +1,41 @@
+# :testing
+
+> Helpers for the feature modules' tests.
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+View-model tests need a phone that answers at once and a main dispatcher.
+
+## Responsibilities
+- `FakeMessenger`: a phone in memory; set `refuse` to make commands fail.
+- `MainDispatcher`: a JUnit 5 extension that sets `Dispatchers.Main`.
+
+**Not responsible for:**
+- Production code: only ever a test dependency (`:architecture-tests`).
+
+## Public API
+`FakeMessenger`, `MainDispatcher`.
+
+## Commands / events
+None.
+
+## Ports
+- **Uses:** none.
+- **Implements:** `Messenger` (fake).
+
+## Depends on / used by
+- **Depends on:** `:domain` (external: kotlinx-coroutines-test, JUnit 5).
+- **Used by:** tests of the feature modules.
+
+## Invariants & security guarantees
+- Only `testImplementation` may use it (`testHelpersAreOnlyForTests`).
+
+## Errors
+None.
+
+## Testing
+- Used by the feature tests; no tests of its own.
+
+## Related flows & ADRs
+- ADRs: 0036.

@@ -1,0 +1,58 @@
+package dev.firl.testing
+
+import dev.firl.domain.Change
+import dev.firl.domain.Chat
+import dev.firl.domain.FirlProblem
+import dev.firl.domain.Message
+import dev.firl.domain.Messenger
+import dev.firl.domain.Person
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+
+/** A phone in memory for view-model tests. Set [refuse] to make commands fail. */
+class FakeMessenger : Messenger {
+    val me = Person("aa", "me", true)
+    val contacts = mutableListOf<Person>()
+    val chats = mutableListOf<Chat>()
+    val messages = mutableMapOf<String, MutableList<Message>>()
+    var refuse: FirlProblem? = null
+    var codes = 0
+    /** Codes that complete a meeting at once, and with whom. */
+    val codesOf = mutableMapOf<String, Person>()
+    val taken = mutableListOf<String>()
+
+    private val flow = MutableSharedFlow<Change>(extraBufferCapacity = 64)
+    override val changes: SharedFlow<Change> = flow
+
+    /** Sends a change to whoever listens. */
+    suspend fun emit(change: Change) = flow.emit(change)
+
+    override fun me() = me
+    override fun contacts() = contacts.toList()
+    override fun chats() = chats.sortedBy { it.name.lowercase() }
+    override fun chat(chatId: String) = chats.firstOrNull { it.id == chatId }
+    override fun messages(chatId: String): List<Message> =
+        messages[chatId]?.toList() ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
+
+    override suspend fun createChat(name: String, memberIds: List<String>): Chat {
+        refuse?.let { throw it }
+        val chat = Chat("c${chats.size + 1}", name, listOf(me) + contacts.filter { it.id in memberIds }, true)
+        chats += chat
+        messages[chat.id] = mutableListOf()
+        return chat
+    }
+
+    override suspend fun send(chatId: String, text: String) {
+        refuse?.let { throw it }
+        val list = messages[chatId] ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
+        list += Message("m${list.size + 1}", me, 1_800_000_000L + list.size, text)
+    }
+
+    override fun meetCode(): String = "code-${++codes}"
+
+    override suspend fun meet(code: String): Person? {
+        refuse?.let { throw it }
+        taken += code
+        return codesOf[code]?.also { contacts += it }
+    }
+}

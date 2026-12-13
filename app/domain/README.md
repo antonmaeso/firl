@@ -1,0 +1,51 @@
+# :domain
+
+> Plain-Kotlin models and the app's one way into the core: `Messenger`.
+
+**Consensus-critical:** no (an app module: every rule is in the Rust core)
+
+## Purpose
+Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives them plain data classes, one interface for an opened phone, and readable problems.
+
+## Responsibilities
+- `Person`, `Chat`, `Message`, `Change`, `FirlProblem`.
+- `Messenger`: queries and commands of one phone; `FirlMessenger` implements it over the core.
+- `PhoneSession`: opens the phone once per run through a `PhoneOpener` the app provides.
+- `forPeople()`: a short text for an error.
+
+**Not responsible for:**
+- Opening a phone with keys (the app's variant: dev = software keys).
+- Any rule: the core decides.
+
+## Public API
+- `Messenger`: `me`, `contacts`, `chats`, `chat`, `messages`, `createChat`, `send`, `meetCode`, `meet`, `changes`.
+- `PhoneSession(opener)`: `open(relayUrl)`, `messenger`, `require()`.
+- `FirlProblem(kind, reason)`.
+
+## Commands / events
+Commands: create chat, send, meet. Events: `Change` (from the core's events).
+
+## Ports
+- **Uses:** the core through `:core-bridge`.
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** `:core-bridge` (external: kotlinx-coroutines).
+- **Used by:** the feature modules, `:app`, `:testing`.
+
+## Invariants & security guarantees
+- No Android imports (`:architecture-tests`).
+- Every core error becomes a `FirlProblem`; nothing else escapes a command (`coreErrorsBecomeProblems`).
+- The phone is opened once per run (`thePhoneIsOpenedOnce`).
+- Meeting uses the dev library's calls; a release library (Phase 3) needs the real meeting first.
+
+## Errors
+`FirlProblem.Kind`: `CANNOT_START`, `NOT_FOUND`, `NOT_ALLOWED` (group rules), `MEETING_FAILED`, `CATCHING_UP` (try again soon), `FAILED`. `reason` is for developers; show `forPeople()`.
+
+## Testing
+- `src/test`: `FirlMessengerTest` (mapping, errors, events, against a fake core), `PhoneSessionTest`.
+- Run: `cd app && ./gradlew :domain:test`.
+
+## Related flows & ADRs
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
+- ADRs: 0033, 0035, 0036.
