@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 
 /** First screen: which relay to use. Calls [onReady] once the phone is open. */
@@ -23,25 +24,30 @@ import dev.firl.designsystem.ProblemText
 fun SetupScreen(model: SetupViewModel, onReady: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     LaunchedEffect(ui.ready) { if (ui.ready) onReady() }
-    Column(
-        Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("firl (dev build)", style = MaterialTheme.typography.headlineMedium)
-        Text("Test keys, not for real use. Phones reach each other through your relay.")
-        OutlinedTextField(
-            value = ui.relayUrl,
-            onValueChange = model::relayChanged,
-            label = { Text("Relay, e.g. http://192.168.1.50:3340") },
-            singleLine = true,
-            enabled = !ui.opening,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (ui.opening) {
-            CircularProgressIndicator()
-        } else {
-            Button(onClick = model::open) { Text("Start") }
+    Column(Modifier.fillMaxSize()) {
+        FirlTopBar("firl", subtitle = "Dev build", large = true)
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                "Test keys, not for real use. Phones reach each other through your relay.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            OutlinedTextField(
+                value = ui.relayUrl,
+                onValueChange = model::relayChanged,
+                label = { Text("Relay, e.g. http://192.168.1.50:3340") },
+                singleLine = true,
+                enabled = !ui.opening,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (ui.opening) {
+                CircularProgressIndicator()
+            } else {
+                Button(onClick = model::open) { Text("Start") }
+            }
+            ProblemText(ui.problem)
         }
-        ProblemText(ui.problem)
     }
 }

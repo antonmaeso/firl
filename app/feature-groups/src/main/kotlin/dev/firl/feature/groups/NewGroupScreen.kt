@@ -22,39 +22,53 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.firl.designsystem.Avatar
+import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 
-/** Choose people and a name; [onCreated] opens the new chat. */
+/** Choose people and a name; [onCreated] opens the new chat. [onBack] shows a back arrow. */
 @Composable
-fun NewGroupScreen(model: NewGroupViewModel, onCreated: (chatId: String) -> Unit) {
+fun NewGroupScreen(model: NewGroupViewModel, onBack: (() -> Unit)? = null, onCreated: (chatId: String) -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     LaunchedEffect(ui.createdId) { ui.createdId?.let(onCreated) }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("New chat", style = MaterialTheme.typography.headlineMedium)
-        Text("Everyone in a chat must have met everyone else in person.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(
-            value = ui.name,
-            onValueChange = model::nameChanged,
-            label = { Text("Name (optional)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(ui.contacts, key = { it.id }) { person ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { model.toggle(person.id) }.padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = person.id in ui.chosen, onCheckedChange = { model.toggle(person.id) })
-                    Text(person.name)
+    Column(Modifier.fillMaxSize()) {
+        FirlTopBar("New chat", onBack = onBack)
+        Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Everyone in a chat must have met everyone else in person.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = ui.name,
+                onValueChange = model::nameChanged,
+                label = { Text("Name (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(ui.contacts, key = { it.id }) { person ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { model.toggle(person.id) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Checkbox(checked = person.id in ui.chosen, onCheckedChange = { model.toggle(person.id) })
+                        Avatar(person.name, size = 40.dp)
+                        Text(person.name, style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
-        }
-        ProblemText(ui.problem)
-        if (ui.creating) {
-            CircularProgressIndicator()
-        } else {
-            Button(onClick = model::create, enabled = ui.chosen.isNotEmpty()) { Text("Start chat") }
+            ProblemText(ui.problem)
+            if (ui.creating) {
+                CircularProgressIndicator()
+            } else {
+                Button(
+                    onClick = model::create,
+                    enabled = ui.chosen.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Start chat") }
+            }
         }
     }
 }

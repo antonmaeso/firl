@@ -125,6 +125,7 @@ mobile data (B7), B11, and how it feels.
 | B9 | Close B from recents, reopen | Opens straight to the chats; old messages there, not shown as new |
 | B10 🔒 | Three phones: A met B and C, B and C haven't met; A starts a chat with B and C | "Not allowed: …"; no chat appears anywhere |
 | B11 | Like B2, but after B scanned A, wait until B says the time ran out, then scan both ways again | B keeps its QR code until then, and says "Time ran out: start again on both phones"; the second try meets |
+| B12 | Open each screen in light, then dark mode (system setting) | Navy top bar with a gold line under it, serif titles; maroon buttons, my messages maroon and theirs on paper; light status-bar icons; all text readable in both modes |
 
 ---
 
