@@ -10,6 +10,12 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# As fast as a release build, but not one: the only optimised profile that
+# accepts test-only features such as `test-codes` (ADR 0034). Never ship it.
+[profile.testing]
+inherits = "release"
+debug-assertions = true
+
 # Crypto is very slow unoptimised; tests verify thousands of signatures.
 # Optimising these dependencies in dev builds changes speed only.
 [profile.dev.package.p256]

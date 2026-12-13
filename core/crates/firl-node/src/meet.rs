@@ -10,6 +10,10 @@
 //!    own (see [`Node::handle`]); one that hasn't refuses it. Either way,
 //!    whoever scans second completes both sides. Codes expire after
 //!    [`QR_LIFETIME_SECS`].
+//!
+//! With the feature `test-codes` (ADR 0034, never in a release build) a
+//! phone can also show a code that lasts an hour. It is labelled, and any
+//! other build refuses it.
 
 use crate::node::{Contact, Node, NodeError, Outgoing};
 use crate::persist::Changes;
@@ -20,6 +24,14 @@ use serde::{Deserialize, Serialize};
 
 /// How long a code stays valid, in seconds (as for a scanned QR code).
 pub const QR_LIFETIME_SECS: u64 = 120;
+
+/// How long a test code stays valid, in seconds (ADR 0034).
+#[cfg(feature = "test-codes")]
+pub const TEST_CODE_LIFETIME_SECS: u64 = 60 * 60;
+
+/// Marks a test code. It isn't hex, so other builds can't read the code.
+#[cfg(feature = "test-codes")]
+const TEST_LABEL: &str = "test-";
 
 /// What a meeting code holds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,16 +81,28 @@ impl MeetCode {
 /// A meeting in progress on this phone.
 pub(crate) struct Pending {
     mine: MeetCode,
-    theirs: Option<MeetCode>,
+    /// How long `mine` lasts.
+    lifetime: u64,
+    /// Their code, and how long it lasts.
+    theirs: Option<(MeetCode, u64)>,
 }
 
-fn fresh(code: &MeetCode, now: u64) -> bool {
-    now >= code.created_at && now - code.created_at <= QR_LIFETIME_SECS
+fn fresh(code: &MeetCode, lifetime: u64, now: u64) -> bool {
+    now >= code.created_at && now - code.created_at <= lifetime
+}
+
+/// A pasted code without its label, and how long it lasts.
+fn read_label(text: &str) -> (&str, u64) {
+    #[cfg(feature = "test-codes")]
+    if let Some(code) = text.trim().strip_prefix(TEST_LABEL) {
+        return (code, TEST_CODE_LIFETIME_SECS);
+    }
+    (text, QR_LIFETIME_SECS)
 }
 
 impl Pending {
     fn body(&self) -> Option<CertBody> {
-        let theirs = self.theirs.as_ref()?;
+        let (theirs, _) = self.theirs.as_ref()?;
         let mine = &self.mine;
         let (first, second) = if mine.key < theirs.key {
             (mine, theirs)
@@ -99,6 +123,18 @@ impl Pending {
 impl Node {
     /// Starts a meeting: the code to show (set an endpoint first).
     pub fn meet_code(&mut self, now: u64) -> Result<String, NodeError> {
+        self.start_meeting(now, QR_LIFETIME_SECS)
+    }
+
+    /// Like [`Node::meet_code`], but the code lasts
+    /// [`TEST_CODE_LIFETIME_SECS`]. Only builds with `test-codes` accept it.
+    #[cfg(feature = "test-codes")]
+    pub fn test_meet_code(&mut self, now: u64) -> Result<String, NodeError> {
+        let code = self.start_meeting(now, TEST_CODE_LIFETIME_SECS)?;
+        Ok(format!("{TEST_LABEL}{code}"))
+    }
+
+    fn start_meeting(&mut self, now: u64, lifetime: u64) -> Result<String, NodeError> {
         let cert = self
             .endpoint
             .clone()
@@ -112,13 +148,18 @@ impl Node {
             cert,
         };
         let text = mine.to_text();
-        self.meeting = Some(Pending { mine, theirs: None });
+        self.meeting = Some(Pending {
+            mine,
+            lifetime,
+            theirs: None,
+        });
         Ok(text)
     }
 
     /// Pastes the other phone's code. Returns their endpoint and the packet
     /// to send there; hand the answer to [`Node::meet_answer`].
     pub fn scan(&mut self, text: &str, now: u64) -> Result<(EndpointCert, Packet), NodeError> {
+        let (text, lifetime) = read_label(text);
         let theirs = MeetCode::from_text(text).ok_or(NodeError::Meet("not a meeting code"))?;
         if !theirs.valid() {
             return Err(NodeError::Meet("code doesn't check out"));
@@ -131,11 +172,11 @@ impl Node {
         if theirs.key == me {
             return Err(NodeError::Meet("that's your own code"));
         }
-        if !fresh(&theirs, now) || !fresh(&p.mine, now) {
+        if !fresh(&theirs, lifetime, now) || !fresh(&p.mine, p.lifetime, now) {
             return Err(NodeError::Meet("code expired"));
         }
         let cert = theirs.cert.clone();
-        p.theirs = Some(theirs);
+        p.theirs = Some((theirs, lifetime));
         Ok((cert, self.my_meet_packet()?))
     }
 
@@ -158,7 +199,7 @@ impl Node {
         self.meeting
             .as_ref()
             .and_then(|p| p.theirs.as_ref())
-            .is_some_and(|t| t.cert == *cert)
+            .is_some_and(|(t, _)| t.cert == *cert)
     }
 
     /// The other phone's answer to the packet from [`Node::scan`]: a `Meet`
@@ -198,10 +239,13 @@ impl Node {
         let Some(p) = self.meeting.as_ref() else {
             return refused;
         };
-        let Some(theirs) = p.theirs.as_ref() else {
+        let Some((theirs, lifetime)) = p.theirs.as_ref() else {
             return refused;
         };
-        if theirs.cert != cert || theirs.device_keys != device_keys || !fresh(theirs, now) {
+        // Both codes: whoever scans last can't stretch this phone's own by
+        // calling it a test code (ADR 0034).
+        let fresh = fresh(theirs, *lifetime, now) && fresh(&p.mine, p.lifetime, now);
+        if theirs.cert != cert || theirs.device_keys != device_keys || !fresh {
             return refused;
         }
         let body = p.body().expect("scanned");

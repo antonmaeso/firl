@@ -62,6 +62,8 @@ Setup: `docs/running.md` §4. Two terminals A and B (two computers, or two
 | N8 | Stop the relay on the Pi; `say 1 test` on A | No crash; B gets it once the relay is back (or directly, on the same network) |
 | N9 | Start both with `--relay-only` too; repeat N1, N3, N4, then N8 | `id` shows `listening on []`; chat works as before; with the relay stopped B gets nothing; once it is back, B gets the missed message by itself within about a minute |
 | N10 | `python3 scripts/relay-demo.py http://<pi>:3340`; send both ways, **Cut connection**, send as Alice, wait, **Restore connection** | While cut, the message says `waiting …` and Bob shows nothing; after restoring it turns to `delivered in …` within about a minute, with nothing typed |
+| N12 | Two test builds (`docs/running.md` §4): `testcode` on both, wait 10 minutes, `meet` on both | They meet. Both say `TEST BUILD` when they start |
+| N13 🔒 | `testcode` in a test build, `meet` with that code in the usual `firl` (after `code`) | `! meeting failed: not a meeting code` |
 
 ## Spike S1: Rust inside Android
 

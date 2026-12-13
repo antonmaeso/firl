@@ -37,3 +37,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0031](0031-carry-key-changes-into-new-groups.md) | Create and Add carry members' earlier key changes | yes |
 | [0032](0032-seeded-simulator-runs.md) | Simulator runs replay from one seed | no |
 | [0033](0033-iroh-transport-for-the-prototype.md) | Phones talk over iroh: endpoint certificates and network packets | wire only |
+| [0034](0034-hour-long-test-codes.md) | Meeting codes that last an hour, in test builds only | no |

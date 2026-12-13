@@ -9,6 +9,10 @@ description = "A firl phone in the terminal (dev only; fast track A.4)"
 name = "firl"
 path = "src/main.rs"
 
+[features]
+# The `testcode` command (ADR 0034): only with `--profile testing`.
+test-codes = ["firl-node/test-codes"]
+
 [dependencies]
 # Dev-only: software keys, pasted-code meeting, keys in a file (ADR 0033, K26).
 firl-node = { path = "../firl-node", features = ["dev", "host"] }

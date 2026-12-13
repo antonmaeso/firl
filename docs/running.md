@@ -170,6 +170,15 @@ Use a different `--dir` per phone (two on one computer is fine too). Then:
    The other side gets the group within a few seconds (`groups`).
 4. `say 1 hello` sends; new messages print by themselves; `read 1` shows all.
 
+**Codes that last an hour (test builds only, ADR 0034).** Build this on both
+computers instead; it can't be built with `--release`:
+```bash
+cd core && cargo build --profile testing -p firl-cli --features test-codes
+./target/testing/firl --dir ~/.firl-a --relay http://192.168.1.50:3340
+```
+Type `testcode` instead of `code`. The code starts with `test-`, works once,
+and only while that `firl` stays open. The usual `firl` refuses it.
+
 Phones on the same network (or computer) find each other through the relay
 and then talk directly. To send everything through the relay, add
 `--relay-only` on each phone.

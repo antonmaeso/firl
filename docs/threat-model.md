@@ -28,6 +28,7 @@ Identity keys · message content · who-talks-to-whom · group membership · gua
 | Thief with a moved key | read after the owner recovered | the move changes the readers, so every member rotates; the old key gets no new sessions | `a_thief_with_the_old_phone_cant_read_after_recovery` |
 | Impostor (encryption keys) | get keys meant for someone by publishing their own Olm keys under that identity, or replaying a Hello | device keys signed by the identity key; pre-key messages checked against them; replays refused | `forged_device_keys_are_refused`, `a_hello_from_keys_other_than_the_senders_is_refused`, `a_replayed_hello_doesnt_break_the_session`, `a_session_key_only_opens_its_own_authors_messages` |
 | Phone thief (database file) | read the database copied off the phone | SQLCipher with a random key from the app (hardware-wrapped in Phase 3); sessions also encrypted as pickles; a wrong key is refused (ADR 0025) | `nothing_readable_on_disk`, `the_wrong_key_is_refused_and_destroys_nothing`, `saved_sessions_reveal_no_keys_or_content` |
+| Someone with an old meeting code | meet without being there | codes last 2 minutes; hour-long test codes can't be in a release build and other builds refuse them (ADR 0034) | `a_stale_meeting_code_is_refused`, `a_normal_build_refuses_a_test_code`, `scripts/check-test-codes.sh` |
 | Backup thief | read history | no cloud backups, device-only keys | |
 
 ## Out of scope
