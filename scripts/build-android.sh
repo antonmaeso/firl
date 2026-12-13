@@ -30,5 +30,6 @@ targets=()
 for t in ${FIRL_ANDROID_TARGETS:-arm64-v8a x86_64}; do targets+=(-t "$t"); done
 out=../app/app/src/dev/jniLibs
 rm -rf "$out"
-cargo ndk "${targets[@]}" --platform 28 -o "$out" build -p firl-ffi --features dev --release
+# Symbols stripped: the library is about a fifth of the size.
+CARGO_PROFILE_RELEASE_STRIP=symbols cargo ndk "${targets[@]}" --platform 28 -o "$out" build -p firl-ffi --features dev --release
 ls -l "$out"/*/

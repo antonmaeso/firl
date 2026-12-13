@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "dev.firl.platform"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig { minSdk = 28 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

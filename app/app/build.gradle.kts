@@ -9,7 +9,7 @@ plugins {
 
 android {
     namespace = "dev.firl.app"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig {
         applicationId = "dev.firl"
         minSdk = 28
