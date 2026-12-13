@@ -91,10 +91,15 @@ S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
 
 Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
 
+`python3 scripts/phone-tests.py` does B1, B3–B6 and B8–B10 on the two phones
+by itself (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
+B10 with this computer as the third person). Left for people: the camera (B2),
+mobile data (B7), B11, and how it feels.
+
 | # | Steps | Expected |
 |---|---|---|
-| B1 | Install on A and B, type the relay, **Start** | Chats screen: "You are contact-…", 0 contacts |
-| B2 | A: **Meet someone**, B: **Meet someone**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code", then both "Met contact-…"; the chats screen says 1 contact |
+| B1 | Install on A and B, type the relay, **Start** | Chats screen: "You are me · 0 contacts" |
+| B2 | A: **Meet someone**, B: **Meet someone**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code" and about how long is left, then both "Met contact-…"; the chats screen says 1 contact |
 | B3 | Same as B2, but copy A's code and paste it on B (e.g. through a note app), and back | Same result |
 | B4 🔒 | On B, take a code A showed more than 2 minutes ago (a screenshot) | "Meeting failed"; no contact |
 | B5 | A: **New chat**, tick B, **Start chat**, write "hello" | The chat opens on A; within a few seconds it appears on B with "hello" |
@@ -103,6 +108,7 @@ Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
 | B8 | B in airplane mode; A writes twice; B back online and opens the app | B gets both, in order |
 | B9 | Close B from recents, reopen | Opens straight to the chats; old messages there, not shown as new |
 | B10 🔒 | Three phones: A met B and C, B and C haven't met; A starts a chat with B and C | "Not allowed: …"; no chat appears anywhere |
+| B11 | Like B2, but after B scanned A, wait until B says the time ran out, then scan both ways again | B keeps its QR code until then, and says "Time ran out: take each other's code again"; the second try meets |
 
 ---
 

@@ -320,6 +320,9 @@ Rebuild with `scripts/build-android.sh` after any change in `core/`.
 Without building: every CI run of a pull request keeps the APK for 14 days
 (**Actions → the run → Artifacts → firl-dev-apk**); install it with
 `adb install -r app-dev-debug.apk`.
+If that says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed one was built
+on another computer (K42): `adb uninstall dev.firl.dev` first, which deletes
+firl's contacts and chats on that phone.
 
 ### Use it
 1. Start the relay on the Pi (§4). On each phone, first screen: type the
@@ -328,7 +331,8 @@ Without building: every CI run of a pull request keeps the APK for 14 days
 2. **Meet someone** on both phones; on one, **Scan their code** and point at
    the other's screen; then the other scans back. Both show "Met …".
 3. **New chat**, tick the contact, **Start chat**, write.
-4. Do cases B1–B8 in `docs/manual-testing.md`.
+4. Do the B cases in `docs/manual-testing.md`; `python3 scripts/phone-tests.py`
+   does most of them by itself (`docs/testing.md`).
 
 Logs: Android Studio **Logcat**, or `adb logcat --pid=$(adb shell pidof dev.firl.dev)`.
 

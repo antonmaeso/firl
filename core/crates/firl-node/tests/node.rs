@@ -301,6 +301,34 @@ fn a_group_made_right_after_meeting_survives_a_bad_connection() {
     assert!(sim.d(1).node().group(g).is_some(), "no group");
 }
 
+/// The app relies on this: phone 1's code was replaced after phone 0 took
+/// it. Neither code fits any more, until phone 0 takes the new one.
+#[test]
+fn a_code_replaced_between_the_scans_only_needs_another_scan() {
+    let sim = Sim::new(2);
+    let c0 = sim.d(0).node().meet_code(sim.now()).unwrap();
+    let old = sim.d(1).node().meet_code(sim.now()).unwrap();
+    assert!(block_on(sim.d(0).meet(&old)).unwrap().is_none());
+    let new = sim.d(1).node().meet_code(sim.now()).unwrap();
+    assert!(block_on(sim.d(1).meet(&c0)).unwrap().is_none());
+    assert_eq!(sim.d(0).node().contacts().count(), 0);
+    assert_eq!(sim.d(1).node().contacts().count(), 0);
+    assert!(block_on(sim.d(0).meet(&new)).unwrap().is_some());
+    assert_eq!(sim.d(1).node().contacts().count(), 1);
+}
+
+/// The app's QR codes are in capitals, which QR packs tighter.
+#[test]
+fn a_code_in_capitals_is_the_same_code() {
+    let sim = Sim::new(2);
+    let c0 = sim.d(0).node().meet_code(sim.now()).unwrap();
+    let c1 = sim.d(1).node().meet_code(sim.now()).unwrap();
+    block_on(sim.d(0).meet(&c1.to_uppercase())).unwrap();
+    assert!(block_on(sim.d(1).meet(&c0.to_uppercase()))
+        .unwrap()
+        .is_some());
+}
+
 #[test]
 fn a_stale_meeting_code_is_refused() {
     let sim = Sim::new(2);

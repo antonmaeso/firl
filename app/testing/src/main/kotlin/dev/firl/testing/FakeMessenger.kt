@@ -6,6 +6,7 @@ import dev.firl.domain.FirlProblem
 import dev.firl.domain.Message
 import dev.firl.domain.Messenger
 import dev.firl.domain.Person
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
@@ -20,6 +21,8 @@ class FakeMessenger : Messenger {
     /** Codes that complete a meeting at once, and with whom. */
     val codesOf = mutableMapOf<String, Person>()
     val taken = mutableListOf<String>()
+    /** If set, [meet] waits for it, like a slow network. */
+    var meetWaits: CompletableDeferred<Unit>? = null
 
     private val flow = MutableSharedFlow<Change>(extraBufferCapacity = 64)
     override val changes: SharedFlow<Change> = flow
@@ -53,6 +56,7 @@ class FakeMessenger : Messenger {
     override suspend fun meet(code: String): Person? {
         refuse?.let { throw it }
         taken += code
+        meetWaits?.await()
         return codesOf[code]?.also { contacts += it }
     }
 }

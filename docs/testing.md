@@ -74,6 +74,17 @@ tests come with Phase 3; until then the B cases in `docs/manual-testing.md`.
 
 ## End-to-end
 Between two computers: `python3 scripts/two-computers.py` (messages answered by a phone on a Linux machine, through a relay; `docs/running.md` §4).
+
+On two real phones: `python3 scripts/phone-tests.py`. **By hand only, never in
+CI:** it needs two phones on adb (one on a USB cable for the offline test),
+the dev build on both, and the relay. It taps, types and reads the screen
+through adb, and reads the QR codes from screenshots, so it needs a Mac with
+Xcode's command line tools. The third person is the `firl`
+terminal client (`cd core && cargo build --release -p firl-cli`). firl's data
+on the phones is set aside and put back at the end; after an interrupted run,
+`--restore` does that. Leave the phones alone while it runs. `--only <names>`
+runs some scenarios, `--help` lists them.
+
 From Phase 3: Maestro flows on two emulators (`maestro test e2e/`) plus the real-device checklist.
 
 ## Manual

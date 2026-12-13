@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting.
+- `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting. While it waits, the code stays and the time left is shown.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
@@ -30,6 +30,9 @@ Command: meet. Listens to `ContactAdded`.
 
 ## Invariants & security guarantees
 - A new code is shown before the old one expires (`aFreshCodeIsShownBeforeTheOldOneExpires`).
+- Once this phone took their code, its own isn't replaced until it expires: the core holds one meeting at a time, and a new code cancels it (`theCodeStaysWhileTheyStillHaveToTakeIt`). Then both are told to start again (`whenTimeRunsOutBothAreToldToStartAgain`).
+- A finished meeting uses the code up, so a new one is shown for the next person (`aMeetingUsesTheCodeUpSoTheNextPersonGetsANewOne`).
+- Both taking at the same moment still meets (`whenBothTakeAtOnceTheMeetingStillCounts`).
 - A failed code stays in the field and the reason is shown (`aBadCodeIsShown`).
 - No Android imports, no other feature (`:architecture-tests`).
 

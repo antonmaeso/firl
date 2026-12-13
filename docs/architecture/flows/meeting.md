@@ -37,5 +37,13 @@ sequenceDiagram
 6. Each core asks `DeviceSigner` to sign the MetCert body; signatures are exchanged; each stores the MetCert. The cores start a pairwise Olm session (`firl-engine` `Sessions::start`: a `Hello` pre-key message, confirmed by a `Hello` back) and store it (`Store`). (Implemented in `firl-engine` and simulated in `firl-prototype` since 1.6.)
 7. Event `ContactAdded`. If either party is supervised, the contact is pending until a parent approval arrives (`guardian-approve-revoke.md`).
 
+## Today (dev build, ADR 0033)
+Each phone takes the other's QR or pasted code; there is no Bluetooth and no
+confirmation yet. The core holds **one** meeting at a time, so a new code
+cancels a half-finished one. `:feature-meet` therefore keeps its code once it
+took the other's, until it expires. If the *other* phone replaced its code in
+between, taking the new one completes the meeting
+(`a_code_replaced_between_the_scans_only_needs_another_scan`).
+
 ## Failure cases
 Expired/reused QR · handshake failure (possible attack) · attestation invalid · user rejects emoji/person · signing cancelled. Each produces `MeetingFailed(reason)` and stores nothing.

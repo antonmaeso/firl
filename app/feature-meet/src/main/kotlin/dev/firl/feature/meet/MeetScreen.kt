@@ -39,7 +39,9 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, onDone: () -> Unit) {
         Text("Meet someone", style = MaterialTheme.typography.headlineMedium)
         Text("Together, in person: each phone takes the other's code.")
         ui.myCode?.let { code ->
-            QrCode(code, Modifier.fillMaxWidth())
+            // Hex reads the same in capitals, and QR codes pack those tighter:
+            // fewer, bigger squares, easier to scan.
+            QrCode(code.uppercase(), Modifier.fillMaxWidth())
             TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Copy my code") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -55,6 +57,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, onDone: () -> Unit) {
         )
         Button(onClick = model::take, enabled = !ui.busy && ui.theirCode.isNotBlank()) { Text("Use code") }
         ui.status?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+        ui.secondsLeft?.let { Text("About $it s left. If both phones say this, take each other's code again.") }
         ProblemText(ui.problem)
     }
 }
