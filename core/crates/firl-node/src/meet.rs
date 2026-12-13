@@ -100,6 +100,21 @@ fn read_label(text: &str) -> (&str, u64) {
     (text, QR_LIFETIME_SECS)
 }
 
+/// A pasted code that holds together, and how long it lasts.
+fn read_code(text: &str) -> Result<(MeetCode, u64), NodeError> {
+    let (text, lifetime) = read_label(text);
+    let code = MeetCode::from_text(text).ok_or(NodeError::Meet("not a meeting code"))?;
+    if !code.valid() {
+        return Err(NodeError::Meet("code doesn't check out"));
+    }
+    Ok((code, lifetime))
+}
+
+/// What a new contact is called until people have names.
+fn first_name(key: &PublicKey) -> String {
+    format!("contact-{}", short(key))
+}
+
 impl Pending {
     fn body(&self) -> Option<CertBody> {
         let (theirs, _) = self.theirs.as_ref()?;
@@ -156,14 +171,27 @@ impl Node {
         Ok(text)
     }
 
+    /// Whose code this is, to show before taking it (ADR 0037): their key
+    /// and the name they'd get. Signs, sends and keeps nothing.
+    pub fn whose_code(&self, text: &str, now: u64) -> Result<(PublicKey, String), NodeError> {
+        let (theirs, lifetime) = read_code(text)?;
+        if theirs.key == self.id() {
+            return Err(NodeError::Meet("that's your own code"));
+        }
+        if !fresh(&theirs, lifetime, now) {
+            return Err(NodeError::Meet("code expired"));
+        }
+        let name = match self.contact(theirs.key) {
+            Some(known) => known.name.clone(),
+            None => first_name(&theirs.key),
+        };
+        Ok((theirs.key, name))
+    }
+
     /// Pastes the other phone's code. Returns their endpoint and the packet
     /// to send there; hand the answer to [`Node::meet_answer`].
     pub fn scan(&mut self, text: &str, now: u64) -> Result<(EndpointCert, Packet), NodeError> {
-        let (text, lifetime) = read_label(text);
-        let theirs = MeetCode::from_text(text).ok_or(NodeError::Meet("not a meeting code"))?;
-        if !theirs.valid() {
-            return Err(NodeError::Meet("code doesn't check out"));
-        }
+        let (theirs, lifetime) = read_code(text)?;
         let me = self.id();
         let p = self
             .meeting
@@ -264,7 +292,7 @@ impl Node {
         }
         let peer = theirs.key;
         let contact = Contact {
-            name: format!("contact-{}", short(&peer)),
+            name: first_name(&peer),
             cert: met,
             keys: theirs.device_keys.clone(),
             endpoint: Some(theirs.cert.clone()),

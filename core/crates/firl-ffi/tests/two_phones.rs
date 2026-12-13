@@ -179,8 +179,17 @@ async fn mistakes_are_errors_not_crashes() {
         "{junk:?}"
     );
 
+    // Asking whose code it is gives the person a meeting then adds.
+    let code = b.node.meet_code().unwrap();
+    let asked = a.node.whose_code(code).unwrap();
+    assert!(a.node.contacts().is_empty());
+    assert!(a.node.whose_code("é🦀".into()).is_err());
+
     // 🔒 Bob and Carol never met: no chat for all three.
     let bob = meet(&a, &b).await;
+    assert_eq!(asked, bob);
+    // The app shows people this name of their own, to compare (`Person.firstName`).
+    assert_eq!(bob.name, format!("contact-{}", &b.node.me().id[2..10]));
     let carol = meet(&a, &c).await;
     let all = a
         .node

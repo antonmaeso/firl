@@ -1,7 +1,10 @@
 package dev.firl.domain
 
 /** A person: this phone's owner, or someone met in person. */
-data class Person(val id: String, val name: String, val isMe: Boolean)
+data class Person(val id: String, val name: String, val isMe: Boolean) {
+    /** What someone who just met them calls them, until people have names: the start of their key. */
+    val firstName get() = "contact-${id.drop(2).take(8)}"
+}
 
 /** A chat of two or more people. Read-only once this phone's owner left it. */
 data class Chat(val id: String, val name: String, val members: List<Person>, val active: Boolean)

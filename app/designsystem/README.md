@@ -10,13 +10,14 @@ One look for every screen, and components more than one feature needs.
 ## Responsibilities
 - `FirlTheme`: Material 3, light/dark with the system.
 - `QrCode`: a code drawn as a QR, black on white.
+- `TouchPicture`: two phones held back to back.
 - `ProblemText`: an error line.
 
 **Not responsible for:**
 - Screens (feature modules).
 
 ## Public API
-`FirlTheme { }`, `QrCode(text)`, `qrModules(text)`, `ProblemText(problem)`.
+`FirlTheme { }`, `QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `ProblemText(problem)`.
 
 ## Commands / events
 None.

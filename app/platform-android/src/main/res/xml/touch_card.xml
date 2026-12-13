@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- F0 + "FIRL" + 01: AID in TouchSwap.kt -->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/touch_card"
+    android:requireDeviceUnlock="true">
+    <aid-group android:category="other" android:description="@string/touch_card">
+        <aid-filter android:name="F04649524C01" />
+    </aid-group>
+</host-apdu-service>
