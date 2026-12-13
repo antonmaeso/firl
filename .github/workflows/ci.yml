@@ -95,7 +95,7 @@ jobs:
       - run: scripts/build-android.sh
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-      - run: ./gradlew --console=plain test konsistTest assembleDevDebug
+      - run: ../scripts/with-download-retry.sh ./gradlew --console=plain test konsistTest assembleDevDebug
         working-directory: app
       - uses: actions/upload-artifact@v4
         with:
