@@ -1,6 +1,6 @@
 # ADR 0036: The Android prototype is a dev-only shell over the UniFFI object
 
-- **Status:** proposed (fast track B.3, ROADMAP §1a)
+- **Status:** accepted (fast track B.3, ROADMAP §1a; accepted by the user 2026-12-13)
 - **Date:** 2026-12-13
 - **Consensus-critical:** no
 
