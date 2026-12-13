@@ -185,21 +185,69 @@ deletes the phones.
 
 ### Send test messages to another computer
 `scripts/two-computers.py` runs Alice and Carol here and Bob on a Linux
-computer, and sends Bob messages he answers through the chat, e.g.
-`echo hello`. You need SSH with a key to that computer (`ssh-copy-id
-me@192.168.1.60`), and there: Rust, a C compiler, `perl`, `make` and
-Python 3.9+.
-```bash
-python3 scripts/two-computers.py --setup --linux me@192.168.1.60    # once, and after code changes
-python3 scripts/two-computers.py --linux me@192.168.1.60 --relay http://192.168.1.50:3340
-```
-`--setup` copies the last commit to `~/firl-test` there and builds it. The
-second command runs every scenario (about 4 minutes): messages both ways, a
-group of three, and each side going offline and catching up. Add `--chat` to
-type messages yourself, `--only echo burst` for some scenarios, `--direct` to
-allow direct connections. SSH never carries a test message. Bob knows a fixed
-list of commands (`answers` in the script) and never runs a shell.
-`--linux local` runs Bob here, to try it without a second computer.
+computer. Alice sends Bob messages such as `echo hello`, and he answers
+through the chat. SSH only copies and starts Bob, swaps the meeting codes and
+takes him offline on purpose: it never carries a test message.
+
+In the commands below, `192.168.1.50` is the Pi and `me@192.168.1.60` is your
+user name and address on the Linux computer.
+
+1. **On the Pi**, start the relay:
+   ```bash
+   iroh-relay --dev
+   ```
+2. **On the Linux computer** (Ubuntu/Debian), once:
+   ```bash
+   sudo apt install -y openssh-server build-essential perl python3 curl
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+   hostname -I    # its address
+   ```
+3. **On this computer**, once: let it in with a key, build `firl`, then copy
+   the last commit to `~/firl-test` there and build that (about 10 minutes
+   the first time). Repeat the last two after code changes; uncommitted
+   changes aren't copied.
+   ```bash
+   ssh-copy-id me@192.168.1.60
+   (cd core && cargo build --release -p firl-cli)
+   python3 scripts/two-computers.py --setup --linux me@192.168.1.60
+   ```
+4. **Run every scenario** (about 4 minutes). It should end with `All passed.`
+   ```bash
+   python3 scripts/two-computers.py --linux me@192.168.1.60 --relay http://192.168.1.50:3340
+   ```
+
+Options:
+
+| Add | To |
+|---|---|
+| `--chat` | Type messages to Bob yourself; `offline` and `online` stop and restart his phone |
+| `--only echo burst` | Run some scenarios: `echo`, `system`, `latency`, `special`, `no_shell`, `long_message`, `burst`, `three`, `far_offline`, `near_offline` |
+| `--direct` | Allow direct connections (by default everything goes through the relay) |
+| `--linux local` | Run Bob here, to try it without a second computer |
+
+What Bob answers:
+
+| Message | Answer |
+|---|---|
+| `echo <text>` | The text |
+| `ping` | `pong` |
+| `system` | His system, e.g. `Linux x86_64` |
+| `sha <text>` | The text's SHA-256, to check that long messages arrive whole |
+| `count <n>` | `n` messages (up to 100) |
+| `big <n>` | One message of `n` characters (up to 100,000) |
+
+Anything else gets `unknown command`: Bob never runs a shell. To add a
+command, extend `answers` in the script; to add a scenario, write a function
+and list it in `SCENARIOS`.
+
+If it fails:
+
+| It says | Do |
+|---|---|
+| `can't reach the relay … from <computer>` | Start the relay, and allow port 3340 through the Pi's firewall: `sudo ufw allow from 192.168.1.0/24 to any port 3340 proto tcp` |
+| `Bob didn't start: … Permission denied` | Run `ssh-copy-id` again (step 3) |
+| `Bob didn't start: … Connection refused` or `timed out` | Check the address, and on the Linux computer: `sudo systemctl enable --now ssh` |
+| `Bob didn't start: firl isn't built here` | Run `--setup` (step 3) |
 
 ### Logs on the Pi
 Who connects and disconnects (never content: the relay can't read it):
