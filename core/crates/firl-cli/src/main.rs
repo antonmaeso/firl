@@ -291,10 +291,10 @@ async fn main() {
     });
     // Apart from the loop above: waiting for a phone that's away mustn't
     // delay messages from the others.
-    let pokes = phone.clone();
+    let retries = phone.clone();
     tokio::spawn(async move {
         loop {
-            pokes.retry_pokes().await;
+            retries.retry().await;
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });

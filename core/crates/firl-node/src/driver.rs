@@ -4,13 +4,14 @@
 //! so two phones asking each other at once can't deadlock. Every command
 //! saves before its packets leave (see [`crate::node`]).
 
-use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport};
-use firl_ports::{Address, Inbound, Transport};
+use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
+use firl_ports::{Address, BoxFuture, Inbound, Transport};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::Poll;
 
 /// The time now, in unix seconds (a port: tests pass a fake clock).
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -28,8 +29,16 @@ pub fn system_clock() -> Clock {
 /// Shortest and longest wait between two tries to reach a phone.
 const RETRY_MIN_SECS: u64 = 2;
 const RETRY_MAX_SECS: u64 = 30;
+/// How long one contact may take in one round of retries. Checked between
+/// requests, so a contact answering slowly can't hold up the next round.
+const RETRY_ROUND_SECS: u64 = 30;
+/// Groups this phone doesn't share with a contact (a new invitation, or
+/// made up) that are retried because that contact poked about them: how
+/// many per contact, and for how long.
+const MAX_UNKNOWN_GROUPS: usize = 8;
+const UNKNOWN_GROUP_SECS: u64 = 24 * 60 * 60;
 
-/// When to try something again: each failure doubles the wait.
+/// When to try a contact again: each failure doubles the wait.
 #[derive(Debug, Default, Clone, Copy)]
 struct Backoff {
     due: u64,
@@ -43,10 +52,13 @@ impl Backoff {
     }
 }
 
-/// Groups a contact still has to be poked about.
+/// What still has to be done with a contact who couldn't be reached.
 #[derive(Default)]
-struct Unpoked {
-    groups: BTreeSet<GroupId>,
+struct Retry {
+    /// Groups to poke them about.
+    pokes: BTreeSet<GroupId>,
+    /// Groups they poked about, to sync from them; since when.
+    syncs: BTreeMap<GroupId, u64>,
     backoff: Backoff,
 }
 
@@ -57,15 +69,26 @@ pub struct Driver<T: Transport> {
     clock: Clock,
     /// Groups to sync because a contact poked (group, who poked).
     poked: Mutex<Vec<(GroupId, PublicKey)>>,
-    /// Syncs a poke asked for that couldn't reach the poker yet (K36).
-    unsynced: Mutex<BTreeMap<(GroupId, PublicKey), Backoff>>,
-    /// Pokes that haven't got through yet (K36). Not saved: a restarted
-    /// phone pokes everyone once instead.
-    unpoked: Mutex<BTreeMap<PublicKey, Unpoked>>,
+    /// Pokes and syncs that haven't got through yet (K36). Not saved: a
+    /// restarted phone pokes everyone once instead.
+    retries: Mutex<BTreeMap<PublicKey, Retry>>,
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `all` side by side until every one is done.
+async fn join_all(mut all: Vec<BoxFuture<'_, ()>>) {
+    std::future::poll_fn(|cx| {
+        all.retain_mut(|f| f.as_mut().poll(cx).is_pending());
+        if all.is_empty() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
 }
 
 fn address(cert: &EndpointCert) -> Address {
@@ -89,10 +112,10 @@ impl<T: Transport> Driver<T> {
     /// Every contact is due a poke about every group shared with them: the
     /// app may have been killed before an earlier one got through (K36).
     pub fn new(node: Node, net: T, clock: Clock) -> Self {
-        let mut unpoked: BTreeMap<PublicKey, Unpoked> = BTreeMap::new();
+        let mut retries: BTreeMap<PublicKey, Retry> = BTreeMap::new();
         for (group, _) in node.groups() {
             for (peer, _) in node.poke_all(*group).pokes {
-                unpoked.entry(peer).or_default().groups.insert(*group);
+                retries.entry(peer).or_default().pokes.insert(*group);
             }
         }
         Driver {
@@ -100,8 +123,7 @@ impl<T: Transport> Driver<T> {
             net,
             clock,
             poked: Mutex::new(Vec::new()),
-            unsynced: Mutex::new(BTreeMap::new()),
-            unpoked: Mutex::new(unpoked),
+            retries: Mutex::new(retries),
         }
     }
 
@@ -158,10 +180,10 @@ impl<T: Transport> Driver<T> {
         for (peer, group) in out.pokes {
             if !self.poke(peer, group).await {
                 let now = self.now();
-                let mut unpoked = lock(&self.unpoked);
-                let u = unpoked.entry(peer).or_default();
-                u.groups.insert(group);
-                u.backoff.failed(now);
+                let mut retries = lock(&self.retries);
+                let retry = retries.entry(peer).or_default();
+                retry.pokes.insert(group);
+                retry.backoff.failed(now);
             }
         }
     }
@@ -174,51 +196,136 @@ impl<T: Transport> Driver<T> {
         )
     }
 
-    /// Tries the pokes that didn't get through, where a try is due (K36).
-    /// Call it every few seconds, **apart from [`Driver::step`]**: a phone
-    /// out of reach takes a whole timeout, which mustn't delay messages
-    /// from the others.
-    pub async fn retry_pokes(&self) {
+    /// Tries again what didn't get through, where a try is due: pokes, and
+    /// syncs with a contact who poked (K36). Call it every few seconds,
+    /// **apart from [`Driver::step`]**: a phone out of reach takes a whole
+    /// timeout, which mustn't delay messages from the others. Contacts are
+    /// tried side by side for the same reason.
+    pub async fn retry(&self) {
         let now = self.now();
-        let due: Vec<(PublicKey, Vec<GroupId>)> = lock(&self.unpoked)
+        let due: Vec<PublicKey> = lock(&self.retries)
             .iter()
-            .filter(|(_, u)| u.backoff.due <= now)
-            .map(|(p, u)| (*p, u.groups.iter().copied().collect()))
+            .filter(|(_, r)| r.backoff.due <= now)
+            .map(|(peer, _)| *peer)
             .collect();
-        for (peer, groups) in due {
-            let mut reached = true;
-            for group in groups {
-                // Someone who left since then isn't told of news anymore.
-                let wanted = self
-                    .node()
-                    .poke_all(group)
-                    .pokes
-                    .iter()
-                    .any(|(p, _)| *p == peer);
-                if wanted && !self.poke(peer, group).await {
-                    reached = false;
-                    break;
-                }
-                if let Some(u) = lock(&self.unpoked).get_mut(&peer) {
-                    u.groups.remove(&group);
-                }
+        join_all(
+            due.into_iter()
+                .map(|peer| Box::pin(self.retry_peer(peer)) as BoxFuture<'_, ()>)
+                .collect(),
+        )
+        .await;
+    }
+
+    /// One contact's turn: stops at the first thing that fails.
+    async fn retry_peer(&self, peer: PublicKey) {
+        let until = self.now().saturating_add(RETRY_ROUND_SECS);
+        let reached = self.retry_pokes(peer, until).await && self.retry_syncs(peer, until).await;
+        let now = self.now();
+        let mut retries = lock(&self.retries);
+        if let Some(r) = retries.get_mut(&peer) {
+            if !reached {
+                r.backoff.failed(now);
+            } else if r.pokes.is_empty() && r.syncs.is_empty() {
+                retries.remove(&peer);
             }
+        }
+    }
+
+    /// False if `peer` couldn't be reached.
+    async fn retry_pokes(&self, peer: PublicKey, until: u64) -> bool {
+        let groups = lock(&self.retries)
+            .get(&peer)
+            .map(|r| r.pokes.clone())
+            .unwrap_or_default();
+        for group in groups {
+            if self.now() > until {
+                return true;
+            }
+            // Taken out first, so one added meanwhile isn't lost.
+            if let Some(r) = lock(&self.retries).get_mut(&peer) {
+                r.pokes.remove(&group);
+            }
+            // Someone who left since then isn't told of news anymore.
+            let wanted = self.node().shares(group, peer);
+            if wanted && !self.poke(peer, group).await {
+                let mut retries = lock(&self.retries);
+                retries.entry(peer).or_default().pokes.insert(group);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// False if `peer` couldn't be reached.
+    async fn retry_syncs(&self, peer: PublicKey, until: u64) -> bool {
+        let groups = lock(&self.retries)
+            .get(&peer)
+            .map(|r| r.syncs.clone())
+            .unwrap_or_default();
+        for (group, since) in groups {
             let now = self.now();
-            let mut unpoked = lock(&self.unpoked);
-            if let Some(u) = unpoked.get_mut(&peer) {
-                if !reached {
-                    u.backoff.failed(now);
-                } else if u.groups.is_empty() {
-                    unpoked.remove(&peer);
-                }
+            if now > until {
+                return true;
             }
+            // Taken out first, so a poke that arrives meanwhile isn't lost.
+            if let Some(r) = lock(&self.retries).get_mut(&peer) {
+                r.syncs.remove(&group);
+            }
+            if now >= since.saturating_add(UNKNOWN_GROUP_SECS) && !self.node().shares(group, peer) {
+                continue;
+            }
+            if self
+                .sync_from(group, peer, until)
+                .await
+                .unreachable
+                .contains(&peer)
+            {
+                self.sync_later(group, peer, since);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Remembers to sync `group` from `peer`, who poked about it `since`
+    /// then. Groups not shared with them are limited, so a contact can't
+    /// keep this phone busy with made-up ones.
+    fn sync_later(&self, group: GroupId, peer: PublicKey, since: u64) {
+        let node = self.node();
+        let mut retries = lock(&self.retries);
+        let r = retries.entry(peer).or_default();
+        if r.syncs.contains_key(&group) {
+            return;
+        }
+        let unknown = r.syncs.keys().filter(|g| !node.shares(**g, peer)).count();
+        if unknown < MAX_UNKNOWN_GROUPS || node.shares(group, peer) {
+            r.syncs.insert(group, since);
         }
     }
 
     /// Syncs `group` with its reachable members (and `via`, if given).
     pub async fn sync(&self, group: GroupId, via: Option<PublicKey>) -> SyncReport {
-        let mut run = self.node().begin_sync(group, via);
+        let run = self.node().begin_sync(group, via);
+        self.drive(run, None).await
+    }
+
+    /// Syncs `group` with `peer` only. Once they don't answer, or `until`
+    /// has passed, it stops and reports them as unreachable.
+    async fn sync_from(&self, group: GroupId, peer: PublicKey, until: u64) -> SyncReport {
+        let run = self.node().begin_sync_from(group, peer);
+        self.drive(run, Some((peer, until))).await
+    }
+
+    async fn drive(&self, mut run: SyncRun, only: Option<(PublicKey, u64)>) -> SyncReport {
         while let Some((peer, packet)) = run.next_request() {
+            if let Some((only, until)) = only {
+                if self.now() > until {
+                    run.report.unreachable.push(only);
+                }
+                if run.report.unreachable.contains(&only) {
+                    break;
+                }
+            }
             let answer = self.ask(peer, packet).await;
             let now = self.now();
             if let Err(e) = self.node().on_sync_reply(&mut run, answer, now) {
@@ -306,43 +413,50 @@ impl<T: Transport> Driver<T> {
     }
 
     /// Background work, every few seconds: syncs groups contacts poked
-    /// about (again later if the poker couldn't be reached, K36), retries
-    /// the outbox, posts acknowledgements that came due.
+    /// about, tries the outbox, posts acknowledgements that came due. A
+    /// poker who can't be reached is left to [`Driver::retry`] (K36).
     /// Returns the reports of the syncs it ran.
     pub async fn step(&self) -> Vec<(GroupId, SyncReport)> {
-        let mut poked: Vec<_> = std::mem::take(&mut *lock(&self.poked));
-        let now = self.now();
-        poked.extend(
-            lock(&self.unsynced)
-                .iter()
-                .filter(|(_, b)| b.due <= now)
-                .map(|(k, _)| *k),
-        );
+        let poked: Vec<_> = std::mem::take(&mut *lock(&self.poked));
         let mut reports: Vec<(GroupId, SyncReport)> = Vec::new();
-        let mut seen = Vec::new();
+        let mut seen = BTreeSet::new();
         for (group, via) in poked {
-            if seen.contains(&(group, via)) {
+            if !seen.insert((group, via)) {
                 continue;
             }
-            // One sync asks every member, so it serves every poke about
-            // the group; a poker it couldn't reach is asked again later.
-            let synced = reports.iter().find(|(g, _)| *g == group);
-            let unreachable = match synced {
+            let now = self.now();
+            // Couldn't be reached a moment ago: they poked, so they may be
+            // back, but only `retry` waits to find out.
+            let waiting = lock(&self.retries).get_mut(&via).is_some_and(|r| {
+                let waiting = !r.syncs.is_empty();
+                if waiting {
+                    r.backoff.due = now;
+                }
+                waiting
+            });
+            if waiting {
+                self.sync_later(group, via, now);
+                continue;
+            }
+            // One sync serves every poker it asked.
+            let asked = reports.iter().find(|(g, r)| {
+                *g == group && (r.responders.contains(&via) || r.failed.contains(&via))
+            });
+            let unreachable = match asked {
                 Some((_, r)) => r.unreachable.contains(&via),
                 None => {
                     let r = self.sync(group, Some(via)).await;
-                    let u = r.unreachable.contains(&via);
+                    let unreachable = r.unreachable.contains(&via);
                     reports.push((group, r));
-                    u
+                    unreachable
                 }
             };
-            seen.push((group, via));
-            let now = self.now();
-            let mut unsynced = lock(&self.unsynced);
             if unreachable {
-                unsynced.entry((group, via)).or_default().failed(now);
-            } else {
-                unsynced.remove(&(group, via));
+                let now = self.now();
+                self.sync_later(group, via, now);
+                if let Some(r) = lock(&self.retries).get_mut(&via) {
+                    r.backoff.failed(now);
+                }
             }
         }
         let peers = self.node().outbox_peers();

@@ -607,12 +607,23 @@ impl Node {
         Ok(env)
     }
 
-    /// Pokes every other active member of `group` who is a contact.
+    /// Are this phone and contact `peer` both active members of `group`?
+    pub(crate) fn shares(&self, group: GroupId, peer: PublicKey) -> bool {
+        self.contacts.contains_key(&peer)
+            && self
+                .groups
+                .get(&group)
+                .is_some_and(|g| g.is_active(self.id()) && g.is_active(peer))
+    }
+
+    /// Pokes every other active member of `group` who is a contact; nobody
+    /// if this phone isn't an active member (it has no news for them).
     pub(crate) fn poke_all(&self, group: GroupId) -> Outgoing {
         let me = self.id();
         let pokes = self
             .groups
             .get(&group)
+            .filter(|g| g.is_active(me))
             .map(|g| g.active_members())
             .unwrap_or_default()
             .into_iter()
@@ -691,6 +702,20 @@ impl Node {
         if let Some(v) = via.filter(|v| !peers.contains(v) && self.contacts.contains_key(v)) {
             peers.insert(0, v);
         }
+        self.sync_run(group, peers)
+    }
+
+    /// Starts syncing `group` with contact `peer` only.
+    pub fn begin_sync_from(&mut self, group: GroupId, peer: PublicKey) -> SyncRun {
+        let known = self.contacts.contains_key(&peer);
+        self.sync_run(group, known.then_some(peer).into_iter().collect())
+    }
+
+    fn sync_run(&mut self, group: GroupId, peers: Vec<PublicKey>) -> SyncRun {
+        let g = self
+            .groups
+            .entry(group)
+            .or_insert_with(|| Group::new(group));
         SyncRun {
             group,
             planner: Planner::new(firl_engine::sync::VersionVector(g.version_vector())),
@@ -737,7 +762,12 @@ impl Node {
             return self.commit(c);
         };
         let me = self.id();
-        let g = self.groups.get_mut(&group).expect("begin_sync made it");
+        // A sync of the same group that ended meanwhile may have dropped the
+        // empty copy (see `finish_sync`).
+        let g = self
+            .groups
+            .entry(group)
+            .or_insert_with(|| Group::new(group));
         match (resp, fetch) {
             (Response::Summary(summary), None) => {
                 run.report.responders.push(peer);
@@ -800,14 +830,12 @@ impl Node {
     pub fn finish_sync(&mut self, run: SyncRun, now: u64) -> SyncReport {
         let me = self.id();
         let group = run.group;
-        if self
-            .groups
-            .get(&group)
-            .is_some_and(|g| g.envelopes().next().is_none())
-        {
-            self.groups.remove(&group);
-        } else if self.groups[&group].is_active(me) && self.groups[&group].needs_ack(me) {
-            self.ack_owed.entry(group).or_insert(now);
+        if let Some(g) = self.groups.get(&group) {
+            if g.envelopes().next().is_none() {
+                self.groups.remove(&group);
+            } else if g.is_active(me) && g.needs_ack(me) {
+                self.ack_owed.entry(group).or_insert(now);
+            }
         }
         run.report
     }
@@ -829,4 +857,37 @@ fn merge(sets: Vec<ProofSet>) -> ProofSet {
         all.moves.extend(s.moves);
     }
     all
+}
+
+#[cfg(all(test, feature = "dev"))]
+mod tests {
+    use super::*;
+    use firl_ports::{MemoryStore, SoftwareSigner};
+    use std::sync::Arc;
+
+    const NOW: u64 = 1_800_000_000;
+
+    fn phone(i: u8) -> Node {
+        let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
+        let store = Box::new(MemoryStore::new());
+        let mut n = Node::create(identity, store, Node::new_pickle_key(), NOW).unwrap();
+        n.set_endpoint([i; 32], None, NOW).unwrap();
+        n
+    }
+
+    /// Review of K36, 4: someone who left a group has no news for it.
+    #[test]
+    fn a_phone_that_left_a_group_pokes_nobody_about_it() {
+        let (mut a, mut b) = (phone(1), phone(2));
+        let (code_a, code_b) = (a.meet_code(NOW).unwrap(), b.meet_code(NOW).unwrap());
+        b.scan(&code_a, NOW).unwrap();
+        let (_, meet) = a.scan(&code_b, NOW).unwrap();
+        let (answer, _) = b.handle(a.id(), meet, NOW, &mut Vec::new()).unwrap();
+        a.meet_answer(answer, NOW).unwrap().expect("met");
+        let (g, _) = a.create_group("pals", &[b.id()], Vec::new(), NOW).unwrap();
+        assert_eq!(a.poke_all(g).pokes, vec![(b.id(), g)]);
+        a.post(g, Body::Leave, NOW + 1).unwrap();
+        assert!(!a.group(g).unwrap().is_active(a.id()));
+        assert!(a.poke_all(g).pokes.is_empty());
+    }
 }

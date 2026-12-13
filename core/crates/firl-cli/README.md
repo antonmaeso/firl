@@ -17,7 +17,7 @@ comes later.
   `add`, `say`, `read`, `sync`, `quit` (`help` lists them).
 - In the background every 2 s: delivers what waits, syncs groups contacts
   poked about, posts due acknowledgements, prints new messages. A second
-  loop retries pokes that didn't get through.
+  loop retries pokes and syncs that didn't get through.
 
 **Not responsible for:** anything a release build needs. It is dev-only
 throughout (software keys in a file, pasted codes instead of meeting in
