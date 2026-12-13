@@ -34,6 +34,9 @@ interface Messenger {
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
 
+    /** Whose code this is, to ask before taking it. Nothing is signed or kept. */
+    fun whoseCode(code: String): Person
+
     /**
      * Takes someone else's code. Returns them, or null when they haven't
      * taken this phone's code yet: their turn completes the meeting, and a

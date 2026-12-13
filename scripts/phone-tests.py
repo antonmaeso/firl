@@ -271,15 +271,22 @@ class Phone:
         self.to_chats()
         self.see(rf"^You are me · {count} contacts$")
 
+    def open_codes(self):
+        """The Meet screen, showing codes: nothing can touch the phones together."""
+        self.to_chats()
+        self.tap("Meet someone")
+        self.look(lambda ns: any(n[0] in ("Copy my code", "Use a code instead") for n in ns), "Meet screen", 20)
+        if "Copy my code" not in self.texts():  # it starts there without NFC
+            self.tap("Use a code instead")
+        self.see("^Copy my code$")
+
     def code(self):
         """Opens the Meet screen and reads the QR code it shows.
 
         From a screenshot, like a camera would: Android lets nobody read the
         clipboard over adb, and the code is nowhere on the screen as text.
         """
-        self.to_chats()
-        self.tap("Meet someone")
-        self.see("^Copy my code$")
+        self.open_codes()
         for _ in range(3):
             code = (self.picture("qr") or "").lower()  # in capitals, to be smaller
             if CODE.match(code):
@@ -316,9 +323,8 @@ class Phone:
         time.sleep(0.5)
 
     def result(self, pattern, timeout=40):
-        """The meeting's outcome, at the bottom of the screen."""
-        return self.look(lambda ns: next((m for n in ns if (m := re.search(pattern, n[0]))), None),
-                         f"“{pattern}”", timeout, scroll=True)
+        """The meeting's outcome: the screen goes back to its top to show it."""
+        return self.see(pattern, timeout)
 
     def new_chat(self, people, name=None):
         self.to_chats()
@@ -402,8 +408,7 @@ def bad_codes(r):
     r.b.use_code()
     r.b.result("^Meeting failed: not a meeting code")
     # Opening the screen again empties the field.
-    r.b.to_chats()
-    r.b.tap("Meet someone")
+    r.b.open_codes()
     r.b.type_code(code)
     time.sleep(max(0, shown + CODE_LASTS + 10 - time.time()))
     r.b.use_code()

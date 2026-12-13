@@ -27,7 +27,7 @@ Decisions marked **[DECIDE]** need your call. Each has a recommendation.
 | Phone thief | Read messages, impersonate the owner | Hardware keys locked behind biometrics, encrypted database, remote revocation |
 | Network / Wi-Fi snooper | Read or alter traffic | End-to-end encryption, authenticated QUIC (iroh) |
 | Relay / push server operator | Read messages, see who talks to whom | E2E encryption; content-free pushes; sealed push tokens; the wake-up server stores nothing |
-| Stranger | Get into a chat | Must meet in person, and the QR+Bluetooth exchange is bound together cryptographically |
+| Stranger | Get into a chat | Must meet in person: phones touch, and what the touch carried is bound to the encrypted handshake (ADR 0037) |
 | Group member with a hacked app | Add someone who hasn't met everyone | Every phone checks every rule itself |
 | Child bypassing a parent | Add unapproved contacts | Every phone checks approvals; OS parental controls stop reinstalling |
 | Someone holding a stolen backup | Read history | Keys and database excluded from cloud backups |
@@ -287,7 +287,18 @@ being revoked) need one deterministic rule so every phone ends in the same state
 
 ---
 
-## 6. Meeting in person (QR + Bluetooth)
+## 6. Meeting in person (touch)
+
+✅ **Decided (ADR 0037, 2026-12-13): people touch phones (NFC) instead of
+scanning QR codes, and the handshake runs over the internet (iroh) instead of
+Bluetooth.** The touch carries what the QR code below would: the one-time
+key, the time, and where to reach the phone. Steps 3 to 5 stay, over iroh.
+Both people confirm before anything is signed. Open: phones without NFC, and
+iPhone to iPhone.
+
+The original design, for its reasoning and as a possible fallback:
+
+### The earlier design: QR + Bluetooth
 
 The current prototype checks Bluetooth signal strength, which can be spoofed.
 The improved handshake **cryptographically binds** the QR scan to the Bluetooth

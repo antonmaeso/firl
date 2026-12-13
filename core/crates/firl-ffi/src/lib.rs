@@ -428,6 +428,18 @@ impl FirlNode {
         Ok(self.phone.node().meet_code(now)?)
     }
 
+    /// Whose code this is, to ask before taking it (ADR 0037). Signs,
+    /// sends and keeps nothing.
+    pub fn whose_code(&self, code: String) -> Result<Person, FirlError> {
+        let now = (firl_node::driver::system_clock())();
+        let (key, name) = self.phone.node().whose_code(&code, now)?;
+        Ok(Person {
+            id: hex(key.as_bytes()),
+            name,
+            is_me: false,
+        })
+    }
+
     /// Takes the other phone's code. Returns the new contact, or nothing if
     /// they haven't taken this phone's code yet: their turn completes it,
     /// and a [`Event::ContactAdded`] follows here.

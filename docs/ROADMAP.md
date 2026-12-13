@@ -194,8 +194,8 @@ Each experiment ("spike") is small, throwaway code, with a clear pass/fail check
   bindings. Either way, Phases 1–8 are unaffected.
 
 ### 0.7 Spike S6: meeting by touching phones (NFC)
-- Could replace the QR scan (and Bluetooth) of `PLAN.md` §6 on Android. An
-  ADR decides after the spike; until then the plan stands.
+- Replaces the QR scan (and Bluetooth) of `PLAN.md` §6: decided in ADR 0037.
+  Step 1 (the touch swaps the dev build's codes) is built; step 2 is 2.3.
 - One touch: the phones settle who reads, then swap 400 bytes and 4 KB each way.
 - **Pass:** 19 of 20 touches finish on both phones, typically under 1.5 s
   (`spikes/s6-nfc/README.md`).
@@ -242,7 +242,7 @@ mobile-specific yet.
 |---|---|---|
 | 2.1 | iroh transport: drives the sync planner; the iroh endpoint key is certified by the device key | Two CLI phones sync through the local relay |
 | 2.2 | `Transport` trait for Bluetooth (byte pipe), with an in-memory implementation for tests | Sync works over the in-memory pipe |
-| 2.3 | **Meeting handshake**: QR payload (one-time key, Bluetooth id, timestamp) + Noise (`snow`) + emoji code + identity, attestation and Olm key exchange | Handshake tests pass, including a MITM attempt and an expired QR |
+| 2.3 | **Meeting handshake** (ADR 0037 step 2): touch payload (one-time key, where to reach the phone over iroh, timestamp) + Noise (`snow`) over iroh + emoji code + identity, attestation and Olm key exchange | Handshake tests pass, including a MITM attempt and an expired touch |
 | 2.4 | **Wake-up server**: sealed tokens (encrypted to the server key), FCM + UnifiedPush senders, in-memory rate limit, no logging, no storage | Server restart loses nothing; a load test of 100 wake-ups/s on a small machine passes |
 | 2.5 | Recovery discovery: publish/lookup the "I moved" record keyed by the recovery public key | Recovered CLI phone is found by its contacts |
 | 2.6 | `firl-cli`: a full client in the terminal (meet via pasted QR, chat, groups, recover) | You can chat between Mac and Linux |
@@ -271,7 +271,7 @@ mobile-specific yet.
 
 ### 3.2 Screens (Compose, in `app/shared`, no Android imports)
 1. **Welcome** → hardware check (unsupported-phone screen) → name + photo → **recovery QR/words** (with a "check you saved it" step)
-2. **Meet**: show my QR / scan theirs → Bluetooth handshake → **emoji + name/photo confirm** → "You and Sam are now friends"
+2. **Meet**: touch phones → handshake over iroh (ADR 0037) → **emoji + name/photo confirm** → "You and Sam are now friends"
 3. **Chats list**
 4. **Chat** (1-to-1 and group): messages, delivery state ("sent", "delivered to 3 of 4")
 5. **New group** → pick contacts (people who haven't all met are greyed out, with a reason)

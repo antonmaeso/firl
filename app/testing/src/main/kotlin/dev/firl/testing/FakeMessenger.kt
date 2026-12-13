@@ -18,8 +18,12 @@ class FakeMessenger : Messenger {
     val messages = mutableMapOf<String, MutableList<Message>>()
     var refuse: FirlProblem? = null
     var codes = 0
+    /** What the codes look like. */
+    var codeText: (Int) -> String = { "code-$it" }
     /** Codes that complete a meeting at once, and with whom. */
     val codesOf = mutableMapOf<String, Person>()
+    /** Codes that say whose they are. */
+    val ownerOf = mutableMapOf<String, Person>()
     val taken = mutableListOf<String>()
     /** If set, [meet] waits for it, like a slow network. */
     var meetWaits: CompletableDeferred<Unit>? = null
@@ -51,7 +55,10 @@ class FakeMessenger : Messenger {
         list += Message("m${list.size + 1}", me, 1_800_000_000L + list.size, text)
     }
 
-    override fun meetCode(): String = "code-${++codes}"
+    override fun meetCode(): String = codeText(++codes)
+
+    override fun whoseCode(code: String): Person =
+        ownerOf[code] ?: throw FirlProblem(FirlProblem.Kind.MEETING_FAILED, "not a meeting code")
 
     override suspend fun meet(code: String): Person? {
         refuse?.let { throw it }

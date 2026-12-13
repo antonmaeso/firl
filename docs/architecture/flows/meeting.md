@@ -37,9 +37,38 @@ sequenceDiagram
 6. Each core asks `DeviceSigner` to sign the MetCert body; signatures are exchanged; each stores the MetCert. The cores start a pairwise Olm session (`firl-engine` `Sessions::start`: a `Hello` pre-key message, confirmed by a `Hello` back) and store it (`Store`). (Implemented in `firl-engine` and simulated in `firl-prototype` since 1.6.)
 7. Event `ContactAdded`. If either party is supervised, the contact is pending until a parent approval arrives (`guardian-approve-revoke.md`).
 
-## Today (dev build, ADR 0033)
-Each phone takes the other's QR or pasted code; there is no Bluetooth and no
-confirmation yet. The core holds **one** meeting at a time, so a new code
+## Today (dev build, ADR 0033 and 0037 step 1)
+```mermaid
+sequenceDiagram
+    participant A as Alice: feature-meet
+    participant NA as Alice: NfcTouch
+    participant NB as Bob: NfcTouch
+    participant B as Bob: feature-meet
+    Note over NA,NB: the phones touch; whoever sees the other first reads
+    NA->>A: mine()
+    A-->>NA: fresh meeting code
+    NB->>B: mine()
+    B-->>NB: fresh meeting code
+    NA->>NB: START, SWAP pieces, END with hashes
+    NB-->>NA: its own pieces and hash
+    NA->>A: onTheirs(Bob's code)
+    NB->>B: onTheirs(Alice's code)
+    A->>A: whoseCode: Is this Bob?
+    B->>B: whoseCode: Is this Alice?
+    Note over A,B: each taps Confirm: meet(code), finished over iroh
+```
+1. `:feature-meet` shows the Meet screen; only then does `NfcTouch`
+   (`:platform-android`, port `PhoneTouch`) offer or accept anything.
+2. One touch swaps both codes (`TouchSwap.kt`). Either both hashes match, or
+   the touch counts as broken and is repeated.
+3. `Messenger.whoseCode` asks the core who the code belongs to. The core
+   checks it, but signs, sends and keeps nothing (`Node::whose_code`).
+4. The person confirms, and `Messenger.meet` takes the code. Whoever confirms
+   second completes it on both phones. "Not them" makes a new code, so the
+   one given away is useless.
+
+Without NFC, each phone takes the other's QR or pasted code instead, with no
+question asked; there is no Bluetooth. The core holds **one** meeting at a time, so a new code
 cancels a half-finished one. `:feature-meet` therefore keeps its code once it
 took the other's, until it expires. If the *other* phone replaced its code in
 between, taking the new one completes the meeting

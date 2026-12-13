@@ -8,9 +8,11 @@ import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
 import dev.firl.platform.AppFolder
+import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
 import dev.firl.platform.android.FilesFolder
+import dev.firl.platform.android.NfcTouch
 import dev.firl.platform.android.PrefsSettings
 import dev.firl.platform.android.ZxingQrScanner
 import org.koin.android.ext.koin.androidContext
@@ -22,6 +24,7 @@ val appModule = module {
     single<Settings> { PrefsSettings(androidContext()) }
     single<AppFolder> { FilesFolder(androidContext()) }
     single<QrScanner> { ZxingQrScanner() }
+    single<PhoneTouch> { NfcTouch() }
     single { PhoneSession(get()) }
     // Screens after set-up only: the phone is open by then.
     factory<Messenger> { get<PhoneSession>().require() }

@@ -15,6 +15,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions { unitTests.all { it.useJUnitPlatform() } }
 }
 
 dependencies {
@@ -23,4 +24,7 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.activity.compose)
     implementation(libs.zxing.embedded)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit5)
+    testRuntimeOnly(libs.junit5.launcher)
 }

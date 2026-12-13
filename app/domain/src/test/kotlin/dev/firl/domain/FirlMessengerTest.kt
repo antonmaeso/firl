@@ -36,6 +36,8 @@ private class FakeNode : FirlNodeInterface {
     override fun me() = ME
     override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
     override fun meetCode() = "my-code"
+    override fun whoseCode(code: String): CorePerson =
+        if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
         return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), CoreMessage("m2", ANA, 1_800_000_001uL, null))
@@ -79,6 +81,19 @@ class FirlMessengerTest {
         assertEquals("bb", m.meet("  their-code\n")?.id)
         assertEquals(null, m.meet("other"))
         assertEquals("my-code", m.meetCode())
+    }
+
+    /** As `firl-node` names a new contact (checked in firl-ffi's two_phones.rs). */
+    @Test
+    fun peopleCanSeeWhatOthersCallThem() =
+        assertEquals("contact-a1b2c3d4", Person("02a1b2c3d4e5f6", "me", true).firstName)
+
+    @Test
+    fun aCodeSaysWhoseItIs() {
+        val m = FirlMessenger(FakeNode())
+        assertEquals(Person("bb", "contact-bb", false), m.whoseCode(" their-code "))
+        val p = assertFailsWith<FirlProblem> { m.whoseCode("other") }
+        assertEquals(FirlProblem.Kind.MEETING_FAILED, p.kind)
     }
 
     @Test

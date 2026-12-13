@@ -1,6 +1,6 @@
 # ADR 0037: People meet by touching phones (NFC), not by scanning
 
-- **Status:** proposed (needs the user's approval; changes PLAN.md §6)
+- **Status:** accepted (approved by the user 2026-12-13; changes PLAN.md §6). Step 1 is built; step 2 is roadmap 2.3
 - **Date:** 2026-12-13
 - **Consensus-critical:** step 1 no; step 2 yes (a new handshake in `firl-engine`). `MetCert` and the group rules don't change in either.
 
@@ -56,7 +56,10 @@ finished; 2 of the 4 that broke did so in the 4 KB part.
 - **Overhearing:** in step 1 a receiver very close by could read both public
   identity keys. No secret is sent. Step 2 sends only one-time keys.
 - **A stranger's touch** while Meet is open shows a person to confirm, and
-  does nothing without the tap.
+  does nothing without the tap. While one person is being asked about or
+  waited for, a touch by anyone else is ignored, so the name can't change
+  just before the tap. Each screen also shows its owner's own name, to
+  compare.
 
 ## Alternatives considered
 - **QR both ways + Bluetooth (PLAN.md §6):** works on every phone with a
@@ -91,5 +94,5 @@ finished; 2 of the 4 that broke did so in the 4 KB part.
 - Modules, step 2: `firl-engine` (handshake), `firl-node`.
 - Flows: `docs/architecture/flows/meeting.md`.
 - Protocol docs: the touch's payload and the handshake, with step 2.
-- On approval: PLAN.md §6, ROADMAP.md (2.3, Phase 3, spike S4),
-  `docs/threat-model.md` ("Stranger"), `docs/manual-testing.md`.
+- Also: PLAN.md §6, ROADMAP.md, `docs/threat-model.md`,
+  `docs/manual-testing.md` (T cases).

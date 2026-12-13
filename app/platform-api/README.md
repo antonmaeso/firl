@@ -9,6 +9,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 
 ## Responsibilities
 - `QrScanner`: open the camera and get a code back.
+- `PhoneTouch`: swap a few hundred bytes with a phone held against this one.
 - `Settings`: the relay address.
 - `AppFolder`: where the phone's data lives.
 
@@ -18,6 +19,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
+- `PhoneTouch.rememberTouch(mine, onTheirs, onProblem)` (composable) gives a `TouchState`; `TouchProblem`.
 - `Settings.relayUrl`.
 - `AppFolder.path()`.
 
@@ -43,4 +45,4 @@ None.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036.
+- ADRs: 0033, 0035, 0036, 0037.

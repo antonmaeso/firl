@@ -328,8 +328,10 @@ firl's contacts and chats on that phone.
 1. Start the relay on the Pi (§4). On each phone, first screen: type the
    relay, e.g. `http://192.168.1.50:3340`, tap **Start**. On mobile data
    the Pi must be reachable from outside (§4, "Later").
-2. **Meet someone** on both phones; on one, **Scan their code** and point at
-   the other's screen; then the other scans back. Both show "Met …".
+2. **Meet someone** on both phones, with NFC on. Touch them back to back and
+   hold still until both ask "Is this contact-…?", then **Confirm** on both.
+   Both show "Met …". Without NFC: **Use a code instead**; on one, **Scan their code** and point at
+   the other's screen; then the other scans back.
 3. **New chat**, tick the contact, **Start chat**, write.
 4. Do the B cases in `docs/manual-testing.md`; `python3 scripts/phone-tests.py`
    does most of them by itself (`docs/testing.md`).

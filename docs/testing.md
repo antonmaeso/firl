@@ -82,7 +82,9 @@ through adb, and reads the QR codes from screenshots, so it needs a Mac with
 Xcode's command line tools. The third person is the `firl`
 terminal client (`cd core && cargo build --release -p firl-cli`). firl's data
 on the phones is set aside and put back at the end; after an interrupted run,
-`--restore` does that. Leave the phones alone while it runs. `--only <names>`
+`--restore` does that. Leave the phones alone while it runs. It meets by code, as nothing can touch
+the phones together: meeting by touch is tested by hand (T cases in
+`docs/manual-testing.md`). `--only <names>`
 runs some scenarios, `--help` lists them.
 
 From Phase 3: Maestro flows on two emulators (`maestro test e2e/`) plus the real-device checklist.
