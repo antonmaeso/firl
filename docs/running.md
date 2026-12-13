@@ -183,6 +183,24 @@ python3 scripts/relay-demo.py http://192.168.1.50:3340
 running) and **Restore connection** brings it back. Ctrl-C stops it and
 deletes the phones.
 
+### Send test messages to another computer
+`scripts/two-computers.py` runs Alice and Carol here and Bob on a Linux
+computer, and sends Bob messages he answers through the chat, e.g.
+`echo hello`. You need SSH with a key to that computer (`ssh-copy-id
+me@192.168.1.60`), and there: Rust, a C compiler, `perl`, `make` and
+Python 3.9+.
+```bash
+python3 scripts/two-computers.py --setup --linux me@192.168.1.60    # once, and after code changes
+python3 scripts/two-computers.py --linux me@192.168.1.60 --relay http://192.168.1.50:3340
+```
+`--setup` copies the last commit to `~/firl-test` there and builds it. The
+second command runs every scenario (about 4 minutes): messages both ways, a
+group of three, and each side going offline and catching up. Add `--chat` to
+type messages yourself, `--only echo burst` for some scenarios, `--direct` to
+allow direct connections. SSH never carries a test message. Bob knows a fixed
+list of commands (`answers` in the script) and never runs a shell.
+`--linux local` runs Bob here, to try it without a second computer.
+
 ### Logs on the Pi
 Who connects and disconnects (never content: the relay can't read it):
 ```bash
