@@ -42,7 +42,8 @@ finished; 2 of the 4 that broke did so in the 4 KB part.
    off: that hung the NFC service of a phone in the spike. It registers again
    when NFC comes back.
 6. **QR and paste stay in the dev build**, for the phone tests and phones
-   without NFC. Release builds have neither.
+   without NFC. Release builds have neither. (ADR 0038, proposed, would keep
+   a one-way QR in release as a fallback.)
 
 ## Security
 - **Better than QR:** a code can't be photographed, or held up in a video
@@ -79,8 +80,9 @@ finished; 2 of the 4 that broke did so in the 4 KB part.
   - Both phones need internet to finish a meeting.
   - **Phones without NFC can't meet in a release**, until another way is
     decided.
-  - **iPhone to iPhone is unlikely to work** (Apple restricts NFC between
-    phones; to be checked). Needs a decision before Phase 9.
+  - **iPhone to iPhone can't touch** outside the EEA: an iPhone can read
+    but not act as a card. ADR 0038 (proposed) has the iPhone always read,
+    and Bluetooth LE plus emoji, or a one-way QR, where touch can't work.
   - The touch can't be automated; the phone tests keep using paste.
 - Not known yet: two phones of the same model, other makers, thick cases.
 - Follow-up work: try two phones of the same model before step 2; a fallback
