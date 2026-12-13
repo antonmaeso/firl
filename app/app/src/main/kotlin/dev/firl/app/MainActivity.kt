@@ -2,16 +2,14 @@ package dev.firl.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import dev.firl.designsystem.FirlFrame
 import dev.firl.designsystem.FirlTheme
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
@@ -27,10 +25,14 @@ import org.koin.core.parameter.parametersOf
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Light status and navigation icons: both sit on the navy bar colour.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent {
             FirlTheme {
-                Surface(Modifier.fillMaxSize().safeDrawingPadding()) { Screens() }
+                FirlFrame { Screens() }
             }
         }
     }
@@ -69,13 +71,13 @@ private fun Screens() {
             MeetScreen(koinViewModel(), koinInject<QrScanner>()) { nav.popBackStack() }
         }
         composable(Routes.NEW_CHAT) {
-            NewGroupScreen(koinViewModel()) { id ->
+            NewGroupScreen(koinViewModel(), onBack = { nav.popBackStack() }) { id ->
                 nav.navigate(Routes.chat(id)) { popUpTo(Routes.CHATS) }
             }
         }
         composable(Routes.CHAT) { entry ->
             val id = entry.arguments?.getString("id").orEmpty()
-            ChatScreen(koinViewModel(key = id) { parametersOf(id) })
+            ChatScreen(koinViewModel(key = id) { parametersOf(id) }, onBack = { nav.popBackStack() })
         }
     }
 }

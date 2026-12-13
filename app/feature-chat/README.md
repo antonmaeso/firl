@@ -16,7 +16,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - Any rule: the core decides.
 
 ## Public API
-`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model)`, `ChatsViewModel(messenger)`, `ChatViewModel(messenger, chatId)`.
+`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model, onBack)`, `ChatsViewModel(messenger)`, `ChatViewModel(messenger, chatId)`.
 
 ## Commands / events
 Command: send. Listens to every `Change`.

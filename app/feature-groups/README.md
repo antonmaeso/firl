@@ -15,7 +15,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - Any rule: the core decides.
 
 ## Public API
-`NewGroupScreen(model, onCreated)`, `NewGroupViewModel(messenger)`.
+`NewGroupScreen(model, onBack, onCreated)`, `NewGroupViewModel(messenger)`.
 
 ## Commands / events
 Command: create chat.

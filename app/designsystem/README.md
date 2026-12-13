@@ -8,7 +8,14 @@
 One look for every screen, and components more than one feature needs.
 
 ## Responsibilities
-- `FirlTheme`: Material 3, light/dark with the system.
+- `FirlTheme`: Material 3 in navy, maroon and gold on warm paper; Fraunces
+  headings over Inter text; light/dark with the system. `FirlTheme.colors`
+  adds what Material has no slot for (bars, gold trim, bubbles).
+- `FirlFrame`: the app's frame (bar colour behind the system bars, paper inside).
+- `FirlTopBar`, `BarAction`: a navy title bar with a gold line under it, and a
+  pill action for it.
+- `MessageBubble`: one message, maroon when mine, paper when theirs.
+- `Avatar`: a first letter in a circle, the same tint for the same name.
 - `QrCode`: a code drawn as a QR, black on white.
 - `ProblemText`: an error line.
 
@@ -16,7 +23,12 @@ One look for every screen, and components more than one feature needs.
 - Screens (feature modules).
 
 ## Public API
-`FirlTheme { }`, `QrCode(text)`, `qrModules(text)`, `ProblemText(problem)`.
+`FirlTheme { }`, `FirlTheme.colors`, `FirlFrame { }`, `FirlTopBar(title, …)`,
+`BarAction(text, onClick)`, `MessageBubble(text, mine, author)`, `Avatar(name)`,
+`QrCode(text)`, `qrModules(text)`, `ProblemText(problem)`; the palette
+(`FirlPalette`, `FirlLightScheme`, `FirlDarkScheme`) and `FirlTypography`.
+
+Look: the "Navy, maroon and gold" page of the UI mockups (design canvas).
 
 ## Commands / events
 None.
@@ -27,17 +39,23 @@ None.
 
 ## Depends on / used by
 - **Depends on:** none (external: Compose, ZXing core).
+- **Bundled fonts:** Fraunces and Inter (variable, `src/main/res/font`), both
+  SIL Open Font License 1.1, unmodified; licence texts ship in the APK under
+  `assets/licenses/`.
 - **Used by:** the feature modules, `:app`.
 
 ## Invariants & security guarantees
 - No Android imports.
 - A meeting code fits a QR code and reads back unchanged (`aMeetingCodeReadsBack`).
+- Text colours reach 4.5:1 against what they sit on, light and dark (`ContrastTest`).
+- Fonts load from the APK: nothing is downloaded at run time.
 
 ## Errors
 None.
 
 ## Testing
-- `src/test`: `QrModulesTest` encodes a long code and decodes it with ZXing.
+- `src/test`: `QrModulesTest` encodes a long code and decodes it with ZXing;
+  `ContrastTest` checks every text/background pair of both schemes.
 - Run: `cd app && ./gradlew :designsystem:test`.
 
 ## Related flows & ADRs
