@@ -11,6 +11,7 @@ import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -78,6 +79,65 @@ class MeetViewModelTest {
         phone.emit(Change.ContactAdded(ana))
         runCurrent()
         assertEquals("Met contact-bb", model.ui.value.status)
+    }
+
+    @Test
+    fun theCodeStaysWhileTheyStillHaveToTakeIt() = meetTest {
+        val model = model(FakeMessenger())
+        runCurrent()
+        advanceTimeBy(80_000)
+        model.scanned("their")
+        advanceTimeBy(30_000) // past the usual refresh, which would cancel the meeting
+        assertEquals("code-1", model.ui.value.myCode)
+        assertEquals("Now let them take your code", model.ui.value.status)
+    }
+
+    @Test
+    fun whenTimeRunsOutBothAreToldToStartAgain() = meetTest {
+        val model = model(FakeMessenger())
+        model.scanned("their")
+        runCurrent()
+        assertEquals(110, model.ui.value.secondsLeft)
+        advanceTimeBy(60_001)
+        assertEquals(50, model.ui.value.secondsLeft)
+        advanceTimeBy(60_000)
+        assertEquals("code-2", model.ui.value.myCode)
+        assertEquals(null, model.ui.value.status)
+        assertEquals(null, model.ui.value.secondsLeft)
+        assertEquals("Time ran out: take each other's code again", model.ui.value.problem)
+    }
+
+    @Test
+    fun aMeetingUsesTheCodeUpSoTheNextPersonGetsANewOne() = meetTest {
+        val phone = FakeMessenger().apply { codesOf["their"] = ana }
+        val model = model(phone)
+        runCurrent()
+        model.scanned("their")
+        runCurrent()
+        assertEquals("code-2", model.ui.value.myCode)
+        model.scanned("someone else's")
+        runCurrent()
+        phone.emit(Change.ContactAdded(Person("cc", "contact-cc", false)))
+        runCurrent()
+        assertEquals("code-3", model.ui.value.myCode)
+        assertEquals("Met contact-cc", model.ui.value.status)
+        assertEquals(null, model.ui.value.secondsLeft)
+    }
+
+    @Test
+    fun whenBothTakeAtOnceTheMeetingStillCounts() = meetTest {
+        val phone = FakeMessenger().apply { meetWaits = CompletableDeferred() }
+        val model = model(phone)
+        model.scanned("their")
+        runCurrent()
+        // Theirs got here first; this phone's own try then finds nothing to do.
+        phone.emit(Change.ContactAdded(ana))
+        runCurrent()
+        phone.meetWaits!!.complete(Unit)
+        advanceTimeBy(120_001)
+        assertEquals("Met contact-bb", model.ui.value.status)
+        assertEquals(null, model.ui.value.secondsLeft)
+        assertEquals(null, model.ui.value.problem)
     }
 
     @Test

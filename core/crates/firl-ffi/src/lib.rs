@@ -73,7 +73,7 @@ impl std::fmt::Display for FirlError {
             FirlError::CannotStart { reason } => write!(f, "can't start: {reason}"),
             FirlError::NotFound => f.write_str("not found"),
             FirlError::NotAllowed { reason } => write!(f, "not allowed: {reason}"),
-            FirlError::MeetingFailed { reason } => f.write_str(reason),
+            FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
@@ -88,7 +88,7 @@ impl From<NodeError> for FirlError {
         match e {
             NodeError::Compose(_) => FirlError::NotAllowed { reason },
             NodeError::UnknownGroup | NodeError::NotAContact => FirlError::NotFound,
-            NodeError::Meet(_) => FirlError::MeetingFailed { reason },
+            NodeError::Meet(why) => FirlError::MeetingFailed { reason: why.into() },
             NodeError::Behind => FirlError::CatchingUp,
             _ => FirlError::Failed { reason },
         }

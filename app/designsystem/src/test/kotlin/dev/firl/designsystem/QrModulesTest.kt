@@ -30,4 +30,12 @@ class QrModulesTest {
         val read = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)))
         assertEquals(code, read.text)
     }
+
+    /** Why the Meet screen shows its code in capitals. */
+    @Test
+    fun capitalsMakeASmallerCode() {
+        val code = "0f3a".repeat(195)
+        assertEquals(93, qrModules(code).size)
+        assertEquals(81, qrModules(code.uppercase()).size)
+    }
 }

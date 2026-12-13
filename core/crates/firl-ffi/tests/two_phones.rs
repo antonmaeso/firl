@@ -175,7 +175,7 @@ async fn mistakes_are_errors_not_crashes() {
     a.node.meet_code().unwrap();
     let junk = a.node.meet("é🦀".into()).await;
     assert!(
-        matches!(junk, Err(FirlError::MeetingFailed { .. })),
+        matches!(&junk, Err(FirlError::MeetingFailed { reason }) if reason == "not a meeting code"),
         "{junk:?}"
     );
 
