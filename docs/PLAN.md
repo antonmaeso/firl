@@ -296,6 +296,13 @@ key, the time, and where to reach the phone. Steps 3 to 5 stay, over iroh.
 Both people confirm before anything is signed. Open: phones without NFC, and
 iPhone to iPhone.
 
+**Proposed (ADR 0038, 2026-12-13), not yet accepted:** an iPhone can read a
+touch but can't answer as a card outside the EEA, so an iPhone always reads.
+Where touch can't work (iPhone to iPhone, phones without NFC), Bluetooth LE
+carries the payload and both people compare the emoji; a one-way QR scan is
+the fallback. One handshake for every carrier: Noise XX with a key commitment
+first, instead of KK.
+
 The original design, for its reasoning and as a possible fallback:
 
 ### The earlier design: QR + Bluetooth
@@ -309,7 +316,7 @@ channel:
 2. Both scan. Each phone now knows the other's one-time key **from the camera**,
    which can't be faked remotely.
 3. They connect over Bluetooth LE and run a **Noise** handshake (KK pattern,
-   `snow` crate) using those keys. A relay attacker can't complete it without
+   `snow` crate; ADR 0038 proposes XX with a key commitment) using those keys. A relay attacker can't complete it without
    the keys the cameras saw.
 4. Inside that encrypted channel they exchange identity keys, attestations
    (3.4) and Olm keys, and both sign the MetCert.

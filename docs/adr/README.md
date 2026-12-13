@@ -41,3 +41,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0035](0035-uniffi-facade.md) | The Kotlin app calls the core through one small UniFFI object | no |
 | [0036](0036-android-dev-shell.md) | The Android prototype is a dev-only shell over the UniFFI object | no |
 | [0037](0037-meet-by-touch.md) | People meet by touching phones (NFC), not by scanning | step 2 |
+| [0038](0038-meeting-on-iphone.md) | Meeting on iPhone: the iPhone reads, Bluetooth and emoji where touch can't (proposed) | yes (2.3 handshake) |
