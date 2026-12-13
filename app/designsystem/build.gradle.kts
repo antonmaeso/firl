@@ -6,7 +6,10 @@ plugins {
 
 android {
     namespace = "dev.firl.designsystem"
-    compileSdk = 37
+    // Compose 1.13 needs API 37.1 or later to compile against.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     defaultConfig { minSdk = 28 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
