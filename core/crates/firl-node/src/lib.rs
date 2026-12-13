@@ -26,6 +26,7 @@ pub mod meet;
 mod node;
 mod persist;
 pub mod replica;
+pub mod watch;
 
 pub use firl_protocol::records::GroupId;
 pub use firl_types::PublicKey;

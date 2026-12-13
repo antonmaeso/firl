@@ -1,0 +1,191 @@
+//! Two phones on this computer, used the way the app will (real network
+//! connections, no relay).
+
+use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Log(Mutex<Vec<Event>>);
+
+impl EventListener for Log {
+    fn on_event(&self, event: Event) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+impl Log {
+    async fn wait<T>(&self, what: &str, find: impl Fn(&Event) -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(120);
+        loop {
+            if let Some(found) = self.0.lock().unwrap().iter().find_map(&find) {
+                return found;
+            }
+            assert!(
+                Instant::now() < end,
+                "no {what}: {:?}",
+                self.0.lock().unwrap()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let log = self.0.lock().unwrap();
+        log.iter()
+            .filter_map(|e| match e {
+                Event::MessageReceived { message, .. } => message.text.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+struct Phone {
+    node: Arc<FirlNode>,
+    log: Arc<Log>,
+    dir: tempfile::TempDir,
+}
+
+async fn open(dir: &tempfile::TempDir) -> (Arc<FirlNode>, Arc<Log>) {
+    let folder = dir.path().to_str().unwrap().to_string();
+    let node = FirlNode::open_dev(folder, None, false).await.unwrap();
+    let log = Arc::new(Log::default());
+    node.start(log.clone());
+    (node, log)
+}
+
+async fn phone() -> Phone {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, log) = open(&dir).await;
+    Phone { node, log, dir }
+}
+
+fn connect(a: &FirlNode, b: &FirlNode) {
+    a.reach_directly(b.local_address().unwrap()).unwrap();
+    b.reach_directly(a.local_address().unwrap()).unwrap();
+}
+
+async fn meet(a: &Phone, b: &Phone) -> Person {
+    connect(&a.node, &b.node);
+    let (ca, cb) = (a.node.meet_code().unwrap(), b.node.meet_code().unwrap());
+    assert_eq!(a.node.meet(cb).await.unwrap(), None);
+    b.node.meet(ca).await.unwrap().expect("met");
+    a.log
+        .wait("contact", |e| match e {
+            Event::ContactAdded { contact } if contact.id == b.node.me().id => {
+                Some(contact.clone())
+            }
+            _ => None,
+        })
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_phones_meet_chat_and_restart() {
+    let (a, b) = (phone().await, phone().await);
+    let bob = meet(&a, &b).await;
+    assert_eq!(a.node.contacts(), vec![bob.clone()]);
+
+    let chat = a
+        .node
+        .create_chat("pals".into(), vec![bob.id.clone()])
+        .await
+        .unwrap();
+    assert_eq!(
+        (chat.name.as_str(), chat.members.len(), chat.active),
+        ("pals", 2, true)
+    );
+    let invited = b
+        .log
+        .wait("chat", |e| match e {
+            Event::ChatAdded { chat } => Some(chat.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(invited.id, chat.id);
+
+    a.node
+        .send(chat.id.clone(), "hello bob 🦀".into())
+        .await
+        .unwrap();
+    let got = b
+        .log
+        .wait("message", |e| match e {
+            Event::MessageReceived { chat_id, message } => Some((chat_id.clone(), message.clone())),
+            _ => None,
+        })
+        .await;
+    assert_eq!(got.0, chat.id);
+    assert_eq!(got.1.text.as_deref(), Some("hello bob 🦀"));
+    assert_eq!(got.1.author.id, a.node.me().id);
+    b.node
+        .send(chat.id.clone(), "hi alice".into())
+        .await
+        .unwrap();
+    a.log
+        .wait("answer", |e| {
+            matches!(e, Event::MessageReceived { .. }).then_some(())
+        })
+        .await;
+
+    // Both show the same messages, in the same order.
+    let ids = |p: &FirlNode| -> Vec<(String, Option<String>)> {
+        let all = p.messages(chat.id.clone()).unwrap();
+        all.into_iter().map(|m| (m.id, m.text)).collect()
+    };
+    assert_eq!(ids(&a.node), ids(&b.node));
+    assert_eq!(ids(&a.node).len(), 2);
+
+    // Bob closes the app. Alice writes; he opens it again and gets only the
+    // new message as news, with the old ones still there.
+    b.node.stop().await;
+    let me = b.node.me();
+    let Phone { node, dir, .. } = b;
+    drop(node);
+    a.node
+        .send(chat.id.clone(), "while you were out".into())
+        .await
+        .unwrap();
+    let (node, log) = open(&dir).await;
+    assert_eq!(node.me(), me);
+    connect(&a.node, &node);
+    log.wait("missed message", |e| {
+        matches!(e, Event::MessageReceived { .. }).then_some(())
+    })
+    .await;
+    assert_eq!(log.texts(), vec!["while you were out"]);
+    assert_eq!(node.messages(chat.id.clone()).unwrap().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mistakes_are_errors_not_crashes() {
+    let (a, b, c) = (phone().await, phone().await, phone().await);
+    let unknown = "00".repeat(33);
+    let nobody = a.node.create_chat("x".into(), vec![unknown.clone()]).await;
+    assert_eq!(nobody, Err(FirlError::NotFound));
+    assert_eq!(
+        a.node.send(unknown.clone(), "x".into()).await,
+        Err(FirlError::NotFound)
+    );
+    assert_eq!(a.node.messages("🦀".into()), Err(FirlError::NotFound));
+    for bad in ["", "x", "é@1", "00@127.0.0.1:1"] {
+        assert!(a.node.reach_directly(bad.into()).is_err(), "{bad}");
+    }
+    a.node.meet_code().unwrap();
+    let junk = a.node.meet("é🦀".into()).await;
+    assert!(
+        matches!(junk, Err(FirlError::MeetingFailed { .. })),
+        "{junk:?}"
+    );
+
+    // 🔒 Bob and Carol never met: no chat for all three.
+    let bob = meet(&a, &b).await;
+    let carol = meet(&a, &c).await;
+    let all = a
+        .node
+        .create_chat("trio".into(), vec![bob.id, carol.id])
+        .await;
+    assert!(matches!(all, Err(FirlError::NotAllowed { .. })), "{all:?}");
+    assert!(a.node.chats().is_empty());
+}

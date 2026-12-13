@@ -792,3 +792,51 @@ fn overlapping_syncs_of_a_new_group_are_safe() {
     assert!(report.received > 0);
     assert!(sim.d(1).node().group(g).is_some());
 }
+
+/// Only what's new is reported, once, and not again after a restart.
+#[test]
+fn the_watcher_reports_each_change_once() {
+    use firl_node::watch::{Event, Watcher};
+    let mut sim = Sim::new(2);
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    sim.meet(0, 1);
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::ContactAdded(sim.id(0))]);
+
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.settle();
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::ChatAdded(g)]);
+
+    block_on(sim.d(0).send(g, "hi")).unwrap();
+    sim.settle();
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news[0], Event::ChatChanged(g));
+    assert!(
+        matches!(&news[1], Event::MessageReceived(id, l) if *id == g && l.text.as_deref() == Some("hi"))
+    );
+    assert_eq!(news.len(), 2);
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+
+    // One's own message changes the chat but isn't received.
+    block_on(sim.d(1).send(g, "hello")).unwrap();
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::ChatChanged(g)]);
+
+    sim.restart(1);
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+}
+
+/// A contact poking about a made-up group doesn't show up as a chat.
+#[test]
+fn the_watcher_ignores_groups_this_phone_isnt_in() {
+    use firl_node::watch::Watcher;
+    let (sim, _) = quiet_pair();
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    let made_up = GroupId([7; 32]);
+    let run = sim.d(1).node().begin_sync(made_up, Some(sim.id(0)));
+    assert!(sim.d(1).node().group(made_up).is_some(), "an empty copy");
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+    sim.d(1).node().finish_sync(run, sim.now());
+}

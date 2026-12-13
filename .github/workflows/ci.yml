@@ -48,6 +48,30 @@ jobs:
           workspaces: core -> target/seeded
       - run: scripts/sim-seeded.sh
 
+  ffi:
+    name: Kotlin calls the real core (ADR 0035)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+      - run: cargo clippy -p firl-ffi --all-targets --features dev,bindgen -- -D warnings
+        working-directory: core
+      - run: cargo test -p firl-ffi --features dev
+        working-directory: core
+      - run: scripts/test-ffi.sh
+
   docs:
     name: Docs and module boundaries
     runs-on: ubuntu-latest

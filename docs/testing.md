@@ -55,6 +55,13 @@ randomness still varies (K19); for an exact replay, run the seeded build:
 FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
 ```
 
+## Kotlin against the real core
+```bash
+scripts/test-ffi.sh
+FIRL_TEST_RELAY=http://<pi>:3340 scripts/test-ffi.sh    # also through a relay
+```
+Two phones driven from Kotlin meet, chat and reopen, on this computer.
+
 ## End-to-end
 Between two computers: `python3 scripts/two-computers.py` (messages answered by a phone on a Linux machine, through a relay; `docs/running.md` §4).
 From Phase 3: Maestro flows on two emulators (`maestro test e2e/`) plus the real-device checklist.

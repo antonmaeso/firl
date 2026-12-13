@@ -1,0 +1,103 @@
+//! What changed on this phone since the last look, for screens and
+//! notifications. Pure: it only reads the [`Node`].
+
+use crate::node::{ChatLine, Node};
+use firl_protocol::records::GroupId;
+use firl_types::PublicKey;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Something a screen may want to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A new contact.
+    ContactAdded(PublicKey),
+    /// This phone is in a new group.
+    ChatAdded(GroupId),
+    /// A group's messages or members changed.
+    ChatChanged(GroupId),
+    /// Someone else's message that can be read. Once per message.
+    MessageReceived(GroupId, ChatLine),
+}
+
+#[derive(Default, PartialEq)]
+struct Seen {
+    members: BTreeSet<PublicKey>,
+    log: BTreeMap<PublicKey, u64>,
+    /// Messages shown, and whether they could be read.
+    lines: BTreeMap<(PublicKey, u64), bool>,
+}
+
+/// Remembers what was already reported.
+pub struct Watcher {
+    contacts: BTreeSet<PublicKey>,
+    chats: BTreeMap<GroupId, Seen>,
+}
+
+impl Watcher {
+    /// Starts from what `node` holds now: none of it is reported as new, so
+    /// opening the app doesn't announce old messages again.
+    pub fn new(node: &mut Node) -> Self {
+        let mut w = Watcher {
+            contacts: BTreeSet::new(),
+            chats: BTreeMap::new(),
+        };
+        w.changes(node);
+        w
+    }
+
+    /// Everything that changed since the last call (or since `new`).
+    pub fn changes(&mut self, node: &mut Node) -> Vec<Event> {
+        let mut events = Vec::new();
+        for id in node.contacts().map(|c| c.id()).collect::<Vec<_>>() {
+            if self.contacts.insert(id) {
+                events.push(Event::ContactAdded(id));
+            }
+        }
+        let me = node.id();
+        for group in node.groups().map(|(g, _)| *g).collect::<Vec<_>>() {
+            let Some(g) = node.group(group) else { continue };
+            // An empty copy while a first sync runs isn't a group yet.
+            if !g.was_named(me) {
+                continue;
+            }
+            let members: BTreeSet<_> = g.active_members().into_iter().collect();
+            let log: BTreeMap<_, _> = g.version_vector().into_iter().collect();
+            let old = self.chats.get(&group);
+            // Nothing arrived, and every message could be read already.
+            if old.is_some_and(|o| {
+                o.members == members && o.log == log && o.lines.values().all(|read| *read)
+            }) {
+                continue;
+            }
+            let Ok(all) = node.messages(group) else {
+                continue;
+            };
+            let mut received = Vec::new();
+            let mut lines = BTreeMap::new();
+            for line in all {
+                let key = (line.author, line.seq);
+                let readable = line.text.is_some();
+                lines.insert(key, readable);
+                let before = old.and_then(|o| o.lines.get(&key)).copied();
+                if readable && before != Some(true) && line.author != me {
+                    received.push(Event::MessageReceived(group, line));
+                }
+            }
+            let now = Seen {
+                members,
+                log,
+                lines,
+            };
+            match old {
+                None => events.push(Event::ChatAdded(group)),
+                Some(o) if o.members != now.members || o.lines != now.lines => {
+                    events.push(Event::ChatChanged(group))
+                }
+                Some(_) => {}
+            }
+            events.append(&mut received);
+            self.chats.insert(group, now);
+        }
+        events
+    }
+}
