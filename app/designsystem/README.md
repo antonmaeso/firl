@@ -14,6 +14,7 @@ One look for every screen, and components more than one feature needs.
 - `FirlFrame`: the app's frame (bar colour behind the system bars, paper inside).
 - `FirlTopBar`, `BarAction`: a navy title bar with a gold line under it, and a
   pill action for it.
+- `FirlTabs`: the navy bar at the bottom: Chats, People, You.
 - `MessageBubble`: one message, maroon when mine, paper when theirs.
 - `Avatar`: a first letter in a circle, the same tint for the same name.
 - `QrCode`: a code drawn as a QR, black on white.
@@ -29,6 +30,7 @@ One look for every screen, and components more than one feature needs.
 
 ## Public API
 `FirlTheme { }`, `FirlTheme.colors`, `FirlFrame { }`, `FirlTopBar(title, …)`,
+`FirlTabs(selected, onSelect)`, `FirlTab`,
 `BarAction(text, onClick)`, `MessageBubble(text, mine, author)`, `Avatar(name)`,
 `QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `Steps(names, at)`,
 `NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `WideButton(…)`,
