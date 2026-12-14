@@ -404,8 +404,8 @@ possible Alice hands it over through a go-between, another friend, so the
 holder doesn't learn it's from her; its device still learns that someone
 left something for Bob, and when he picked it up. Capped (1 MB per friend, 20 MB in total
 on a phone; 14 days; full means refused, never dropped). firl's servers
-still hold nothing. Open: tickets for other contacts, and whether censorship
-resistance becomes a goal (it does: goal 7; Q1–Q9 in the ADR).
+still hold nothing. Hard-to-block, company-free delivery is a goal (goal 7);
+the rest of it gets its own ADR. Still open: Q1, Q3, Q5, Q6 in the ADR.
 
 ### Protocol versioning
 Phones update at different times. Every message and handshake carries a
