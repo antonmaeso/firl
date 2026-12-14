@@ -29,6 +29,8 @@ include(
     ":feature-meet",
     ":feature-chat",
     ":feature-groups",
+    ":feature-contacts",
+    ":feature-settings",
     ":testing",
     ":architecture-tests",
 )

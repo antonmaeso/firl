@@ -4,9 +4,11 @@ import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatViewModel
 import dev.firl.feature.chat.ChatsViewModel
+import dev.firl.feature.contacts.PeopleViewModel
 import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
+import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
@@ -30,6 +32,8 @@ val appModule = module {
     factory<Messenger> { get<PhoneSession>().require() }
     viewModel { SetupViewModel(get(), get()) }
     viewModel { ChatsViewModel(get()) }
+    viewModel { PeopleViewModel(get()) }
+    viewModel { YouViewModel(get(), get()) }
     viewModel { MeetViewModel(get()) }
     viewModel { NewGroupViewModel(get()) }
     viewModel { params -> ChatViewModel(get(), params.get()) }

@@ -5,17 +5,27 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavController
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.firl.designsystem.FirlFrame
+import dev.firl.designsystem.FirlTab
+import dev.firl.designsystem.FirlTabs
 import dev.firl.designsystem.FirlTheme
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
+import dev.firl.feature.contacts.PeopleScreen
 import dev.firl.feature.groups.NewGroupScreen
 import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.SetupScreen
+import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import org.koin.compose.koinInject
@@ -43,9 +53,14 @@ class MainActivity : ComponentActivity() {
 object Routes {
     const val SETUP = "setup"
     const val CHATS = "chats"
+    const val PEOPLE = "people"
+    const val YOU = "you"
     const val MEET = "meet"
     const val NEW_CHAT = "new-chat"
     const val CHAT = "chat/{id}"
+
+    /** The screens with the tab bar under them. */
+    val tabs = mapOf(FirlTab.CHATS to CHATS, FirlTab.PEOPLE to PEOPLE, FirlTab.YOU to YOU)
 
     /** The route of one chat. */
     fun chat(id: String) = "chat/$id"
@@ -54,7 +69,24 @@ object Routes {
 @Composable
 private fun Screens() {
     val nav = rememberNavController()
-    NavHost(nav, startDestination = Routes.SETUP) {
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    val tab = Routes.tabs.entries.find { it.value == route }?.key
+    Column(Modifier.fillMaxSize()) {
+        Destinations(nav, Modifier.weight(1f))
+        if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
+    }
+}
+
+/** Chats stays at the bottom, so Back from the other tabs leads there. */
+private fun NavController.openTab(route: String) = navigate(route) {
+    popUpTo(Routes.CHATS) { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+
+@Composable
+private fun Destinations(nav: NavHostController, modifier: Modifier) {
+    NavHost(nav, startDestination = Routes.SETUP, modifier = modifier) {
         composable(Routes.SETUP) {
             SetupScreen(koinViewModel()) {
                 nav.navigate(Routes.CHATS) { popUpTo(Routes.SETUP) { inclusive = true } }
@@ -66,6 +98,16 @@ private fun Screens() {
                 onOpen = { nav.navigate(Routes.chat(it)) },
                 onMeet = { nav.navigate(Routes.MEET) },
                 onNewGroup = { nav.navigate(Routes.NEW_CHAT) },
+            )
+        }
+        composable(Routes.PEOPLE) {
+            PeopleScreen(koinViewModel(), onMeet = { nav.navigate(Routes.MEET) })
+        }
+        composable(Routes.YOU) {
+            YouScreen(
+                koinViewModel(),
+                onMeet = { nav.navigate(Routes.MEET) },
+                onPeople = { nav.openTab(Routes.PEOPLE) },
             )
         }
         composable(Routes.MEET) {

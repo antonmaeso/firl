@@ -67,15 +67,17 @@ graph TD
 
 | Module | Depends on |
 |---|---|
-| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:platform-android`, `:platform-api` |
+| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-contacts`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:feature-settings`, `:platform-android`, `:platform-api` |
 | `:architecture-tests` | — |
 | `:core-bridge` | — |
 | `:designsystem` | — |
 | `:domain` | `:core-bridge` |
 | `:feature-chat` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:feature-contacts` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:feature-groups` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:feature-meet` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:feature-onboarding` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:feature-settings` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:platform-android` | `:platform-api` |
 | `:platform-api` | — |
 | `:testing` | `:domain` |
@@ -88,9 +90,11 @@ graph TD
     a_designsystem[":designsystem"]
     a_domain[":domain"]
     a_feature_chat[":feature-chat"]
+    a_feature_contacts[":feature-contacts"]
     a_feature_groups[":feature-groups"]
     a_feature_meet[":feature-meet"]
     a_feature_onboarding[":feature-onboarding"]
+    a_feature_settings[":feature-settings"]
     a_platform_android[":platform-android"]
     a_platform_api[":platform-api"]
     a_testing[":testing"]
@@ -98,9 +102,11 @@ graph TD
     a_app --> a_designsystem
     a_app --> a_domain
     a_app --> a_feature_chat
+    a_app --> a_feature_contacts
     a_app --> a_feature_groups
     a_app --> a_feature_meet
     a_app --> a_feature_onboarding
+    a_app --> a_feature_settings
     a_app --> a_platform_android
     a_app --> a_platform_api
     a_domain --> a_core_bridge
@@ -108,6 +114,10 @@ graph TD
     a_feature_chat --> a_domain
     a_feature_chat --> a_platform_api
     a_feature_chat --> a_testing
+    a_feature_contacts --> a_designsystem
+    a_feature_contacts --> a_domain
+    a_feature_contacts --> a_platform_api
+    a_feature_contacts --> a_testing
     a_feature_groups --> a_designsystem
     a_feature_groups --> a_domain
     a_feature_groups --> a_platform_api
@@ -120,6 +130,10 @@ graph TD
     a_feature_onboarding --> a_domain
     a_feature_onboarding --> a_platform_api
     a_feature_onboarding --> a_testing
+    a_feature_settings --> a_designsystem
+    a_feature_settings --> a_domain
+    a_feature_settings --> a_platform_api
+    a_feature_settings --> a_testing
     a_platform_android --> a_platform_api
     a_testing --> a_domain
 ```
