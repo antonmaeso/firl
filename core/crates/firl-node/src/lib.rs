@@ -33,6 +33,7 @@ pub mod watch;
 #[cfg(all(feature = "dev", feature = "host"))]
 pub use firl_net_iroh::public_test_relay;
 pub use firl_protocol::records::GroupId;
+pub use firl_rules::Reject;
 pub use firl_types::PublicKey;
 pub use identity::Identity;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};

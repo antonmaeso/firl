@@ -1,6 +1,6 @@
 # Flow: a group membership change (add, leave, vote, unfriend, approval revoked)
 
-**Status:** rules implemented in `firl-rules` (roadmap 1.4, ADR 0022) and played out in the `firl-prototype` simulator; unfriending works in the app (ADR 0039); the rest of the app path arrives in Phases 2–3.
+**Status:** rules implemented in `firl-rules` (roadmap 1.4, ADR 0022) and played out in the `firl-prototype` simulator; adding, leaving and unfriending work in the app (unfriending: ADR 0039); the rest of the app path arrives in Phases 2–3.
 **Modules:** `:feature-groups`, `:feature-contacts`, `firl-ffi`, `firl-node`, `firl-engine`, `firl-rules`, `firl-protocol`, `firl-ports` (DeviceSigner, Store, Transport).
 
 ```mermaid
@@ -40,6 +40,10 @@ sequenceDiagram
    - Approval revocation from a guardian, child and contact both active: the child leaves (ADR 0009).
 7. Phones with the same messages end with the same members and the same void/applied outcome for every message (`same_messages_same_state_in_any_order`).
 8. Each phone that received a `Create`/`Add` its latest message hadn't seen owes an acknowledgement, so the change can become final. Any message it posts afterwards is one (finality counts the first message that saw the change), so it waits a minute for a chat message to carry it and posts a content-free `Seen` only if none went out (K9).
+
+## Adding and leaving, on the phones
+- **Add:** `:feature-groups` calls `addMember` (`firl-ffi`: `add_member`, `Driver::add_member`). The phone syncs the group, asks the newcomer for their MetCerts with the members, posts `Add` and pokes everyone. If two people haven't met, nothing is posted and the app names them.
+- **Leave:** `leaveChat` (`leave_chat`, `Node::leave`) posts `Leave` at once, without a network. The others hear through farewells, as in steps 3 and 4 below.
 
 ## Removing a contact, on the phones (ADR 0039)
 1. `:feature-contacts` asks to confirm, then calls `removeContact` (`firl-ffi`: `remove_contact`, `firl-node`: `Node::unfriend`). No network is needed.

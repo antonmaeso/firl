@@ -1214,3 +1214,47 @@ fn the_watcher_reports_a_removal_on_both_phones() {
         assert!(seen[i].changes(&mut sim.d(i).node()).is_empty());
     }
 }
+
+// ───────────────────────── leaving a group ─────────────────────────
+
+/// Leaving works out of reach and across a restart; everyone stays friends,
+/// and whoever left can be added again.
+#[test]
+fn leaving_a_group_reaches_the_others_and_can_be_undone() {
+    let (mut sim, g) = group_of_three();
+    block_on(sim.d(1).send(g, "before")).unwrap();
+    sim.settle();
+    sim.set_online(0, false);
+    sim.later(10);
+    sim.d(0).leave(g).unwrap();
+    assert!(!members(&sim, 0, g).contains(&sim.id(0)));
+    assert!(sim.d(0).leave(g).is_err(), "once");
+    assert!(block_on(sim.d(0).send(g, "x")).is_err());
+    sim.settle();
+    sim.restart(0);
+    sim.set_online(0, true);
+    sim.later(60);
+    sim.settle();
+    for i in 0..3 {
+        assert_eq!(members(&sim, i, g), [sim.id(1), sim.id(2)].into(), "{i}");
+    }
+    assert!(has_contact(&sim, 0, 1) && has_contact(&sim, 1, 0));
+    block_on(sim.d(1).send(g, "without her")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), ["before"]);
+
+    block_on(sim.d(2).add_member(g, sim.id(0))).unwrap();
+    sim.settle();
+    block_on(sim.d(1).send(g, "welcome back")).unwrap();
+    sim.settle();
+    let hers = sim.texts(0, g);
+    assert_eq!(hers.last().unwrap(), "welcome back");
+    assert!(!hers.contains(&"without her".to_string()), "{hers:?}");
+}
+
+#[test]
+fn leaving_an_unknown_group_is_an_error() {
+    let sim = Sim::new(1);
+    let err = sim.d(0).leave(GroupId([7; 32]));
+    assert_eq!(err, Err(firl_node::NodeError::UnknownGroup));
+}

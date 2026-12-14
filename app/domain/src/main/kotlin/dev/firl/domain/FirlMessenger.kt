@@ -38,6 +38,10 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
         node.createChat(name, memberIds).toDomain()
     }
 
+    override suspend fun addMember(chatId: String, personId: String) = translate { node.addMember(chatId, personId) }
+
+    override fun leaveChat(chatId: String) = translate { node.leaveChat(chatId) }
+
     override suspend fun send(chatId: String, text: String) = translate { node.send(chatId, text) }
 
     override fun meetCode(): String = translate { node.meetCode() }

@@ -34,6 +34,12 @@ interface Messenger {
     /** Starts a chat with [memberIds] (everyone must have met everyone). */
     suspend fun createChat(name: String, memberIds: List<String>): Chat
 
+    /** Adds a contact to a chat. Everyone in it must have met them. */
+    suspend fun addMember(chatId: String, personId: String)
+
+    /** Leaves a chat: it stays, read-only. Works without a network. */
+    fun leaveChat(chatId: String)
+
     /** Sends [text] to a chat. */
     suspend fun send(chatId: String, text: String)
 

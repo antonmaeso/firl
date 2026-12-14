@@ -207,10 +207,28 @@ async fn mistakes_are_errors_not_crashes() {
     let carol = meet(&a, &c).await;
     let all = a
         .node
-        .create_chat("trio".into(), vec![bob.id, carol.id])
+        .create_chat("trio".into(), vec![bob.id.clone(), carol.id.clone()])
         .await;
-    assert!(matches!(all, Err(FirlError::NotAllowed { .. })), "{all:?}");
+    let names = |e: &FirlError| match e {
+        FirlError::NotAllowed { reason } => {
+            reason.contains(&bob.name)
+                && reason.contains(&carol.name)
+                && reason.ends_with("haven't met")
+        }
+        _ => false,
+    };
+    assert!(names(all.as_ref().unwrap_err()), "{all:?}");
     assert!(a.node.chats().is_empty());
+
+    // 🔒 Nor can Carol be added to a chat with Bob.
+    let duo = a.node.create_chat("duo".into(), vec![bob.id.clone()]);
+    let duo = duo.await.unwrap();
+    let added = a.node.add_member(duo.id.clone(), carol.id.clone()).await;
+    assert!(names(added.as_ref().unwrap_err()), "{added:?}");
+    a.node.leave_chat(duo.id.clone()).unwrap();
+    assert!(!a.node.chats()[0].active);
+    assert_eq!(a.node.contacts().len(), 2, "leaving isn't unfriending");
+    assert_eq!(a.node.leave_chat("00".into()), Err(FirlError::NotFound));
 }
 
 /// ADR 0005, 0039: one side is enough, and the one who removes leaves.

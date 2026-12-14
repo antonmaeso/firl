@@ -132,6 +132,9 @@ mobile data (B7), B11, and how it feels.
 | B16 | After B14, meet again (T1, T2) and start a new chat | Both are contacts again and messages arrive; the old chat stays read-only on A |
 | B17 | A: **You** > **Relay**, type `pi:3340`, **Save and restart**; then the Pi's full address; write B and back; then B the same. Later empty the field on A, then B | The first is refused ("starts with http://"). Then firl restarts, You shows the new relay, and messages still arrive both ways after each step |
 | B18 | Fresh install in flight mode, open firl; then switch the network on | The chats screen opens anyway; meeting works once the network is back |
+| B19 | Three phones that all met, A and B in a chat. A: **Details**, **Add someone**, pick C; everyone writes | C gets the chat and reads what's written from then on; earlier messages say they're locked |
+| B20 🔒 | As B19, but B and C haven't met | "Not allowed: contact-… and contact-… haven't met"; C gets nothing |
+| B21 | A: **Details**, **Leave chat**, **Stay**; then again and **Leave** | Nothing after Stay. After Leave the chat is read-only on A, B's details no longer list A, both are still contacts. B can add A again |
 
 ---
 

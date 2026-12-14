@@ -27,13 +27,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.firl.designsystem.BarAction
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.MessageBubble
 import dev.firl.designsystem.ProblemText
 
 /** One chat: messages, oldest first, and a field to write. [onBack] shows a back arrow. */
 @Composable
-fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null) {
+fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     LaunchedEffect(ui.messages.size) { if (ui.messages.isNotEmpty()) list.animateScrollToItem(ui.messages.size - 1) }
@@ -43,7 +44,7 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null) {
             title = ui.chat?.name ?: "",
             subtitle = ui.chat?.members?.joinToString { it.name },
             onBack = onBack,
-        )
+        ) { BarAction("Details", onDetails) }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = list,

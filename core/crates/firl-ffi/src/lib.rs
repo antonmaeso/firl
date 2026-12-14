@@ -12,8 +12,9 @@
 uniffi::setup_scaffolding!();
 
 use firl_node::driver::Driver;
+use firl_node::replica::ComposeError;
 use firl_node::watch::{self, Watcher};
-use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey};
+use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey, Reject};
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -93,6 +94,27 @@ impl From<NodeError> for FirlError {
             _ => FirlError::Failed { reason },
         }
     }
+}
+
+/// [`FirlError`] for `e`, naming the two people the rules are about.
+fn explain(node: &Node, e: NodeError) -> FirlError {
+    let reason = match &e {
+        NodeError::Compose(ComposeError::Rules(Reject::HaveNotMet(a, b))) => {
+            let me = node.id();
+            let (a, b) = if *b == me { (b, a) } else { (a, b) };
+            let who = if *a == me {
+                "you".into()
+            } else {
+                person(node, a).name
+            };
+            format!("{who} and {} haven't met", person(node, b).name)
+        }
+        NodeError::Compose(ComposeError::Rules(Reject::AlreadyMember(a))) => {
+            format!("{} is already in this chat", person(node, a).name)
+        }
+        _ => return e.into(),
+    };
+    FirlError::NotAllowed { reason }
 }
 
 /// A person: this phone's owner, or someone met.
@@ -315,7 +337,8 @@ impl FirlNode {
             .collect::<Result<Vec<_>, _>>()?;
         let phone = self.phone.clone();
         run(async move {
-            let g = phone.create_group(&name, &members).await?;
+            let made = phone.create_group(&name, &members).await;
+            let g = made.map_err(|e| explain(&phone.node(), e))?;
             let made = chat(&phone.node(), g);
             made.ok_or(FirlError::NotFound)
         })
@@ -326,7 +349,18 @@ impl FirlNode {
     pub async fn add_member(&self, chat_id: String, contact_id: String) -> Result<(), FirlError> {
         let (group, newcomer) = (self.group(&chat_id)?, self.contact(&contact_id)?);
         let phone = self.phone.clone();
-        run(async move { Ok(phone.add_member(group, newcomer).await?) }).await
+        run(async move {
+            let added = phone.add_member(group, newcomer).await;
+            added.map_err(|e| explain(&phone.node(), e))
+        })
+        .await
+    }
+
+    /// Leaves a chat. Its messages stay, read-only. Works without a network:
+    /// the others hear when they're in reach. Writes to the database.
+    pub fn leave_chat(&self, chat_id: String) -> Result<(), FirlError> {
+        let group = self.group(&chat_id)?;
+        Ok(self.phone.leave(group)?)
     }
 
     /// Sends a message. Returns once members in reach were told, which can

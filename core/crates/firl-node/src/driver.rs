@@ -371,6 +371,15 @@ impl<T: Transport> Driver<T> {
         Ok(())
     }
 
+    /// Leaves `group` ([`Node::leave`]). Returns at once, also without a
+    /// network: [`Driver::retry`] tells the others.
+    pub fn leave(&self, group: GroupId) -> Result<(), NodeError> {
+        let now = self.now();
+        self.node().leave(group, now)?;
+        self.say_farewells();
+        Ok(())
+    }
+
     /// Leaves new farewells to [`Driver::retry`], due now.
     fn say_farewells(&self) {
         let new = self.node().take_new_farewells();
