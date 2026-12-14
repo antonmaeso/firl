@@ -1,7 +1,7 @@
 # Flow: a group membership change (add, leave, vote, unfriend, approval revoked)
 
-**Status:** rules implemented in `firl-rules` (roadmap 1.4, ADR 0022) and played out in the `firl-prototype` simulator; the app path arrives in Phases 2–3.
-**Modules:** `:feature-groups`, `firl-ffi`, `firl-node`, `firl-engine`, `firl-rules`, `firl-protocol`, `firl-ports` (DeviceSigner, Store, Transport).
+**Status:** rules implemented in `firl-rules` (roadmap 1.4, ADR 0022) and played out in the `firl-prototype` simulator; unfriending works in the app (ADR 0039); the rest of the app path arrives in Phases 2–3.
+**Modules:** `:feature-groups`, `:feature-contacts`, `firl-ffi`, `firl-node`, `firl-engine`, `firl-rules`, `firl-protocol`, `firl-ports` (DeviceSigner, Store, Transport).
 
 ```mermaid
 sequenceDiagram
@@ -40,3 +40,11 @@ sequenceDiagram
    - Approval revocation from a guardian, child and contact both active: the child leaves (ADR 0009).
 7. Phones with the same messages end with the same members and the same void/applied outcome for every message (`same_messages_same_state_in_any_order`).
 8. Each phone that received a `Create`/`Add` its latest message hadn't seen owes an acknowledgement, so the change can become final. Any message it posts afterwards is one (finality counts the first message that saw the change), so it waits a minute for a chat message to carry it and posts a content-free `Seen` only if none went out (K9).
+
+## Removing a contact, on the phones (ADR 0039)
+1. `:feature-contacts` asks to confirm, then calls `removeContact` (`firl-ffi`: `remove_contact`, `firl-node`: `Node::unfriend`). No network is needed.
+2. The phone signs a `ContactRevocation`, moves the person from its contacts to its removed ones and posts `Revoke` into each group both are in. It leaves those groups; `ContactRemoved` and `ChatChanged` follow.
+3. It saves a farewell for every member it left behind. `Driver::retry` pokes them, and a farewell ends when that member asks for the group. A member who still pokes about the group gets a new one.
+4. Each of them syncs the group from the poker and applies the `Revoke` (steps 6 and 7 above).
+5. The removed person's phone finds the unfriend in the log, checks its signature and date, and removes the unfriender from its contacts too (`ContactRemoved` there).
+6. After every sync the phone posts its unfriends again wherever both are active: someone who didn't know may have started a group with both.

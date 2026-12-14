@@ -20,6 +20,9 @@ sealed interface Change {
     /** Met someone who already was a contact. */
     data class MetAgain(val contact: Person) : Change
 
+    /** A contact was removed, by this phone's owner or by them. */
+    data class ContactRemoved(val contact: Person) : Change
+
     /** Added to a chat, or started one. */
     data class ChatAdded(val chat: Chat) : Change
 

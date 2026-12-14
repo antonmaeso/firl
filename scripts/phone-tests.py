@@ -540,7 +540,38 @@ def old_code(r):
     r.b.contacts(before)
 
 
-SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers, old_code]
+def remove(r):
+    """🔒 a removed contact is gone on both phones, until they meet again (B14, B16)"""
+    had = [p.contact_count() for p in (r.a, r.b)]
+    r.a.tap("People")
+    r.a.tap(r.b.contact)
+    r.a.tap("Remove contact")
+    r.a.tap("Keep")
+    r.a.contacts(had[0])
+    r.a.tap("People")
+    r.a.tap(r.b.contact)
+    r.a.tap("Remove contact")
+    r.a.tap("Remove")
+    begun = time.time()
+    r.a.contacts(had[0] - 1)
+    r.a.open_chat("e2e")
+    r.a.see("^You're no longer in this chat")
+    r.b.to_chats()
+    r.b.see(rf"^You are me · {had[1] - 1} contacts$", 60)
+    heard = time.time() - begun
+    expect(any(t.startswith("e2e") for t in r.b.texts()), "the other phone lost the chat")
+    code_a, code_b = both(lambda p: p.code(), r.a, r.b)
+    both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
+    r.b.use_code()
+    r.b.result("^Now let them take your code$")
+    r.a.use_code()
+    both(lambda p: p.result(r"^Met (contact-\w+)$"), r.a, r.b)
+    for p, n in ((r.a, had[0]), (r.b, had[1])):
+        p.contacts(n)
+    return f"the other phone heard after {heard:.0f} s"
+
+
+SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers, old_code, remove]
 NEEDED = [start, meet, chat]  # the quick run; the others build on these
 
 

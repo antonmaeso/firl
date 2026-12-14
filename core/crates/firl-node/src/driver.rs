@@ -111,12 +111,15 @@ impl<T: Transport> Driver<T> {
     ///
     /// Every contact is due a poke about every group shared with them: the
     /// app may have been killed before an earlier one got through (K36).
-    pub fn new(node: Node, net: T, clock: Clock) -> Self {
+    pub fn new(mut node: Node, net: T, clock: Clock) -> Self {
         let mut retries: BTreeMap<PublicKey, Retry> = BTreeMap::new();
         for (group, _) in node.groups() {
             for (peer, _) in node.poke_all(*group).pokes {
                 retries.entry(peer).or_default().pokes.insert(*group);
             }
+        }
+        for (group, peer) in node.take_new_farewells() {
+            retries.entry(peer).or_default().pokes.insert(group);
         }
         Driver {
             node: Arc::new(Mutex::new(node)),
@@ -155,7 +158,7 @@ impl<T: Transport> Driver<T> {
 
     /// Sends one packet to contact `peer`.
     async fn ask(&self, peer: PublicKey, p: Packet) -> Option<Packet> {
-        let to = self.node().contact(peer)?.endpoint.clone()?;
+        let to = self.node().reach(peer)?.clone();
         self.exchange(&to, p).await
     }
 
@@ -246,7 +249,11 @@ impl<T: Transport> Driver<T> {
                 r.pokes.remove(&group);
             }
             // Someone who left since then isn't told of news anymore.
-            let wanted = self.node().shares(group, peer);
+            // Someone this phone left behind is told exactly that.
+            let wanted = {
+                let node = self.node();
+                node.shares(group, peer) || node.owes_farewell(group, peer)
+            };
             if wanted && !self.poke(peer, group).await {
                 let mut retries = lock(&self.retries);
                 retries.entry(peer).or_default().pokes.insert(group);
@@ -352,6 +359,26 @@ impl<T: Transport> Driver<T> {
         let out = self.node().send(group, text, now)?;
         self.flush(out).await;
         Ok(())
+    }
+
+    /// Removes a contact and leaves the groups shared with them
+    /// ([`Node::unfriend`]). Returns at once, also without a network:
+    /// [`Driver::retry`] tells the others.
+    pub fn unfriend(&self, other: PublicKey) -> Result<(), NodeError> {
+        let now = self.now();
+        self.node().unfriend(other, now)?;
+        self.say_farewells();
+        Ok(())
+    }
+
+    /// Leaves new farewells to [`Driver::retry`], due now.
+    fn say_farewells(&self) {
+        let new = self.node().take_new_farewells();
+        let mut retries = lock(&self.retries);
+        for (group, peer) in new {
+            let r = retries.entry(peer).or_default();
+            r.pokes.insert(group);
+        }
     }
 
     /// Asks `members` for their proofs and starts a group with them.
@@ -475,6 +502,7 @@ impl<T: Transport> Driver<T> {
         if let Ok(out) = ticked {
             self.flush(out).await;
         }
+        self.say_farewells();
         reports
     }
 

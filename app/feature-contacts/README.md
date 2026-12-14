@@ -1,24 +1,25 @@
 # :feature-contacts
 
-> Everyone this phone's owner has met.
+> Everyone this phone's owner has met, and removing them.
 
 **Consensus-critical:** no (an app module: every rule is in the Rust core)
 
 ## Purpose
-The People tab. Details of a friend and unfriending come with Phase 3.
+The People tab, and one contact's screen, where they can be removed.
 
 ## Responsibilities
 - `PeopleScreen` + `PeopleViewModel`: contacts by name, with how many chats they share now; reads again on every change.
+- `PersonScreen` + `PersonViewModel`: one contact, the chats shared with them, and removing them after a question that says which chats are left. Closes when either side ended it.
 
 **Not responsible for:**
 - Meeting (`:feature-meet`), moving between screens (`:app`).
 - Any rule: the core decides who is a contact.
 
 ## Public API
-`PeopleScreen(model, onMeet)`, `PeopleViewModel(messenger)`, `PeopleState`, `Friend`.
+`PeopleScreen(model, onMeet, onOpen)`, `PeopleViewModel(messenger)`, `PeopleState`, `Friend`, `PersonScreen(model, onBack, onOpenChat)`, `PersonViewModel(messenger, personId)`, `PersonState`.
 
 ## Commands / events
-No commands. Listens to every `Change`.
+`removeContact`. Listens to every `Change`.
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`).
@@ -30,15 +31,16 @@ No commands. Listens to every `Change`.
 
 ## Invariants & security guarantees
 - Only people the core calls contacts are listed (`everyoneMetByNameWithSharedChats`).
+- 🔒 Nobody is removed without confirming (`nothingIsRemovedWithoutConfirming`).
 - No Android imports, no other feature (`:architecture-tests`).
 
 ## Errors
 Errors are shown with `forPeople()`; what was read before stays.
 
 ## Testing
-- `src/test`: `PeopleViewModelTest` against `FakeMessenger` (`:testing`).
+- `src/test`: `PeopleViewModelTest`, `PersonViewModelTest` against `FakeMessenger` (`:testing`).
 - Run: `cd app && ./gradlew :feature-contacts:test`.
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/meeting.md`.
-- ADRs: 0035, 0036.
+- Flows: `docs/architecture/flows/meeting.md`, `group-membership-change.md`.
+- ADRs: 0005, 0035, 0036, 0039.

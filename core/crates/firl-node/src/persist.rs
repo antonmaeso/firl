@@ -4,6 +4,8 @@
 //! |---|---|---|
 //! | `me` | `device` / `sessions` / `endpoint` / `next_out` | frames, the sessions' encrypted pickle, a number |
 //! | `contacts` | identity key | [`SavedContact`] |
+//! | `removed` | identity key | [`SavedRemoved`]: a former contact |
+//! | `farewells` | group ‖ peer | nothing: the peer must hear this phone left |
 //! | `messages` | group ‖ author ‖ seq (big-endian) | the envelope's frame |
 //! | `own_seq` | group | this phone's last number there (K33) |
 //! | `outbox` | peer ‖ number | an undelivered `Direct` (K28) |
@@ -13,9 +15,12 @@
 
 use crate::identity::Identity;
 use crate::node::{Contact, Node};
+use crate::unfriend::Removed;
 use firl_engine::sessions::Sessions;
 use firl_ports::{Batch, Store, StoreError};
-use firl_protocol::records::{DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert};
+use firl_protocol::records::{
+    ContactRevocation, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert,
+};
 use firl_protocol::{decode_canonical, encode, from_frame, to_frame};
 use firl_rules::Group;
 use firl_types::PublicKey;
@@ -28,7 +33,10 @@ pub(crate) struct Changes {
     pub device: bool,
     pub sessions: bool,
     pub endpoint: bool,
+    /// Added, changed or removed contacts.
     pub contacts: BTreeSet<PublicKey>,
+    /// Farewells that came up or were heard.
+    pub farewells: BTreeSet<(GroupId, PublicKey)>,
     pub messages: Vec<Envelope>,
     pub own_seq: BTreeSet<GroupId>,
     pub outbox_put: Vec<(PublicKey, u64)>,
@@ -42,6 +50,33 @@ struct SavedContact {
     cert: MetCert,
     keys: DeviceKeys,
     endpoint: Option<EndpointCert>,
+}
+
+impl SavedContact {
+    fn of(c: &Contact) -> Self {
+        SavedContact {
+            name: c.name.clone(),
+            cert: c.cert.clone(),
+            keys: c.keys.clone(),
+            endpoint: c.endpoint.clone(),
+        }
+    }
+
+    fn into_contact(self) -> Contact {
+        Contact {
+            name: self.name,
+            cert: self.cert,
+            keys: self.keys,
+            endpoint: self.endpoint,
+        }
+    }
+}
+
+/// A former contact as saved.
+#[derive(Serialize, Deserialize)]
+struct SavedRemoved {
+    contact: SavedContact,
+    unfriend: ContactRevocation,
 }
 
 /// Why a saved phone couldn't be loaded.
@@ -101,15 +136,30 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
         }
     }
     for id in &changes.contacts {
-        if let Some(c) = node.contacts.get(id) {
-            let saved = SavedContact {
-                name: c.name.clone(),
-                cert: c.cert.clone(),
-                keys: c.keys.clone(),
-                endpoint: c.endpoint.clone(),
-            };
-            b = b.put("contacts", id.as_bytes().to_vec(), encode(&saved));
-        }
+        let key = id.as_bytes().to_vec();
+        b = match node.contacts.get(id) {
+            Some(c) => b.put("contacts", key.clone(), encode(&SavedContact::of(c))),
+            None => b.delete("contacts", key.clone()),
+        };
+        b = match node.removed.get(id) {
+            Some(r) => {
+                let saved = SavedRemoved {
+                    contact: SavedContact::of(&r.contact),
+                    unfriend: r.unfriend.clone(),
+                };
+                b.put("removed", key, encode(&saved))
+            }
+            None => b.delete("removed", key),
+        };
+    }
+    for (group, peer) in &changes.farewells {
+        let mut key = group.0.to_vec();
+        key.extend(peer.as_bytes());
+        b = if node.farewells.contains(&(*group, *peer)) {
+            b.put("farewells", key, Vec::new())
+        } else {
+            b.delete("farewells", key)
+        };
     }
     for env in &changes.messages {
         b = b.put("messages", message_key(env), to_frame(env));
@@ -173,15 +223,24 @@ pub(crate) fn load(
     let mut contacts = BTreeMap::new();
     for (_, v) in store.scan("contacts", b"")? {
         let s: SavedContact = decode_canonical(&v).map_err(|_| LoadError::Damaged("contact"))?;
-        contacts.insert(
-            s.keys.key,
-            Contact {
-                name: s.name,
-                cert: s.cert,
-                keys: s.keys,
-                endpoint: s.endpoint,
-            },
-        );
+        contacts.insert(s.keys.key, s.into_contact());
+    }
+    let mut removed = BTreeMap::new();
+    for (_, v) in store.scan("removed", b"")? {
+        let s: SavedRemoved =
+            decode_canonical(&v).map_err(|_| LoadError::Damaged("removed contact"))?;
+        let r = Removed {
+            contact: s.contact.into_contact(),
+            unfriend: s.unfriend,
+        };
+        removed.insert(r.contact.id(), r);
+    }
+    let mut farewells = BTreeSet::new();
+    for (k, _) in store.scan("farewells", b"")? {
+        let (g, peer) = k
+            .split_first_chunk()
+            .ok_or(LoadError::Damaged("farewell"))?;
+        farewells.insert((GroupId(*g), key_of(peer)?));
     }
     // Every group is rebuilt from its messages (the rules are
     // deterministic), inserting them one at a time in stored order; a
@@ -224,6 +283,9 @@ pub(crate) fn load(
         device_keys: device,
         endpoint,
         contacts,
+        removed,
+        new_farewells: farewells.iter().copied().collect(),
+        farewells,
         groups,
         own_seq,
         outbox,

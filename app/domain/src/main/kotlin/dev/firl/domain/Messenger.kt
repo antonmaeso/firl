@@ -16,6 +16,12 @@ interface Messenger {
     /** Everyone met. */
     fun contacts(): List<Person>
 
+    /**
+     * Removes a contact and leaves every chat shared with them. Works without
+     * a network. Only meeting again undoes it.
+     */
+    fun removeContact(id: String)
+
     /** Every chat, by name. */
     fun chats(): List<Chat>
 

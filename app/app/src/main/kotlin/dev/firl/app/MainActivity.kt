@@ -22,6 +22,7 @@ import dev.firl.designsystem.FirlTheme
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.contacts.PeopleScreen
+import dev.firl.feature.contacts.PersonScreen
 import dev.firl.feature.groups.NewGroupScreen
 import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.SetupScreen
@@ -58,12 +59,16 @@ object Routes {
     const val MEET = "meet"
     const val NEW_CHAT = "new-chat"
     const val CHAT = "chat/{id}"
+    const val PERSON = "person/{id}"
 
     /** The screens with the tab bar under them. */
     val tabs = mapOf(FirlTab.CHATS to CHATS, FirlTab.PEOPLE to PEOPLE, FirlTab.YOU to YOU)
 
     /** The route of one chat. */
     fun chat(id: String) = "chat/$id"
+
+    /** The route of one contact. */
+    fun person(id: String) = "person/$id"
 }
 
 @Composable
@@ -101,7 +106,19 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
             )
         }
         composable(Routes.PEOPLE) {
-            PeopleScreen(koinViewModel(), onMeet = { nav.navigate(Routes.MEET) })
+            PeopleScreen(
+                koinViewModel(),
+                onMeet = { nav.navigate(Routes.MEET) },
+                onOpen = { nav.navigate(Routes.person(it)) },
+            )
+        }
+        composable(Routes.PERSON) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            PersonScreen(
+                koinViewModel(key = id) { parametersOf(id) },
+                onBack = { nav.popBackStack(Routes.PEOPLE, inclusive = false) },
+                onOpenChat = { nav.navigate(Routes.chat(it)) },
+            )
         }
         composable(Routes.YOU) {
             YouScreen(

@@ -1,0 +1,87 @@
+package dev.firl.feature.contacts
+
+import dev.firl.domain.Change
+import dev.firl.domain.Chat
+import dev.firl.domain.FirlProblem
+import dev.firl.domain.Person
+import dev.firl.testing.FakeMessenger
+import dev.firl.testing.MainDispatcher
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.RegisterExtension
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PersonViewModelTest {
+    @JvmField @RegisterExtension val main = MainDispatcher(StandardTestDispatcher())
+
+    private val ana = Person("bb", "Ana", false)
+    private val bo = Person("cc", "Bo", false)
+    private val phone = FakeMessenger().apply {
+        contacts += listOf(ana, bo)
+        chats += Chat("1", "both", listOf(me, ana, bo), true)
+        chats += Chat("2", "bo only", listOf(me, bo), true)
+    }
+
+    @Test
+    fun nothingIsRemovedWithoutConfirming() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        assertEquals(listOf("both"), model.ui.value.shared.map { it.name })
+        model.remove()
+        runCurrent()
+        model.ask()
+        model.keep()
+        model.remove()
+        runCurrent()
+        assertEquals(listOf(ana, bo), phone.contacts())
+        assertFalse(model.ui.value.gone)
+    }
+
+    @Test
+    fun removingLeavesTheSharedChatsAndClosesTheScreen() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        model.ask()
+        assertTrue(model.ui.value.asking)
+        model.remove()
+        runCurrent()
+        assertTrue(model.ui.value.gone)
+        assertEquals(listOf(bo), phone.contacts())
+        assertEquals(listOf("bo only"), phone.chats().filter { it.active }.map { it.name })
+    }
+
+    @Test
+    fun aFailureIsShownAndKeepsThem() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        phone.refuse = FirlProblem(FirlProblem.Kind.FAILED, "disk full")
+        model.ask()
+        model.remove()
+        runCurrent()
+        assertNotNull(model.ui.value.problem)
+        assertFalse(model.ui.value.gone || model.ui.value.removing)
+    }
+
+    @Test
+    fun theScreenClosesWhenTheyRemoveYou() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        phone.contacts -= ana
+        phone.emit(Change.ContactRemoved(ana))
+        runCurrent()
+        assertTrue(model.ui.value.gone)
+    }
+
+    @Test
+    fun itSaysWhoLeavesWhat() {
+        assertEquals("You leave the chat you share with Ana. Ana stays in it.", whatRemovingDoes("Ana", 1))
+        assertEquals("You leave the 2 chats you share with Ana. Ana stays in them.", whatRemovingDoes("Ana", 2))
+    }
+}

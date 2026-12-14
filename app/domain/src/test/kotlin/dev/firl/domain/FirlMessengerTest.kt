@@ -22,6 +22,7 @@ private val ANA = CorePerson("bb", "contact-bb", false)
 private class FakeNode : FirlNodeInterface {
     var listener: EventListener? = null
     val sent = mutableListOf<Pair<String, String>>()
+    val removed = mutableListOf<String>()
     var refuse: FirlException? = null
     val chat = CoreChat("c1", "pals", listOf(ME, ANA), true)
 
@@ -41,6 +42,10 @@ private class FakeNode : FirlNodeInterface {
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
         return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), CoreMessage("m2", ANA, 1_800_000_001uL, null))
+    }
+    override fun removeContact(contactId: String) {
+        if (contactId != ANA.id) throw FirlException.NotFound()
+        removed += contactId
     }
     override fun reachDirectly(address: String) = Unit
     override suspend fun send(chatId: String, text: String) {
@@ -73,6 +78,16 @@ class FirlMessengerTest {
         val p = assertFailsWith<FirlProblem> { m.createChat("x", listOf("bb")) }
         assertEquals(FirlProblem.Kind.NOT_ALLOWED, p.kind)
         assertEquals("bb and cc haven't met", p.reason)
+    }
+
+    @Test
+    fun removingAContactReachesTheCore() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        m.removeContact("bb")
+        assertEquals(listOf("bb"), node.removed)
+        assertEquals(FirlProblem.Kind.NOT_FOUND, assertFailsWith<FirlProblem> { m.removeContact("cc") }.kind)
+        assertEquals(Change.ContactRemoved(Person("bb", "contact-bb", false)), Event.ContactRemoved(ANA).toChange())
     }
 
     @Test

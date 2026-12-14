@@ -1,5 +1,6 @@
 package dev.firl.feature.contacts
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,7 +27,7 @@ import dev.firl.designsystem.ProblemText
 
 /** Everyone this phone's owner has met. */
 @Composable
-fun PeopleScreen(model: PeopleViewModel, onMeet: () -> Unit) {
+fun PeopleScreen(model: PeopleViewModel, onMeet: () -> Unit, onOpen: (String) -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { model.refresh() }
     Column(Modifier.fillMaxSize()) {
@@ -43,14 +44,14 @@ fun PeopleScreen(model: PeopleViewModel, onMeet: () -> Unit) {
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(friends, key = { it.person.id }) { FriendRow(it) }
+            items(friends, key = { it.person.id }) { f -> FriendRow(f) { onOpen(f.person.id) } }
         }
     }
 }
 
 @Composable
-private fun FriendRow(friend: Friend) = Row(
-    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+private fun FriendRow(friend: Friend, onOpen: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {

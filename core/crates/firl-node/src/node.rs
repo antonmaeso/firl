@@ -11,6 +11,7 @@
 use crate::identity::{random_bytes, Identity};
 use crate::persist::{self, Changes, LoadError};
 use crate::replica::{self, ComposeError};
+use crate::unfriend::Removed;
 use firl_engine::sessions::{Received, Sessions};
 use firl_engine::sync::{
     admit, learn_exit, open_reply, respond, seal_reply, Fetch, Planner, Refused, Request, Response,
@@ -190,6 +191,13 @@ pub struct Node {
     pub(crate) device_keys: DeviceKeys,
     pub(crate) endpoint: Option<EndpointCert>,
     pub(crate) contacts: BTreeMap<PublicKey, Contact>,
+    /// Former contacts: no longer contacts, but they may still ask about
+    /// the groups they were left in.
+    pub(crate) removed: BTreeMap<PublicKey, Removed>,
+    /// Members who still have to hear that this phone left their group.
+    pub(crate) farewells: BTreeSet<(GroupId, PublicKey)>,
+    /// Of those, the ones the driver wasn't told about yet. Not saved.
+    pub(crate) new_farewells: Vec<(GroupId, PublicKey)>,
     pub(crate) groups: BTreeMap<GroupId, Group>,
     /// This phone's own last message number in each group, kept durably
     /// and never lowered (K33).
@@ -223,6 +231,9 @@ impl Node {
             device_keys,
             endpoint: None,
             contacts: BTreeMap::new(),
+            removed: BTreeMap::new(),
+            farewells: BTreeSet::new(),
+            new_farewells: Vec::new(),
             groups: BTreeMap::new(),
             own_seq: BTreeMap::new(),
             outbox: BTreeMap::new(),
@@ -380,7 +391,10 @@ impl Node {
         if self.meeting_with(cert) {
             return Some(cert.identity);
         }
-        let contact = self.contacts.get_mut(&cert.identity)?;
+        let contact = match self.contacts.get_mut(&cert.identity) {
+            Some(c) => c,
+            None => &mut self.removed.get_mut(&cert.identity)?.contact,
+        };
         // A newer cert from a contact replaces the one they gave before.
         let newer = contact
             .endpoint
@@ -394,8 +408,7 @@ impl Node {
                 return None;
             }
         }
-        let known = self.contacts[&cert.identity].endpoint.as_ref();
-        known
+        self.reach(cert.identity)
             .is_some_and(|e| &e.endpoint == endpoint)
             .then_some(cert.identity)
     }
@@ -464,7 +477,10 @@ impl Node {
             let (answer, _) = self.on_meet(sig, device_keys, cert, now, &mut out)?;
             return Ok((answer, out));
         }
-        if !self.contacts.contains_key(&from) {
+        // A removed contact gets what's needed to hear that this phone left
+        // (a session, the groups they're still in) and nothing else.
+        let contact = self.contacts.contains_key(&from);
+        if !contact && (!self.knows(from) || matches!(packet, Packet::ProofsAsk { .. })) {
             return Ok((Packet::Refused, out));
         }
         let answer = match packet {
@@ -499,10 +515,15 @@ impl Node {
                     Ok(sealed) => {
                         // Sealing moved the ratchet: saved before the
                         // reply leaves (K32).
-                        let c = Changes {
+                        let mut c = Changes {
                             sessions: true,
                             ..Changes::default()
                         };
+                        // They're fetching this phone's leaving.
+                        if self.owes_farewell(group, from) {
+                            self.farewells.remove(&(group, from));
+                            c.farewells.insert((group, from));
+                        }
                         self.commit(c)?;
                         Packet::Reply { group, sealed }
                     }
@@ -510,7 +531,17 @@ impl Node {
                 }
             }
             Packet::Poke { group } => {
-                to_sync.push((group, from));
+                let me = self.id();
+                let g = self.groups.get(&group);
+                // Only contacts can bring news of a group this phone isn't
+                // in (an invitation).
+                if contact || g.is_some_and(|g| g.is_active(me)) {
+                    to_sync.push((group, from));
+                }
+                // They count this phone in, though it left: tell them.
+                if g.is_some_and(|g| g.was_named(me) && !g.is_active(me) && g.is_active(from)) {
+                    self.owe_farewell(group, from);
+                }
                 Packet::Ack
             }
             Packet::ProofsAsk { members } => Packet::Proofs(self.proofs_for(&members)),
@@ -590,7 +621,12 @@ impl Node {
     }
 
     /// Writes `body` into `group` as this phone's next message and saves it.
-    fn post(&mut self, group: GroupId, body: Body, now: u64) -> Result<Envelope, NodeError> {
+    pub(crate) fn post(
+        &mut self,
+        group: GroupId,
+        body: Body,
+        now: u64,
+    ) -> Result<Envelope, NodeError> {
         let own = self.own_seq.get(&group).copied().unwrap_or(0);
         let g = self.groups.get_mut(&group).ok_or(NodeError::UnknownGroup)?;
         if g.last_seq(self.identity.id()) < own {
@@ -609,7 +645,7 @@ impl Node {
 
     /// Are this phone and contact `peer` both active members of `group`?
     pub(crate) fn shares(&self, group: GroupId, peer: PublicKey) -> bool {
-        self.contacts.contains_key(&peer)
+        self.knows(peer)
             && self
                 .groups
                 .get(&group)
@@ -666,6 +702,7 @@ impl Node {
     pub fn tick(&mut self, now: u64) -> Result<Outgoing, NodeError> {
         let me = self.id();
         let mut out = Outgoing::default();
+        self.post_unfriends(now);
         let groups: Vec<GroupId> = self.groups.keys().copied().collect();
         for group in groups {
             let owed = self.groups[&group].is_active(me) && self.groups[&group].needs_ack(me);
@@ -690,16 +727,16 @@ impl Node {
     /// doesn't have yet).
     pub fn begin_sync(&mut self, group: GroupId, via: Option<PublicKey>) -> SyncRun {
         let me = self.id();
-        let g = self
+        let members = self
             .groups
             .entry(group)
-            .or_insert_with(|| Group::new(group));
-        let mut peers: Vec<PublicKey> = g
-            .active_members()
+            .or_insert_with(|| Group::new(group))
+            .active_members();
+        let mut peers: Vec<PublicKey> = members
             .into_iter()
-            .filter(|m| *m != me && self.contacts.contains_key(m))
+            .filter(|m| *m != me && (self.contacts.contains_key(m) || self.shares(group, *m)))
             .collect();
-        if let Some(v) = via.filter(|v| !peers.contains(v) && self.contacts.contains_key(v)) {
+        if let Some(v) = via.filter(|v| !peers.contains(v) && self.knows(*v)) {
             peers.insert(0, v);
         }
         self.sync_run(group, peers)
@@ -707,7 +744,7 @@ impl Node {
 
     /// Starts syncing `group` with contact `peer` only.
     pub fn begin_sync_from(&mut self, group: GroupId, peer: PublicKey) -> SyncRun {
-        let known = self.contacts.contains_key(&peer);
+        let known = self.knows(peer);
         self.sync_run(group, known.then_some(peer).into_iter().collect())
     }
 
@@ -837,6 +874,9 @@ impl Node {
                 self.ack_owed.entry(group).or_insert(now);
             }
         }
+        self.learn_unfriends(group);
+        // Someone may have put this phone in a group with a removed person.
+        self.post_unfriends(now);
         run.report
     }
 

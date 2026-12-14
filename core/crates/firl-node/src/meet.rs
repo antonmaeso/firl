@@ -181,8 +181,8 @@ impl Node {
         if !fresh(&theirs, lifetime, now) {
             return Err(NodeError::Meet("code expired"));
         }
-        let name = match self.contact(theirs.key) {
-            Some(known) => known.name.clone(),
+        let name = match self.name_of(theirs.key) {
+            Some(known) => known.to_string(),
             None => first_name(&theirs.key),
         };
         Ok((theirs.key, name))
@@ -291,6 +291,11 @@ impl Node {
             return Err(NodeError::Meet("their signature doesn't match"));
         }
         let peer = theirs.key;
+        // Codes from before they were removed don't count any more.
+        let removed = self.removed.get(&peer);
+        if removed.is_some_and(|r| r.unfriend.revokes(&met)) {
+            return Err(NodeError::Meet("removed since: show new codes"));
+        }
         let contact = Contact {
             name: first_name(&peer),
             cert: met,
@@ -301,6 +306,7 @@ impl Node {
             .add_peer(contact.keys.clone())
             .map_err(|_| NodeError::Meet("their encryption keys don't check out"))?;
         self.contacts.insert(peer, contact);
+        self.removed.remove(&peer);
         self.meeting = None;
         let mut c = Changes::default();
         c.contacts.insert(peer);

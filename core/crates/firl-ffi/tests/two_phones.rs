@@ -212,3 +212,38 @@ async fn mistakes_are_errors_not_crashes() {
     assert!(matches!(all, Err(FirlError::NotAllowed { .. })), "{all:?}");
     assert!(a.node.chats().is_empty());
 }
+
+/// ADR 0005, 0039: one side is enough, and the one who removes leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_contact_reaches_the_other_phone() {
+    let (a, b) = (phone().await, phone().await);
+    let bob = meet(&a, &b).await;
+    let chat = a.node.create_chat("pals".into(), vec![bob.id.clone()]);
+    let chat = chat.await.unwrap();
+    b.log
+        .wait("chat", |e| {
+            matches!(e, Event::ChatAdded { .. }).then_some(())
+        })
+        .await;
+    assert_eq!(
+        a.node.remove_contact("00".repeat(33)),
+        Err(FirlError::NotFound)
+    );
+    a.node.remove_contact(bob.id.clone()).unwrap();
+    assert!(a.node.contacts().is_empty());
+    assert!(!a.node.chats()[0].active, "read-only");
+    for (log, who) in [(&a.log, &bob.id), (&b.log, &a.node.me().id)] {
+        log.wait("removal", |e| match e {
+            Event::ContactRemoved { contact } if contact.id == *who => {
+                assert!(contact.name.starts_with("contact-"), "{contact:?}");
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    }
+    assert!(b.node.contacts().is_empty());
+    let theirs = b.node.chats().into_iter().find(|c| c.id == chat.id);
+    let theirs = theirs.unwrap();
+    assert!(theirs.active && theirs.members.iter().all(|m| m.is_me));
+}
