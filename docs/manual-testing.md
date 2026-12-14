@@ -135,6 +135,8 @@ mobile data (B7), B11, and how it feels.
 | B19 | Three phones that all met, A and B in a chat. A: **Details**, **Add someone**, pick C; everyone writes | C gets the chat and reads what's written from then on; earlier messages say they're locked |
 | B20 🔒 | As B19, but B and C haven't met | "Not allowed: contact-… and contact-… haven't met"; C gets nothing |
 | B21 | A: **Details**, **Leave chat**, **Stay**; then again and **Leave** | Nothing after Stay. After Leave the chat is read-only on A, B's details no longer list A, both are still contacts. B can add A again |
+| B22 🔒 | A: **People**, tap B, **Give them a name**, type `Sam`; start a chat with B without a name; write | Sam everywhere on A, also in old chats. B's phone never shows "Sam": the chat there is called after A |
+| B23 🔒 | After B22, touch to meet again | A asks "Is this Sam?" and says which `contact-…` the other phone must show; B's phone shows that name as its own. Sam is kept |
 
 ---
 

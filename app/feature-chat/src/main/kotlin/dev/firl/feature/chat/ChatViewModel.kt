@@ -44,6 +44,7 @@ class ChatViewModel(
                     is Change.ChatChanged -> change.chatId == chatId
                     is Change.MessageReceived -> change.chatId == chatId
                     is Change.ChatAdded -> change.chat.id == chatId
+                    is Change.ContactRenamed -> true // names in the title and the messages
                     is Change.ContactAdded, is Change.MetAgain, is Change.ContactRemoved -> false
                 }
                 if (mine) reload()

@@ -2,7 +2,7 @@ package dev.firl.domain
 
 /** A person: this phone's owner, or someone met in person. */
 data class Person(val id: String, val name: String, val isMe: Boolean) {
-    /** What someone who just met them calls them, until people have names: the start of their key. */
+    /** Their name before anyone renames them: the start of their key, the same on every phone. */
     val firstName get() = "contact-${id.drop(2).take(8)}"
 }
 
@@ -19,6 +19,9 @@ sealed interface Change {
 
     /** Met someone who already was a contact. */
     data class MetAgain(val contact: Person) : Change
+
+    /** A contact got another name on this phone. */
+    data class ContactRenamed(val contact: Person) : Change
 
     /** A contact was removed, by this phone's owner or by them. */
     data class ContactRemoved(val contact: Person) : Change

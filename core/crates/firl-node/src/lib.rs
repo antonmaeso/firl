@@ -23,6 +23,7 @@ pub mod host;
 mod identity;
 #[cfg(feature = "dev")]
 pub mod meet;
+mod names;
 mod node;
 mod persist;
 pub mod replica;
@@ -36,6 +37,7 @@ pub use firl_protocol::records::GroupId;
 pub use firl_rules::Reject;
 pub use firl_types::PublicKey;
 pub use identity::Identity;
+pub use names::MAX_NAME_CHARS;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};
 pub use persist::LoadError;
 /// The transport a host phone uses.

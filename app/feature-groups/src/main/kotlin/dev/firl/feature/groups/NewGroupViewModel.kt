@@ -52,17 +52,17 @@ class NewGroupViewModel(
     /** The name field changed. */
     fun nameChanged(name: String) = state.update { it.copy(name = name, problem = null) }
 
-    /** Creates the chat; without a name it's named after the others. */
+    /**
+     * Creates the chat. No name stays no name: one made here from this phone's
+     * own names for people would go to everyone.
+     */
     fun create() {
         val s = state.value
         if (s.chosen.isEmpty() || s.creating) return
-        val name = s.name.trim().ifEmpty {
-            s.contacts.filter { it.id in s.chosen }.joinToString(", ") { it.name }
-        }
         state.update { it.copy(creating = true, problem = null) }
         viewModelScope.launch {
             try {
-                val chat = messenger.createChat(name, s.contacts.map { it.id }.filter { it in s.chosen })
+                val chat = messenger.createChat(s.name.trim(), s.contacts.map { it.id }.filter { it in s.chosen })
                 state.update { it.copy(creating = false, createdId = chat.id) }
             } catch (e: Exception) {
                 state.update { it.copy(creating = false, problem = e.forPeople()) }

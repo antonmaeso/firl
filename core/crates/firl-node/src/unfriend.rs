@@ -174,13 +174,4 @@ impl Node {
             .endpoint
             .as_ref()
     }
-
-    /// What this phone calls `who`, contacts and removed ones alike (their
-    /// old messages stay readable, so their name does too).
-    pub fn name_of(&self, who: PublicKey) -> Option<&str> {
-        let contact = self.contacts.get(&who);
-        contact
-            .or_else(|| self.removed.get(&who).map(|r| &r.contact))
-            .map(|c| c.name.as_str())
-    }
 }

@@ -51,6 +51,10 @@ private class FakeNode : FirlNodeInterface {
         if (chatId != "c1") throw FirlException.NotFound()
         return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), CoreMessage("m2", ANA, 1_800_000_001uL, null))
     }
+    override fun renameContact(contactId: String, name: String): String {
+        calls += "call $contactId $name"
+        return name.trim()
+    }
     override fun removeContact(contactId: String) {
         if (contactId != ANA.id) throw FirlException.NotFound()
         removed += contactId
@@ -108,6 +112,14 @@ class FirlMessengerTest {
         node.refuse = FirlException.NotAllowed("a and b haven't met")
         assertEquals(FirlProblem.Kind.NOT_ALLOWED, assertFailsWith<FirlProblem> { m.addMember("c1", "bb") }.kind)
         assertFailsWith<FirlProblem> { m.leaveChat("c1") }
+    }
+
+    @Test
+    fun namesReachTheCore() {
+        val node = FakeNode()
+        assertEquals("Ana", FirlMessenger(node).renameContact("bb", "Ana "))
+        assertEquals(listOf("call bb Ana "), node.calls)
+        assertEquals(Change.ContactRenamed(Person("bb", "contact-bb", false)), Event.ContactRenamed(ANA).toChange())
     }
 
     @Test

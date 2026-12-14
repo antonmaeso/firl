@@ -13,6 +13,8 @@ pub enum Event {
     ContactAdded(PublicKey),
     /// Met someone who already was a contact.
     MetAgain(PublicKey),
+    /// A contact got another name on this phone.
+    ContactRenamed(PublicKey),
     /// A contact was removed, by either side.
     ContactRemoved(PublicKey),
     /// This phone is in a new group.
@@ -36,8 +38,8 @@ type Meeting = [[u8; 16]; 2];
 
 /// Remembers what was already reported.
 pub struct Watcher {
-    /// Everyone met, and their last meeting.
-    contacts: BTreeMap<PublicKey, Meeting>,
+    /// Everyone met, their last meeting and their name here.
+    contacts: BTreeMap<PublicKey, (Meeting, String)>,
     chats: BTreeMap<GroupId, Seen>,
 }
 
@@ -60,10 +62,16 @@ impl Watcher {
         for c in node.contacts() {
             let id = c.id();
             let meeting = [c.cert.body.nonce_a, c.cert.body.nonce_b];
-            match self.contacts.insert(id, meeting) {
+            match self.contacts.insert(id, (meeting, c.name.clone())) {
                 None => events.push(Event::ContactAdded(id)),
-                Some(last) if last != meeting => events.push(Event::MetAgain(id)),
-                Some(_) => {}
+                Some((last, name)) => {
+                    if last != meeting {
+                        events.push(Event::MetAgain(id));
+                    }
+                    if name != c.name {
+                        events.push(Event::ContactRenamed(id));
+                    }
+                }
             }
         }
         let gone = |id: &PublicKey| node.contact(*id).is_none();
