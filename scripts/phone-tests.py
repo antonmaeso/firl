@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """End-to-end tests of the Android app on two real phones.
 
-    python3 scripts/phone-tests.py
+    python3 scripts/phone-tests.py          # the quick ones: start, meet, chat
+    python3 scripts/phone-tests.py --all    # everything, before a release
     python3 scripts/phone-tests.py --relay http://192.168.1.50:3340
     python3 scripts/phone-tests.py --only chat restart
     python3 scripts/phone-tests.py --restore
 
-Run by hand, never in CI: it needs two phones connected with adb, the dev
+Run by hand at key moments (docs/testing.md), never in CI: it needs two phones connected with adb, the dev
 build on both, and a relay they can reach (by default the one the first phone
 already uses). The computer must be a Mac with Xcode's command line tools,
 which read the QR codes in screenshots. It taps and types like a person and reads the screen; nothing
@@ -271,6 +272,10 @@ class Phone:
         self.to_chats()
         self.see(rf"^You are me · {count} contacts$")
 
+    def contact_count(self):
+        self.to_chats()
+        return int(self.see(r"^You are me · (\d+) contacts$")[1])
+
     def open_codes(self):
         """The Meet screen, showing codes: nothing can touch the phones together."""
         self.to_chats()
@@ -390,6 +395,7 @@ def both(f, *phones):
 class Run:
     def __init__(self, a, b, relay, folder):
         self.a, self.b, self.relay, self.folder = a, b, relay, folder
+        self.old_code = None  # one A showed, and when: it expires while other tests run
 
 
 # Scenarios: one function each, run in this order. The docstring is the name;
@@ -401,18 +407,13 @@ def start(r):
 
 
 def bad_codes(r):
-    """🔒 a wrong code and one older than 2 minutes are refused (B4)"""
-    code, _ = both(lambda p: p.code(), r.a, r.b)
-    shown = time.time()
-    r.b.type_code("00" * 60)
-    r.b.use_code()
-    r.b.result("^Meeting failed: not a meeting code")
-    # Opening the screen again empties the field.
-    r.b.open_codes()
-    r.b.type_code(code)
-    time.sleep(max(0, shown + CODE_LASTS + 10 - time.time()))
-    r.b.use_code()
-    r.b.result("^Meeting failed: code expired")
+    """🔒 a wrong code is refused (B4)"""
+    def wrong():
+        r.b.open_codes()
+        r.b.type_code("00" * 60)
+        r.b.use_code()
+        r.b.result("^Meeting failed: not a meeting code")
+    both(lambda f: f(), lambda: setattr(r, "old_code", (r.a.code(), time.time())), wrong)
     both(lambda p: p.contacts(0), r.a, r.b)
 
 
@@ -438,7 +439,7 @@ def chat(r):
     sent = time.time()
     r.b.open_chat("e2e")
     r.b.see("^hello$", 60)
-    r.b.see(f"^{r.a.contact}$")
+    r.b.see(f"\\b{r.a.contact}\\b")  # who it's with, in the title bar
     return f"on the other phone's screen after {time.time() - sent:.0f} s"
 
 
@@ -525,14 +526,28 @@ def strangers(r):
         carol.close()
 
 
-SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers]
-NEEDED = [start, meet, chat]  # the others build on these
+def old_code(r):
+    """🔒 a code older than 2 minutes is refused (B4)"""
+    if not r.old_code:  # shown by bad_codes, long ago by now
+        r.old_code = r.a.code(), time.time()
+    code, shown = r.old_code
+    before = r.b.contact_count()
+    r.b.open_codes()
+    r.b.type_code(code)
+    time.sleep(max(0, shown + CODE_LASTS + 10 - time.time()))
+    r.b.use_code()
+    r.b.result("^Meeting failed: code expired")
+    r.b.contacts(before)
+
+
+SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers, old_code]
+NEEDED = [start, meet, chat]  # the quick run; the others build on these
 
 
 def run_all(r, only):
-    failed = 0
+    failed, all_begun = 0, time.time()
     for s in SCENARIOS:
-        if only and s.__name__ not in only and s not in NEEDED:
+        if s.__name__ not in only and s not in NEEDED:
             continue
         begun = time.time()
         try:
@@ -546,7 +561,8 @@ def run_all(r, only):
         if mark == "FAIL" and s in NEEDED:
             print("     the rest needs this one: stopping here")
             break
-    print(f"\n{'All passed.' if not failed else f'{failed} failed.'}")
+    minutes = (time.time() - all_begun) / 60
+    print(f"\n{'All passed' if not failed else f'{failed} failed'} in {minutes:.0f} minutes.")
     return failed
 
 
@@ -583,8 +599,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--phones", nargs=2, metavar="SERIAL", help="which two, as `adb devices` lists them")
     ap.add_argument("--relay", help="e.g. http://192.168.1.50:3340 (default: the one the first phone uses)")
-    ap.add_argument("--only", nargs="+", choices=[s.__name__ for s in SCENARIOS],
-                    help="run just these, and the ones they build on")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--all", action="store_true", help="everything, not just start, meet and chat")
+    which.add_argument("--only", nargs="+", choices=[s.__name__ for s in SCENARIOS], default=[],
+                       help="these, and the quick ones they build on")
     ap.add_argument("--restore", action="store_true", help="only put back what an interrupted run set aside")
     args = ap.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
@@ -603,7 +621,7 @@ def main():
         try:
             for p in phones:
                 p.set_aside()
-            failed = run_all(Run(a, b, relay, folder), args.only)
+            failed = run_all(Run(a, b, relay, folder), [s.__name__ for s in SCENARIOS] if args.all else args.only)
         finally:
             lost = put_back(phones)
     return failed or lost

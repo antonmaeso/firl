@@ -75,8 +75,19 @@ tests come with Phase 3; until then the B cases in `docs/manual-testing.md`.
 ## End-to-end
 Between two computers: `python3 scripts/two-computers.py` (messages answered by a phone on a Linux machine, through a relay; `docs/running.md` §4).
 
-On two real phones: `python3 scripts/phone-tests.py`. **By hand only, never in
-CI:** it needs two phones on adb (one on a USB cable for the offline test),
+On two phones: `python3 scripts/phone-tests.py`. **By hand, at key moments
+only, never in CI and not for every change:**
+
+| When | Run | Takes about |
+|---|---|---|
+| Before merging a change to meeting, chat, sync or the FFI | `phone-tests.py` (start, meet, chat) | 3 minutes |
+| Before a release, and after a consensus or storage change | `phone-tests.py --all` | 10 minutes |
+| Looking into one thing | `phone-tests.py --only <names>` | |
+
+Everything else relies on the tests above, which run in seconds. One of the
+phones may be an emulator (`docs/running.md` §5).
+
+It needs two phones on adb (one on a USB cable for the offline test),
 the dev build on both, and the relay. It taps, types and reads the screen
 through adb, and reads the QR codes from screenshots, so it needs a Mac with
 Xcode's command line tools. The third person is the `firl`
@@ -84,10 +95,9 @@ terminal client (`cd core && cargo build --release -p firl-cli`). firl's data
 on the phones is set aside and put back at the end; after an interrupted run,
 `--restore` does that. Leave the phones alone while it runs. It meets by code, as nothing can touch
 the phones together: meeting by touch is tested by hand (T cases in
-`docs/manual-testing.md`). `--only <names>`
-runs some scenarios, `--help` lists them.
+`docs/manual-testing.md`). `--help` lists the scenarios.
 
-From Phase 3: Maestro flows on two emulators (`maestro test e2e/`) plus the real-device checklist.
+From Phase 3: Maestro flows on two emulators (`maestro test e2e/`), at the same key moments, plus the real-device checklist.
 
 ## Manual
 Hands-on cases on real phones, a bug template and a results log: `docs/manual-testing.md`.

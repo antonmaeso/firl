@@ -107,8 +107,8 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 
 Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
 
-`python3 scripts/phone-tests.py` does B1, B3–B6 and B8–B10 on the two phones
-by itself (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
+`python3 scripts/phone-tests.py` does B1, B3 and B5 on the two phones by
+itself, and with `--all` also B4, B6 and B8–B10 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
 B10 with this computer as the third person). Left for people: the camera (B2),
 mobile data (B7), B11, and how it feels.
 
