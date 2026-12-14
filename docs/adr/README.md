@@ -42,5 +42,5 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0036](0036-android-dev-shell.md) | The Android prototype is a dev-only shell over the UniFFI object | no |
 | [0037](0037-meet-by-touch.md) | People meet by touching phones (NFC), not by scanning | step 2 |
 | [0038](0038-meeting-on-iphone.md) | Meeting on iPhone: the iPhone reads, Bluetooth and emoji where touch can't (proposed) | yes (2.3 handshake) |
-| [0039](0039-removing-a-contact-on-real-phones.md) | How a phone removes a contact: who is told, and what the other phone does (proposed) | no |
+| [0039](0039-removing-a-contact-on-real-phones.md) | How a phone removes a contact: who is told, and what the other phone does | no |
 | [0040](0040-public-test-relay-in-dev-builds.md) | Dev builds use a public test relay unless told otherwise | no |
