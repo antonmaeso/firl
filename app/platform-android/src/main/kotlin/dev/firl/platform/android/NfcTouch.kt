@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class NfcTouch : PhoneTouch {
     @Composable
     override fun rememberTouch(
+        attempt: Int,
         mine: () -> ByteArray?,
         onTheirs: (ByteArray) -> Unit,
         onProblem: (TouchProblem) -> Unit,
@@ -59,7 +60,10 @@ class NfcTouch : PhoneTouch {
         val give by rememberUpdatedState(mine)
         val take by rememberUpdatedState(onTheirs)
         val fail by rememberUpdatedState(onProblem)
-        DisposableEffect(activity, nfc) {
+        // A new attempt closes this screen's listening and opens it again, like
+        // leaving the app and coming back: foreground dispatch and the
+        // preferred card service, not reader mode (see above).
+        DisposableEffect(activity, nfc, attempt) {
             val screen = TouchScreen(activity, nfc, { give() }, { take(it) }, { fail(it) }) { on = it }
             screen.open()
             onDispose { screen.close() }

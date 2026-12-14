@@ -9,7 +9,10 @@ Joins the modules into an app: which implementation serves which interface, whic
 
 ## Responsibilities
 - `FirlApp`: starts Koin (`appModule` + the variant's `variantModule`).
-- `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}`; `people` → `person/{id}`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`.
+- `FirlApp` also shows the `Announcer`'s news with the `Notifier`, and schedules `CatchUp` once a phone is open.
+- `CatchUp`: opens the phone every 15 minutes and asks everyone for news (WorkManager, ADR 0041).
+- `Notices.kt`: asks to show notifications; which chat a tapped one opens.
+- `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}` → `chat/{id}/details`; `people` → `person/{id}`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`.
 - `src/dev`: `DevPhoneOpener` opens a phone with software keys (`FirlNode.openDev`), and the core for phones in `src/dev/jniLibs` (built by `scripts/build-android.sh`, not committed).
 - Manifest: internet only (the camera is asked for by the scanner), backups off.
 
@@ -28,20 +31,22 @@ None of its own.
 - **Implements:** `PhoneOpener` (dev).
 
 ## Depends on / used by
-- **Depends on:** everything.
+- **Depends on:** everything (external: Koin, navigation, androidx.work).
 - **Used by:** —
 
 ## Invariants & security guarantees
 - Only a `dev` variant: software keys, pasted/scanned codes (ADR 0033, 0036). It must never be published.
+- If Android closed the app but kept its screens, it starts from set-up: the other screens need the open phone (case B32).
+- 🔒 Started from outside, it opens nothing but something shaped like a chat's id (`onlyAChatsIdIsOpened`).
 - No backups or device transfer of the app's data (`res/xml/no_backup.xml`, K26).
 
 ## Errors
 Opening fails with `CANNOT_START` and is shown on the set-up screen.
 
 ## Testing
-- `src/test`: `RoutesTest`.
+- `src/test`: `RoutesTest`, `NoticesTest`.
 - Whole app: `cd app && ./gradlew assembleDevDebug`; on two real phones: `scripts/phone-tests.py` (`docs/testing.md`) and cases B1–B11 in `docs/manual-testing.md`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036.
+- ADRs: 0033, 0035, 0036, 0041.

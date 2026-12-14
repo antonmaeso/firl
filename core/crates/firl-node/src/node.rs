@@ -71,6 +71,9 @@ pub enum NodeError {
     Compose(ComposeError),
     /// No such group on this phone.
     UnknownGroup,
+    /// This contact's phone didn't answer, and what it alone can show (whom
+    /// they met) is needed.
+    OutOfReach(PublicKey),
     /// Not someone this phone has met.
     NotAContact,
     /// A meeting step failed (see the message).
@@ -100,6 +103,7 @@ impl std::fmt::Display for NodeError {
             NodeError::Compose(ComposeError::Rules(r)) => write!(f, "the rules refuse it: {r:?}"),
             NodeError::Compose(ComposeError::Signing) => f.write_str("the device key didn't sign"),
             NodeError::UnknownGroup => f.write_str("no such group"),
+            NodeError::OutOfReach(_) => f.write_str("their phone can't be reached"),
             NodeError::NotAContact => f.write_str("not a contact"),
             NodeError::Meet(why) => write!(f, "meeting failed: {why}"),
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
@@ -180,6 +184,9 @@ pub struct Outgoing {
     pub directs_for: BTreeSet<PublicKey>,
     /// Contacts to poke about a group.
     pub pokes: Vec<(PublicKey, GroupId)>,
+    /// Contacts to ask what they hold of a group, and only them: they're
+    /// fetching this phone's messages right now.
+    pub checks: Vec<(PublicKey, GroupId)>,
 }
 
 /// One phone.
@@ -196,7 +203,11 @@ pub struct Node {
     pub(crate) removed: BTreeMap<PublicKey, Removed>,
     /// Members who still have to hear that this phone left their group.
     pub(crate) farewells: BTreeSet<(GroupId, PublicKey)>,
-    /// Of those, the ones the driver wasn't told about yet. Not saved.
+    /// Up to which of an author's messages in a group the owner has read.
+    pub(crate) read: BTreeMap<(GroupId, PublicKey), u64>,
+    /// Up to which of this phone's messages in a group a member said they hold.
+    pub(crate) holds: BTreeMap<(GroupId, PublicKey), u64>,
+    /// Of the farewells, the ones the driver wasn't told about yet. Not saved.
     pub(crate) new_farewells: Vec<(GroupId, PublicKey)>,
     pub(crate) groups: BTreeMap<GroupId, Group>,
     /// This phone's own last message number in each group, kept durably
@@ -234,6 +245,8 @@ impl Node {
             removed: BTreeMap::new(),
             farewells: BTreeSet::new(),
             new_farewells: Vec::new(),
+            read: BTreeMap::new(),
+            holds: BTreeMap::new(),
             groups: BTreeMap::new(),
             own_seq: BTreeMap::new(),
             outbox: BTreeMap::new(),
@@ -511,6 +524,7 @@ impl Node {
                     return Ok((Packet::Refused, out));
                 };
                 let reply = respond(g, from, &req);
+                let check = contact && self.may_hold_more(group, from, &req, &reply);
                 match seal_reply(&mut self.crypto, from, group, &reply) {
                     Ok(sealed) => {
                         // Sealing moved the ratchet: saved before the
@@ -525,6 +539,9 @@ impl Node {
                             c.farewells.insert((group, from));
                         }
                         self.commit(c)?;
+                        if check {
+                            out.checks.push((from, group));
+                        }
                         Packet::Reply { group, sealed }
                     }
                     Err(_) => Packet::Refused,
@@ -808,6 +825,7 @@ impl Node {
         match (resp, fetch) {
             (Response::Summary(summary), None) => {
                 run.report.responders.push(peer);
+                self.note_holds(group, peer, &summary, &mut c);
                 run.queue.extend(run.planner.on_summary(peer, summary));
             }
             (Response::Denied { proof }, _) => {
@@ -900,14 +918,14 @@ fn merge(sets: Vec<ProofSet>) -> ProofSet {
 }
 
 #[cfg(all(test, feature = "dev"))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use firl_ports::{MemoryStore, SoftwareSigner};
     use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_000;
 
-    fn phone(i: u8) -> Node {
+    pub(crate) fn phone(i: u8) -> Node {
         let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
         let store = Box::new(MemoryStore::new());
         let mut n = Node::create(identity, store, Node::new_pickle_key(), NOW).unwrap();
@@ -915,9 +933,8 @@ mod tests {
         n
     }
 
-    /// Review of K36, 4: someone who left a group has no news for it.
-    #[test]
-    fn a_phone_that_left_a_group_pokes_nobody_about_it() {
+    /// A phone in a group with one contact, and who that is.
+    pub(crate) fn node_in_a_group() -> (Node, GroupId, PublicKey) {
         let (mut a, mut b) = (phone(1), phone(2));
         let (code_a, code_b) = (a.meet_code(NOW).unwrap(), b.meet_code(NOW).unwrap());
         b.scan(&code_a, NOW).unwrap();
@@ -925,7 +942,14 @@ mod tests {
         let (answer, _) = b.handle(a.id(), meet, NOW, &mut Vec::new()).unwrap();
         a.meet_answer(answer, NOW).unwrap().expect("met");
         let (g, _) = a.create_group("pals", &[b.id()], Vec::new(), NOW).unwrap();
-        assert_eq!(a.poke_all(g).pokes, vec![(b.id(), g)]);
+        (a, g, b.id())
+    }
+
+    /// Review of K36, 4: someone who left a group has no news for it.
+    #[test]
+    fn a_phone_that_left_a_group_pokes_nobody_about_it() {
+        let (mut a, g, b) = node_in_a_group();
+        assert_eq!(a.poke_all(g).pokes, vec![(b, g)]);
         a.post(g, Body::Leave, NOW + 1).unwrap();
         assert!(!a.group(g).unwrap().is_active(a.id()));
         assert!(a.poke_all(g).pokes.is_empty());

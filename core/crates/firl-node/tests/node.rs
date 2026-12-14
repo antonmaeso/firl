@@ -1214,3 +1214,375 @@ fn the_watcher_reports_a_removal_on_both_phones() {
         assert!(seen[i].changes(&mut sim.d(i).node()).is_empty());
     }
 }
+
+// ───────────────────────── leaving a group ─────────────────────────
+
+/// Leaving works out of reach and across a restart; everyone stays friends,
+/// and whoever left can be added again.
+#[test]
+fn leaving_a_group_reaches_the_others_and_can_be_undone() {
+    let (mut sim, g) = group_of_three();
+    block_on(sim.d(1).send(g, "before")).unwrap();
+    sim.settle();
+    sim.set_online(0, false);
+    sim.later(10);
+    sim.d(0).leave(g).unwrap();
+    assert!(!members(&sim, 0, g).contains(&sim.id(0)));
+    assert!(sim.d(0).leave(g).is_err(), "once");
+    assert!(block_on(sim.d(0).send(g, "x")).is_err());
+    sim.settle();
+    sim.restart(0);
+    sim.set_online(0, true);
+    sim.later(60);
+    sim.settle();
+    for i in 0..3 {
+        assert_eq!(members(&sim, i, g), [sim.id(1), sim.id(2)].into(), "{i}");
+    }
+    assert!(has_contact(&sim, 0, 1) && has_contact(&sim, 1, 0));
+    block_on(sim.d(1).send(g, "without her")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), ["before"]);
+
+    block_on(sim.d(2).add_member(g, sim.id(0))).unwrap();
+    sim.settle();
+    block_on(sim.d(1).send(g, "welcome back")).unwrap();
+    sim.settle();
+    let hers = sim.texts(0, g);
+    assert_eq!(hers.last().unwrap(), "welcome back");
+    assert!(!hers.contains(&"without her".to_string()), "{hers:?}");
+}
+
+/// Someone who leaves, is added again and leaves again tells everyone at
+/// once, also those who heard of the first time through someone else.
+#[test]
+fn leaving_again_is_told_at_once() {
+    let (sim, g) = group_of_three();
+    for round in 0..3 {
+        sim.later(5);
+        sim.d(2).leave(g).unwrap();
+        sim.settle();
+        for i in 0..2 {
+            let left = [sim.id(0), sim.id(1)].into();
+            assert_eq!(members(&sim, i, g), left, "round {round}, phone {i}");
+        }
+        sim.later(5);
+        block_on(sim.d(0).add_member(g, sim.id(2))).unwrap();
+        sim.settle();
+        assert_eq!(members(&sim, 2, g).len(), 3, "round {round}");
+    }
+}
+
+#[test]
+fn leaving_an_unknown_group_is_an_error() {
+    let sim = Sim::new(1);
+    let err = sim.d(0).leave(GroupId([7; 32]));
+    assert_eq!(err, Err(firl_node::NodeError::UnknownGroup));
+}
+
+// ───────────────────────── names ─────────────────────────
+
+/// A name belongs to this phone: it survives a restart, a removal and
+/// meeting again, and the other person never gets it.
+#[test]
+fn a_name_given_to_a_contact_stays_on_this_phone() {
+    use firl_node::watch::{Event, Watcher};
+    let mut sim = Sim::new(2);
+    sim.meet(0, 1);
+    let bob = sim.id(1);
+    let first = sim.d(0).node().name_of(bob).unwrap().to_string();
+    let mut w = Watcher::new(&mut sim.d(0).node());
+    assert_eq!(sim.d(0).node().rename(bob, " Bob\n").unwrap(), "Bob");
+    let news = w.changes(&mut sim.d(0).node());
+    assert_eq!(news, vec![Event::ContactRenamed(bob)]);
+    sim.restart(0);
+    let name = |sim: &Sim| sim.d(0).node().name_of(bob).unwrap().to_string();
+    assert_eq!(name(&sim), "Bob");
+    sim.meet(0, 1);
+    assert_eq!(name(&sim), "Bob", "met again");
+    sim.later(10);
+    sim.d(0).unfriend(bob).unwrap();
+    assert!(sim.d(0).node().rename(bob, "x").is_err(), "not a contact");
+    sim.later(10);
+    sim.meet(0, 1);
+    assert_eq!(name(&sim), "Bob", "removed and met again");
+    assert_eq!(sim.d(0).node().rename(bob, "  ").unwrap(), first);
+}
+
+// ───────────────────────── unread ─────────────────────────
+
+/// Others' messages count as unread until marked, also after a restart;
+/// one's own never do.
+#[test]
+fn unread_messages_are_counted_until_read() {
+    let (mut sim, g) = group_of_three();
+    let sum = |sim: &Sim, i: usize| sim.d(i).node().summary(g).unwrap();
+    let empty = sum(&sim, 1);
+    assert!(empty.last.is_none() && empty.unread == 0 && empty.at > 0);
+    for (i, text) in [(0, "one"), (0, "two"), (2, "three")] {
+        sim.later(5);
+        block_on(sim.d(i).send(g, text)).unwrap();
+        sim.settle();
+    }
+    let now = sum(&sim, 1);
+    let last = now.last.unwrap();
+    assert_eq!(last.text.as_deref(), Some("three"));
+    assert_eq!((last.author, now.at), (sim.id(2), last.sent_at));
+    assert_eq!(now.unread, 3);
+    assert_eq!(sum(&sim, 0).unread, 1, "not her own");
+
+    sim.d(1).node().mark_read(g).unwrap();
+    assert_eq!(sum(&sim, 1).unread, 0);
+    sim.restart(1);
+    assert_eq!(sum(&sim, 1).unread, 0, "kept");
+    assert_eq!(sum(&sim, 2).unread, 2, "each phone has its own count");
+    sim.later(5);
+    block_on(sim.d(0).send(g, "four")).unwrap();
+    sim.settle();
+    assert_eq!(sum(&sim, 1).unread, 1);
+}
+
+/// What was written before someone joined stays locked for them, and isn't
+/// "unread".
+#[test]
+fn locked_messages_are_not_unread() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.settle();
+    block_on(sim.d(0).send(g, "before")).unwrap();
+    sim.settle();
+    block_on(sim.d(0).add_member(g, sim.id(2))).unwrap();
+    sim.settle();
+    let s = sim.d(2).node().summary(g).unwrap();
+    assert_eq!((s.unread, s.last.unwrap().text), (0, None));
+    sim.d(2).node().mark_read(g).unwrap();
+    sim.later(5);
+    block_on(sim.d(1).send(g, "welcome")).unwrap();
+    sim.settle();
+    assert_eq!(sim.d(2).node().summary(g).unwrap().unread, 1);
+    let unknown = sim.d(2).node().mark_read(GroupId([7; 32]));
+    assert_eq!(unknown, Err(firl_node::NodeError::UnknownGroup));
+}
+
+// ───────────────────────── delivery ─────────────────────────
+
+/// A message counts as delivered to someone once their phone said it has
+/// it, not when it was sent.
+#[test]
+fn a_message_is_delivered_once_their_phone_has_it() {
+    use firl_node::watch::{Event, Watcher};
+    let (mut sim, g) = group_of_three();
+    let (bob, carol) = (sim.id(1), sim.id(2));
+    let has = |sim: &Sim, who| {
+        let node = sim.d(0).node();
+        let own = node.group(g).unwrap().last_seq(node.id());
+        node.reached(g)[&who] == own
+    };
+    sim.set_online(2, false);
+    block_on(sim.d(0).send(g, "hello")).unwrap();
+    assert!(!has(&sim, bob) && !has(&sim, carol));
+    let mut w = Watcher::new(&mut sim.d(0).node());
+    sim.settle();
+    assert!(has(&sim, bob) && !has(&sim, carol));
+    let news = w.changes(&mut sim.d(0).node());
+    assert_eq!(news, vec![Event::ChatChanged(g)], "for the screen");
+    assert_eq!(w.changes(&mut sim.d(0).node()), vec![]);
+
+    sim.set_online(1, false);
+    sim.restart(0);
+    assert!(has(&sim, bob), "kept");
+
+    // Carol gets it from Alice later.
+    sim.set_online(2, true);
+    sim.later(60);
+    sim.settle();
+    assert!(has(&sim, carol));
+    sim.d(2).leave(g).unwrap();
+    sim.settle();
+    let left = sim.d(0).node().reached(g);
+    assert_eq!(left.keys().copied().collect::<Vec<_>>(), [bob]);
+}
+
+/// The check after a delivery ends by itself: quiet phones stay quiet.
+#[test]
+fn checking_deliveries_comes_to_an_end() {
+    let (sim, g) = group_of_three();
+    for i in 0..3 {
+        block_on(sim.d(i).send(g, "hi")).unwrap();
+    }
+    sim.settle();
+    for _ in 0..3 {
+        for i in 0..3 {
+            let synced = block_on(sim.d(i).step());
+            assert!(synced.is_empty(), "{i} still syncs: {synced:?}");
+        }
+    }
+}
+
+// ───────────────────────── notes ─────────────────────────
+
+/// Every phone shows the same notes at the same places, and nobody learns
+/// that someone left because of an unfriending.
+#[test]
+fn notes_say_who_came_and_went() {
+    use firl_node::notes::What;
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let (a, b, c) = (sim.id(0), sim.id(1), sim.id(2));
+    let g = block_on(sim.d(0).create_group("pals", &[b])).unwrap();
+    sim.settle();
+    let say = |i: usize, text: &str| {
+        sim.later(5);
+        block_on(sim.d(i).send(g, text)).unwrap();
+        sim.settle();
+    };
+    say(0, "one");
+    sim.later(5);
+    block_on(sim.d(1).add_member(g, c)).unwrap();
+    sim.settle();
+    say(2, "two");
+    sim.later(5);
+    sim.d(2).leave(g).unwrap();
+    sim.settle();
+    say(1, "three");
+    sim.later(5);
+    block_on(sim.d(0).add_member(g, c)).unwrap();
+    sim.settle();
+    sim.later(5);
+    sim.d(2).unfriend(b).unwrap();
+    sim.settle();
+
+    let notes = |i: usize| -> Vec<(PublicKey, What, usize)> {
+        let all = sim.d(i).node().notes(g).unwrap();
+        all.into_iter()
+            .map(|n| (n.author, n.what, n.place))
+            .collect()
+    };
+    let expected = [
+        (a, What::Started, 0),
+        (b, What::Added(c), 1),
+        (c, What::Left(c), 2),
+        (a, What::Added(c), 3),
+        (c, What::Left(c), 3),
+    ];
+    for i in 0..2 {
+        assert_eq!(notes(i), expected, "{i}");
+    }
+    let unknown = sim.d(0).node().notes(GroupId([7; 32]));
+    assert_eq!(unknown, Err(firl_node::NodeError::UnknownGroup));
+}
+
+/// An unfriending made while out of reach races the other being added
+/// again. However the rules order them, the notes end with the same people
+/// as the group.
+#[test]
+fn notes_agree_with_who_is_in_the_group() {
+    use firl_node::notes::What;
+    let mut unnoticed = 0;
+    for _ in 0..24 {
+        let (sim, g) = group_of_three();
+        let (a, b, c) = (sim.id(0), sim.id(1), sim.id(2));
+        sim.set_online(1, false);
+        sim.later(5);
+        sim.d(2).leave(g).unwrap();
+        sim.later(60);
+        sim.settle();
+        block_on(sim.d(0).add_member(g, c)).unwrap();
+        for _ in 0..3 {
+            sim.later(60);
+            sim.settle();
+        }
+        sim.d(1).unfriend(c).unwrap();
+        sim.later(5);
+        sim.set_online(1, true);
+        for _ in 0..4 {
+            sim.later(60);
+            sim.settle();
+        }
+        for i in [0, 2] {
+            let node = sim.d(i).node();
+            let notes = node.notes(g).unwrap();
+            let mut inside = BTreeSet::from([a, b, c]);
+            for n in &notes {
+                match n.what {
+                    What::Started => {}
+                    What::Added(k) => assert!(inside.insert(k), "{notes:?}"),
+                    What::Left(k) => assert!(inside.remove(&k), "{notes:?}"),
+                }
+                unnoticed += usize::from(matches!(n.what, What::Left(k) if k != n.author));
+            }
+            let now: BTreeSet<_> = node
+                .group(g)
+                .unwrap()
+                .active_members()
+                .into_iter()
+                .collect();
+            assert_eq!(inside, now, "{notes:?}");
+        }
+    }
+    eprintln!("left without a message of their own: {unnoticed}");
+}
+
+// ───────────────────────── phones out of reach ─────────────────────────
+
+/// Asking whether a message arrived doesn't wait for members out of reach.
+#[test]
+fn a_delivery_check_asks_only_who_fetched() {
+    let (sim, g) = group_of_three();
+    block_on(sim.d(0).send(g, "hi")).unwrap();
+    sim.set_online(2, false);
+    block_on(sim.d(1).step());
+    let before = sim.refused();
+    let done = block_on(sim.d(0).step());
+    assert_eq!(done.len(), 1, "it asked");
+    assert_eq!(sim.refused(), before, "but not who is away");
+    let node = sim.d(0).node();
+    let own = node.group(g).unwrap().last_seq(sim.id(0));
+    assert_eq!(node.reached(g)[&sim.id(1)], own);
+}
+
+/// "Haven't met" is only said of people whose phones could show it.
+#[test]
+fn a_phone_out_of_reach_isnt_a_stranger() {
+    use firl_node::NodeError;
+    let sim = Sim::new(4);
+    for (i, j) in [(0, 1), (0, 2), (1, 2), (0, 3)] {
+        sim.meet(i, j);
+    }
+    let (b, c, d) = (sim.id(1), sim.id(2), sim.id(3));
+    let g = block_on(sim.d(0).create_group("pals", &[b])).unwrap();
+    sim.settle();
+    sim.set_online(2, false);
+    let add = |who| block_on(sim.d(0).add_member(g, who));
+    assert_eq!(add(c), Err(NodeError::OutOfReach(c)));
+    // 🔒 Bob and Dave really haven't met, and Dave's phone says so.
+    assert!(matches!(add(d), Err(NodeError::Compose(_))));
+    // One of the two is enough to show it.
+    assert!(block_on(sim.d(0).create_group("b shows it", &[b, c])).is_ok());
+    sim.set_online(1, false);
+    let none = block_on(sim.d(0).create_group("nobody can", &[b, c]));
+    assert!(matches!(none, Err(NodeError::OutOfReach(_))), "{none:?}");
+    sim.set_online(2, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(add(c), Ok(()));
+}
+
+/// A phone that slept and wakes up asks everyone by itself: whoever told
+/// the news may be gone, and nobody pokes about it again.
+#[test]
+fn catching_up_needs_no_poke() {
+    let (sim, g) = group_of_three();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "while you slept")).unwrap();
+    block_on(sim.d(2).step());
+    sim.set_online(0, false);
+    sim.set_online(1, true);
+    assert!(sim.texts(1, g).is_empty());
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g).len(), 1);
+}

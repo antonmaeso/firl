@@ -13,11 +13,14 @@ pub enum Event {
     ContactAdded(PublicKey),
     /// Met someone who already was a contact.
     MetAgain(PublicKey),
+    /// A contact got another name on this phone.
+    ContactRenamed(PublicKey),
     /// A contact was removed, by either side.
     ContactRemoved(PublicKey),
     /// This phone is in a new group.
     ChatAdded(GroupId),
-    /// A group's messages or members changed.
+    /// A group's messages or members changed, or more members have this
+    /// phone's messages.
     ChatChanged(GroupId),
     /// Someone else's message that can be read. Once per message.
     MessageReceived(GroupId, ChatLine),
@@ -29,6 +32,8 @@ struct Seen {
     log: BTreeMap<PublicKey, u64>,
     /// Messages shown, and whether they could be read.
     lines: BTreeMap<(PublicKey, u64), bool>,
+    /// Who has this phone's messages.
+    reached: BTreeMap<PublicKey, u64>,
 }
 
 /// The random numbers of a meeting: every meeting has its own.
@@ -36,8 +41,8 @@ type Meeting = [[u8; 16]; 2];
 
 /// Remembers what was already reported.
 pub struct Watcher {
-    /// Everyone met, and their last meeting.
-    contacts: BTreeMap<PublicKey, Meeting>,
+    /// Everyone met, their last meeting and their name here.
+    contacts: BTreeMap<PublicKey, (Meeting, String)>,
     chats: BTreeMap<GroupId, Seen>,
 }
 
@@ -60,10 +65,16 @@ impl Watcher {
         for c in node.contacts() {
             let id = c.id();
             let meeting = [c.cert.body.nonce_a, c.cert.body.nonce_b];
-            match self.contacts.insert(id, meeting) {
+            match self.contacts.insert(id, (meeting, c.name.clone())) {
                 None => events.push(Event::ContactAdded(id)),
-                Some(last) if last != meeting => events.push(Event::MetAgain(id)),
-                Some(_) => {}
+                Some((last, name)) => {
+                    if last != meeting {
+                        events.push(Event::MetAgain(id));
+                    }
+                    if name != c.name {
+                        events.push(Event::ContactRenamed(id));
+                    }
+                }
             }
         }
         let gone = |id: &PublicKey| node.contact(*id).is_none();
@@ -80,11 +91,16 @@ impl Watcher {
             }
             let members: BTreeSet<_> = g.active_members().into_iter().collect();
             let log: BTreeMap<_, _> = g.version_vector().into_iter().collect();
+            let reached = node.reached(group);
             let old = self.chats.get(&group);
             // Nothing arrived, and every message could be read already.
             if old.is_some_and(|o| {
                 o.members == members && o.log == log && o.lines.values().all(|read| *read)
             }) {
+                if let Some(o) = self.chats.get_mut(&group).filter(|o| o.reached != reached) {
+                    o.reached = reached;
+                    events.push(Event::ChatChanged(group));
+                }
                 continue;
             }
             let Ok(all) = node.messages(group) else {
@@ -105,10 +121,15 @@ impl Watcher {
                 members,
                 log,
                 lines,
+                reached,
             };
             match old {
                 None => events.push(Event::ChatAdded(group)),
-                Some(o) if o.members != now.members || o.lines != now.lines => {
+                Some(o)
+                    if o.members != now.members
+                        || o.lines != now.lines
+                        || o.reached != now.reached =>
+                {
                     events.push(Event::ChatChanged(group))
                 }
                 Some(_) => {}

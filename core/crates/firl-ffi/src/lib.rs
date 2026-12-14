@@ -12,8 +12,11 @@
 uniffi::setup_scaffolding!();
 
 use firl_node::driver::Driver;
+use firl_node::notes;
+use firl_node::replica::ComposeError;
 use firl_node::watch::{self, Watcher};
-use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey};
+use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey, Reject};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -57,6 +60,12 @@ pub enum FirlError {
         /// What went wrong.
         reason: String,
     },
+    /// Someone's phone didn't answer, and only it can show whom they met.
+    /// Try again when it's online.
+    OutOfReach {
+        /// The name this phone shows for them.
+        who: String,
+    },
     /// This phone must first get back its own earlier messages. It's
     /// catching up: try again soon.
     CatchingUp,
@@ -74,6 +83,7 @@ impl std::fmt::Display for FirlError {
             FirlError::NotFound => f.write_str("not found"),
             FirlError::NotAllowed { reason } => write!(f, "not allowed: {reason}"),
             FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
+            FirlError::OutOfReach { who } => write!(f, "{who}'s phone can't be reached"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
@@ -93,6 +103,31 @@ impl From<NodeError> for FirlError {
             _ => FirlError::Failed { reason },
         }
     }
+}
+
+/// [`FirlError`] for `e`, naming the two people the rules are about.
+fn explain(node: &Node, e: NodeError) -> FirlError {
+    let reason = match &e {
+        NodeError::Compose(ComposeError::Rules(Reject::HaveNotMet(a, b))) => {
+            let me = node.id();
+            let (a, b) = if *b == me { (b, a) } else { (a, b) };
+            let who = if *a == me {
+                "you".into()
+            } else {
+                person(node, a).name
+            };
+            format!("{who} and {} haven't met", person(node, b).name)
+        }
+        NodeError::Compose(ComposeError::Rules(Reject::AlreadyMember(a))) => {
+            format!("{} is already in this chat", person(node, a).name)
+        }
+        NodeError::OutOfReach(k) => {
+            let who = person(node, k).name;
+            return FirlError::OutOfReach { who };
+        }
+        _ => return e.into(),
+    };
+    FirlError::NotAllowed { reason }
 }
 
 /// A person: this phone's owner, or someone met.
@@ -117,6 +152,13 @@ pub struct Chat {
     pub members: Vec<Person>,
     /// Is this phone's owner still in it? If not, it's read-only.
     pub active: bool,
+    /// The last message.
+    pub last: Option<Message>,
+    /// How many of the others' messages haven't been read here.
+    pub unread: u32,
+    /// When the last message was sent or, without one, when something last
+    /// happened here, in unix seconds.
+    pub last_at: u64,
 }
 
 /// A message in a chat.
@@ -130,6 +172,49 @@ pub struct Message {
     pub sent_at: u64,
     /// The text, or nothing if this phone has no key for it (yet).
     pub text: Option<String>,
+    /// For this phone's own messages: whose phones have it.
+    pub delivery: Option<Delivery>,
+}
+
+/// How far a message got: whose phones have it, not who read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Delivery {
+    /// How many of the others' phones are known to have it.
+    pub reached: u32,
+    /// How many others are in the chat now.
+    pub members: u32,
+}
+
+/// What a [`Note`] says.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum What {
+    /// `by` started the chat.
+    Started,
+    /// `by` added this person.
+    Added {
+        /// Who.
+        person: Person,
+    },
+    /// This person left, for whatever reason.
+    Left {
+        /// Who.
+        person: Person,
+    },
+}
+
+/// Something that happened in a chat, shown between its messages.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Note {
+    /// Unique within its chat, also among its messages.
+    pub id: String,
+    /// Whose doing it was.
+    pub by: Person,
+    /// When they say it was, in unix seconds.
+    pub at: u64,
+    /// What happened.
+    pub what: What,
+    /// How many of the chat's messages come before it.
+    pub place: u32,
 }
 
 /// Something changed.
@@ -143,6 +228,11 @@ pub enum Event {
     /// Met someone who already was a contact.
     MetAgain {
         /// Who.
+        contact: Person,
+    },
+    /// A contact got another name on this phone: names shown may be old.
+    ContactRenamed {
+        /// Who, with the new name.
         contact: Person,
     },
     /// A contact was removed, by this phone's owner or by them.
@@ -165,6 +255,8 @@ pub enum Event {
     MessageReceived {
         /// The chat's id.
         chat_id: String,
+        /// The chat's name, so a notification needs no query.
+        chat_name: String,
         /// The message.
         message: Message,
     },
@@ -197,33 +289,80 @@ fn person(node: &Node, key: &PublicKey) -> Person {
     }
 }
 
-fn chat(node: &Node, id: GroupId) -> Option<Chat> {
-    let g = node.group(id)?;
+/// The chat's name, or who it is with when it was started without one. That
+/// is put together on each phone, from its own names for people.
+fn chat_name(node: &Node, id: GroupId, given: Option<&str>) -> String {
+    match given.unwrap_or_default().trim() {
+        "" => {
+            let with = node.company(id);
+            let names: Vec<String> = with.iter().map(|k| person(node, k).name).collect();
+            names.join(", ")
+        }
+        given => given.to_string(),
+    }
+}
+
+fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
+    let me = node.id();
     // An empty copy while a first sync runs isn't a chat yet.
-    g.was_named(node.id()).then(|| Chat {
+    if !node.group(id)?.was_named(me) {
+        return None;
+    }
+    let summary = node.summary(id).ok()?;
+    let node = &*node;
+    let g = node.group(id)?;
+    Some(Chat {
         id: hex(&id.0),
-        name: g.name().unwrap_or_default().to_string(),
+        name: chat_name(node, id, g.name()),
         members: g.active_members().iter().map(|k| person(node, k)).collect(),
-        active: g.is_active(node.id()),
+        active: g.is_active(me),
+        last: summary.last.map(|l| message(node, &node.reached(id), l)),
+        unread: summary.unread,
+        last_at: summary.at,
     })
 }
 
-fn message(node: &Node, line: ChatLine) -> Message {
+/// `reached`: [`Node::reached`] of the message's group.
+fn message(node: &Node, reached: &BTreeMap<PublicKey, u64>, line: ChatLine) -> Message {
     let author = person(node, &line.author);
+    let delivery = author.is_me.then(|| Delivery {
+        reached: reached.values().filter(|n| **n >= line.seq).count() as u32,
+        members: reached.len() as u32,
+    });
     Message {
         id: format!("{}-{}", author.id, line.seq),
         author,
         sent_at: line.sent_at,
         text: line.text,
+        delivery,
     }
 }
 
-fn event(node: &Node, e: watch::Event) -> Option<Event> {
+fn note(node: &Node, n: notes::Note) -> Note {
+    let by = person(node, &n.author);
+    let person = |k| person(node, &k);
+    Note {
+        id: format!("{}-{}", by.id, n.seq),
+        by,
+        at: n.sent_at,
+        what: match n.what {
+            notes::What::Started => What::Started,
+            notes::What::Added(k) => What::Added { person: person(k) },
+            notes::What::Left(k) => What::Left { person: person(k) },
+        },
+        place: n.place as u32,
+    }
+}
+
+fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
     Some(match e {
         watch::Event::ContactAdded(k) => Event::ContactAdded {
             contact: person(node, &k),
         },
         watch::Event::MetAgain(k) => Event::MetAgain {
+            contact: person(node, &k),
+        },
+        watch::Event::ContactRenamed(k) => Event::ContactRenamed {
             contact: person(node, &k),
         },
         watch::Event::ContactRemoved(k) => Event::ContactRemoved {
@@ -235,7 +374,8 @@ fn event(node: &Node, e: watch::Event) -> Option<Event> {
         watch::Event::ChatChanged(g) => Event::ChatChanged { chat_id: hex(&g.0) },
         watch::Event::MessageReceived(g, line) => Event::MessageReceived {
             chat_id: hex(&g.0),
-            message: message(node, line),
+            chat_name: chat_name(node, g, node.group(g)?.name()),
+            message: message(node, &node.reached(g), line),
         },
     })
 }
@@ -281,6 +421,13 @@ impl FirlNode {
         node.contacts().map(|c| person(&node, &c.id())).collect()
     }
 
+    /// Calls a contact `name` on this phone only; blank gives back the name
+    /// from their key. Returns the name as kept. Writes to the database.
+    pub fn rename_contact(&self, contact_id: String, name: String) -> Result<String, FirlError> {
+        let contact = self.contact(&contact_id)?;
+        Ok(self.phone.node().rename(contact, &name)?)
+    }
+
     /// Removes a contact and leaves every chat shared with them (ADR 0005).
     /// Works without a network: the others hear when they're in reach.
     /// Only meeting again undoes it. Writes to the database.
@@ -291,8 +438,12 @@ impl FirlNode {
 
     /// Every chat, in no particular order.
     pub fn chats(&self) -> Vec<Chat> {
-        let node = self.phone.node();
-        node.groups().filter_map(|(g, _)| chat(&node, *g)).collect()
+        let mut node = self.phone.node();
+        let groups: Vec<GroupId> = node.groups().map(|(g, _)| *g).collect();
+        groups
+            .into_iter()
+            .filter_map(|g| chat(&mut node, g))
+            .collect()
     }
 
     /// A chat's messages, in the order every phone shows them.
@@ -300,10 +451,32 @@ impl FirlNode {
         let group = self.group(&chat_id)?;
         let mut node = self.phone.node();
         let lines = node.messages(group)?;
-        Ok(lines.into_iter().map(|l| message(&node, l)).collect())
+        let reached = node.reached(group);
+        Ok(lines
+            .into_iter()
+            .map(|l| message(&node, &reached, l))
+            .collect())
     }
 
-    /// Starts a chat with contacts. Everyone must have met everyone.
+    /// What else happened in a chat: who started it, came and left. In
+    /// order; each says after how many messages it belongs.
+    pub fn notes(&self, chat_id: String) -> Result<Vec<Note>, FirlError> {
+        let group = self.group(&chat_id)?;
+        let node = self.phone.node();
+        let notes = node.notes(group)?;
+        Ok(notes.into_iter().map(|n| note(&node, n)).collect())
+    }
+
+    /// The owner saw everything in this chat that can be read now: none of it
+    /// counts as unread any more. Nobody is told. Writes to the database.
+    pub fn mark_read(&self, chat_id: String) -> Result<(), FirlError> {
+        let group = self.group(&chat_id)?;
+        Ok(self.phone.node().mark_read(group)?)
+    }
+
+    /// Starts a chat with contacts. Everyone must have met everyone. `name`
+    /// goes to all of them; if blank, each phone shows its own names for the
+    /// others.
     pub async fn create_chat(
         &self,
         name: String,
@@ -315,8 +488,9 @@ impl FirlNode {
             .collect::<Result<Vec<_>, _>>()?;
         let phone = self.phone.clone();
         run(async move {
-            let g = phone.create_group(&name, &members).await?;
-            let made = chat(&phone.node(), g);
+            let made = phone.create_group(&name, &members).await;
+            let g = made.map_err(|e| explain(&phone.node(), e))?;
+            let made = chat(&mut phone.node(), g);
             made.ok_or(FirlError::NotFound)
         })
         .await
@@ -326,7 +500,18 @@ impl FirlNode {
     pub async fn add_member(&self, chat_id: String, contact_id: String) -> Result<(), FirlError> {
         let (group, newcomer) = (self.group(&chat_id)?, self.contact(&contact_id)?);
         let phone = self.phone.clone();
-        run(async move { Ok(phone.add_member(group, newcomer).await?) }).await
+        run(async move {
+            let added = phone.add_member(group, newcomer).await;
+            added.map_err(|e| explain(&phone.node(), e))
+        })
+        .await
+    }
+
+    /// Leaves a chat. Its messages stay, read-only. Works without a network:
+    /// the others hear when they're in reach. Writes to the database.
+    pub fn leave_chat(&self, chat_id: String) -> Result<(), FirlError> {
+        let group = self.group(&chat_id)?;
+        Ok(self.phone.leave(group)?)
     }
 
     /// Sends a message. Returns once members in reach were told, which can
@@ -346,13 +531,14 @@ impl FirlNode {
         }
         let (phone, watcher) = (self.phone.clone(), self.watcher.clone());
         background.push(RUNTIME.spawn(async move {
-            phone.sync_all().await;
             loop {
                 phone.step().await;
                 tokio::time::sleep(TICK).await;
             }
         }));
-        // Apart, so waiting for someone who is away doesn't delay these.
+        // Apart, so waiting for someone who is away doesn't delay messages.
+        let waking = self.phone.clone();
+        background.push(RUNTIME.spawn(async move { waking.catch_up().await }));
         let retrying = self.phone.clone();
         background.push(RUNTIME.spawn(async move {
             loop {
@@ -369,7 +555,7 @@ impl FirlNode {
                     let changes = w.changes(&mut node);
                     changes
                         .into_iter()
-                        .filter_map(|e| event(&node, e))
+                        .filter_map(|e| event(&mut node, e))
                         .collect()
                 };
                 // No lock is held here: the listener may call back.
@@ -381,6 +567,18 @@ impl FirlNode {
                 tokio::time::sleep(TICK / 4).await;
             }
         }));
+    }
+
+    /// Asks everyone in reach for news now, and returns once they answered
+    /// or a limit passed. For a phone that slept: while this process was
+    /// stopped nobody could tell it anything. [`FirlNode::start`] does it too.
+    pub async fn catch_up(&self) -> Result<(), FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            phone.catch_up().await;
+            Ok(())
+        })
+        .await
     }
 
     /// Stops the background work and the network. Everything is already

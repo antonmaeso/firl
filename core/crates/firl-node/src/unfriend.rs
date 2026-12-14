@@ -81,15 +81,33 @@ impl Node {
                 .map(|(id, _)| *id)
                 .collect();
             for group in shared {
-                let members = self.groups[&group].active_members();
                 let body = Body::Revoke(GroupRevocation::Contact(r.clone()));
-                if self.post(group, body, now).is_ok() && !self.groups[&group].is_active(me) {
-                    for m in members {
-                        self.owe_farewell(group, m);
-                    }
-                }
+                let _ = self.post_leaving(group, body, now);
             }
         }
+    }
+
+    /// Leaves `group`. Its messages stay here, read-only. Needs no network:
+    /// the others hear when they're in reach.
+    pub fn leave(&mut self, group: GroupId, now: u64) -> Result<(), NodeError> {
+        self.post_leaving(group, Body::Leave, now)
+    }
+
+    /// Posts something that takes this phone out of `group`, and remembers
+    /// whom to tell.
+    fn post_leaving(&mut self, group: GroupId, body: Body, now: u64) -> Result<(), NodeError> {
+        let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
+        let members = g.active_members();
+        self.post(group, body, now)?;
+        if !self.groups[&group].is_active(self.id()) {
+            for m in members {
+                // One left from an earlier time would count as told: they
+                // heard that time from someone else.
+                self.farewells.remove(&(group, m));
+                self.owe_farewell(group, m);
+            }
+        }
+        Ok(())
     }
 
     /// Removes contacts whose own unfriend of this phone's owner is in
@@ -158,14 +176,5 @@ impl Node {
             .or_else(|| self.removed.get(&peer).map(|r| &r.contact))?
             .endpoint
             .as_ref()
-    }
-
-    /// What this phone calls `who`, contacts and removed ones alike (their
-    /// old messages stay readable, so their name does too).
-    pub fn name_of(&self, who: PublicKey) -> Option<&str> {
-        let contact = self.contacts.get(&who);
-        contact
-            .or_else(|| self.removed.get(&who).map(|r| &r.contact))
-            .map(|c| c.name.as_str())
     }
 }

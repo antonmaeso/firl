@@ -15,6 +15,8 @@
 //! phone can also show a code that lasts an hour. It is labelled, and any
 //! other build refuses it.
 
+use crate::names::first_name;
+pub use crate::names::short;
 use crate::node::{Contact, Node, NodeError, Outgoing};
 use crate::persist::Changes;
 use firl_protocol::records::{CertBody, DeviceKeys, EndpointCert, MetCert, Packet};
@@ -108,11 +110,6 @@ fn read_code(text: &str) -> Result<(MeetCode, u64), NodeError> {
         return Err(NodeError::Meet("code doesn't check out"));
     }
     Ok((code, lifetime))
-}
-
-/// What a new contact is called until people have names.
-fn first_name(key: &PublicKey) -> String {
-    format!("contact-{}", short(key))
 }
 
 impl Pending {
@@ -297,7 +294,9 @@ impl Node {
             return Err(NodeError::Meet("removed since: show new codes"));
         }
         let contact = Contact {
-            name: first_name(&peer),
+            name: self
+                .name_of(peer)
+                .map_or_else(|| first_name(&peer), str::to_string),
             cert: met,
             keys: theirs.device_keys.clone(),
             endpoint: Some(theirs.cert.clone()),
@@ -315,12 +314,4 @@ impl Node {
         self.commit(c)?;
         Ok((mine, Some(peer)))
     }
-}
-
-/// The first bytes of a key, in hex, for display.
-pub fn short(k: &PublicKey) -> String {
-    k.as_bytes()[1..5]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

@@ -38,6 +38,8 @@ data class MeetState(
     /** Got theirs, and the meeting isn't done: about how long there still is. */
     val secondsLeft: Int? = null,
     val problem: String? = null,
+    /** Goes up each time the person taps Start touch: NFC listens again from scratch. */
+    val touchAttempt: Int = 0,
 ) {
     val step: MeetStep
         get() = when {
@@ -203,6 +205,23 @@ class MeetViewModel(
 
     private fun underWay() = state.value.run { busy || secondsLeft != null }
 
+    /**
+     * The person tapped Start touch: NFC listens again from scratch, and a
+     * fresh code gives both people the full time. While a meeting is under
+     * way the code stays, as a new one would cancel it.
+     */
+    fun startTouch() {
+        val fresh = !underWay()
+        state.update {
+            it.copy(
+                touchAttempt = it.touchAttempt + 1,
+                status = "Ready: hold the phones back to back now",
+                problem = null,
+            )
+        }
+        if (fresh) viewModelScope.launch { newCode() }
+    }
+
     /** A touch gave nothing. */
     fun touchFailed(why: TouchProblem) {
         if (underWay()) return // they already have each other's code
@@ -210,7 +229,7 @@ class MeetViewModel(
             TouchProblem.BROKEN -> "Too quick: touch again and hold still"
             TouchProblem.NOT_READY -> "Open “Meet someone” on the other phone too"
         }
-        state.update { it.copy(problem = text) }
+        state.update { it.copy(status = null, problem = text) }
     }
 
     /** It's them: takes their code. The meeting is done when both did. */

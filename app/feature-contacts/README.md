@@ -9,7 +9,7 @@ The People tab, and one contact's screen, where they can be removed.
 
 ## Responsibilities
 - `PeopleScreen` + `PeopleViewModel`: contacts by name, with how many chats they share now; reads again on every change.
-- `PersonScreen` + `PersonViewModel`: one contact, the chats shared with them, and removing them after a question that says which chats are left. Closes when either side ended it.
+- `PersonScreen` + `PersonViewModel`: one contact, your name for them (this phone only), the chats shared with them, and removing them after a question that says which chats are left. Closes when either side ended it.
 
 **Not responsible for:**
 - Meeting (`:feature-meet`), moving between screens (`:app`).
@@ -19,7 +19,7 @@ The People tab, and one contact's screen, where they can be removed.
 `PeopleScreen(model, onMeet, onOpen)`, `PeopleViewModel(messenger)`, `PeopleState`, `Friend`, `PersonScreen(model, onBack, onOpenChat)`, `PersonViewModel(messenger, personId)`, `PersonState`.
 
 ## Commands / events
-`removeContact`. Listens to every `Change`.
+`renameContact`, `removeContact`. Listens to every `Change`.
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`).

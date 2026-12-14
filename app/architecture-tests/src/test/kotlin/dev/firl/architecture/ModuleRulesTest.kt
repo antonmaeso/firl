@@ -85,6 +85,19 @@ class ModuleRulesTest {
         assertEquals(emptyList(), wrong)
     }
 
+    /**
+     * A text field whose text comes back from the view model a moment later
+     * loses and repeats letters on a busy phone (found by phone-tests.py).
+     */
+    @Test
+    fun whatIsTypedComesBackAtOnce() {
+        val fields = files.filter { (module, f) -> module!!.startsWith("feature-") && f.text.contains("TextField(") }
+        assertTrue(fields.size >= 6, "found the text fields")
+        val wrong = fields.filterNot { (_, f) -> f.text.contains("collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)") }
+            .map { (module, f) -> "$module: ${f.name}" }
+        assertEquals(emptyList(), wrong)
+    }
+
     @Test
     fun testHelpersAreOnlyForTests() {
         val wrong = root.listFiles()!!.filter { File(it, "build.gradle.kts").exists() }.flatMap { dir ->

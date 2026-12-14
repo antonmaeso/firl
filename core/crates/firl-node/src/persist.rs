@@ -6,6 +6,8 @@
 //! | `contacts` | identity key | [`SavedContact`] |
 //! | `removed` | identity key | [`SavedRemoved`]: a former contact |
 //! | `farewells` | group ‖ peer | nothing: the peer must hear this phone left |
+//! | `read` | group ‖ author | the last of their messages the owner has read |
+//! | `holds` | group ‖ member | the last of this phone's messages they said they hold |
 //! | `messages` | group ‖ author ‖ seq (big-endian) | the envelope's frame |
 //! | `own_seq` | group | this phone's last number there (K33) |
 //! | `outbox` | peer ‖ number | an undelivered `Direct` (K28) |
@@ -37,6 +39,10 @@ pub(crate) struct Changes {
     pub contacts: BTreeSet<PublicKey>,
     /// Farewells that came up or were heard.
     pub farewells: BTreeSet<(GroupId, PublicKey)>,
+    /// Members who said they hold more.
+    pub holds: BTreeSet<(GroupId, PublicKey)>,
+    /// Read marks that moved.
+    pub read: BTreeSet<(GroupId, PublicKey)>,
     pub messages: Vec<Envelope>,
     pub own_seq: BTreeSet<GroupId>,
     pub outbox_put: Vec<(PublicKey, u64)>,
@@ -161,6 +167,19 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
             b.delete("farewells", key)
         };
     }
+    let marks = [
+        ("read", &changes.read, &node.read),
+        ("holds", &changes.holds, &node.holds),
+    ];
+    for (table, changed, now) in marks {
+        for (group, who) in changed {
+            if let Some(n) = now.get(&(*group, *who)) {
+                let mut key = group.0.to_vec();
+                key.extend(who.as_bytes());
+                b = b.put(table, key, n.to_be_bytes().to_vec());
+            }
+        }
+    }
     for env in &changes.messages {
         b = b.put("messages", message_key(env), to_frame(env));
     }
@@ -191,6 +210,19 @@ fn u64_of(v: &[u8]) -> Result<u64, LoadError> {
 
 fn key_of(b: &[u8]) -> Result<PublicKey, LoadError> {
     firl_crypto::parse_public_key(b).map_err(|_| LoadError::Damaged("key"))
+}
+
+/// A table of message numbers per group and person.
+fn marks(
+    store: &dyn Store,
+    table: &'static str,
+) -> Result<BTreeMap<(GroupId, PublicKey), u64>, LoadError> {
+    let mut all = BTreeMap::new();
+    for (k, v) in store.scan(table, b"")? {
+        let (g, who) = k.split_first_chunk().ok_or(LoadError::Damaged("mark"))?;
+        all.insert((GroupId(*g), key_of(who)?), u64_of(&v)?);
+    }
+    Ok(all)
 }
 
 /// Loads a saved phone.
@@ -242,6 +274,8 @@ pub(crate) fn load(
             .ok_or(LoadError::Damaged("farewell"))?;
         farewells.insert((GroupId(*g), key_of(peer)?));
     }
+    let read = marks(store.as_ref(), "read")?;
+    let holds = marks(store.as_ref(), "holds")?;
     // Every group is rebuilt from its messages (the rules are
     // deterministic), inserting them one at a time in stored order; a
     // batch insert is still open (K3).
@@ -286,6 +320,8 @@ pub(crate) fn load(
         removed,
         new_farewells: farewells.iter().copied().collect(),
         farewells,
+        read,
+        holds,
         groups,
         own_seq,
         outbox,

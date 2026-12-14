@@ -11,8 +11,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -23,25 +27,41 @@ import dev.firl.designsystem.FirlFrame
 import dev.firl.designsystem.FirlTab
 import dev.firl.designsystem.FirlTabs
 import dev.firl.designsystem.FirlTheme
+import dev.firl.domain.Announcer
+import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.contacts.PeopleScreen
 import dev.firl.feature.contacts.PersonScreen
+import dev.firl.feature.groups.ChatDetailsScreen
 import dev.firl.feature.groups.NewGroupScreen
 import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.SetupScreen
 import dev.firl.feature.settings.YouScreen
+import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 /** The only activity: screens are composables, joined by navigation. */
 class MainActivity : ComponentActivity() {
+    private val session: PhoneSession by inject()
+
+    /** The chat a notification wants open, until it is. */
+    private val wanted = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Android may have closed the app but kept its screens. Those need the
+        // open phone, so then it starts from set-up, which opens it.
+        val restored = savedInstanceState?.takeIf { session.messenger.value != null }
+        super.onCreate(restored)
+        // Restored after a rotation: it was opened then.
+        if (restored == null) wanted.value = intent.chatToOpen()
         // Light status and navigation icons: both sit on the navy bar colour,
         // light or dark.
         enableEdgeToEdge(
@@ -52,9 +72,14 @@ class MainActivity : ComponentActivity() {
             // The person's choice on the You tab: System (default), Light or Dark.
             val appearance = koinInject<Settings>().appearance
             FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {
-                FirlFrame { Screens() }
+                FirlFrame { Screens(wanted) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.chatToOpen()?.let { wanted.value = it }
     }
 }
 
@@ -67,6 +92,7 @@ object Routes {
     const val MEET = "meet"
     const val NEW_CHAT = "new-chat"
     const val CHAT = "chat/{id}"
+    const val DETAILS = "chat/{id}/details"
     const val PERSON = "person/{id}"
 
     /** The screens with the tab bar under them. */
@@ -75,15 +101,27 @@ object Routes {
     /** The route of one chat. */
     fun chat(id: String) = "chat/$id"
 
+    /** The route of one chat's members. */
+    fun details(id: String) = "chat/$id/details"
+
     /** The route of one contact. */
     fun person(id: String) = "person/$id"
 }
 
 @Composable
-private fun Screens() {
+private fun Screens(wanted: MutableStateFlow<String?>) {
     val nav = rememberNavController()
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     val tab = Routes.tabs.entries.find { it.value == route }?.key
+    val chat by wanted.collectAsStateWithLifecycle()
+    // Only once the phone is open: chats come after set-up.
+    val ready = route != null && route != Routes.SETUP
+    LaunchedEffect(chat, ready) {
+        val id = chat ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        wanted.value = null
+        nav.navigate(Routes.chat(id)) { popUpTo(Routes.CHATS) }
+    }
     Column(Modifier.fillMaxSize()) {
         Destinations(nav, Modifier.weight(1f))
         if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
@@ -154,7 +192,23 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         }
         composable(Routes.CHAT) { entry ->
             val id = entry.arguments?.getString("id").orEmpty()
-            ChatScreen(koinViewModel(key = id) { parametersOf(id) }, onBack = { nav.popBackStack() })
+            val announcer = koinInject<Announcer>()
+            val notifier = koinInject<Notifier>()
+            AskToNotify()
+            LifecycleResumeEffect(id) {
+                announcer.opened(id)
+                notifier.clear(id)
+                onPauseOrDispose { announcer.closed(id) }
+            }
+            ChatScreen(
+                koinViewModel(key = id) { parametersOf(id) },
+                onBack = { nav.popBackStack() },
+                onDetails = { nav.navigate(Routes.details(id)) },
+            )
+        }
+        composable(Routes.DETAILS) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            ChatDetailsScreen(koinViewModel(key = id) { parametersOf(id) }, onBack = { nav.popBackStack() })
         }
     }
 }

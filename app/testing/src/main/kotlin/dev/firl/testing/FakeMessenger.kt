@@ -5,6 +5,7 @@ import dev.firl.domain.Chat
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Message
 import dev.firl.domain.Messenger
+import dev.firl.domain.Note
 import dev.firl.domain.Person
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,6 +26,8 @@ class FakeMessenger : Messenger {
     /** Codes that say whose they are. */
     val ownerOf = mutableMapOf<String, Person>()
     val taken = mutableListOf<String>()
+    /** The names chats were started with: what everyone in them gets. */
+    val namesSent = mutableListOf<String>()
     /** If set, [meet] waits for it, like a slow network. */
     var meetWaits: CompletableDeferred<Unit>? = null
 
@@ -36,6 +39,14 @@ class FakeMessenger : Messenger {
 
     override fun me() = me
     override fun contacts() = contacts.toList()
+    override fun renameContact(id: String, name: String): String {
+        refuse?.let { throw it }
+        val at = contacts.indexOfFirst { it.id == id }
+        val kept = name.trim().ifEmpty { contacts[at].firstName }
+        contacts[at] = contacts[at].copy(name = kept)
+        return kept
+    }
+
     override fun removeContact(id: String) {
         refuse?.let { throw it }
         if (!contacts.removeAll { it.id == id }) throw FirlProblem(FirlProblem.Kind.NOT_FOUND, id)
@@ -44,17 +55,38 @@ class FakeMessenger : Messenger {
         }
     }
 
-    override fun chats() = chats.sortedBy { it.name.lowercase() }
+    override fun chats() = chats.sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
     override fun chat(chatId: String) = chats.firstOrNull { it.id == chatId }
     override fun messages(chatId: String): List<Message> =
         messages[chatId]?.toList() ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
 
     override suspend fun createChat(name: String, memberIds: List<String>): Chat {
         refuse?.let { throw it }
-        val chat = Chat("c${chats.size + 1}", name, listOf(me) + contacts.filter { it.id in memberIds }, true)
+        namesSent += name
+        val shown = name.ifBlank { contacts.filter { it.id in memberIds }.sortedBy { it.id }.joinToString { it.name } }
+        val chat = Chat("c${chats.size + 1}", shown, listOf(me) + contacts.filter { it.id in memberIds }, true)
         chats += chat
         messages[chat.id] = mutableListOf()
         return chat
+    }
+
+    override suspend fun addMember(chatId: String, personId: String) {
+        refuse?.let { throw it }
+        val newcomer = contacts.first { it.id == personId }
+        chats.replaceAll { if (it.id == chatId) it.copy(members = it.members + newcomer) else it }
+    }
+
+    override fun leaveChat(chatId: String) {
+        refuse?.let { throw it }
+        chats.replaceAll { if (it.id == chatId) it.copy(members = it.members - me, active = false) else it }
+    }
+
+    val notes = mutableMapOf<String, List<Note>>()
+    override fun notes(chatId: String): List<Note> = notes[chatId].orEmpty()
+
+    override fun markRead(chatId: String) {
+        refuse?.let { throw it }
+        chats.replaceAll { if (it.id == chatId) it.copy(unread = 0) else it }
     }
 
     override suspend fun send(chatId: String, text: String) {
@@ -62,6 +94,8 @@ class FakeMessenger : Messenger {
         val list = messages[chatId] ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
         list += Message("m${list.size + 1}", me, 1_800_000_000L + list.size, text)
     }
+
+    override suspend fun catchUp() = Unit
 
     override fun meetCode(): String = codeText(++codes)
 

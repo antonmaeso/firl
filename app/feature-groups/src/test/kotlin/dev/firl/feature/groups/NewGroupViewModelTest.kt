@@ -32,6 +32,7 @@ class NewGroupViewModelTest {
         runCurrent()
         val chat = phone.chats.single()
         assertEquals("Ana, bo", chat.name)
+        assertEquals(listOf(""), phone.namesSent, "my names for people stay here")
         assertEquals(setOf("aa", "bb", "cc"), chat.members.map { it.id }.toSet())
         assertEquals(chat.id, model.ui.value.createdId)
     }

@@ -53,6 +53,42 @@ class ChatViewModelsTest {
     }
 
     @Test
+    fun onlyWhatIsOnTheScreenCountsAsRead() = runTest(main.dispatcher) {
+        val phone = phoneWithAChat()
+        fun arrives() = phone.chats.replaceAll { it.copy(unread = it.unread + 1) }
+        arrives()
+        val model = ChatViewModel(phone, "c1", main.dispatcher)
+        runCurrent()
+        assertEquals(1, phone.chats.single().unread, "not shown yet")
+        model.shown(true)
+        runCurrent()
+        assertEquals(0, phone.chats.single().unread)
+        arrives()
+        phone.emit(Change.ChatChanged("c1"))
+        runCurrent()
+        assertEquals(0, phone.chats.single().unread, "arrived while looking")
+        model.shown(false)
+        arrives()
+        phone.emit(Change.ChatChanged("c1"))
+        runCurrent()
+        assertEquals(1, phone.chats.single().unread, "arrived with the screen off")
+    }
+
+    @Test
+    fun theListSaysWhatWasLastWritten() {
+        val me = Person("aa", "me", true)
+        val bo = Person("cc", "Bo", false)
+        fun line(author: Person, text: String?, vararg others: Person, active: Boolean = true) =
+            preview(Chat("c", "x", listOf(me, *others), active, Message("m", author, 1, text)))
+        assertEquals("hi there", line(bo, "hi\n  there", bo))
+        assertEquals("Bo: hi", line(bo, "hi", bo, ana))
+        assertEquals("You: hi", line(me, "hi", bo))
+        assertEquals("Waiting for its key", line(bo, null, bo, ana))
+        assertEquals("You left this chat", line(bo, "hi", bo, active = false))
+        assertEquals("No messages yet", preview(Chat("c", "x", listOf(me, bo), true)))
+    }
+
+    @Test
     fun aFailedSendKeepsTheDraft() = runTest(main.dispatcher) {
         val phone = phoneWithAChat().apply { refuse = FirlProblem(FirlProblem.Kind.CATCHING_UP, "behind") }
         val model = ChatViewModel(phone, "c1", main.dispatcher)

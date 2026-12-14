@@ -11,9 +11,13 @@ interface PhoneTouch {
      *
      * [mine] is asked at the start of every touch, on any thread; null
      * refuses the touch. The others are called on the main thread.
+     *
+     * A new [attempt] starts listening again from scratch, as if the screen
+     * had just opened: a touch that was half done is dropped.
      */
     @Composable
     fun rememberTouch(
+        attempt: Int,
         mine: () -> ByteArray?,
         onTheirs: (ByteArray) -> Unit,
         onProblem: (TouchProblem) -> Unit,

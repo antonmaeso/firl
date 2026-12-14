@@ -18,11 +18,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
+import kotlinx.coroutines.Dispatchers
 
 /** First screen: which relay to use. Calls [onReady] once the phone is open. */
 @Composable
 fun SetupScreen(model: SetupViewModel, onReady: () -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(ui.ready) { if (ui.ready) onReady() }
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("firl", subtitle = "Dev build", large = true)

@@ -17,12 +17,18 @@ interface Messenger {
     fun contacts(): List<Person>
 
     /**
+     * Calls a contact [name] on this phone only; blank gives back the name
+     * from their key. Returns the name as kept.
+     */
+    fun renameContact(id: String, name: String): String
+
+    /**
      * Removes a contact and leaves every chat shared with them. Works without
      * a network. Only meeting again undoes it.
      */
     fun removeContact(id: String)
 
-    /** Every chat, by name. */
+    /** Every chat, the latest first. */
     fun chats(): List<Chat>
 
     /** One chat, or null. */
@@ -31,11 +37,29 @@ interface Messenger {
     /** A chat's messages, oldest first. */
     fun messages(chatId: String): List<Message>
 
-    /** Starts a chat with [memberIds] (everyone must have met everyone). */
+    /** Who started a chat, came and left, in order. */
+    fun notes(chatId: String): List<Note>
+
+    /**
+     * Starts a chat with [memberIds] (everyone must have met everyone). [name]
+     * goes to all of them; if blank, each phone names it after the others.
+     */
     suspend fun createChat(name: String, memberIds: List<String>): Chat
+
+    /** Adds a contact to a chat. Everyone in it must have met them. */
+    suspend fun addMember(chatId: String, personId: String)
+
+    /** Leaves a chat: it stays, read-only. Works without a network. */
+    fun leaveChat(chatId: String)
+
+    /** Everything in a chat that can be read was seen: it's no longer unread. Nobody is told. */
+    fun markRead(chatId: String)
 
     /** Sends [text] to a chat. */
     suspend fun send(chatId: String, text: String)
+
+    /** Asks everyone in reach for news, for a phone that slept. Returns when that's done. */
+    suspend fun catchUp()
 
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
