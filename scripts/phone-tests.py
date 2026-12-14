@@ -174,14 +174,20 @@ class Phone:
             return []
         found = []
 
-        def walk(node, enabled):
+        def walk(node, enabled, button=None):
             # A button's text is inside it: the text itself always says enabled.
             enabled = enabled and node.get("enabled") != "false"
             box = [int(n) for n in re.findall(r"\d+", node.get("bounds", ""))]
+            # Android 9 counts only the screen above its own buttons, so a tab's
+            # name, just below that, has no size. Its tab does: that's tapped.
+            if button and box == [0, 0, 0, 0]:
+                box = button
             if node.get("package") == APP and len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+                if node.get("clickable") == "true":
+                    button = box
                 found.append((node.get("text", ""), node.get("class", ""), enabled, box))
             for child in node:
-                walk(child, enabled)
+                walk(child, enabled, button)
 
         walk(ET.fromstring(out[start:end + len("</hierarchy>")]), True)
         return sorted(found, key=lambda n: n[3][1])
@@ -276,7 +282,16 @@ class Phone:
                 return
             self.sh("input keyevent KEYCODE_BACK")
             time.sleep(0.7)
+            # The app may have gone back by itself just before, e.g. after
+            # removing a contact: then this closed it. A crash is no excuse.
+            if APP not in self.sh("dumpsys window | grep mCurrentFocus", check=False):
+                expect(not self.crashed(), f"{self.name}: firl crashed")
+                self.open()
+                break
         self.see("^You are ")
+
+    def crashed(self):
+        return f"Process: {APP}" in self.sh("logcat -d -b crash", check=False)
 
     def contacts(self, count):
         self.to_chats()
@@ -290,9 +305,10 @@ class Phone:
         """The Meet screen, showing codes: nothing can touch the phones together."""
         self.to_chats()
         self.tap("Meet someone")
-        self.look(lambda ns: any(n[0] in ("Copy my code", "Use a code instead") for n in ns), "Meet screen", 20)
+        self.look(lambda ns: any(n[0] in ("Copy my code", "Use a code instead") for n in ns), "Meet screen", 20,
+                  scroll=True)
         if "Copy my code" not in self.texts():  # it starts there without NFC
-            self.tap("Use a code instead")
+            self.tap("Use a code instead", scroll=True)
         self.see("^Copy my code$")
 
     def code(self):
@@ -490,8 +506,9 @@ def offline(r):
     away.sh("svc wifi disable")
     try:
         time.sleep(5)
-        route = away.sh("ip route get 1.1.1.1 2>&1", check=False)
-        expect("unreachable" in route, f"{away.name} is still online: {route[:80]}")
+        # Not its routes: with a VPN on, those stay while nothing gets through.
+        answer = away.sh("ping -c 2 -W 3 1.1.1.1 2>&1", check=False)
+        expect("bytes from" not in answer, f"{away.name} is still online")
         for i in (1, 2):
             other.say(f"missed {i}", timeout=120)
         time.sleep(5)
@@ -585,6 +602,22 @@ SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers, o
 NEEDED = [start, meet, chat]  # the quick run; the others build on these
 
 
+def keep_screens(r, name):
+    """What both phones show after a failure. Only the tests' own data: the
+    owner's is set aside. The folder stays after the run."""
+    folder = tempfile.mkdtemp(prefix=f"firl-failed-{name}-")
+    for who, p in (("a", r.a), ("b", r.b)):
+        try:
+            with open(f"{folder}/{who}.png", "wb") as f:
+                subprocess.run([p.adb, "-s", p.serial, "exec-out", "screencap", "-p"],
+                               stdin=subprocess.DEVNULL, stdout=f, timeout=60)
+            with open(f"{folder}/{who}.xml", "w", encoding="utf-8") as f:
+                f.write(p.sh(f"uiautomator dump {DUMP} 2>&1; cat {DUMP}; rm -f {DUMP}", check=False))
+        except (Failed, OSError, subprocess.TimeoutExpired):
+            pass  # the failure itself matters more
+    return folder
+
+
 def run_all(r, only):
     failed, all_begun = 0, time.time()
     for s in SCENARIOS:
@@ -598,6 +631,7 @@ def run_all(r, only):
         except (Failed, OSError) as e:
             note, mark = str(e), "FAIL"
             failed += 1
+            note += f"\n       the screens: {keep_screens(r, s.__name__)}"
         print(f"{mark} {s.__doc__}  ({time.time() - begun:.0f} s)" + (f"\n       {note}" if note else ""), flush=True)
         if mark == "FAIL" and s in NEEDED:
             print("     the rest needs this one: stopping here")
