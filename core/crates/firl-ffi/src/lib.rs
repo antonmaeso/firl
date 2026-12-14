@@ -140,6 +140,11 @@ pub enum Event {
         /// Who.
         contact: Person,
     },
+    /// Met someone who already was a contact.
+    MetAgain {
+        /// Who.
+        contact: Person,
+    },
     /// A new chat: someone added this phone, or it started one.
     ChatAdded {
         /// The chat.
@@ -211,6 +216,9 @@ fn message(node: &Node, line: ChatLine) -> Message {
 fn event(node: &Node, e: watch::Event) -> Option<Event> {
     Some(match e {
         watch::Event::ContactAdded(k) => Event::ContactAdded {
+            contact: person(node, &k),
+        },
+        watch::Event::MetAgain(k) => Event::MetAgain {
             contact: person(node, &k),
         },
         watch::Event::ChatAdded(g) => Event::ChatAdded {
@@ -442,7 +450,7 @@ impl FirlNode {
 
     /// Takes the other phone's code. Returns the new contact, or nothing if
     /// they haven't taken this phone's code yet: their turn completes it,
-    /// and a [`Event::ContactAdded`] follows here.
+    /// and a [`Event::ContactAdded`] (or [`Event::MetAgain`]) follows here.
     pub async fn meet(&self, code: String) -> Result<Option<Person>, FirlError> {
         let phone = self.phone.clone();
         run(async move {

@@ -28,7 +28,7 @@ what counts as new (`firl_node::watch`); the app's screens and Flows
 Queries read the encrypted database: call them off the UI thread.
 
 ## Commands / events
-Commands are the methods above. `EventListener::on_event` gets `ContactAdded`,
+Commands are the methods above. `EventListener::on_event` gets `ContactAdded`, `MetAgain`,
 `ChatAdded`, `ChatChanged`, `MessageReceived` (once per message, never for
 messages already there when the phone was opened).
 

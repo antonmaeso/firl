@@ -35,7 +35,7 @@ sequenceDiagram
 4. Inside the encrypted channel they exchange identity public keys, **attestation** (verified; required in release builds, ADR 0003) and Olm keys: signed `DeviceKeys` (Curve25519 identity key + fallback key, signed by the identity key; ADR 0024).
 5. Both apps show the other person's name, photo and the same **emoji code**; both users confirm.
 6. Each core asks `DeviceSigner` to sign the MetCert body; signatures are exchanged; each stores the MetCert. The cores start a pairwise Olm session (`firl-engine` `Sessions::start`: a `Hello` pre-key message, confirmed by a `Hello` back) and store it (`Store`). (Implemented in `firl-engine` and simulated in `firl-prototype` since 1.6.)
-7. Event `ContactAdded`. If either party is supervised, the contact is pending until a parent approval arrives (`guardian-approve-revoke.md`).
+7. Event `ContactAdded` (`MetAgain` if they already were contacts). If either party is supervised, the contact is pending until a parent approval arrives (`guardian-approve-revoke.md`).
 
 ## Today (dev build, ADR 0033 and 0037 step 1)
 ```mermaid

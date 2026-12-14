@@ -87,6 +87,20 @@ async fn two_phones_meet_chat_and_restart() {
     let bob = meet(&a, &b).await;
     assert_eq!(a.node.contacts(), vec![bob.clone()]);
 
+    // K43: meeting again is reported to the phone that takes the code first.
+    let (ca, cb) = (a.node.meet_code().unwrap(), b.node.meet_code().unwrap());
+    assert_eq!(a.node.meet(cb).await.unwrap(), None);
+    b.node.meet(ca).await.unwrap().expect("met again");
+    let again = a
+        .log
+        .wait("the second meeting", |e| match e {
+            Event::MetAgain { contact } => Some(contact.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(again, bob);
+    assert_eq!(a.node.contacts(), vec![bob.clone()]);
+
     let chat = a
         .node
         .create_chat("pals".into(), vec![bob.id.clone()])

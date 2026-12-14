@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,9 +90,9 @@ class MeetViewModel(
             }
         }
         viewModelScope.launch {
-            messenger.changes.filterIsInstance<Change.ContactAdded>().collect { c ->
+            messenger.changes.mapNotNull { it.metPerson() }.collect { person ->
                 val waiting = state.value.busy || state.value.secondsLeft != null
-                met(c.contact)
+                met(person)
                 if (waiting) {
                     theyFinishedIt = true
                     newCode() // the meeting used this one up
@@ -292,4 +292,11 @@ class MeetViewModel(
         /** Not every second: screen readers would announce each change. */
         const val TICK_MS = 10_000L
     }
+}
+
+/** Who was met, if this is the end of a meeting. */
+private fun Change.metPerson(): Person? = when (this) {
+    is Change.ContactAdded -> contact
+    is Change.MetAgain -> contact
+    else -> null
 }
