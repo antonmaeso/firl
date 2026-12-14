@@ -31,7 +31,7 @@ fun SetupScreen(model: SetupViewModel, onReady: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                "Test keys, not for real use. Phones reach each other through your relay.",
+                "Test keys, not for real use. Phones reach each other through a relay. Leave it as it is, or type your own.",
                 style = MaterialTheme.typography.bodyLarge,
             )
             OutlinedTextField(

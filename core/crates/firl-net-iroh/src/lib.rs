@@ -9,8 +9,8 @@
 //!   each `length (u32 big-endian, ≤ 1 MiB) ‖ frame`.
 //! - The receiver hands the frames to its [`Inbound`] with the endpoint id
 //!   the QUIC handshake authenticated; no answer closes the stream.
-//! - Only the configured relay is used: n0's public relays and address
-//!   lookup stay off. Peers are reached by endpoint id and the relay in
+//! - Only the configured relay is used: n0's address lookup stays off, and
+//!   so do its public relays, except in dev builds (ADR 0040). Peers are reached by endpoint id and the relay in
 //!   their cert (plus any direct address added with [`IrohNet::add_direct`]).
 //!
 //! The iroh secret key is the phone's endpoint key: random, kept in the
@@ -30,6 +30,18 @@ pub const ALPN: &[u8] = b"firl/1";
 
 /// How long one exchange may take, connecting included.
 pub const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// One of the public relays iroh's makers (n0) run for testing: the European
+/// one. **Dev only** (ADR 0040): they see which phones talk and from where,
+/// never what is said, and promise no uptime. One fixed relay, not their
+/// whole set, because a phone's relay is part of its signed endpoint cert.
+#[cfg(feature = "dev")]
+pub fn public_test_relay() -> String {
+    format!(
+        "https://{}/",
+        iroh::defaults::prod::EU_RELAY_HOSTNAME.trim_end_matches('.')
+    )
+}
 
 /// Why the endpoint couldn't start.
 #[derive(Debug)]

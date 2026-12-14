@@ -19,7 +19,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 
 ## Public API
 - `Messenger`: `me`, `contacts`, `removeContact`, `chats`, `chat`, `messages`, `createChat`, `send`, `meetCode`, `whoseCode`, `meet`, `changes`.
-- `PhoneSession(opener)`: `open(relayUrl)`, `messenger`, `require()`.
+- `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
 
 ## Commands / events

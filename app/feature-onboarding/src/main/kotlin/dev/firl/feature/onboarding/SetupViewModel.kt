@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.PhoneSession
 import dev.firl.domain.forPeople
+import dev.firl.domain.relayProblem
 import dev.firl.platform.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,34 +21,37 @@ data class SetupState(
 )
 
 /**
- * Opens this phone through the relay the person typed (their Raspberry Pi).
- * Once set up, the next start opens it straight away.
+ * Opens this phone through the relay the person chose, or the build's own
+ * (dev: a public test relay). Asks only when there is neither, or when
+ * opening failed.
  */
 class SetupViewModel(private val session: PhoneSession, private val settings: Settings) : ViewModel() {
-    private val state = MutableStateFlow(SetupState(relayUrl = settings.relayUrl.orEmpty()))
+    private val state = MutableStateFlow(SetupState(relayUrl = settings.relayUrl?.ifEmpty { null } ?: session.defaultRelay.orEmpty()))
 
     /** The screen's state. */
     val ui: StateFlow<SetupState> = state.asStateFlow()
 
     init {
-        if (settings.relayUrl != null) open()
+        if (state.value.relayUrl.isNotEmpty()) open()
     }
 
     /** The relay field changed. */
     fun relayChanged(url: String) = state.update { it.copy(relayUrl = url, problem = null) }
 
-    /** Opens the phone with the relay in the field (blank: none). */
+    /** Opens the phone with the relay in the field (blank: the build's own, if any). */
     fun open() {
-        val relay = state.value.relayUrl.trim().ifEmpty { null }
-        if (relay != null && !relay.startsWith("http://") && !relay.startsWith("https://")) {
-            state.update { it.copy(problem = "The relay starts with http:// or https://") }
+        val chosen = state.value.relayUrl.trim().ifEmpty { null }
+        val relay = chosen ?: session.defaultRelay
+        relay?.let(::relayProblem)?.let { problem ->
+            state.update { it.copy(problem = problem) }
             return
         }
         state.update { it.copy(opening = true, problem = null) }
         viewModelScope.launch {
             try {
                 session.open(relay)
-                settings.relayUrl = relay.orEmpty()
+                // The build's own isn't kept: a later build may name another.
+                settings.relayUrl = chosen.takeIf { it != session.defaultRelay }
                 state.update { it.copy(opening = false, ready = true) }
             } catch (e: Exception) {
                 state.update { it.copy(opening = false, problem = e.forPeople()) }

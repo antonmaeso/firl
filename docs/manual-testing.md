@@ -89,7 +89,7 @@ S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
 
 ## Meeting by touch (dev build, ADR 0037)
 
-Two phones A and B with NFC on, the relay running, both on **Meet someone**.
+Two phones A and B with NFC on, both on **Meet someone**.
 A touch can't be automated: these are always by hand. Cases on, if you use them.
 
 | # | Steps | Expected |
@@ -105,7 +105,7 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 
 ## Android app on two phones (dev build, fast track B.3)
 
-Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
+Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.
 
 `python3 scripts/phone-tests.py` does B1, B3 and B5 on the two phones by
 itself, and with `--all` also B4, B6, B8–B10, B14 and B16 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
@@ -114,7 +114,7 @@ mobile data (B7), B11, and how it feels.
 
 | # | Steps | Expected |
 |---|---|---|
-| B1 | Install on A and B, type the relay, **Start** | Chats screen: "You are me · 0 contacts" |
+| B1 | Install on A and B, open firl | No question about a relay; **You** shows the public test relay. Chats screen: "You are me · 0 contacts" |
 | B2 | A and B: **Meet someone**, **Use a code instead**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code" and about how long is left, then both "Met contact-…"; the chats screen says 1 contact |
 | B3 | Same as B2, but copy A's code and paste it on B (e.g. through a note app), and back | Same result |
 | B4 🔒 | On B, take a code A showed more than 2 minutes ago (a screenshot) | "Meeting failed"; no contact |
@@ -130,6 +130,8 @@ mobile data (B7), B11, and how it feels.
 | B14 🔒 | Two contacts with a chat together, both phones open. A: **People**, tap B, **Remove contact**, read the question, **Keep**; then again and **Remove** | Nothing happens after Keep. After Remove: B is gone from A's People; the chat stays on A but can only be read. Within about 10 seconds A is gone from B's People and from the chat's names; B wasn't removed from the chat |
 | B15 | Like B14, but with B in flight mode; close firl on A and open it again; then switch B's network back on | A removed B at once. B hears about it within about a minute of being back |
 | B16 | After B14, meet again (T1, T2) and start a new chat | Both are contacts again and messages arrive; the old chat stays read-only on A |
+| B17 | A: **You** > **Relay**, type `pi:3340`, **Save and restart**; then the Pi's full address; write B and back; then B the same. Later empty the field on A, then B | The first is refused ("starts with http://"). Then firl restarts, You shows the new relay, and messages still arrive both ways after each step |
+| B18 | Fresh install in flight mode, open firl; then switch the network on | The chats screen opens anyway; meeting works once the network is back |
 
 ---
 

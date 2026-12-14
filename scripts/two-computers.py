@@ -179,7 +179,7 @@ def firl_args(folder, relay, direct):
 def check_relay(relay):
     url = urllib.parse.urlsplit(relay)
     try:
-        socket.create_connection((url.hostname, url.port or 80), timeout=5).close()
+        socket.create_connection((url.hostname, url.port or (443 if url.scheme == "https" else 80)), timeout=5).close()
     except (OSError, TypeError) as e:
         raise Failed(f"can't reach the relay {relay} from {platform.node()}: {e}")
 

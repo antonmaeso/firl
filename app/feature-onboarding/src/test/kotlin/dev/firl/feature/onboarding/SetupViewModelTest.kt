@@ -1,6 +1,8 @@
 package dev.firl.feature.onboarding
 
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.Messenger
+import dev.firl.domain.PhoneOpener
 import dev.firl.domain.PhoneSession
 import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
@@ -13,6 +15,13 @@ import kotlin.test.assertTrue
 import org.junit.jupiter.api.extension.RegisterExtension
 
 private class MemorySettings(override var relayUrl: String? = null) : Settings
+
+private const val PUBLIC = "https://public.relay.test/"
+
+private class Opener(val relays: MutableList<String?>) : PhoneOpener {
+    override val defaultRelay = PUBLIC
+    override suspend fun open(relayUrl: String?): Messenger = FakeMessenger().also { relays += relayUrl }
+}
 
 class SetupViewModelTest {
     @JvmField @RegisterExtension val main = MainDispatcher()
@@ -34,6 +43,24 @@ class SetupViewModelTest {
     fun theNextStartOpensAtOnce() {
         val model = SetupViewModel(PhoneSession { FakeMessenger() }, MemorySettings("http://pi:3340"))
         assertTrue(model.ui.value.ready)
+    }
+
+    /** ADR 0040: a dev build needs no typing. */
+    @Test
+    fun theBuildsOwnRelayIsUsedWithoutAsking() {
+        val relays = mutableListOf<String?>()
+        val settings = MemorySettings()
+        val model = SetupViewModel(PhoneSession(Opener(relays)), settings)
+        assertTrue(model.ui.value.ready)
+        assertEquals(listOf<String?>(PUBLIC), relays)
+        assertEquals(null, settings.relayUrl, "not a choice of theirs")
+    }
+
+    @Test
+    fun aChosenRelayGoesBeforeTheBuildsOwn() {
+        val relays = mutableListOf<String?>()
+        SetupViewModel(PhoneSession(Opener(relays)), MemorySettings("http://pi:3340"))
+        assertEquals(listOf<String?>("http://pi:3340"), relays)
     }
 
     @Test

@@ -35,6 +35,7 @@ import xml.etree.ElementTree as ET
 
 HERE = pathlib.Path(__file__).resolve().parent
 APP = "dev.firl.dev"
+PUBLIC_RELAY = "https://euc1-1.relay.n0.iroh.link/"  # firl_net_iroh::public_test_relay
 ACTIVITY = f"{APP}/dev.firl.app.MainActivity"
 DUMP = "/data/local/tmp/firl-phone-tests.xml"
 CODE = re.compile(r"^[0-9a-f]{100,}$")
@@ -251,12 +252,19 @@ class Phone:
     # What people do in it.
 
     def start(self, relay):
+        """A first start needs no typing (ADR 0040); another relay is set in You."""
         self.open()
-        self.see(r"^Relay, e\.g\.")
-        start = self.button("Start")
-        self.type(relay)
-        self.tap_box(start)
         self.see("^You are me · 0 contacts$", 60)
+        if relay != PUBLIC_RELAY:
+            self.tap("You")
+            self.tap("Relay")
+            self.type(relay)
+            self.tap("Save and restart")
+            time.sleep(5)
+            self.see("^You are me · 0 contacts$", 60)
+        self.tap("You")
+        self.see(re.escape(relay))
+        self.to_chats()
 
     def to_chats(self):
         """Back to the chats screen."""
@@ -629,7 +637,7 @@ def put_back(phones):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--phones", nargs=2, metavar="SERIAL", help="which two, as `adb devices` lists them")
-    ap.add_argument("--relay", help="e.g. http://192.168.1.50:3340 (default: the one the first phone uses)")
+    ap.add_argument("--relay", help="e.g. http://192.168.1.50:3340 (default: the one the first phone uses, else the public test relay)")
     which = ap.add_mutually_exclusive_group()
     which.add_argument("--all", action="store_true", help="everything, not just start, meet and chat")
     which.add_argument("--only", nargs="+", choices=[s.__name__ for s in SCENARIOS], default=[],
@@ -640,9 +648,7 @@ def main():
     phones = connected(find_adb(), args.phones)
     if args.restore:
         return put_back(phones) or print("Both phones have their own firl data.")
-    relay = args.relay or phones[0].saved_relay()
-    if not relay:
-        sys.exit("--relay is needed: the first phone has none saved")
+    relay = args.relay or phones[0].saved_relay() or PUBLIC_RELAY
     two_computers.check_relay(relay)
     a, b = phones
     print(f"A is {a.name}, B is {b.name}, through {relay}.\n", flush=True)

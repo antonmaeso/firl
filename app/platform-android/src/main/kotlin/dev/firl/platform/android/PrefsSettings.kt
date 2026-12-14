@@ -10,6 +10,7 @@ class PrefsSettings(context: Context) : Settings {
     override var relayUrl: String?
         get() = prefs.getString("relay_url", null)
         set(value) {
-            prefs.edit().putString("relay_url", value).apply()
+            // At once, not later: the app may restart right after.
+            prefs.edit().putString("relay_url", value).commit()
         }
 }

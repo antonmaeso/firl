@@ -8,20 +8,20 @@
 The You tab. Recovery words, notifications and deleting the identity come with Phase 3.
 
 ## Responsibilities
-- `YouScreen` + `YouViewModel`: the name others see, how many people were met, and the dev build's relay; reads again on every change.
+- `YouScreen` + `YouViewModel`: the name others see, how many people were met, and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change.
 
 **Not responsible for:**
-- Changing the relay: it is typed at set-up (`:feature-onboarding`).
+- Opening the phone with the relay (`:feature-onboarding`), restarting the app (`:app`).
 - Meeting, the list of people, moving between screens (`:app`).
 
 ## Public API
-`YouScreen(model, onMeet, onPeople)`, `YouViewModel(messenger, settings)`, `YouState`.
+`YouScreen(model, onMeet, onPeople, onRestart)`, `YouViewModel(messenger, session, settings)`, `YouState`.
 
 ## Commands / events
 No commands. Listens to every `Change`.
 
 ## Ports
-- **Uses:** `Messenger` (`:domain`), `Settings` (`:platform-api`).
+- **Uses:** `Messenger`, `PhoneSession` (`:domain`), `Settings` (`:platform-api`).
 - **Implements:** none.
 
 ## Depends on / used by
@@ -42,4 +42,4 @@ Errors are shown with `forPeople()`; what was read before stays.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`.
-- ADRs: 0033, 0036.
+- ADRs: 0033, 0036, 0040.
