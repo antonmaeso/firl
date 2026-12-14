@@ -170,11 +170,75 @@ class MeetViewModelTest {
         runCurrent()
         assertEquals(listOf("beef"), phone.taken)
         assertEquals(null, model.ui.value.confirm)
-        assertEquals("Waiting for contact-bb to confirm", model.ui.value.status)
+        assertEquals(ana, model.ui.value.waitingFor)
         phone.emit(Change.ContactAdded(ana))
         runCurrent()
         assertEquals("Met contact-bb", model.ui.value.status)
         assertEquals(null, model.ui.value.secondsLeft)
+    }
+
+    /** The screen's three steps: touch, confirm, finish. */
+    @Test
+    fun theStepsFollowTheMeeting() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        runCurrent()
+        assertEquals(MeetStep.TOUCH, model.ui.value.step)
+        model.touched(bytes("beef"))
+        runCurrent()
+        assertEquals(MeetStep.CONFIRM, model.ui.value.step)
+        model.confirm()
+        assertEquals(MeetStep.FINISH, model.ui.value.step, "at once, while the code is on its way")
+        runCurrent()
+        assertEquals(MeetStep.FINISH, model.ui.value.step)
+        phone.emit(Change.ContactAdded(ana))
+        runCurrent()
+        assertEquals(ana, model.ui.value.met)
+        assertEquals(null, model.ui.value.waitingFor)
+        assertEquals(MeetStep.FINISH, model.ui.value.step)
+        model.touched(bytes("cafe")) // the next person
+        runCurrent()
+        assertEquals(bo, model.ui.value.confirm)
+        assertEquals(null, model.ui.value.met)
+        assertEquals(MeetStep.CONFIRM, model.ui.value.step)
+    }
+
+    @Test
+    fun waitingEndsWithTheCode() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.confirm()
+        runCurrent()
+        advanceTimeBy(120_001)
+        assertEquals(MeetStep.TOUCH, model.ui.value.step)
+        assertEquals("Time ran out: start again on both phones", model.ui.value.problem)
+    }
+
+    @Test
+    fun aFailedConfirmGoesBackToTouching() = meetTest {
+        val phone = hexPhone().apply { refuse = FirlProblem(FirlProblem.Kind.MEETING_FAILED, "code expired") }
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.confirm()
+        runCurrent()
+        assertEquals(MeetStep.TOUCH, model.ui.value.step)
+        assertEquals("Meeting failed: code expired", model.ui.value.problem)
+    }
+
+    /** Meeting by code says so on the code screen; the steps are for touching. */
+    @Test
+    fun meetingByCodeHasNoSteps() = meetTest {
+        val phone = hexPhone().apply { codesOf["beef"] = ana }
+        val model = model(phone)
+        model.theirCodeChanged("beef")
+        model.take()
+        runCurrent()
+        assertEquals("Met contact-bb", model.ui.value.status)
+        assertEquals(null, model.ui.value.met)
+        assertEquals(MeetStep.TOUCH, model.ui.value.step)
     }
 
     @Test
@@ -217,7 +281,7 @@ class MeetViewModelTest {
         runCurrent()
         model.touched(bytes("beef"))
         runCurrent()
-        assertEquals("Waiting for contact-bb to confirm", model.ui.value.status)
+        assertEquals(ana, model.ui.value.waitingFor)
         model.touched(bytes("beef01"))
         runCurrent()
         assertEquals(ana, model.ui.value.confirm)

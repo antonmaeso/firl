@@ -11,6 +11,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting. While it waits, the code stays and the time left is shown.
 
 - `MeetScreen` opens on the touch screen; QR and paste are behind **Use a code instead**, and come first only on a phone without NFC.
+- Shows the three steps of meeting by touch (`MeetStep`), as in the mockups (`docs/design/`): touch, confirm, and finish, with who still has to confirm.
 - By touch: gives a fresh code for every touch, asks "Is this …?" and takes their code only after **Confirm**.
 
 **Not responsible for:**
