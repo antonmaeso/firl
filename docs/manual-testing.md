@@ -133,6 +133,21 @@ mobile data (B7), B11, and how it feels.
 | B16 | After B14, meet again (T1, T2) and start a new chat | Both are contacts again and messages arrive; the old chat stays read-only on A |
 | B17 | A: **You** > **Relay**, type `pi:3340`, **Save and restart**; then the Pi's full address; write B and back; then B the same. Later empty the field on A, then B | The first is refused ("starts with http://"). Then firl restarts, You shows the new relay, and messages still arrive both ways after each step |
 | B18 | Fresh install in flight mode, open firl; then switch the network on | The chats screen opens anyway; meeting works once the network is back |
+| B19 | Three phones that all met, A and B in a chat. A: **Details**, **Add someone**, pick C; everyone writes | C gets the chat and reads what's written from then on; earlier messages say they're locked |
+| B20 🔒 | As B19, but B and C haven't met | "Not allowed: contact-… and contact-… haven't met"; C gets nothing |
+| B21 | A: **Details**, **Leave chat**, **Stay**; then again and **Leave** | Nothing after Stay. After Leave the chat is read-only on A, B's details no longer list A, both are still contacts. B can add A again |
+| B22 🔒 | A: **People**, tap B, **Give them a name**, type `Sam`; start a chat with B without a name; write | Sam everywhere on A, also in old chats. B's phone never shows "Sam": the chat there is called after A |
+| B23 🔒 | After B22, touch to meet again | A asks "Is this Sam?" and says which `contact-…` the other phone must show; B's phone shows that name as its own. Sam is kept |
+| B24 | B in the chats list, A writes twice; B opens the chat and goes back; then B turns the screen off in the chat and A writes | The chat moves to the top with the last message, its time and "2"; after opening it the number is gone; what came with the screen off is read once B looks again |
+| B25 | A phone that met nobody | "Meet someone in person first" with a picture and a button that opens Meet someone |
+| B26 | Open a chat with messages from today and earlier days | Each message has its time, each day one heading (Today, Yesterday, then dates); it opens at the newest message |
+| B27 | Three phones in a chat, C in airplane mode. A writes; then C comes back | Under A's message: "Not delivered yet", then "Delivered to 1 of 2", and "Delivered" once C has it. B and C see nothing about it under A's message |
+| B28 | B opens a chat and allows notifications, then goes to the home screen. A writes; B taps the notification | It names the chat and the message (in a group also who wrote it), and opens that chat. While B looks at the chat, A's messages bring no notification |
+| B29 🔒 | B's phone hides private content on the lock screen. B locks it, A writes | The lock screen says "New message" and nothing about who or what |
+| B30 | B swipes firl away. A writes and keeps firl open for 20 minutes | B gets a notification without opening firl, within about 15 minutes (longer if the phone was left untouched for hours) |
+| B31 🔒 | After B19 to B21, look at the chat on every phone; then C removes B as a contact (B14) in a chat of three | All show the same notes at the same places: who started it, who added whom, who left. C "left": A can't see that it was because of B |
+| B32 | Leave firl on the chats list with Home. On a computer: `adb shell am kill dev.firl.dev`. Open firl again, or tap a notification | It starts as usual; tapping a notification opens its chat. No crash |
+| B33 | C is in airplane mode. A adds C to a chat with B, all three having met | "C's phone can't be reached right now. Try again when it's online", not that they haven't met. It works once C is back |
 
 ---
 

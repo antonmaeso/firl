@@ -12,8 +12,11 @@ import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.What as CoreWhat
 
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
@@ -24,10 +27,30 @@ private class FakeNode : FirlNodeInterface {
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
     var refuse: FirlException? = null
-    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true)
+    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null), 1u, 1_800_000_000uL)
 
-    override suspend fun addMember(chatId: String, contactId: String) = Unit
-    override fun chats() = listOf(chat, CoreChat("c2", "Allotment", listOf(ME, ANA), true))
+    val calls = mutableListOf<String>()
+    override suspend fun addMember(chatId: String, contactId: String) {
+        refuse?.let { throw it }
+        calls += "add $contactId to $chatId"
+    }
+    override fun leaveChat(chatId: String) {
+        refuse?.let { throw it }
+        calls += "leave $chatId"
+    }
+    override fun notes(chatId: String) = listOf(
+        CoreNote("n1", ME, 5uL, CoreWhat.Started, 0u),
+        CoreNote("n2", ME, 6uL, CoreWhat.Added(ANA), 1u),
+        CoreNote("n3", ANA, 7uL, CoreWhat.Left(ANA), 2u),
+    )
+    override fun markRead(chatId: String) {
+        calls += "read $chatId"
+    }
+    override fun chats() = listOf(
+        CoreChat("c2", "Allotment", listOf(ME, ANA), true, null, 0u, 5uL),
+        CoreChat("c3", "Zoo", listOf(ME, ANA), true, null, 0u, 6uL),
+        chat,
+    )
     override fun contacts() = listOf(ANA)
     override suspend fun createChat(name: String, contactIds: List<String>): CoreChat {
         refuse?.let { throw it }
@@ -41,7 +64,11 @@ private class FakeNode : FirlNodeInterface {
         if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
-        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), CoreMessage("m2", ANA, 1_800_000_001uL, null))
+        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null), CoreMessage("m2", ANA, 1_800_000_001uL, null, null))
+    }
+    override fun renameContact(contactId: String, name: String): String {
+        calls += "call $contactId $name"
+        return name.trim()
     }
     override fun removeContact(contactId: String) {
         if (contactId != ANA.id) throw FirlException.NotFound()
@@ -55,6 +82,9 @@ private class FakeNode : FirlNodeInterface {
         this.listener = listener
     }
     override suspend fun stop() = Unit
+    override suspend fun catchUp() {
+        calls += "catch up"
+    }
 }
 
 class FirlMessengerTest {
@@ -62,11 +92,30 @@ class FirlMessengerTest {
     fun recordsBecomePlainModels() {
         val m = FirlMessenger(FakeNode())
         assertEquals(Person("aa", "me", true), m.me())
-        assertEquals(listOf("Allotment", "pals"), m.chats().map { it.name })
+        assertEquals(listOf("pals", "Zoo", "Allotment"), m.chats().map { it.name }, "the latest first")
+        val pals = m.chats().first()
+        assertEquals(Triple("hi", 1, 1_800_000_000L), Triple(pals.last?.text, pals.unread, pals.lastAtSecs))
         assertEquals(
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
             m.messages("c1"),
         )
+    }
+
+    @Test
+    fun notesBecomePlainModels() {
+        val (me, ana) = Person("aa", "me", true) to Person("bb", "contact-bb", false)
+        val expected = listOf(
+            Note("n1", me, 5, Note.What.Started, 0),
+            Note("n2", me, 6, Note.What.Added(ana), 1),
+            Note("n3", ana, 7, Note.What.Left(ana), 2),
+        )
+        assertEquals(expected, FirlMessenger(FakeNode()).notes("c1"))
+    }
+
+    @Test
+    fun deliveryIsCounted() {
+        val mine = CoreMessage("m3", ME, 1_800_000_002uL, "yes", CoreDelivery(1u, 2u)).toDomain()
+        assertEquals(Delivery(reached = 1, members = 2), mine.delivery)
     }
 
     @Test
@@ -88,6 +137,28 @@ class FirlMessengerTest {
         assertEquals(listOf("bb"), node.removed)
         assertEquals(FirlProblem.Kind.NOT_FOUND, assertFailsWith<FirlProblem> { m.removeContact("cc") }.kind)
         assertEquals(Change.ContactRemoved(Person("bb", "contact-bb", false)), Event.ContactRemoved(ANA).toChange())
+    }
+
+    @Test
+    fun addingAndLeavingReachTheCore() = runTest {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        m.addMember("c1", "bb")
+        m.leaveChat("c1")
+        m.markRead("c1")
+        m.catchUp()
+        assertEquals(listOf("add bb to c1", "leave c1", "read c1", "catch up"), node.calls)
+        node.refuse = FirlException.NotAllowed("a and b haven't met")
+        assertEquals(FirlProblem.Kind.NOT_ALLOWED, assertFailsWith<FirlProblem> { m.addMember("c1", "bb") }.kind)
+        assertFailsWith<FirlProblem> { m.leaveChat("c1") }
+    }
+
+    @Test
+    fun namesReachTheCore() {
+        val node = FakeNode()
+        assertEquals("Ana", FirlMessenger(node).renameContact("bb", "Ana "))
+        assertEquals(listOf("call bb Ana "), node.calls)
+        assertEquals(Change.ContactRenamed(Person("bb", "contact-bb", false)), Event.ContactRenamed(ANA).toChange())
     }
 
     @Test

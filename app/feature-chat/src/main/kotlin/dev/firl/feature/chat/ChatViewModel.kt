@@ -6,6 +6,7 @@ import dev.firl.domain.Change
 import dev.firl.domain.Chat
 import dev.firl.domain.Message
 import dev.firl.domain.Messenger
+import dev.firl.domain.Note
 import dev.firl.domain.forPeople
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ import kotlinx.coroutines.withContext
 data class ChatState(
     val chat: Chat? = null,
     val messages: List<Message> = emptyList(),
+    val notes: List<Note> = emptyList(),
     val draft: String = "",
     val sending: Boolean = false,
     val problem: String? = null,
@@ -33,6 +35,9 @@ class ChatViewModel(
 ) : ViewModel() {
     private val state = MutableStateFlow(ChatState())
 
+    /** Is the chat on the screen, with the phone awake? */
+    private var seen = false
+
     /** The screen's state. */
     val ui: StateFlow<ChatState> = state.asStateFlow()
 
@@ -44,6 +49,7 @@ class ChatViewModel(
                     is Change.ChatChanged -> change.chatId == chatId
                     is Change.MessageReceived -> change.chatId == chatId
                     is Change.ChatAdded -> change.chat.id == chatId
+                    is Change.ContactRenamed -> true // names in the title and the messages
                     is Change.ContactAdded, is Change.MetAgain, is Change.ContactRemoved -> false
                 }
                 if (mine) reload()
@@ -53,11 +59,20 @@ class ChatViewModel(
 
     private suspend fun reload() {
         try {
-            val (chat, messages) = withContext(io) { messenger.chat(chatId) to messenger.messages(chatId) }
-            state.update { it.copy(chat = chat, messages = messages) }
+            val (chat, messages, notes) = withContext(io) {
+                Triple(messenger.chat(chatId), messenger.messages(chatId), messenger.notes(chatId))
+            }
+            state.update { it.copy(chat = chat, messages = messages, notes = notes) }
+            if (seen) withContext(io) { messenger.markRead(chatId) }
         } catch (e: Exception) {
             state.update { it.copy(problem = e.forPeople()) }
         }
+    }
+
+    /** The chat came on the screen or left it. Only what is seen counts as read. */
+    fun shown(seen: Boolean) {
+        this.seen = seen
+        if (seen) viewModelScope.launch { reload() }
     }
 
     /** The message field changed. */

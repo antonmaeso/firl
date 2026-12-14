@@ -29,11 +29,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
+import kotlinx.coroutines.Dispatchers
 
 /** This phone's owner, and the settings there are so far. [onRestart] starts the app again. */
 @Composable
 fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onRestart: () -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(Unit) { model.refresh() }
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("You", large = true)

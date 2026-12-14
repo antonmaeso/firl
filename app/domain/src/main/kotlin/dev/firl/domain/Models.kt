@@ -2,15 +2,54 @@ package dev.firl.domain
 
 /** A person: this phone's owner, or someone met in person. */
 data class Person(val id: String, val name: String, val isMe: Boolean) {
-    /** What someone who just met them calls them, until people have names: the start of their key. */
+    /** Their name before anyone renames them: the start of their key, the same on every phone. */
     val firstName get() = "contact-${id.drop(2).take(8)}"
 }
 
 /** A chat of two or more people. Read-only once this phone's owner left it. */
-data class Chat(val id: String, val name: String, val members: List<Person>, val active: Boolean)
+data class Chat(
+    val id: String,
+    val name: String,
+    val members: List<Person>,
+    val active: Boolean,
+    /** The last message. */
+    val last: Message? = null,
+    /** How many of the others' messages haven't been read on this phone. */
+    val unread: Int = 0,
+    /** When the last message was sent or, without one, when something last happened here. */
+    val lastAtSecs: Long = 0,
+)
 
 /** A message. [text] is null while this phone has no key for it yet. */
-data class Message(val id: String, val author: Person, val sentAtSecs: Long, val text: String?)
+data class Message(
+    val id: String,
+    val author: Person,
+    val sentAtSecs: Long,
+    val text: String?,
+    /** For one's own messages: whose phones have it. */
+    val delivery: Delivery? = null,
+)
+
+/** How far a message got: [reached] of the [members] others' phones have it. It doesn't say who read it. */
+data class Delivery(val reached: Int, val members: Int)
+
+/**
+ * Something that happened in a chat, shown between its messages: after the
+ * first [place] of them.
+ */
+data class Note(val id: String, val by: Person, val atSecs: Long, val what: What, val place: Int) {
+    /** What happened. */
+    sealed interface What {
+        /** [by] started the chat. */
+        data object Started : What
+
+        /** [by] added [person]. */
+        data class Added(val person: Person) : What
+
+        /** [person] left. */
+        data class Left(val person: Person) : What
+    }
+}
 
 /** Something changed in the core. */
 sealed interface Change {
@@ -19,6 +58,9 @@ sealed interface Change {
 
     /** Met someone who already was a contact. */
     data class MetAgain(val contact: Person) : Change
+
+    /** A contact got another name on this phone. */
+    data class ContactRenamed(val contact: Person) : Change
 
     /** A contact was removed, by this phone's owner or by them. */
     data class ContactRemoved(val contact: Person) : Change
@@ -30,7 +72,7 @@ sealed interface Change {
     data class ChatChanged(val chatId: String) : Change
 
     /** Someone else's message arrived. */
-    data class MessageReceived(val chatId: String, val message: Message) : Change
+    data class MessageReceived(val chatId: String, val message: Message, val chatName: String = "") : Change
 }
 
 /** Why a command didn't work. [reason] is for developers, not users. */
@@ -45,6 +87,9 @@ class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reaso
 
         /** The rules don't allow it (e.g. not everyone has met everyone). */
         NOT_ALLOWED,
+
+        /** Someone's phone is needed and didn't answer; the reason says whose. */
+        OUT_OF_REACH,
 
         /** The meeting code was wrong, too old or already used. */
         MEETING_FAILED,

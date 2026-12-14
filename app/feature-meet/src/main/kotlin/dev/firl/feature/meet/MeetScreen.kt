@@ -56,14 +56,17 @@ import dev.firl.designsystem.Steps
 import dev.firl.designsystem.TouchPicture
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.domain.Person
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.TouchState
+import kotlinx.coroutines.Dispatchers
 
 /** Touch phones and confirm. Codes (QR or pasted) are one tap away, or shown when there is no NFC. */
 @Composable
 fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch, onDone: () -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     val touch = phoneTouch.rememberTouch(ui.touchAttempt, model::codeForTouch, model::touched, model::touchFailed)
     var codes by rememberSaveable { mutableStateOf(false) }
     val buzz = LocalHapticFeedback.current
@@ -75,7 +78,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
         val asked = ui.confirm
         val other = ui.waitingFor ?: ui.met
         when {
-            asked != null -> Confirm(asked.name, ui, model::confirm, model::notThem)
+            asked != null -> Confirm(asked, ui, model::confirm, model::notThem)
             other != null -> Finish(other.name, ui, onDone)
             codes || touch == TouchState.MISSING -> Codes(
                 ui, model, scanner, onDone,
@@ -127,7 +130,7 @@ internal fun Touch(
 )
 
 @Composable
-internal fun Confirm(name: String, ui: MeetState, onConfirm: () -> Unit, onNotThem: () -> Unit) = Step(
+internal fun Confirm(asked: Person, ui: MeetState, onConfirm: () -> Unit, onNotThem: () -> Unit) = Step(
     ui.step,
     content = {
         Box(
@@ -137,8 +140,9 @@ internal fun Confirm(name: String, ui: MeetState, onConfirm: () -> Unit, onNotTh
             val tint = MaterialTheme.colorScheme.onPrimaryContainer
             Icon(FirlIcons.Touch, contentDescription = null, Modifier.size(40.dp), tint = tint)
         }
-        Title("Is this $name?")
-        Explain("Their phone must say that name is theirs. On this one, you are ${ui.myName}.")
+        Title("Is this ${asked.name}?")
+        // Always the name from their key: the other phone can only show that.
+        Explain("Their phone must say it is ${asked.firstName}. On this one, you are ${ui.myName}.")
         ui.secondsLeft?.let { TimeLeft(it) }
     },
     end = {

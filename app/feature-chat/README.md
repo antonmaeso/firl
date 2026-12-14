@@ -8,18 +8,18 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `ChatsScreen` + `ChatsViewModel`: chats, contact count, buttons to meet and start a chat; reads again on every change.
-- `ChatScreen` + `ChatViewModel`: messages oldest first (locked ones say so), sending; reads again when this chat changes.
+- `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; contact count, buttons to meet and start a chat, what to do before meeting anyone; reads again on every change.
+- `ChatScreen` + `ChatViewModel`: messages oldest first with their times and, for one's own, whose phones have them, under a heading per day, with notes of who started the chat, came and left (locked ones say so), sending; marks them read while the chat is on the screen; reads again when this chat changes.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
 - Any rule: the core decides.
 
 ## Public API
-`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model, onBack)`, `ChatsViewModel(messenger)`, `ChatViewModel(messenger, chatId)`.
+`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model, onBack, onDetails)`, `ChatsViewModel(messenger)`, `ChatViewModel(messenger, chatId)`.
 
 ## Commands / events
-Command: send. Listens to every `Change`.
+Commands: send, mark read. Listens to every `Change`.
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`).
@@ -31,6 +31,7 @@ Command: send. Listens to every `Change`.
 
 ## Invariants & security guarantees
 - A failed send keeps the draft (`aFailedSendKeepsTheDraft`).
+- Only what is on the screen counts as read (`onlyWhatIsOnTheScreenCountsAsRead`).
 - Only this chat's changes make it read again (`onlyThisChatsChangesAreRead`).
 - No Android imports, no other feature (`:architecture-tests`).
 
@@ -38,7 +39,7 @@ Command: send. Listens to every `Change`.
 Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
-- `src/test`: ``ChatViewModelsTest`` against `FakeMessenger` (`:testing`).
+- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); `ChatItemsTest`: days, titles, delivery and notes.
 - Run: `cd app && ./gradlew :feature-chat:test`.
 
 ## Related flows & ADRs

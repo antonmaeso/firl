@@ -1,7 +1,7 @@
 //! Two phones on this computer, used the way the app will (real network
 //! connections, no relay).
 
-use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person};
+use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person, What};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -126,13 +126,21 @@ async fn two_phones_meet_chat_and_restart() {
     let got = b
         .log
         .wait("message", |e| match e {
-            Event::MessageReceived { chat_id, message } => Some((chat_id.clone(), message.clone())),
+            Event::MessageReceived {
+                chat_id, message, ..
+            } => Some((chat_id.clone(), message.clone())),
             _ => None,
         })
         .await;
     assert_eq!(got.0, chat.id);
     assert_eq!(got.1.text.as_deref(), Some("hello bob 🦀"));
     assert_eq!(got.1.author.id, a.node.me().id);
+    let listed = &b.node.chats()[0];
+    assert_eq!((listed.last.as_ref(), listed.unread), (Some(&got.1), 1));
+    assert_eq!(listed.last_at, got.1.sent_at);
+    b.node.mark_read(chat.id.clone()).unwrap();
+    assert_eq!(b.node.chats()[0].unread, 0);
+    assert_eq!(b.node.mark_read("00".into()), Err(FirlError::NotFound));
     b.node
         .send(chat.id.clone(), "hi alice".into())
         .await
@@ -143,6 +151,11 @@ async fn two_phones_meet_chat_and_restart() {
         })
         .await;
 
+    let started = b.node.notes(chat.id.clone()).unwrap();
+    assert_eq!(started.len(), 1);
+    assert_eq!((&started[0].what, started[0].place), (&What::Started, 0));
+    assert_eq!(started[0].by.id, a.node.me().id);
+
     // Both show the same messages, in the same order.
     let ids = |p: &FirlNode| -> Vec<(String, Option<String>)> {
         let all = p.messages(chat.id.clone()).unwrap();
@@ -150,6 +163,22 @@ async fn two_phones_meet_chat_and_restart() {
     };
     assert_eq!(ids(&a.node), ids(&b.node));
     assert_eq!(ids(&a.node).len(), 2);
+
+    // Alice's phone hears that Bob's has her message. Someone else's
+    // message says nothing about delivery.
+    let hers = |p: &FirlNode| p.messages(chat.id.clone()).unwrap()[0].delivery;
+    for _ in 0..200 {
+        if hers(&a.node).unwrap().reached == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let all = firl_ffi::Delivery {
+        reached: 1,
+        members: 1,
+    };
+    assert_eq!(hers(&a.node), Some(all));
+    assert_eq!(hers(&b.node), None);
 
     // Bob closes the app. Alice writes; he opens it again and gets only the
     // new message as news, with the old ones still there.
@@ -207,10 +236,28 @@ async fn mistakes_are_errors_not_crashes() {
     let carol = meet(&a, &c).await;
     let all = a
         .node
-        .create_chat("trio".into(), vec![bob.id, carol.id])
+        .create_chat("trio".into(), vec![bob.id.clone(), carol.id.clone()])
         .await;
-    assert!(matches!(all, Err(FirlError::NotAllowed { .. })), "{all:?}");
+    let names = |e: &FirlError| match e {
+        FirlError::NotAllowed { reason } => {
+            reason.contains(&bob.name)
+                && reason.contains(&carol.name)
+                && reason.ends_with("haven't met")
+        }
+        _ => false,
+    };
+    assert!(names(all.as_ref().unwrap_err()), "{all:?}");
     assert!(a.node.chats().is_empty());
+
+    // 🔒 Nor can Carol be added to a chat with Bob.
+    let duo = a.node.create_chat("duo".into(), vec![bob.id.clone()]);
+    let duo = duo.await.unwrap();
+    let added = a.node.add_member(duo.id.clone(), carol.id.clone()).await;
+    assert!(names(added.as_ref().unwrap_err()), "{added:?}");
+    a.node.leave_chat(duo.id.clone()).unwrap();
+    assert!(!a.node.chats()[0].active);
+    assert_eq!(a.node.contacts().len(), 2, "leaving isn't unfriending");
+    assert_eq!(a.node.leave_chat("00".into()), Err(FirlError::NotFound));
 }
 
 /// ADR 0005, 0039: one side is enough, and the one who removes leaves.
@@ -254,4 +301,48 @@ async fn removing_a_contact_reaches_the_other_phone() {
 fn the_public_test_relay_is_one_secure_address() {
     let relay = firl_ffi::public_test_relay();
     assert_eq!(relay, "https://euc1-1.relay.n0.iroh.link/");
+}
+
+/// A chat started without a name shows each phone's own names for people,
+/// and those never reach the other phone.
+#[tokio::test(flavor = "multi_thread")]
+async fn names_for_people_stay_on_the_phone() {
+    let (a, b) = (phone().await, phone().await);
+    let bob = meet(&a, &b).await;
+    let kept = a
+        .node
+        .rename_contact(bob.id.clone(), " Bob the builder ".into());
+    assert_eq!(kept.unwrap(), "Bob the builder");
+    a.log
+        .wait("the new name", |e| match e {
+            Event::ContactRenamed { contact } if contact.name == "Bob the builder" => Some(()),
+            _ => None,
+        })
+        .await;
+    let chat = a.node.create_chat("  ".into(), vec![bob.id.clone()]);
+    assert_eq!(chat.await.unwrap().name, "Bob the builder");
+    let theirs = b
+        .log
+        .wait("chat", |e| match e {
+            Event::ChatAdded { chat } => Some(chat.name.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(
+        theirs,
+        b.node.contacts()[0].name,
+        "Bob's own name for Alice"
+    );
+    // Someone removed is still who the old chat was with.
+    b.node.leave_chat(b.node.chats()[0].id.clone()).unwrap();
+    assert_eq!(b.node.chats()[0].name, theirs);
+    b.node.stop().await;
+    let away = a.node.add_member(
+        a.node.create_chat("x".into(), vec![]).await.unwrap().id,
+        bob.id.clone(),
+    );
+    let who = "Bob the builder".to_string();
+    assert_eq!(away.await, Err(FirlError::OutOfReach { who }));
+    let nobody = a.node.rename_contact("00".into(), "x".into());
+    assert_eq!(nobody, Err(FirlError::NotFound));
 }

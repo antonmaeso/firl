@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,11 +28,13 @@ import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.domain.Chat
+import kotlinx.coroutines.Dispatchers
 
 /** One contact: the chats shared with them, and removing them. */
 @Composable
 fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(ui.gone) { if (ui.gone) onBack() }
     val name = ui.person?.name.orEmpty()
     Column(Modifier.fillMaxSize()) {
@@ -44,7 +47,12 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
             if (ui.person != null) {
                 Avatar(name)
                 Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                Text("Met in person", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val key = ui.person?.firstName
+                Text(
+                    if (key == name) "Met in person" else "Met in person · $key",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(model::editName) { Text(if (key == name) "Give them a name" else "Change name") }
                 SharedChats(ui.shared, onOpenChat)
             }
             ProblemText(ui.problem, Modifier.padding(horizontal = 20.dp))
@@ -61,6 +69,20 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
                 WideOutlinedButton("Remove contact", model::ask, color = MaterialTheme.colorScheme.error)
             }
         }
+    }
+    ui.naming?.let { text ->
+        AlertDialog(
+            onDismissRequest = model::keepName,
+            title = { Text("Their name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Only on this phone: nobody else sees it.")
+                    OutlinedTextField(text, model::nameChanged, label = { Text("Name") }, singleLine = true)
+                }
+            },
+            confirmButton = { TextButton(model::saveName) { Text("Save") } },
+            dismissButton = { TextButton(model::keepName) { Text("Cancel") } },
+        )
     }
     if (ui.asking) {
         AlertDialog(

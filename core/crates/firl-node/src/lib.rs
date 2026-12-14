@@ -17,26 +17,33 @@ compile_error!(
      use `--profile testing` instead of `--release`"
 );
 
+mod delivery;
 pub mod driver;
 #[cfg(all(feature = "dev", feature = "host"))]
 pub mod host;
 mod identity;
 #[cfg(feature = "dev")]
 pub mod meet;
+mod names;
 mod node;
+pub mod notes;
 mod persist;
 pub mod replica;
 mod unfriend;
+mod unread;
 pub mod watch;
 
 /// The relay dev builds use unless told otherwise (ADR 0040).
 #[cfg(all(feature = "dev", feature = "host"))]
 pub use firl_net_iroh::public_test_relay;
 pub use firl_protocol::records::GroupId;
+pub use firl_rules::Reject;
 pub use firl_types::PublicKey;
 pub use identity::Identity;
+pub use names::MAX_NAME_CHARS;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};
 pub use persist::LoadError;
+pub use unread::Summary;
 /// The transport a host phone uses.
 #[cfg(feature = "host")]
 pub type IrohNetHandle = firl_net_iroh::IrohNet;

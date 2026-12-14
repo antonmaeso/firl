@@ -128,6 +128,8 @@ class Phone:
 
     def set_aside(self):
         self.close()
+        # Or Android asks in the middle of a test (13 and later only).
+        self.sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
         self.in_app_folder(SET_ASIDE)
         self.screen_timeout = self.sh("settings get system screen_off_timeout")
         self.sh("settings put system screen_off_timeout 1800000")
