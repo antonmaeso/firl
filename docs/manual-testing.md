@@ -153,6 +153,7 @@ mobile data (B7), B11, and how it feels.
 | B36 | Continue B35: swipe A's app away, open it again, then turn airplane mode off | The two messages are still there (gold), go out once A is online, and turn **maroon** with "Delivered" once B's phone has them. B gets each once, in order |
 | B37 | Three phones in a chat, C in airplane mode. A writes, then taps the message | A's bubble is **maroon with a gold edge** ("Delivered to 1 of 2"). The sheet lists B under "Delivered to" and C under "Not delivered yet", and says delivered isn't read. Tapping B's or C's messages opens nothing |
 | B38 | A, offline, writes a message, taps it and chooses **Remove** | It disappears and is never sent (B never gets it once A is back online) |
+| B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
 
 ---
 
