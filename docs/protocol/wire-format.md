@@ -87,3 +87,20 @@ the QUIC-authenticated remote endpoint id.
 | `Poke { group }` | `Ack` | "sync this group with me" |
 | `ProofsAsk { members }` | `Proofs(ProofSet)` / `Refused` | MetCerts and links with those people only |
 | `Meet { sig, device_keys, cert }` | `Meet { … }` / `Refused` | dev-only second half of a pasted-code meeting |
+
+### Over a byte pipe (Bluetooth; ADR 0044)
+The same packets, over a link that carries an ordered, reliable stream of
+chunks of at most its MTU (`firl_ports::BytePipe`). One pipe per exchange:
+
+```
+caller   → "firl/1" ‖ len ‖ Cert frame ‖ len ‖ request frame
+answerer → len ‖ answer frame, then closes the pipe (or closes it unanswered)
+```
+
+`len` is a u32 big-endian, at most 1 MiB. The bytes are cut into chunks of
+at most the MTU wherever they fall (inside a `len` too), with no per-chunk
+header, and joined again on the other side. The answerer refuses, before
+reading on and without looking at any packet: first bytes other than
+`firl/1`, a `len` over 1 MiB, and a pipe closed mid-message. The caller's
+endpoint id is the one the link authenticated; the `Cert` must name it, as
+over iroh.
