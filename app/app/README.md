@@ -15,6 +15,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 - `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}` → `chat/{id}/details`; `people` → `person/{id}`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`.
 - `src/dev`: `DevPhoneOpener` opens a phone with software keys (`FirlNode.openDev`), and the core for phones in `src/dev/jniLibs` (built by `scripts/build-android.sh`, not committed).
 - Manifest: internet only (the camera is asked for by the scanner), backups off.
+- Launcher icon: an adaptive icon (`res/mipmap-anydpi-v26/ic_launcher*.xml`) with a navy ground, the "Lean in" mark as vector foreground (`res/drawable/ic_launcher_foreground.xml`: two phones leaning in to touch, the shared corner gold) and a one-colour layer for themed icons. Colours are `FirlPalette`'s.
 
 **Not responsible for:**
 - Screens (feature modules).

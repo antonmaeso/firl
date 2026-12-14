@@ -10,6 +10,8 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/no_backup"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="firl dev"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- firl mark "Lean in E": two phones leaning in until they touch; the corner they share is gold.
+     108dp adaptive-icon layer; the mark sits inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#7B1E2C" android:fillAlpha="1" android:pathData="M43.86,32.92 L53.74,35.57 A6.04,6.04 0 0,1 58.01,42.97 L50.55,70.81 A6.04,6.04 0 0,1 43.15,75.08 L33.27,72.43 A6.04,6.04 0 0,1 29.00,65.03 L36.46,37.19 A6.04,6.04 0 0,1 43.86,32.92 Z" />
+    <path android:fillColor="#F5F1E6" android:fillAlpha="1" android:pathData="M54.26,35.57 L64.14,32.92 A6.04,6.04 0 0,1 71.54,37.19 L79.00,65.03 A6.04,6.04 0 0,1 74.73,72.43 L64.85,75.08 A6.04,6.04 0 0,1 57.45,70.81 L49.99,42.97 A6.04,6.04 0 0,1 54.26,35.57 Z" />
+    <group android:name="shared_corner">
+        <clip-path android:pathData="M43.86,32.92 L53.74,35.57 A6.04,6.04 0 0,1 58.01,42.97 L50.55,70.81 A6.04,6.04 0 0,1 43.15,75.08 L33.27,72.43 A6.04,6.04 0 0,1 29.00,65.03 L36.46,37.19 A6.04,6.04 0 0,1 43.86,32.92 Z" />
+        <path android:fillColor="#C9A43A" android:fillAlpha="1" android:pathData="M54.26,35.57 L64.14,32.92 A6.04,6.04 0 0,1 71.54,37.19 L79.00,65.03 A6.04,6.04 0 0,1 74.73,72.43 L64.85,75.08 A6.04,6.04 0 0,1 57.45,70.81 L49.99,42.97 A6.04,6.04 0 0,1 54.26,35.57 Z" />
+    </group>
+</vector>
