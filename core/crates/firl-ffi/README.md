@@ -20,17 +20,61 @@ what counts as new (`firl_node::watch`); the app's screens and Flows
 (`:core-bridge`, B.3).
 
 ## Public API
-- `FirlNode`: `me`, `contacts`, `rename_contact`, `remove_contact`, `chats`, `messages(chat_id)`, `create_chat`, `add_member`, `leave_chat`, `mark_read`, `send` (returns at once, also offline: the message is kept and sent in the background, ADR 0042), `discard_unsent(chat_id, message_id)`, `notes`, `catch_up`, `start(listener)`, `stop`.
-- Feature `dev` only: `public_test_relay()` (ADR 0040), `FirlNode::open_dev(folder, relay, relay_only)`, `meet_code`, `whose_code(code)` (asks, takes nothing), `meet(code)`, and for tests without a relay `local_address`, `reach_directly`.
-- Records `Person`, `Chat`, `Message` (`unsent`: `Queued` / `Refused` for one's own messages not sent yet; their ids start `unsent-`), `Delivery` (`reached` of `members`, and by name: `have`, `waiting`), enum `Unsent`, `Note` (with `What`); `FirlError`.
-- Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files.
+Kotlin sees exactly the items below (package `uniffi.firl_ffi`; Kotlin names
+in camelCase). Each has a doc comment in `src/lib.rs` saying what it does,
+on which thread it runs, its errors, and whether it is dev-only.
 
-Queries read the encrypted database: call them off the UI thread.
+Kind: **Q** query (only reads), **C** local command (writes the database on
+the caller's thread, returns at once, the network follows in the
+background), **N** network command (`suspend`, runs on this library's own
+threads to the end, even if the coroutine is cancelled).
+
+### API surface
+
+| Item | Kind | Errors (`FirlException.*`) | Build |
+|---|---|---|---|
+| `FirlNode` (object) | thread-safe; one per folder | | all |
+| `FirlNode.openDev(folder, relay, relayOnly)` (constructor) | N | `CannotStart` | **dev** |
+| `me()` | Q | none | all |
+| `contacts()` | Q | none | all |
+| `renameContact(contactId, name)` → kept name | C | `NotFound`, `Failed` | all |
+| `removeContact(contactId)` (ADR 0005, 0039) | C | `NotFound`, `NotAllowed`, `Failed` | all |
+| `chats()` | Q | none (see K62) | all |
+| `messages(chatId)` | Q | `NotFound`, `Failed` | all |
+| `notes(chatId)` | Q | `NotFound`, `Failed` | all |
+| `markRead(chatId)` | C | `NotFound`, `Failed` | all |
+| `createChat(name, contactIds)` → `Chat` | N | `NotFound`, `NotAllowed`, `OutOfReach`, `CatchingUp`, `Failed` | all |
+| `addMember(chatId, contactId)` | N | same as `createChat` | all |
+| `leaveChat(chatId)` | C | `NotFound`, `NotAllowed`, `Failed` | all |
+| `send(chatId, text)` (queues, ADR 0042) | C | `NotFound`, `NotAllowed`, `Failed` | all |
+| `discardUnsent(chatId, messageId)` | C | `NotFound`, `Failed` | all |
+| `start(listener)` | returns at once; starts background work | none | all |
+| `catchUp()` | N | `Failed` | all |
+| `stop()` | N | none | all |
+| `meetCode()` | C (in memory) | `MeetingFailed` | **dev** |
+| `whoseCode(code)` (ADR 0037) | Q | `MeetingFailed` | **dev** |
+| `meet(code)` → new contact or none | N | `MeetingFailed`, `Failed` | **dev** |
+| `localAddress()` / `reachDirectly(address)` (tests without a relay) | Q / C (no I/O) | `NotFound` | **dev** |
+| `publicTestRelay()` (function, ADR 0040) | Q (no I/O) | none | **dev** |
+| `EventListener.onEvent(event)` (callback the app implements) | called on this library's thread, one at a time, no lock held | if it throws, that event is lost | all |
+| Record `Person` (`id`, `name`, `isMe`) | data | | all |
+| Record `Chat` (`id`, `name`, `members`, `active`, `last`, `unread`, `lastAt`) | data | | all |
+| Record `Message` (`id`, `author`, `sentAt`, `text`, `delivery`, `unsent`) | data; ids of unsent ones start `unsent-` | | all |
+| Record `Delivery` (`reached` of `members`; `have`, `waiting`) | data | | all |
+| Enum `Unsent` (`Queued`, `Refused`) | data | | all |
+| Record `Note` (`id`, `by`, `at`, `what`, `place`), enum `What` (`Started`, `Added`, `Left`) | data | | all |
+| Enum `Event` (see below) | data | | all |
+| Error `FirlError` → `FirlException` | see Errors | | all |
+
+Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files
+(not part of the library).
 
 ## Commands / events
-Commands are the methods above. `EventListener::on_event` gets `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`,
+Commands and queries are the methods above; the app reaches the core in no
+other way (no keys, records or sync). `EventListener::on_event` gets `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`,
 `ChatAdded`, `ChatChanged`, `MessageReceived` (once per message, never for
-messages already there when the phone was opened).
+messages already there when the phone was opened). Events say what to read
+again; they are not a log to rebuild state from.
 
 ## Ports
 - **Uses:** everything through `firl-node` (`host`): software `DeviceSigner`, `Store` (SQLCipher), `Transport` (iroh).
@@ -40,21 +84,57 @@ messages already there when the phone was opened).
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
-- Without the `dev` feature there is no way to open a phone or use pasted codes (`scripts/check-test-codes.sh` checks the release library). A hardware-key constructor comes in Phase 3.
+- Without the `dev` feature there is no way to open a phone or use pasted codes, and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven). A hardware-key constructor comes in Phase 3.
+- 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. In Kotlin the records are data classes whose `toString()` shows the text (K60).
+- No `unwrap`/`expect` on a path Kotlin can reach. A panic below still doesn't cross into Kotlin: UniFFI catches it (as `InternalException`; this needs the default `panic = "unwind"`), and in this library's threads it becomes `FirlError::Failed`. If the system can't start threads, opening fails with `CannotStart`.
 - A chat the rules don't allow is an error, and no chat appears (`mistakes_are_errors_not_crashes`). Writing in a chat one has left is an error at once, and nothing is kept (`mistakes_are_errors_not_crashes`).
 - A message written while the other phone is off is sent in the background and lists them as waiting (`two_phones_meet_chat_and_restart`).
 - Wrong input from the app is an error, never a crash (same test).
 - Uses UniFFI's generated `unsafe` glue, so it can't use the workspace lints that forbid `unsafe`; no hand-written `unsafe`.
 
 ## Errors
-`FirlError` (`FirlException` in Kotlin): `CannotStart`, `NotFound`, `NotAllowed` (the group rules), `MeetingFailed`, `CatchingUp` (try again soon), `Failed`. `reason` is for developers, not for users.
+`FirlError` (`FirlException` in Kotlin): `CannotStart`, `NotFound` (also: an id this library didn't give out), `NotAllowed` (the group rules), `MeetingFailed`, `OutOfReach` (`who`: a phone whose answer is needed is off), `CatchingUp` (try again soon), `Failed`. `reason` is for developers, not for users. Which command gives which error: the table above.
 
 ## Testing
-- `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`).
-- `tests/two_phones.rs` (feature `dev`): two phones meet, chat, restart; mistakes are errors.
+- `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`).
+- `tests/two_phones.rs` (feature `dev`): two phones meet, chat, restart; mistakes are errors (including leaving twice).
 - `kotlin-tests/`: the same from Kotlin on this computer, a listener that throws, and, with `FIRL_TEST_RELAY` set, through a real relay.
 - Run: `cd core && cargo nextest run -p firl-ffi --features dev`, and `scripts/test-ffi.sh` (needs Gradle and Java 17+).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`.
 - ADRs: 0033, 0035, 0037, 0041.
+
+## Review (1.12)
+Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`
+(commands/events/queries only; nothing secret in logs or `Debug`; dev-only
+behind `dev`; typed errors, no panics across the FFI).
+
+- **Surface:** one object, queries, commands, one callback, plain records
+  (table above). Nothing exposes keys, records, the store or sync. OK.
+- **Docs:** every item now says what it does, its thread, its errors and if
+  it is dev-only (`src/lib.rs`); this README lists them.
+- **Fixed:** `Message`'s derived `Debug` printed the text, also inside
+  `Chat.last` and `Event::MessageReceived` (test first). Now hidden.
+- **Fixed:** the library's threads were started with `expect`: a panic on
+  first use. Now opening a phone fails with `CannotStart`.
+- **Fixed:** the release-library check looked for 3 of the 7 dev-only
+  items; it now looks for all (`whose_code`, `meet`, `local_address`,
+  `public_test_relay` too), matched as UniFFI names its symbols.
+- **OK:** panics. No `unwrap`/`expect` here on a Kotlin path; locks recover
+  from poisoning; the listener's panics are caught; UniFFI catches the rest.
+  The `expect`s in `firl-node` reached from here guard invariants it sets
+  itself.
+- **OK:** errors carry no message text, keys or codes (they may name people
+  by this phone's names for them, or a folder).
+- **Left (known issues):** K60 Kotlin's `toString()` of records shows
+  message text; K61 `:domain` calls dev-only items from its main code; K62
+  `me`/`contacts`/`chats` can't report a database failure (`chats` leaves
+  the chat out); K63 no length limit on message text and names at the FFI,
+  while a frame holds at most 1 MiB.
+- **Small, noted:** a device key that refuses to sign is reported as
+  `NotAllowed` (it is `NodeError::Compose`); can't happen with software
+  keys. Ids are compared as given (lower-case hex). When the app's listener
+  throws, Rust's default panic hook prints the Kotlin exception's message and
+  stack to stderr before the panic is caught: only what the app's own code
+  put in it (seen in `aThrowingListenerKeepsGettingEvents`).

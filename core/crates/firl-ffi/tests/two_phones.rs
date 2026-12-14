@@ -270,6 +270,11 @@ async fn mistakes_are_errors_not_crashes() {
     assert!(names(added.as_ref().unwrap_err()), "{added:?}");
     a.node.leave_chat(duo.id.clone()).unwrap();
     assert!(!a.node.chats()[0].active);
+    let twice = a.node.leave_chat(duo.id.clone());
+    assert!(
+        matches!(twice, Err(FirlError::NotAllowed { .. })),
+        "{twice:?}"
+    );
     let after = a.node.send(duo.id.clone(), "still here?".into());
     assert!(
         matches!(after, Err(FirlError::NotAllowed { .. })),

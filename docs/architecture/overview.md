@@ -23,7 +23,7 @@ Rust core
   engine:     firl-engine (sync, handshake, sessions, recovery)   ← sans-IO
   rules:      firl-rules (policy engine + policies, group state)
   foundation: firl-protocol, firl-crypto, firl-types
-  ports:      firl-ports (DeviceSigner, Store, Transport, Clock, Rng, Discovery, WakeSender)
+  ports:      firl-ports (DeviceSigner, Store, Transport, BytePipe, Clock, Rng, Discovery, WakeSender)
 ```
 
 ## Module map
@@ -34,7 +34,7 @@ Rust core
 | `firl-types` | existing (keys, signatures) | yes | ids, public keys, time, errors |
 | `firl-crypto` | existing (P-256 verify, parsing) | yes | P-256 verify, hashing, Noise wrapper |
 | `firl-protocol` | existing (versions, frames, signing bytes, records) | yes | wire encoding, protocol versions, signed records |
-| `firl-ports` | existing (`DeviceSigner`, `Store`, `Transport`/`Inbound`) | no | port traits + in-memory adapters |
+| `firl-ports` | existing (`DeviceSigner`, `Store`, `Transport`/`Inbound`, `BytePipe` with framing, ADR 0044) | no | port traits + in-memory adapters |
 | `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |

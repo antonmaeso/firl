@@ -24,6 +24,10 @@ name = "store_contract"
 required-features = ["contract"]
 
 [[test]]
+name = "pipe_contract"
+required-features = ["contract"]
+
+[[test]]
 name = "device_signer_contract"
 required-features = ["dev"]
 

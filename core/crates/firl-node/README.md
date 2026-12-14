@@ -62,7 +62,8 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - **Used by:** `firl-cli` (fast track A.4); `firl-ffi` (the Kotlin app).
 
 ## Invariants & security guarantees
-- Answers nothing to a stream whose cert isn't a valid cert of a contact naming the calling endpoint (`a_stranger_gets_no_answer`, `a_contacts_cert_from_another_endpoint_gets_no_answer`).
+- Answers nothing to a stream whose cert isn't a valid cert of a contact naming the calling endpoint (`a_stranger_gets_no_answer`, `a_contacts_cert_from_another_endpoint_gets_no_answer`), over a byte pipe too (`a_stranger_on_the_pipe_gets_no_answer`).
+- Works over any `Transport` unchanged, a Bluetooth-like byte pipe included (`two_phones_sync_a_group_over_the_pipe`, `a_phone_out_of_range_catches_up_over_the_pipe`).
 - Only members are answered sync, sealed to the asker (`firl-engine`, ADR 0018/0030).
 - Saves before sending: `a_responder_restarted_after_answering_can_still_answer_k32`, `undelivered_keys_survive_a_restart_k28`, `own_numbers_never_go_back_k33`, `a_restarted_phone_keeps_contacts_groups_and_sessions`.
 - Never sends a message the rules would refuse (checked on a copy; `a_group_needs_everyone_to_have_met`).
@@ -83,6 +84,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Someone out of reach is reported as that (`NodeError::OutOfReach`), never as a stranger (`a_phone_out_of_reach_isnt_a_stranger`).
 - Notes end with the same people as the group, also where an unfriending raced an add (`notes_agree_with_who_is_in_the_group`).
 - 🔒 Notes are the same on every phone and never say that someone left because of an unfriending (`notes_say_who_came_and_went`).
+- 🔒 Proofs hold only MetCerts with the people asked about (`proofs_are_only_about_the_people_asked_about`).
 - 🔒 A removed person gets no MetCerts and can't invite this phone (`a_removed_person_cant_start_a_chat_or_ask_for_proofs`). Only their signer's unfriend counts (`a_forged_unfriend_removes_nobody`), codes from before it don't undo it (`a_code_from_before_the_removal_doesnt_undo_it`), and it doesn't count against a later meeting (`meeting_again_makes_them_contacts_again`).
 
 ## Errors
@@ -93,8 +95,9 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
 - Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
+- `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU (`firl_ports::MemoryPipeNet`).
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`.
-- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0039, 0041.
+- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0039, 0041, 0044.
