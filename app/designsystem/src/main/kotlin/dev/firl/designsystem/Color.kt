@@ -27,7 +27,7 @@ object FirlPalette {
 
 /**
  * The colours Material 3's scheme has no slot for: the navy bars and their
- * gold trim, and the two kinds of message bubble.
+ * gold trim, and the kinds of message bubble.
  */
 @Immutable
 data class FirlColors(
@@ -51,6 +51,12 @@ data class FirlColors(
     val onTheirsMuted: Color,
     /** The edge of their messages. */
     val theirsEdge: Color,
+    /** My messages nobody's phone has yet (queued or out of reach): gold. */
+    val waiting: Color,
+    val onWaiting: Color,
+    val onWaitingMuted: Color,
+    /** The gold edge of a waiting message, and of one only some phones have. */
+    val waitingEdge: Color,
 )
 
 internal val LightFirlColors = FirlColors(
@@ -65,6 +71,10 @@ internal val LightFirlColors = FirlColors(
     onTheirs = FirlPalette.Ink,
     onTheirsMuted = FirlPalette.InkMuted,
     theirsEdge = FirlPalette.PaperLine,
+    waiting = Color(0xFFF3E6B8),
+    onWaiting = FirlPalette.Ink,
+    onWaitingMuted = Color(0xFF5C470A),
+    waitingEdge = FirlPalette.Gold,
 )
 
 internal val DarkFirlColors = FirlColors(
@@ -79,6 +89,10 @@ internal val DarkFirlColors = FirlColors(
     onTheirs = Color(0xFFEDE7D8),
     onTheirsMuted = Color(0xFFB9BFCE),
     theirsEdge = Color(0xFF2C3752),
+    waiting = Color(0xFF574510),
+    onWaiting = Color(0xFFF3E6B8),
+    onWaitingMuted = FirlPalette.GoldLight,
+    waitingEdge = FirlPalette.GoldLight,
 )
 
 /** Light: maroon actions on paper, navy text. */

@@ -7,6 +7,7 @@ import dev.firl.domain.Message
 import dev.firl.domain.Messenger
 import dev.firl.domain.Note
 import dev.firl.domain.Person
+import dev.firl.domain.Unsent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -89,10 +90,20 @@ class FakeMessenger : Messenger {
         chats.replaceAll { if (it.id == chatId) it.copy(unread = 0) else it }
     }
 
+    /** How [send] keeps a message: sent at once by default. Set it to [Unsent.QUEUED] to keep it unsent. */
+    var sendsAs: Unsent? = null
+
     override suspend fun send(chatId: String, text: String) {
         refuse?.let { throw it }
         val list = messages[chatId] ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
-        list += Message("m${list.size + 1}", me, 1_800_000_000L + list.size, text)
+        val id = if (sendsAs == null) "m${list.size + 1}" else "unsent-${list.size + 1}"
+        list += Message(id, me, 1_800_000_000L + list.size, text, unsent = sendsAs)
+    }
+
+    override fun discardUnsent(chatId: String, messageId: String) {
+        refuse?.let { throw it }
+        val list = messages[chatId] ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
+        if (!list.removeAll { it.id == messageId && it.unsent != null }) throw FirlProblem(FirlProblem.Kind.NOT_FOUND, messageId)
     }
 
     override suspend fun catchUp() = Unit

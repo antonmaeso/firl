@@ -2,13 +2,16 @@ package dev.firl.feature.chat
 
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
+import dev.firl.domain.Delivery
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Message
 import dev.firl.domain.Person
+import dev.firl.domain.Unsent
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -97,6 +100,39 @@ class ChatViewModelsTest {
         runCurrent()
         assertEquals("hello", model.ui.value.draft)
         assertEquals("Catching up, try again in a moment", model.ui.value.problem)
+    }
+
+    @Test
+    fun aMessageThatCantGoYetIsShownAndCanBeTakenBack() = runTest(main.dispatcher) {
+        val phone = phoneWithAChat().apply { sendsAs = Unsent.QUEUED }
+        val model = ChatViewModel(phone, "c1", main.dispatcher)
+        model.draftChanged("on the train")
+        model.send()
+        runCurrent()
+        assertEquals("", model.ui.value.draft, "kept on the phone, not in the field")
+        val queued = model.ui.value.messages.single()
+        assertEquals(Unsent.QUEUED, queued.unsent)
+        model.open(queued.id)
+        assertEquals(queued, model.ui.value.openedMessage)
+        model.discardOpened()
+        runCurrent()
+        assertEquals(emptyList(), model.ui.value.messages)
+        assertNull(model.ui.value.opened)
+    }
+
+    @Test
+    fun onlyOwnMessagesOpen() = runTest(main.dispatcher) {
+        val phone = phoneWithAChat()
+        phone.messages["c1"]!! += Message("m1", ana, 1, "hi")
+        phone.messages["c1"]!! += Message("m2", phone.me, 2, "hey", Delivery(1, 1, listOf(ana)))
+        val model = ChatViewModel(phone, "c1", main.dispatcher)
+        runCurrent()
+        model.open("m1")
+        assertNull(model.ui.value.opened, "someone else's")
+        model.open("m2")
+        assertEquals(listOf(ana), model.ui.value.openedMessage?.delivery?.have)
+        model.close()
+        assertNull(model.ui.value.openedMessage)
     }
 
     @Test

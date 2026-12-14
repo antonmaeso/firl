@@ -19,8 +19,8 @@ pub enum Event {
     ContactRemoved(PublicKey),
     /// This phone is in a new group.
     ChatAdded(GroupId),
-    /// A group's messages or members changed, or more members have this
-    /// phone's messages.
+    /// A group's messages or members changed, more members have this
+    /// phone's messages, or its unsent messages changed.
     ChatChanged(GroupId),
     /// Someone else's message that can be read. Once per message.
     MessageReceived(GroupId, ChatLine),
@@ -34,6 +34,8 @@ struct Seen {
     lines: BTreeMap<(PublicKey, u64), bool>,
     /// Who has this phone's messages.
     reached: BTreeMap<PublicKey, u64>,
+    /// This phone's unsent messages, and whether each was refused.
+    unsent: Vec<(u64, bool)>,
 }
 
 /// The random numbers of a meeting: every meeting has its own.
@@ -92,13 +94,20 @@ impl Watcher {
             let members: BTreeSet<_> = g.active_members().into_iter().collect();
             let log: BTreeMap<_, _> = g.version_vector().into_iter().collect();
             let reached = node.reached(group);
+            let unsent: Vec<_> = node
+                .unsent(group)
+                .iter()
+                .map(|u| (u.n, u.refused))
+                .collect();
             let old = self.chats.get(&group);
             // Nothing arrived, and every message could be read already.
             if old.is_some_and(|o| {
                 o.members == members && o.log == log && o.lines.values().all(|read| *read)
             }) {
-                if let Some(o) = self.chats.get_mut(&group).filter(|o| o.reached != reached) {
+                let moved = |o: &&mut Seen| o.reached != reached || o.unsent != unsent;
+                if let Some(o) = self.chats.get_mut(&group).filter(moved) {
                     o.reached = reached;
+                    o.unsent = unsent;
                     events.push(Event::ChatChanged(group));
                 }
                 continue;
@@ -122,13 +131,15 @@ impl Watcher {
                 log,
                 lines,
                 reached,
+                unsent,
             };
             match old {
                 None => events.push(Event::ChatAdded(group)),
                 Some(o)
                     if o.members != now.members
                         || o.lines != now.lines
-                        || o.reached != now.reached =>
+                        || o.reached != now.reached
+                        || o.unsent != now.unsent =>
                 {
                     events.push(Event::ChatChanged(group))
                 }

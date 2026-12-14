@@ -28,10 +28,29 @@ data class Message(
     val text: String?,
     /** For one's own messages: whose phones have it. */
     val delivery: Delivery? = null,
+    /** For one's own messages not sent yet: why. */
+    val unsent: Unsent? = null,
 )
 
-/** How far a message got: [reached] of the [members] others' phones have it. It doesn't say who read it. */
-data class Delivery(val reached: Int, val members: Int)
+/**
+ * How far a message got: [reached] of the [members] others' phones have it;
+ * [have] are those, [waiting] the rest. It doesn't say who read it.
+ */
+data class Delivery(
+    val reached: Int,
+    val members: Int,
+    val have: List<Person> = emptyList(),
+    val waiting: List<Person> = emptyList(),
+)
+
+/** Why one of this phone's messages hasn't been sent yet. */
+enum class Unsent {
+    /** Kept on this phone; it goes once the chat is caught up with, also after a restart. */
+    QUEUED,
+
+    /** The chat refused it (e.g. you were removed). It stays until removed. */
+    REFUSED,
+}
 
 /**
  * Something that happened in a chat, shown between its messages: after the

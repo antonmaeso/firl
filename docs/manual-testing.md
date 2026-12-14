@@ -149,6 +149,10 @@ mobile data (B7), B11, and how it feels.
 | B32 | Leave firl on the chats list with Home. On a computer: `adb shell am kill dev.firl.dev`. Open firl again, or tap a notification | It starts as usual; tapping a notification opens its chat. No crash |
 | B33 | C is in airplane mode. A adds C to a chat with B, all three having met | "C's phone can't be reached right now. Try again when it's online", not that they haven't met. It works once C is back |
 | B34 | **You** > **Look**: tap **Dark**, then **Light**, then **System**; with System, switch the phone between light and dark; close firl and open it again | Each tap changes every screen at once (bars stay navy with gold, light status-bar icons). System follows the phone. The last choice is still there after reopening |
+| B35 | A in airplane mode writes two messages in a chat with B | Send answers at once and the field empties. Both show **gold** with "Waiting to send" or "Not delivered yet", in the order written |
+| B36 | Continue B35: swipe A's app away, open it again, then turn airplane mode off | The two messages are still there (gold), go out once A is online, and turn **maroon** with "Delivered" once B's phone has them. B gets each once, in order |
+| B37 | Three phones in a chat, C in airplane mode. A writes, then taps the message | A's bubble is **maroon with a gold edge** ("Delivered to 1 of 2"). The sheet lists B under "Delivered to" and C under "Not delivered yet", and says delivered isn't read. Tapping B's or C's messages opens nothing |
+| B38 | A, offline, writes a message, taps it and chooses **Remove** | It disappears and is never sent (B never gets it once A is back online) |
 
 ---
 

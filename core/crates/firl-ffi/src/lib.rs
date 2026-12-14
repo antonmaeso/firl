@@ -174,15 +174,32 @@ pub struct Message {
     pub text: Option<String>,
     /// For this phone's own messages: whose phones have it.
     pub delivery: Option<Delivery>,
+    /// For this phone's own messages not sent yet: why.
+    pub unsent: Option<Unsent>,
+}
+
+/// Why one of this phone's messages hasn't been sent yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Unsent {
+    /// Kept on this phone; it goes once the chat is caught up with, also
+    /// after a restart.
+    Queued,
+    /// The chat refused it (e.g. the owner was removed meanwhile). It stays
+    /// until [`FirlNode::discard_unsent`].
+    Refused,
 }
 
 /// How far a message got: whose phones have it, not who read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Delivery {
     /// How many of the others' phones are known to have it.
     pub reached: u32,
     /// How many others are in the chat now.
     pub members: u32,
+    /// The others whose phones have it.
+    pub have: Vec<Person>,
+    /// The others whose phones aren't known to have it yet.
+    pub waiting: Vec<Person>,
 }
 
 /// What a [`Note`] says.
@@ -325,9 +342,17 @@ fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
 /// `reached`: [`Node::reached`] of the message's group.
 fn message(node: &Node, reached: &BTreeMap<PublicKey, u64>, line: ChatLine) -> Message {
     let author = person(node, &line.author);
-    let delivery = author.is_me.then(|| Delivery {
-        reached: reached.values().filter(|n| **n >= line.seq).count() as u32,
-        members: reached.len() as u32,
+    let delivery = author.is_me.then(|| {
+        let (have, waiting): (Vec<_>, Vec<_>) = reached.iter().partition(|(_, n)| **n >= line.seq);
+        let people = |all: Vec<(&PublicKey, &u64)>| -> Vec<Person> {
+            all.into_iter().map(|(k, _)| person(node, k)).collect()
+        };
+        Delivery {
+            reached: have.len() as u32,
+            members: reached.len() as u32,
+            have: people(have),
+            waiting: people(waiting),
+        }
     });
     Message {
         id: format!("{}-{}", author.id, line.seq),
@@ -335,6 +360,37 @@ fn message(node: &Node, reached: &BTreeMap<PublicKey, u64>, line: ChatLine) -> M
         sent_at: line.sent_at,
         text: line.text,
         delivery,
+        unsent: None,
+    }
+}
+
+/// The id of unsent message `n`: never the same as a sent one's.
+fn unsent_id(n: u64) -> String {
+    format!("unsent-{n}")
+}
+
+fn unsent_message(node: &Node, u: firl_node::Unsent) -> Message {
+    Message {
+        id: unsent_id(u.n),
+        author: person(node, &node.id()),
+        sent_at: u.at,
+        text: Some(u.text),
+        delivery: None,
+        unsent: Some(if u.refused {
+            Unsent::Refused
+        } else {
+            Unsent::Queued
+        }),
+    }
+}
+
+/// A note's id. Some who left have no message of their own: theirs is the
+/// message that added someone (K31), which has a note too, so it says who.
+fn note_id(n: &notes::Note) -> String {
+    let id = format!("{}-{}", hex(n.author.as_bytes()), n.seq);
+    match n.what {
+        notes::What::Left(who) => format!("{id}-{}", hex(who.as_bytes())),
+        _ => id,
     }
 }
 
@@ -342,7 +398,7 @@ fn note(node: &Node, n: notes::Note) -> Note {
     let by = person(node, &n.author);
     let person = |k| person(node, &k);
     Note {
-        id: format!("{}-{}", by.id, n.seq),
+        id: note_id(&n),
         by,
         at: n.sent_at,
         what: match n.what {
@@ -446,16 +502,20 @@ impl FirlNode {
             .collect()
     }
 
-    /// A chat's messages, in the order every phone shows them.
+    /// A chat's messages, in the order every phone shows them, then this
+    /// phone's own not sent yet, in the order written.
     pub fn messages(&self, chat_id: String) -> Result<Vec<Message>, FirlError> {
         let group = self.group(&chat_id)?;
         let mut node = self.phone.node();
         let lines = node.messages(group)?;
         let reached = node.reached(group);
-        Ok(lines
+        let mut all: Vec<Message> = lines
             .into_iter()
             .map(|l| message(&node, &reached, l))
-            .collect())
+            .collect();
+        let unsent = node.unsent(group);
+        all.extend(unsent.into_iter().map(|u| unsent_message(&node, u)));
+        Ok(all)
     }
 
     /// What else happened in a chat: who started it, came and left. In
@@ -514,12 +574,31 @@ impl FirlNode {
         Ok(self.phone.leave(group)?)
     }
 
-    /// Sends a message. Returns once members in reach were told, which can
-    /// take a while if someone is away; they get it when they're back.
-    pub async fn send(&self, chat_id: String, text: String) -> Result<(), FirlError> {
+    /// Sends a message. Returns at once, also without a network: it's
+    /// kept on this phone (shown as [`Unsent::Queued`]) and sent in the
+    /// background once the chat is caught up with; whoever is away gets it
+    /// when they're back. Writes to the database.
+    pub fn send(&self, chat_id: String, text: String) -> Result<(), FirlError> {
         let group = self.group(&chat_id)?;
+        self.phone.queue(group, &text)?;
         let phone = self.phone.clone();
-        run(async move { Ok(phone.send(group, &text).await?) }).await
+        RUNTIME.spawn(async move { phone.send_queued().await });
+        Ok(())
+    }
+
+    /// Forgets one of this phone's messages that wasn't sent (yet), e.g. a
+    /// refused one. Not found if it was sent meanwhile. Writes to the
+    /// database.
+    pub fn discard_unsent(&self, chat_id: String, message_id: String) -> Result<(), FirlError> {
+        let group = self.group(&chat_id)?;
+        let n = message_id
+            .strip_prefix("unsent-")
+            .and_then(|n| n.parse::<u64>().ok())
+            .ok_or(FirlError::NotFound)?;
+        match self.phone.node().discard_unsent(group, n)? {
+            true => Ok(()),
+            false => Err(FirlError::NotFound),
+        }
     }
 
     /// Starts the background work (catching up, receiving, retrying) and
@@ -704,5 +783,31 @@ impl FirlNode {
         let (endpoint, addr) = parse().ok_or(FirlError::NotFound)?;
         self.phone.net().add_direct(endpoint, addr);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// Screens use the ids as keys, and stop working if two are the same.
+    #[test]
+    fn notes_about_one_message_have_their_own_ids() {
+        let key = |n: u8| PublicKey([n; 33]);
+        let about = |what| notes::Note {
+            author: key(1),
+            seq: 4,
+            sent_at: 5,
+            what,
+            place: 0,
+        };
+        let all = [
+            notes::What::Added(key(2)),
+            notes::What::Left(key(2)),
+            notes::What::Left(key(3)),
+        ];
+        let ids: BTreeSet<_> = all.into_iter().map(|w| note_id(&about(w))).collect();
+        assert_eq!(ids.len(), 3);
     }
 }

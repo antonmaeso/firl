@@ -12,6 +12,7 @@ use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
@@ -76,6 +77,10 @@ pub struct Driver<T: Transport> {
     /// Pokes and syncs that haven't got through yet (K36). Not saved: a
     /// restarted phone pokes everyone once instead.
     retries: Mutex<BTreeMap<PublicKey, Retry>>,
+    /// Is [`Driver::send_queued`] running? One at a time is enough.
+    sending: AtomicBool,
+    /// When to try unsent messages again after an error.
+    queue_backoff: Mutex<Backoff>,
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -140,6 +145,8 @@ impl<T: Transport> Driver<T> {
             poked: Mutex::new(Vec::new()),
             checks: Mutex::new(BTreeSet::new()),
             retries: Mutex::new(retries),
+            sending: AtomicBool::new(false),
+            queue_backoff: Mutex::new(Backoff::default()),
         }
     }
 
@@ -217,6 +224,7 @@ impl<T: Transport> Driver<T> {
     /// **apart from [`Driver::step`]**: a phone out of reach takes a whole
     /// timeout, which mustn't delay messages from the others. Contacts are
     /// tried side by side for the same reason.
+    /// Unsent messages are sent alongside ([`Driver::send_queued`]).
     pub async fn retry(&self) {
         let now = self.now();
         let due: Vec<PublicKey> = lock(&self.retries)
@@ -224,12 +232,14 @@ impl<T: Transport> Driver<T> {
             .filter(|(_, r)| r.backoff.due <= now)
             .map(|(peer, _)| *peer)
             .collect();
-        join_all(
-            due.into_iter()
-                .map(|peer| Box::pin(self.retry_peer(peer)) as BoxFuture<'_, ()>)
-                .collect(),
-        )
-        .await;
+        let mut work: Vec<BoxFuture<'_, ()>> = due
+            .into_iter()
+            .map(|peer| Box::pin(self.retry_peer(peer)) as BoxFuture<'_, ()>)
+            .collect();
+        if lock(&self.queue_backoff).due <= now {
+            work.push(Box::pin(self.send_queued()));
+        }
+        join_all(work).await;
     }
 
     /// One contact's turn: stops at the first thing that fails.
@@ -361,6 +371,72 @@ impl<T: Transport> Driver<T> {
         }
         let now = self.now();
         self.node().finish_sync(run, now)
+    }
+
+    /// Keeps a chat message to send ([`Node::queue_send`]). Returns at once,
+    /// also without a network; [`Driver::send_queued`] sends it.
+    pub fn queue(&self, group: GroupId, text: &str) -> Result<u64, NodeError> {
+        let now = self.now();
+        let n = self.node().queue_send(group, text, now)?;
+        *lock(&self.queue_backoff) = Backoff::default();
+        Ok(n)
+    }
+
+    /// Sends the unsent messages, oldest first: each group is caught up
+    /// with first, as in [`Driver::send`] (K21, ADR 0028). A message that
+    /// fails for another reason than the rules stays, for the next call.
+    /// Returns at once if another call is already at it.
+    pub async fn send_queued(&self) {
+        if self.sending.swap(true, AtomicOrdering::SeqCst) {
+            return;
+        }
+        // Cleared also if this future is dropped half way (the app stops).
+        struct Done<'a>(&'a AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, AtomicOrdering::SeqCst);
+            }
+        }
+        let _done = Done(&self.sending);
+        let mut failed = false;
+        // Messages queued meanwhile are picked up by the next round.
+        loop {
+            let groups = self.node().groups_to_send();
+            if groups.is_empty() {
+                break;
+            }
+            let mut sent = false;
+            for group in groups {
+                self.sync(group, None).await;
+                loop {
+                    let now = self.now();
+                    let next = self.node().send_next(group, now);
+                    match next {
+                        None => break,
+                        Some(Ok(out)) => {
+                            sent = true;
+                            self.flush(out).await;
+                        }
+                        Some(Err(NodeError::Compose(ComposeError::Rules(_))))
+                        | Some(Err(NodeError::UnknownGroup)) => {}
+                        Some(Err(_)) => {
+                            failed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if failed || !sent {
+                break;
+            }
+        }
+        let now = self.now();
+        let mut backoff = lock(&self.queue_backoff);
+        if failed {
+            backoff.failed(now);
+        } else {
+            *backoff = Backoff::default();
+        }
     }
 
     /// Syncs every group with every member in reach, members side by side:
