@@ -145,6 +145,8 @@ mobile data (B7), B11, and how it feels.
 | B29 🔒 | B's phone hides private content on the lock screen. B locks it, A writes | The lock screen says "New message" and nothing about who or what |
 | B30 | B swipes firl away. A writes and keeps firl open for 20 minutes | B gets a notification without opening firl, within about 15 minutes (longer if the phone was left untouched for hours) |
 | B31 🔒 | After B19 to B21, look at the chat on every phone; then C removes B as a contact (B14) in a chat of three | All show the same notes at the same places: who started it, who added whom, who left. C "left": A can't see that it was because of B |
+| B32 | Leave firl on the chats list with Home. On a computer: `adb shell am kill dev.firl.dev`. Open firl again, or tap a notification | It starts as usual; tapping a notification opens its chat. No crash |
+| B33 | C is in airplane mode. A adds C to a chat with B, all three having met | "C's phone can't be reached right now. Try again when it's online", not that they haven't met. It works once C is back |
 
 ---
 

@@ -4,6 +4,7 @@
 use crate::node::{Node, NodeError};
 use firl_protocol::records::{Body, GroupId, GroupRevocation};
 use firl_rules::Outcome;
+use firl_rules::Status;
 use firl_types::PublicKey;
 use std::collections::BTreeSet;
 
@@ -41,7 +42,22 @@ impl Node {
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         let mut inside: BTreeSet<PublicKey> = BTreeSet::new();
         let mut place = 0;
-        let mut notes = Vec::new();
+        let mut notes: Vec<Note> = Vec::new();
+        // The rules can also take someone out where others were added: an
+        // unfriending that comes too late to undo the add still counts
+        // (ADR 0022), and its own message may be void (K31). So anyone gone
+        // without a note left there.
+        let unnoticed = |who: PublicKey, notes: &mut Vec<Note>| {
+            let came = |n: &Note| !matches!(n.what, What::Left(_));
+            let Some(at) = notes.iter().rposition(came) else {
+                return;
+            };
+            let left = Note {
+                what: What::Left(who),
+                ..notes[at]
+            };
+            notes.insert(at + 1, left);
+        };
         for (author, seq) in g.order() {
             if g.outcome(author, seq) != Some(&Outcome::Applied) {
                 continue;
@@ -61,7 +77,9 @@ impl Node {
                     What::Started
                 }
                 Body::Add { member, .. } => {
-                    inside.insert(now(*member));
+                    if !inside.insert(now(*member)) {
+                        unnoticed(now(*member), &mut notes);
+                    }
                     What::Added(now(*member))
                 }
                 Body::Leave if inside.remove(&now(author)) => What::Left(now(author)),
@@ -86,6 +104,11 @@ impl Node {
                 what,
                 place,
             });
+        }
+        for who in inside {
+            if g.status(who) == Some(Status::Left) {
+                unnoticed(who, &mut notes);
+            }
         }
         Ok(notes)
     }

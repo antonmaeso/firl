@@ -28,11 +28,13 @@ import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.domain.Chat
+import kotlinx.coroutines.Dispatchers
 
 /** One contact: the chats shared with them, and removing them. */
 @Composable
 fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(ui.gone) { if (ui.gone) onBack() }
     val name = ui.person?.name.orEmpty()
     Column(Modifier.fillMaxSize()) {

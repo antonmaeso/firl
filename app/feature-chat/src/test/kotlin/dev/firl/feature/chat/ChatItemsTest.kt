@@ -44,6 +44,16 @@ class ChatItemsTest {
     }
 
     @Test
+    fun aNewDayChangesTheHeadings() {
+        val later = now.plusHours(2)
+        assertEquals(now, newerDay(now, later), "the same day: nothing to draw again")
+        val tomorrow = now.plus(untilTomorrow(now))
+        assertEquals(15, tomorrow.dayOfMonth)
+        val shown = chatItems(listOf(line("a", 14)), now = newerDay(now, tomorrow))
+        assertEquals("Yesterday", (shown.first() as ChatItem.Day).name)
+    }
+
+    @Test
     fun notesStandBetweenTheMessages() {
         fun note(id: String, place: Int, day: Int = 14) =
             Note(id, ana, now.withDayOfMonth(day).toEpochSecond(), Note.What.Started, place)

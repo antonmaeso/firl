@@ -24,7 +24,7 @@ class FirlApp : Application() {
             modules(appModule, variantModule)
         }.koin
         val notifier = koin.get<Notifier>()
-        scope.launch { koin.get<Announcer>().news.collect { notifier.show(it.chatId, it.title, it.text) } }
+        scope.launch { koin.get<Announcer>().tell { notifier.show(it.chatId, it.title, it.text) } }
         // Only once there is a phone: before that there is nothing to catch up with.
         scope.launch {
             koin.get<PhoneSession>().messenger.filterNotNull().first()

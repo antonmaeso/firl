@@ -95,6 +95,8 @@ class FakeMessenger : Messenger {
         list += Message("m${list.size + 1}", me, 1_800_000_000L + list.size, text)
     }
 
+    override suspend fun catchUp() = Unit
+
     override fun meetCode(): String = codeText(++codes)
 
     override fun whoseCode(code: String): Person =

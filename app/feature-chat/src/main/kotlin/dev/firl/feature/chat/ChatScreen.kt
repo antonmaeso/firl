@@ -38,17 +38,20 @@ import dev.firl.designsystem.MessageBubble
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.timeOf
 import dev.firl.domain.Message
+import kotlinx.coroutines.Dispatchers
 
 /** One chat: messages, oldest first, and a field to write. [onBack] shows a back arrow. */
 @Composable
 fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: () -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     val list = rememberLazyListState()
     LifecycleResumeEffect(model) {
         model.shown(true)
         onPauseOrDispose { model.shown(false) }
     }
-    val items = remember(ui.messages, ui.notes) { chatItems(ui.messages, ui.notes) }
+    val today = rememberToday()
+    val items = remember(ui.messages, ui.notes, today) { chatItems(ui.messages, ui.notes, today) }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     val group = (ui.chat?.members?.count { !it.isMe } ?: 0) > 1
     Column(Modifier.fillMaxSize().imePadding()) {

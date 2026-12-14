@@ -72,7 +72,7 @@ sealed interface Change {
     data class ChatChanged(val chatId: String) : Change
 
     /** Someone else's message arrived. */
-    data class MessageReceived(val chatId: String, val message: Message) : Change
+    data class MessageReceived(val chatId: String, val message: Message, val chatName: String = "") : Change
 }
 
 /** Why a command didn't work. [reason] is for developers, not users. */
@@ -87,6 +87,9 @@ class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reaso
 
         /** The rules don't allow it (e.g. not everyone has met everyone). */
         NOT_ALLOWED,
+
+        /** Someone's phone is needed and didn't answer; the reason says whose. */
+        OUT_OF_REACH,
 
         /** The meeting code was wrong, too old or already used. */
         MEETING_FAILED,

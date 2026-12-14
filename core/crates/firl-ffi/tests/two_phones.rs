@@ -126,7 +126,9 @@ async fn two_phones_meet_chat_and_restart() {
     let got = b
         .log
         .wait("message", |e| match e {
-            Event::MessageReceived { chat_id, message } => Some((chat_id.clone(), message.clone())),
+            Event::MessageReceived {
+                chat_id, message, ..
+            } => Some((chat_id.clone(), message.clone())),
             _ => None,
         })
         .await;
@@ -334,6 +336,13 @@ async fn names_for_people_stay_on_the_phone() {
     // Someone removed is still who the old chat was with.
     b.node.leave_chat(b.node.chats()[0].id.clone()).unwrap();
     assert_eq!(b.node.chats()[0].name, theirs);
+    b.node.stop().await;
+    let away = a.node.add_member(
+        a.node.create_chat("x".into(), vec![]).await.unwrap().id,
+        bob.id.clone(),
+    );
+    let who = "Bob the builder".to_string();
+    assert_eq!(away.await, Err(FirlError::OutOfReach { who }));
     let nobody = a.node.rename_contact("00".into(), "x".into());
     assert_eq!(nobody, Err(FirlError::NotFound));
 }

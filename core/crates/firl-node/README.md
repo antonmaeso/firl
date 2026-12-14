@@ -75,6 +75,9 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - 🔒 A name given to a contact stays on this phone, through restarts and meeting again (`a_name_given_to_a_contact_stays_on_this_phone`), and holds no invisible characters (`names_are_one_visible_line`).
 - Unread counts survive a restart, skip one's own and locked messages, and are told to nobody (`unread_messages_are_counted_until_read`, `locked_messages_are_not_unread`).
 - A message is delivered to someone only once their phone said it has it (`a_message_is_delivered_once_their_phone_has_it`); asking ends by itself (`checking_deliveries_comes_to_an_end`). 🔒 A false claim counts only for messages that exist (`a_false_claim_counts_only_for_what_exists`).
+- `catch_up` finds news nobody told this phone about (`catching_up_needs_no_poke`); a delivery check asks only who fetched, not who is away (`a_delivery_check_asks_only_who_fetched`).
+- Someone out of reach is reported as that (`NodeError::OutOfReach`), never as a stranger (`a_phone_out_of_reach_isnt_a_stranger`).
+- Notes end with the same people as the group, also where an unfriending raced an add (`notes_agree_with_who_is_in_the_group`).
 - 🔒 Notes are the same on every phone and never say that someone left because of an unfriending (`notes_say_who_came_and_went`).
 - 🔒 A removed person gets no MetCerts and can't invite this phone (`a_removed_person_cant_start_a_chat_or_ask_for_proofs`). Only their signer's unfriend counts (`a_forged_unfriend_removes_nobody`), codes from before it don't undo it (`a_code_from_before_the_removal_doesnt_undo_it`), and it doesn't count against a later meeting (`meeting_again_makes_them_contacts_again`).
 

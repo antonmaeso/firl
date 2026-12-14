@@ -44,6 +44,7 @@ fun Throwable.forPeople(): String = when (this) {
         FirlProblem.Kind.CANNOT_START -> "Couldn't start: $reason"
         FirlProblem.Kind.NOT_FOUND -> "Not found"
         FirlProblem.Kind.NOT_ALLOWED -> "Not allowed: $reason"
+        FirlProblem.Kind.OUT_OF_REACH -> "$reason's phone can't be reached right now. Try again when it's online"
         FirlProblem.Kind.MEETING_FAILED -> "Meeting failed: $reason"
         FirlProblem.Kind.CATCHING_UP -> "Catching up, try again in a moment"
         FirlProblem.Kind.FAILED -> "Something went wrong: $reason"

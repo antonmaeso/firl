@@ -60,6 +60,12 @@ pub enum FirlError {
         /// What went wrong.
         reason: String,
     },
+    /// Someone's phone didn't answer, and only it can show whom they met.
+    /// Try again when it's online.
+    OutOfReach {
+        /// The name this phone shows for them.
+        who: String,
+    },
     /// This phone must first get back its own earlier messages. It's
     /// catching up: try again soon.
     CatchingUp,
@@ -77,6 +83,7 @@ impl std::fmt::Display for FirlError {
             FirlError::NotFound => f.write_str("not found"),
             FirlError::NotAllowed { reason } => write!(f, "not allowed: {reason}"),
             FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
+            FirlError::OutOfReach { who } => write!(f, "{who}'s phone can't be reached"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
@@ -113,6 +120,10 @@ fn explain(node: &Node, e: NodeError) -> FirlError {
         }
         NodeError::Compose(ComposeError::Rules(Reject::AlreadyMember(a))) => {
             format!("{} is already in this chat", person(node, a).name)
+        }
+        NodeError::OutOfReach(k) => {
+            let who = person(node, k).name;
+            return FirlError::OutOfReach { who };
         }
         _ => return e.into(),
     };
@@ -244,6 +255,8 @@ pub enum Event {
     MessageReceived {
         /// The chat's id.
         chat_id: String,
+        /// The chat's name, so a notification needs no query.
+        chat_name: String,
         /// The message.
         message: Message,
     },
@@ -361,6 +374,7 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
         watch::Event::ChatChanged(g) => Event::ChatChanged { chat_id: hex(&g.0) },
         watch::Event::MessageReceived(g, line) => Event::MessageReceived {
             chat_id: hex(&g.0),
+            chat_name: chat_name(node, g, node.group(g)?.name()),
             message: message(node, &node.reached(g), line),
         },
     })
@@ -517,13 +531,14 @@ impl FirlNode {
         }
         let (phone, watcher) = (self.phone.clone(), self.watcher.clone());
         background.push(RUNTIME.spawn(async move {
-            phone.sync_all().await;
             loop {
                 phone.step().await;
                 tokio::time::sleep(TICK).await;
             }
         }));
-        // Apart, so waiting for someone who is away doesn't delay these.
+        // Apart, so waiting for someone who is away doesn't delay messages.
+        let waking = self.phone.clone();
+        background.push(RUNTIME.spawn(async move { waking.catch_up().await }));
         let retrying = self.phone.clone();
         background.push(RUNTIME.spawn(async move {
             loop {
@@ -552,6 +567,18 @@ impl FirlNode {
                 tokio::time::sleep(TICK / 4).await;
             }
         }));
+    }
+
+    /// Asks everyone in reach for news now, and returns once they answered
+    /// or a limit passed. For a phone that slept: while this process was
+    /// stopped nobody could tell it anything. [`FirlNode::start`] does it too.
+    pub async fn catch_up(&self) -> Result<(), FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            phone.catch_up().await;
+            Ok(())
+        })
+        .await
     }
 
     /// Stops the background work and the network. Everything is already

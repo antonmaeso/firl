@@ -60,11 +60,13 @@ import dev.firl.domain.Person
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.TouchState
+import kotlinx.coroutines.Dispatchers
 
 /** Touch phones and confirm. Codes (QR or pasted) are one tap away, or shown when there is no NFC. */
 @Composable
 fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch, onDone: () -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     val touch = phoneTouch.rememberTouch(model::codeForTouch, model::touched, model::touchFailed)
     var codes by rememberSaveable { mutableStateOf(false) }
     val buzz = LocalHapticFeedback.current
