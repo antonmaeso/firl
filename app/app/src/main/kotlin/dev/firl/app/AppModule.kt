@@ -1,5 +1,6 @@
 package dev.firl.app
 
+import dev.firl.domain.Announcer
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatViewModel
@@ -12,9 +13,11 @@ import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
 import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
+import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import dev.firl.platform.android.AndroidNotifier
 import dev.firl.platform.android.FilesFolder
 import dev.firl.platform.android.NfcTouch
 import dev.firl.platform.android.PrefsSettings
@@ -29,7 +32,9 @@ val appModule = module {
     single<AppFolder> { FilesFolder(androidContext()) }
     single<QrScanner> { ZxingQrScanner() }
     single<PhoneTouch> { NfcTouch() }
+    single<Notifier> { AndroidNotifier(androidContext()) }
     single { PhoneSession(get()) }
+    single { Announcer(get()) }
     // Screens after set-up only: the phone is open by then.
     factory<Messenger> { get<PhoneSession>().require() }
     viewModel { SetupViewModel(get(), get()) }
