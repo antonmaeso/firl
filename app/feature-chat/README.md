@@ -9,7 +9,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
 - `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; contact count, buttons to meet and start a chat, what to do before meeting anyone; reads again on every change.
-- `ChatScreen` + `ChatViewModel`: messages oldest first (locked ones say so), sending; marks them read while the chat is on the screen; reads again when this chat changes.
+- `ChatScreen` + `ChatViewModel`: messages oldest first with their times, under a heading per day (locked ones say so), sending; marks them read while the chat is on the screen; reads again when this chat changes.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
@@ -39,7 +39,7 @@ Commands: send, mark read. Listens to every `Change`.
 Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
-- `src/test`: ``ChatViewModelsTest`` against `FakeMessenger` (`:testing`).
+- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); `ChatItemsTest`: days and titles.
 - Run: `cd app && ./gradlew :feature-chat:test`.
 
 ## Related flows & ADRs
