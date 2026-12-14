@@ -1252,6 +1252,26 @@ fn leaving_a_group_reaches_the_others_and_can_be_undone() {
     assert!(!hers.contains(&"without her".to_string()), "{hers:?}");
 }
 
+/// Someone who leaves, is added again and leaves again tells everyone at
+/// once, also those who heard of the first time through someone else.
+#[test]
+fn leaving_again_is_told_at_once() {
+    let (sim, g) = group_of_three();
+    for round in 0..3 {
+        sim.later(5);
+        sim.d(2).leave(g).unwrap();
+        sim.settle();
+        for i in 0..2 {
+            let left = [sim.id(0), sim.id(1)].into();
+            assert_eq!(members(&sim, i, g), left, "round {round}, phone {i}");
+        }
+        sim.later(5);
+        block_on(sim.d(0).add_member(g, sim.id(2))).unwrap();
+        sim.settle();
+        assert_eq!(members(&sim, 2, g).len(), 3, "round {round}");
+    }
+}
+
 #[test]
 fn leaving_an_unknown_group_is_an_error() {
     let sim = Sim::new(1);

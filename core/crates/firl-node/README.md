@@ -71,7 +71,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Meeting codes expire (`a_stale_meeting_code_is_refused`). Hour-long test codes don't compile in a release build (`scripts/check-test-codes.sh`), are refused by other builds (`a_normal_build_refuses_a_test_code`) and don't stretch normal codes (`a_relabelled_code_is_refused_by_its_owner`).
 
 - Removing a contact leaves the shared groups and no others, works offline and survives a restart (`removing_a_contact_leaves_the_shared_groups_only`, `someone_out_of_reach_hears_later_also_after_a_restart`, `someone_who_missed_it_hears_when_they_write`, `a_new_group_with_a_removed_person_is_left`).
-- Leaving a group works offline and survives a restart, changes no friendship, and can be undone by a member (`leaving_a_group_reaches_the_others_and_can_be_undone`).
+- Leaving a group works offline and survives a restart, changes no friendship, and can be undone by a member (`leaving_a_group_reaches_the_others_and_can_be_undone`). Leaving again is told at once too (`leaving_again_is_told_at_once`).
 - 🔒 A name given to a contact stays on this phone, through restarts and meeting again (`a_name_given_to_a_contact_stays_on_this_phone`), and holds no invisible characters (`names_are_one_visible_line`).
 - Unread counts survive a restart, skip one's own and locked messages, and are told to nobody (`unread_messages_are_counted_until_read`, `locked_messages_are_not_unread`).
 - A message is delivered to someone only once their phone said it has it (`a_message_is_delivered_once_their_phone_has_it`); asking ends by itself (`checking_deliveries_comes_to_an_end`). 🔒 A false claim counts only for messages that exist (`a_false_claim_counts_only_for_what_exists`).
