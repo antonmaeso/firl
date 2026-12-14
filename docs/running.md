@@ -15,6 +15,7 @@ Install only what the section you want needs.
 | Everything in Rust | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` (then open a new terminal) |
 | The encrypted database (`firl-store-sqlcipher`) | A C compiler, `perl` and `make` (already on macOS with the Xcode command-line tools, and on most Linux). The first build compiles OpenSSL and SQLCipher from source and takes a minute or two |
 | Doc checks | Python 3.9+ (already on macOS and most Linux) |
+| Fuzzing (roadmap 1.11) | `rustup toolchain install nightly --profile minimal` and `cargo install cargo-fuzz` (nightly is for fuzzing only) |
 | Faster test runner (optional; CI uses it) | `cargo install cargo-nextest --locked` |
 | Spike S1 on the desktop | A JDK 17+ and Gradle: `brew install gradle` (Mac) or `sdk install gradle` (Linux, via SDKMAN). The spike builds with Java 21: Gradle downloads it if it is missing (or `brew install --cask temurin@21`) |
 | The Android app (`app/`) | Android Studio + NDK, Rust's Android targets, `cargo-ndk`, `adb` and Java on `PATH` (§5, One-time setup) |
@@ -49,6 +50,16 @@ in the seeded release build, spread over every CPU (about 5 minutes on 4).
 CI runs them nightly, on pushes to `main` and by hand (`properties` workflow):
 ```bash
 scripts/property-runs.sh
+```
+
+The fuzz targets (roadmap 1.11; their own workspace in `core/fuzz`): on
+stable, over their seeds and saved crashes (seconds); with nightly, fuzzing
+each target for 60 s, or an hour each (`docs/testing.md`, "Fuzzing"):
+```bash
+cd core/fuzz && cargo test --release
+```
+```bash
+scripts/fuzz.sh            # scripts/fuzz.sh 3600 for the 1-hour runs
 ```
 
 If `gen-deps.py --check` fails, regenerate the graph and commit it:

@@ -56,6 +56,7 @@ None.
 - Unit tests and known-answer vectors in `src/lib.rs`.
 - Property tests in `tests/properties.rs` (256 random cases each).
 - Recovery key in `tests/recovery.rs`: official BIP39 vectors, wordlist hash, pinned derived key (computed independently), typos/checksum, QR damage, agreement with the `bip39` crate (64 cases).
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `crypto` (key and signature parsing, `verify`) and `recovery` (the 24 words and the recovery QR payload); `docs/testing.md`, "Fuzzing".
 - Run: `cd core && cargo nextest run -p firl-crypto`.
 
 ## Related flows & ADRs
