@@ -93,6 +93,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs

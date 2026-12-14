@@ -1,0 +1,45 @@
+# Roadmap 1.11: every fuzz target for longer than the main CI's 60 s. Each
+# target is its own job, so they run side by side. Nightly with 10 minutes
+# each; by hand with any length (3600 s is the roadmap's bar: "each runs 1
+# hour with no crashes"; a job may take up to 6 hours, build included).
+name: fuzz
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds per target"
+        default: "3600"
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [frame, packet, sync, meet_code, recovery, crypto, direct, node_packet, store_load]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # The corpus grows from one night to the next.
+      - uses: actions/cache@v4
+        with:
+          path: core/fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - run: scripts/fuzz.sh ${{ inputs.seconds || '600' }} ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: core/fuzz/artifacts/${{ matrix.target }}

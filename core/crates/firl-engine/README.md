@@ -86,6 +86,11 @@ None yet (the node will wrap these in commands/events).
   and the asker takes them only from the phone asked, about the group asked
   (`only_the_asker_opens_a_reply_from_the_phone_asked`; prototype
   `sync_replies_hide_membership_from_passing_phones`).
+- Malformed sync input never makes a phone panic (found by fuzzing, roadmap
+  1.11): a backwards `Fetch` gets an empty answer
+  (`a_backwards_fetch_gets_an_empty_answer`), a message numbered 0 waits
+  (`a_message_numbered_zero_is_admitted_without_panicking`). A summary
+  claiming huge numbers still costs time and memory in proportion (K47).
 - Sync answers only current members of the group (`only_members_are_answered`);
   a former member is refused with the messages that put them out, and an
   empty or unrelated proof never makes a phone think it's out
@@ -120,9 +125,12 @@ None yet (the node will wrap these in commands/events).
   sender, replay, missing sessions and re-sharing their keys once a session
   appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (11): replies opened only by the asker, only from the phone asked, only for the group asked; no session, no reply; refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
+- `tests/sync.rs` (13): replies opened only by the asker, only from the phone asked, only for the group asked; no session, no reply; refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
   only members answered, waiting list limited per author and per group,
-  far-future messages held back.
+  far-future messages held back, malformed requests and numbers (1.11).
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `sync` (requests, replies,
+  summaries, the planner) and `direct` (Olm and Megolm input, saved
+  sessions); `docs/testing.md`, "Fuzzing".
 - Scenarios in `core/crates/firl-prototype/tests/encryption.rs` and
   `tests/scenarios.rs` (sync).
 - Run: `cd core && cargo nextest run -p firl-engine`.

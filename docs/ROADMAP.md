@@ -60,7 +60,7 @@ and its findings go to `known-issues.md` and the Gate 1 review.
 | B.4 | `firl-store-sqlcipher` for `aarch64-linux-android` (K27); dev-only fallback store if it fails. Since B.3 the app already opens its state in this store (`firl_node::host::open_dev_phone`) and CI builds it for Android; left: see it on a phone (manual case B9) and close K27 | Builds and keeps state across restarts on a phone |
 
 ### Deferred until after the prototype
-1.10's 10k-run gate, 1.11, the full 1.12 review, the Gate 1 review decisions
+1.10's 10k-run gate, 1.11, the Gate 1 review decisions
 (K1, K8, K12, K29, K31), 2.2–2.5, 2.7–2.8, spikes S2/S4/S5, push and the
 remaining Phase 3 screens. Then the order above resumes: finish Phase 1 and
 Gate 1, then Phase 2 and Gate 2, then Phase 3 on top of the shell. Dev-only

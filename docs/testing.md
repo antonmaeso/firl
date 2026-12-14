@@ -55,6 +55,51 @@ randomness still varies (K19); for an exact replay, run the seeded build:
 FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
 ```
 
+### Fuzzing (roadmap 1.11)
+Every decoder has a fuzz target in `core/fuzz` (its README lists them):
+records and packets from other phones, sync requests and replies, pasted
+meeting codes, the recovery QR payload and words, keys and signatures, Olm
+and Megolm messages, and a damaged store. No input may make one panic, hang
+(over 10 s) or use over 2 GB. cargo-fuzz needs nightly Rust, once:
+```bash
+rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz
+```
+Every target for 60 s each, or longer, or only some:
+```bash
+scripts/fuzz.sh
+scripts/fuzz.sh 3600                 # the roadmap's bar: 1 hour each, ~9 hours
+scripts/fuzz.sh 600 sync node_packet
+cd core && cargo +nightly fuzz run sync -- -max_total_time=3600   # one by hand
+```
+For the 1-hour runs, run targets side by side on a spare machine (one
+`scripts/fuzz.sh 3600 <target>` per CPU), or start the `fuzz` workflow in
+GitHub Actions by hand with 3600 seconds (its jobs run in parallel). The
+script writes seeds from real traffic to `core/fuzz/corpus/<target>/` first
+and keeps what the fuzzer finds there. A crash stops it and saves the input
+in `core/fuzz/artifacts/<target>/`; replay it with
+`cargo +nightly fuzz run <target> <file>`. Fix it like any bug (a failing test
+first), then keep the input in `core/fuzz/regressions/<target>/` so it is
+replayed from then on. A crash in a consensus-critical crate whose fix would
+change which bytes are accepted is not fixed: it goes to
+`docs/known-issues.md`.
+
+Without nightly, the targets still run on their seeds and mutations of them,
+and on every saved crash (CI does this on every push, then fuzzes each target
+for 60 s; the nightly `fuzz` workflow gives each 10 minutes):
+```bash
+cd core/fuzz && cargo test --release
+```
+Speed (one CPU, with AddressSanitizer, 2026-12-14): `frame`, `packet`,
+`meet_code` and `recovery` run 500,000 to 1,000,000 inputs a minute;
+`crypto`, `direct` and `sync` about 100,000 (signature checks, Olm);
+`store_load` and `node_packet`, which reopen a whole phone for every input,
+about 20,000 and 5,000.
+
+Found so far: a member's sync `Fetch` running backwards crashed the phone
+asked, and a message numbered 0 panicked builds that check overflow; both
+fixed in `firl-rules` without changing which messages are accepted. A
+summary claiming huge message numbers still makes the planner slow (K47).
+
 ## Kotlin against the real core
 ```bash
 scripts/test-ffi.sh

@@ -48,6 +48,38 @@ jobs:
           workspaces: core -> target/seeded
       - run: scripts/sim-seeded.sh
 
+  fuzz:
+    name: Fuzz targets, short runs (roadmap 1.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # Its own workspace, so the core's checks don't cover it.
+      - run: cargo +stable fmt --all -- --check
+        working-directory: core/fuzz
+      - run: cargo +stable clippy --all-targets -- -D warnings
+        working-directory: core/fuzz
+      # Seeds, mutations of them and every saved crash, on stable.
+      - run: cargo +stable test --release
+        working-directory: core/fuzz
+      # Then each target for 60 s (the 1-hour runs: the `fuzz` workflow).
+      - run: scripts/fuzz.sh 60
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: core/fuzz/artifacts
+
   ffi:
     name: Kotlin calls the real core (ADR 0035)
     runs-on: ubuntu-latest
