@@ -981,6 +981,7 @@ docs/
     records.md                 every signed record: fields, who signs, checks
   adr/NNNN-title.md            architecture decision records (18.4)
   threat-model.md
+  gate1-review.md              Gate 1: every decided rule, its code and tests; decisions due
   testing.md                   how to run every test level (section 19)
   templates/                   module README + ADR templates
 <every crate and Gradle module>/README.md   (18.2)

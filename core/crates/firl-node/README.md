@@ -84,6 +84,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Someone out of reach is reported as that (`NodeError::OutOfReach`), never as a stranger (`a_phone_out_of_reach_isnt_a_stranger`).
 - Notes end with the same people as the group, also where an unfriending raced an add (`notes_agree_with_who_is_in_the_group`).
 - 🔒 Notes are the same on every phone and never say that someone left because of an unfriending (`notes_say_who_came_and_went`).
+- 🔒 Proofs hold only MetCerts with the people asked about (`proofs_are_only_about_the_people_asked_about`).
 - 🔒 A removed person gets no MetCerts and can't invite this phone (`a_removed_person_cant_start_a_chat_or_ask_for_proofs`). Only their signer's unfriend counts (`a_forged_unfriend_removes_nobody`), codes from before it don't undo it (`a_code_from_before_the_removal_doesnt_undo_it`), and it doesn't count against a later meeting (`meeting_again_makes_them_contacts_again`).
 
 ## Errors
@@ -93,6 +94,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
 - `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU (`firl_ports::MemoryPipeNet`).
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 

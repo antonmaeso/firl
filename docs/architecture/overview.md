@@ -43,6 +43,7 @@ Rust core
 | `firl-ffi` | existing (prototype API, ADR 0035; fast track B.2) | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
 | `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4) | no | terminal client |
+| `firl-fuzz` (`core/fuzz`) | existing (roadmap 1.11; own workspace, never shipped) | no | fuzz targets for every decoder |
 | `firl-wake-server` | planned | no | stateless wake-up server |
 
 Android modules (`app/`, `docs/PLAN.md` 17.5; dev-only prototype, ADR 0036):
