@@ -1287,3 +1287,61 @@ fn a_name_given_to_a_contact_stays_on_this_phone() {
     assert_eq!(name(&sim), "Bob", "removed and met again");
     assert_eq!(sim.d(0).node().rename(bob, "  ").unwrap(), first);
 }
+
+// ───────────────────────── unread ─────────────────────────
+
+/// Others' messages count as unread until marked, also after a restart;
+/// one's own never do.
+#[test]
+fn unread_messages_are_counted_until_read() {
+    let (mut sim, g) = group_of_three();
+    let sum = |sim: &Sim, i: usize| sim.d(i).node().summary(g).unwrap();
+    let empty = sum(&sim, 1);
+    assert!(empty.last.is_none() && empty.unread == 0 && empty.at > 0);
+    for (i, text) in [(0, "one"), (0, "two"), (2, "three")] {
+        sim.later(5);
+        block_on(sim.d(i).send(g, text)).unwrap();
+        sim.settle();
+    }
+    let now = sum(&sim, 1);
+    let last = now.last.unwrap();
+    assert_eq!(last.text.as_deref(), Some("three"));
+    assert_eq!((last.author, now.at), (sim.id(2), last.sent_at));
+    assert_eq!(now.unread, 3);
+    assert_eq!(sum(&sim, 0).unread, 1, "not her own");
+
+    sim.d(1).node().mark_read(g).unwrap();
+    assert_eq!(sum(&sim, 1).unread, 0);
+    sim.restart(1);
+    assert_eq!(sum(&sim, 1).unread, 0, "kept");
+    assert_eq!(sum(&sim, 2).unread, 2, "each phone has its own count");
+    sim.later(5);
+    block_on(sim.d(0).send(g, "four")).unwrap();
+    sim.settle();
+    assert_eq!(sum(&sim, 1).unread, 1);
+}
+
+/// What was written before someone joined stays locked for them, and isn't
+/// "unread".
+#[test]
+fn locked_messages_are_not_unread() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let g = block_on(sim.d(0).create_group("pals", &[sim.id(1)])).unwrap();
+    sim.settle();
+    block_on(sim.d(0).send(g, "before")).unwrap();
+    sim.settle();
+    block_on(sim.d(0).add_member(g, sim.id(2))).unwrap();
+    sim.settle();
+    let s = sim.d(2).node().summary(g).unwrap();
+    assert_eq!((s.unread, s.last.unwrap().text), (0, None));
+    sim.d(2).node().mark_read(g).unwrap();
+    sim.later(5);
+    block_on(sim.d(1).send(g, "welcome")).unwrap();
+    sim.settle();
+    assert_eq!(sim.d(2).node().summary(g).unwrap().unread, 1);
+    let unknown = sim.d(2).node().mark_read(GroupId([7; 32]));
+    assert_eq!(unknown, Err(firl_node::NodeError::UnknownGroup));
+}

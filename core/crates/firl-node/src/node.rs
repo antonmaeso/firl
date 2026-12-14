@@ -196,7 +196,9 @@ pub struct Node {
     pub(crate) removed: BTreeMap<PublicKey, Removed>,
     /// Members who still have to hear that this phone left their group.
     pub(crate) farewells: BTreeSet<(GroupId, PublicKey)>,
-    /// Of those, the ones the driver wasn't told about yet. Not saved.
+    /// Up to which of an author's messages in a group the owner has read.
+    pub(crate) read: BTreeMap<(GroupId, PublicKey), u64>,
+    /// Of the farewells, the ones the driver wasn't told about yet. Not saved.
     pub(crate) new_farewells: Vec<(GroupId, PublicKey)>,
     pub(crate) groups: BTreeMap<GroupId, Group>,
     /// This phone's own last message number in each group, kept durably
@@ -234,6 +236,7 @@ impl Node {
             removed: BTreeMap::new(),
             farewells: BTreeSet::new(),
             new_farewells: Vec::new(),
+            read: BTreeMap::new(),
             groups: BTreeMap::new(),
             own_seq: BTreeMap::new(),
             outbox: BTreeMap::new(),

@@ -23,6 +23,7 @@ One look for every screen, and components more than one feature needs.
 - `NoteCard`, `DevNote`, `StatusChip`: an explanation, something only the dev build does, a state.
 - `WideButton`, `WideOutlinedButton`: a screen's choices, full width.
 - `FirlIcons`: the mockups' line icons.
+- `shortWhen`, `timeOf`: a time as short as it can be said (`TimesTest`).
 - `ProblemText`: an error line.
 
 **Not responsible for:**
@@ -34,7 +35,7 @@ One look for every screen, and components more than one feature needs.
 `BarAction(text, onClick)`, `MessageBubble(text, mine, author)`, `Avatar(name)`,
 `QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `Steps(names, at)`,
 `NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `WideButton(…)`,
-`WideOutlinedButton(…)`, `FirlIcons`, `ProblemText(problem)`; the
+`WideOutlinedButton(…)`, `FirlIcons`, `ProblemText(problem)`, `shortWhen(atSecs)`, `timeOf(atSecs)`; the
 palette (`FirlPalette`, `FirlLightScheme`, `FirlDarkScheme`) and `FirlTypography`.
 
 Look: the "Navy, maroon and gold" page of the UI mockups (design canvas).

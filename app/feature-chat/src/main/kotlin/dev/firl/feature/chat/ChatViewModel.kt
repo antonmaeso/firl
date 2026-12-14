@@ -33,6 +33,9 @@ class ChatViewModel(
 ) : ViewModel() {
     private val state = MutableStateFlow(ChatState())
 
+    /** Is the chat on the screen, with the phone awake? */
+    private var seen = false
+
     /** The screen's state. */
     val ui: StateFlow<ChatState> = state.asStateFlow()
 
@@ -56,9 +59,16 @@ class ChatViewModel(
         try {
             val (chat, messages) = withContext(io) { messenger.chat(chatId) to messenger.messages(chatId) }
             state.update { it.copy(chat = chat, messages = messages) }
+            if (seen) withContext(io) { messenger.markRead(chatId) }
         } catch (e: Exception) {
             state.update { it.copy(problem = e.forPeople()) }
         }
+    }
+
+    /** The chat came on the screen or left it. Only what is seen counts as read. */
+    fun shown(seen: Boolean) {
+        this.seen = seen
+        if (seen) viewModelScope.launch { reload() }
     }
 
     /** The message field changed. */

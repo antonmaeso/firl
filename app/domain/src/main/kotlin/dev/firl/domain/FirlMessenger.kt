@@ -28,7 +28,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override fun removeContact(id: String) = translate { node.removeContact(id) }
 
-    override fun chats(): List<Chat> = node.chats().map { it.toDomain() }.sortedBy { it.name.lowercase() }
+    override fun chats(): List<Chat> = node.chats().map { it.toDomain() }
+        .sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
 
     override fun chat(chatId: String): Chat? = chats().firstOrNull { it.id == chatId }
 
@@ -43,6 +44,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
     override suspend fun addMember(chatId: String, personId: String) = translate { node.addMember(chatId, personId) }
 
     override fun leaveChat(chatId: String) = translate { node.leaveChat(chatId) }
+
+    override fun markRead(chatId: String) = translate { node.markRead(chatId) }
 
     override suspend fun send(chatId: String, text: String) = translate { node.send(chatId, text) }
 
@@ -70,7 +73,15 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
 
 internal fun CorePerson.toDomain() = Person(id = id, name = name, isMe = isMe)
 
-internal fun CoreChat.toDomain() = Chat(id = id, name = name, members = members.map { it.toDomain() }, active = active)
+internal fun CoreChat.toDomain() = Chat(
+    id = id,
+    name = name,
+    members = members.map { it.toDomain() },
+    active = active,
+    last = last?.toDomain(),
+    unread = unread.toInt(),
+    lastAtSecs = lastAt.toLong(),
+)
 
 internal fun CoreMessage.toDomain() =
     Message(id = id, author = author.toDomain(), sentAtSecs = sentAt.toLong(), text = text)

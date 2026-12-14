@@ -139,6 +139,13 @@ pub struct Chat {
     pub members: Vec<Person>,
     /// Is this phone's owner still in it? If not, it's read-only.
     pub active: bool,
+    /// The last message.
+    pub last: Option<Message>,
+    /// How many of the others' messages haven't been read here.
+    pub unread: u32,
+    /// When the last message was sent or, without one, when something last
+    /// happened here, in unix seconds.
+    pub last_at: u64,
 }
 
 /// A message in a chat.
@@ -237,14 +244,23 @@ fn chat_name(node: &Node, id: GroupId, given: Option<&str>) -> String {
     }
 }
 
-fn chat(node: &Node, id: GroupId) -> Option<Chat> {
-    let g = node.group(id)?;
+fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
+    let me = node.id();
     // An empty copy while a first sync runs isn't a chat yet.
-    g.was_named(node.id()).then(|| Chat {
+    if !node.group(id)?.was_named(me) {
+        return None;
+    }
+    let summary = node.summary(id).ok()?;
+    let node = &*node;
+    let g = node.group(id)?;
+    Some(Chat {
         id: hex(&id.0),
         name: chat_name(node, id, g.name()),
         members: g.active_members().iter().map(|k| person(node, k)).collect(),
-        active: g.is_active(node.id()),
+        active: g.is_active(me),
+        last: summary.last.map(|l| message(node, l)),
+        unread: summary.unread,
+        last_at: summary.at,
     })
 }
 
@@ -258,7 +274,7 @@ fn message(node: &Node, line: ChatLine) -> Message {
     }
 }
 
-fn event(node: &Node, e: watch::Event) -> Option<Event> {
+fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
     Some(match e {
         watch::Event::ContactAdded(k) => Event::ContactAdded {
             contact: person(node, &k),
@@ -341,8 +357,12 @@ impl FirlNode {
 
     /// Every chat, in no particular order.
     pub fn chats(&self) -> Vec<Chat> {
-        let node = self.phone.node();
-        node.groups().filter_map(|(g, _)| chat(&node, *g)).collect()
+        let mut node = self.phone.node();
+        let groups: Vec<GroupId> = node.groups().map(|(g, _)| *g).collect();
+        groups
+            .into_iter()
+            .filter_map(|g| chat(&mut node, g))
+            .collect()
     }
 
     /// A chat's messages, in the order every phone shows them.
@@ -351,6 +371,13 @@ impl FirlNode {
         let mut node = self.phone.node();
         let lines = node.messages(group)?;
         Ok(lines.into_iter().map(|l| message(&node, l)).collect())
+    }
+
+    /// The owner saw everything in this chat that can be read now: none of it
+    /// counts as unread any more. Nobody is told. Writes to the database.
+    pub fn mark_read(&self, chat_id: String) -> Result<(), FirlError> {
+        let group = self.group(&chat_id)?;
+        Ok(self.phone.node().mark_read(group)?)
     }
 
     /// Starts a chat with contacts. Everyone must have met everyone. `name`
@@ -369,7 +396,7 @@ impl FirlNode {
         run(async move {
             let made = phone.create_group(&name, &members).await;
             let g = made.map_err(|e| explain(&phone.node(), e))?;
-            let made = chat(&phone.node(), g);
+            let made = chat(&mut phone.node(), g);
             made.ok_or(FirlError::NotFound)
         })
         .await
@@ -433,7 +460,7 @@ impl FirlNode {
                     let changes = w.changes(&mut node);
                     changes
                         .into_iter()
-                        .filter_map(|e| event(&node, e))
+                        .filter_map(|e| event(&mut node, e))
                         .collect()
                 };
                 // No lock is held here: the listener may call back.

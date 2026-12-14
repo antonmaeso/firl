@@ -54,7 +54,7 @@ class FakeMessenger : Messenger {
         }
     }
 
-    override fun chats() = chats.sortedBy { it.name.lowercase() }
+    override fun chats() = chats.sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
     override fun chat(chatId: String) = chats.firstOrNull { it.id == chatId }
     override fun messages(chatId: String): List<Message> =
         messages[chatId]?.toList() ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
@@ -78,6 +78,11 @@ class FakeMessenger : Messenger {
     override fun leaveChat(chatId: String) {
         refuse?.let { throw it }
         chats.replaceAll { if (it.id == chatId) it.copy(members = it.members - me, active = false) else it }
+    }
+
+    override fun markRead(chatId: String) {
+        refuse?.let { throw it }
+        chats.replaceAll { if (it.id == chatId) it.copy(unread = 0) else it }
     }
 
     override suspend fun send(chatId: String, text: String) {

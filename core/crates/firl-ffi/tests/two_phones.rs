@@ -133,6 +133,12 @@ async fn two_phones_meet_chat_and_restart() {
     assert_eq!(got.0, chat.id);
     assert_eq!(got.1.text.as_deref(), Some("hello bob 🦀"));
     assert_eq!(got.1.author.id, a.node.me().id);
+    let listed = &b.node.chats()[0];
+    assert_eq!((listed.last.as_ref(), listed.unread), (Some(&got.1), 1));
+    assert_eq!(listed.last_at, got.1.sent_at);
+    b.node.mark_read(chat.id.clone()).unwrap();
+    assert_eq!(b.node.chats()[0].unread, 0);
+    assert_eq!(b.node.mark_read("00".into()), Err(FirlError::NotFound));
     b.node
         .send(chat.id.clone(), "hi alice".into())
         .await

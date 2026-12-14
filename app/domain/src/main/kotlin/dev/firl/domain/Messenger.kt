@@ -28,7 +28,7 @@ interface Messenger {
      */
     fun removeContact(id: String)
 
-    /** Every chat, by name. */
+    /** Every chat, the latest first. */
     fun chats(): List<Chat>
 
     /** One chat, or null. */
@@ -48,6 +48,9 @@ interface Messenger {
 
     /** Leaves a chat: it stays, read-only. Works without a network. */
     fun leaveChat(chatId: String)
+
+    /** Everything in a chat that can be read was seen: it's no longer unread. Nobody is told. */
+    fun markRead(chatId: String)
 
     /** Sends [text] to a chat. */
     suspend fun send(chatId: String, text: String)
