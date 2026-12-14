@@ -25,11 +25,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
+import kotlinx.coroutines.Dispatchers
 
 /** Choose people and a name; [onCreated] opens the new chat. [onBack] shows a back arrow. */
 @Composable
 fun NewGroupScreen(model: NewGroupViewModel, onBack: (() -> Unit)? = null, onCreated: (chatId: String) -> Unit) {
-    val ui by model.ui.collectAsStateWithLifecycle()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(ui.createdId) { ui.createdId?.let(onCreated) }
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("New chat", onBack = onBack)
