@@ -9,6 +9,7 @@ import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.Unsent as CoreUnsent
 
 /**
  * [Messenger] over the real core. Built against the dev library: meeting by
@@ -48,6 +49,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
     override fun markRead(chatId: String) = translate { node.markRead(chatId) }
 
     override suspend fun send(chatId: String, text: String) = translate { node.send(chatId, text) }
+
+    override fun discardUnsent(chatId: String, messageId: String) = translate { node.discardUnsent(chatId, messageId) }
 
     override fun meetCode(): String = translate { node.meetCode() }
 
@@ -89,7 +92,14 @@ internal fun CoreMessage.toDomain() =
         author = author.toDomain(),
         sentAtSecs = sentAt.toLong(),
         text = text,
-        delivery = delivery?.let { Delivery(it.reached.toInt(), it.members.toInt()) },
+        delivery = delivery?.let { d ->
+            Delivery(d.reached.toInt(), d.members.toInt(), d.have.map { it.toDomain() }, d.waiting.map { it.toDomain() })
+        },
+        unsent = when (unsent) {
+            null -> null
+            CoreUnsent.QUEUED -> Unsent.QUEUED
+            CoreUnsent.REFUSED -> Unsent.REFUSED
+        },
     )
 
 internal fun Event.toChange(): Change = when (this) {

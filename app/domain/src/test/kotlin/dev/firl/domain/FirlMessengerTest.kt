@@ -15,6 +15,7 @@ import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.Unsent as CoreUnsent
 
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
@@ -25,7 +26,7 @@ private class FakeNode : FirlNodeInterface {
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
     var refuse: FirlException? = null
-    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null), 1u, 1_800_000_000uL)
+    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), 1u, 1_800_000_000uL)
 
     val calls = mutableListOf<String>()
     override suspend fun addMember(chatId: String, contactId: String) {
@@ -57,7 +58,7 @@ private class FakeNode : FirlNodeInterface {
         if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
-        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null), CoreMessage("m2", ANA, 1_800_000_001uL, null, null))
+        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), CoreMessage("m2", ANA, 1_800_000_001uL, null, null, null))
     }
     override fun renameContact(contactId: String, name: String): String {
         calls += "call $contactId $name"
@@ -68,8 +69,12 @@ private class FakeNode : FirlNodeInterface {
         removed += contactId
     }
     override fun reachDirectly(address: String) = Unit
-    override suspend fun send(chatId: String, text: String) {
+    override fun send(chatId: String, text: String) {
         sent += chatId to text
+    }
+    override fun discardUnsent(chatId: String, messageId: String) {
+        if (messageId != "unsent-1") throw FirlException.NotFound()
+        calls += "discard $messageId in $chatId"
     }
     override fun start(listener: EventListener) {
         this.listener = listener
@@ -92,9 +97,28 @@ class FirlMessengerTest {
     }
 
     @Test
-    fun deliveryIsCounted() {
-        val mine = CoreMessage("m3", ME, 1_800_000_002uL, "yes", CoreDelivery(1u, 2u)).toDomain()
-        assertEquals(Delivery(reached = 1, members = 2), mine.delivery)
+    fun deliveryIsCountedAndNamed() {
+        val cal = CorePerson("cc", "Cal", false)
+        val mine = CoreMessage("m3", ME, 1_800_000_002uL, "yes", CoreDelivery(1u, 2u, listOf(ANA), listOf(cal)), null).toDomain()
+        val bb = Person("bb", "contact-bb", false)
+        assertEquals(Delivery(1, 2, listOf(bb), listOf(Person("cc", "Cal", false))), mine.delivery)
+        assertEquals(null, mine.unsent)
+    }
+
+    @Test
+    fun unsentMessagesSayWhy() {
+        val queued = CoreMessage("unsent-1", ME, 1uL, "later", null, CoreUnsent.QUEUED).toDomain()
+        val refused = CoreMessage("unsent-2", ME, 1uL, "no", null, CoreUnsent.REFUSED).toDomain()
+        assertEquals(Unsent.QUEUED to Unsent.REFUSED, queued.unsent to refused.unsent)
+    }
+
+    @Test
+    fun discardingAnUnsentMessageReachesTheCore() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        m.discardUnsent("c1", "unsent-1")
+        assertEquals("discard unsent-1 in c1", node.calls.last())
+        assertEquals(FirlProblem.Kind.NOT_FOUND, assertFailsWith<FirlProblem> { m.discardUnsent("c1", "m1") }.kind)
     }
 
     @Test

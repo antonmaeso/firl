@@ -1,9 +1,11 @@
 package dev.firl.feature.chat
 
+import dev.firl.designsystem.BubbleTone
 import dev.firl.domain.Chat
 import dev.firl.domain.Delivery
 import dev.firl.domain.Message
 import dev.firl.domain.Person
+import dev.firl.domain.Unsent
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.test.assertEquals
@@ -49,6 +51,36 @@ class ChatItemsTest {
         assertEquals("Delivered", said(2, 2))
         assertNull(said(0, 0), "everyone left")
         assertNull(delivered(line("a", 14)), "someone else's")
+    }
+
+    @Test
+    fun unsentMessagesSaySo() {
+        assertEquals("Waiting to send", delivered(Message("unsent-1", me, 1, "hi", unsent = Unsent.QUEUED)))
+        assertEquals("Not sent", delivered(Message("unsent-1", me, 1, "hi", unsent = Unsent.REFUSED)))
+    }
+
+    @Test
+    fun ownMessagesAreGoldUntilAPhoneHasThem() {
+        fun tone(reached: Int, members: Int) = toneOf(Message("m", me, 1, "hi", Delivery(reached, members)))
+        assertEquals(BubbleTone.WAITING, toneOf(Message("unsent-1", me, 1, "hi", unsent = Unsent.QUEUED)))
+        assertEquals(BubbleTone.NOT_SENT, toneOf(Message("unsent-1", me, 1, "hi", unsent = Unsent.REFUSED)))
+        assertEquals(BubbleTone.WAITING, tone(0, 2))
+        assertEquals(BubbleTone.PARTLY, tone(1, 2))
+        assertEquals(BubbleTone.PLAIN, tone(2, 2))
+        assertEquals(BubbleTone.PLAIN, tone(0, 0), "everyone left: nothing to wait for")
+        assertEquals(BubbleTone.PLAIN, toneOf(line("a", 14)), "someone else's")
+    }
+
+    @Test
+    fun tappingAMessageSaysWhoHasIt() {
+        val sent = Message("m", me, 1, "hi", Delivery(1, 2, listOf(ana), listOf(bo)))
+        val r = receiptOf(sent)!!
+        assertEquals(listOf(ana.name) to listOf(bo.name), r.have to r.waiting)
+        assertEquals(false, r.removable, "it left the phone")
+        val queued = receiptOf(Message("unsent-1", me, 1, "hi", unsent = Unsent.QUEUED))!!
+        assertEquals(true, queued.removable)
+        assertEquals(emptyList(), queued.have)
+        assertNull(receiptOf(line("a", 14)), "someone else's")
     }
 
     @Test

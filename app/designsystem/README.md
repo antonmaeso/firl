@@ -15,7 +15,7 @@ One look for every screen, and components more than one feature needs.
 - `FirlTopBar`, `BarAction`: a navy title bar with a gold line under it, and a
   pill action for it.
 - `FirlTabs`: the navy bar at the bottom: Chats, People, You.
-- `MessageBubble`: one message, maroon when mine, paper when theirs.
+- `MessageBubble`: one message, maroon when mine, paper when theirs; `BubbleTone` colours mine by how far it got (gold: no other phone has it yet; gold edge: only some; red edge: not sent), and it can be tapped.
 - `Avatar`: a first letter in a circle, the same tint for the same name.
 - `QrCode`: a code drawn as a QR, black on white.
 - `TouchPicture`: two phones held together.
@@ -32,7 +32,7 @@ One look for every screen, and components more than one feature needs.
 ## Public API
 `FirlTheme { }`, `FirlTheme.colors`, `FirlFrame { }`, `FirlTopBar(title, …)`,
 `FirlTabs(selected, onSelect)`, `FirlTab`,
-`BarAction(text, onClick)`, `MessageBubble(text, mine, author, footer)`, `Avatar(name)`,
+`BarAction(text, onClick)`, `MessageBubble(text, mine, author, footer, tone, onClick)`, `BubbleTone`, `Avatar(name)`,
 `QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `Steps(names, at)`,
 `NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `WideButton(…)`,
 `WideOutlinedButton(…)`, `FirlIcons`, `ProblemText(problem)`, `shortWhen(atSecs)`, `dayOf(atSecs)`, `timeOf(atSecs)`; the
@@ -57,7 +57,7 @@ None.
 ## Invariants & security guarantees
 - No Android imports.
 - A meeting code fits a QR code and reads back unchanged (`aMeetingCodeReadsBack`).
-- Text colours reach 4.5:1 against what they sit on, light and dark (`ContrastTest`).
+- Text colours reach 4.5:1 against what they sit on, light and dark, the gold waiting bubble and red not-sent line included (`ContrastTest`).
 - Fonts load from the APK: nothing is downloaded at run time.
 
 ## Errors

@@ -52,8 +52,15 @@ interface Messenger {
     /** Everything in a chat that can be read was seen: it's no longer unread. Nobody is told. */
     fun markRead(chatId: String)
 
-    /** Sends [text] to a chat. */
+    /**
+     * Sends [text] to a chat. Returns at once, also without a network: the
+     * message is kept on this phone ([Unsent.QUEUED]) and goes in the
+     * background, also after a restart.
+     */
     suspend fun send(chatId: String, text: String)
+
+    /** Removes one of your messages that wasn't sent (yet), e.g. a refused one. */
+    fun discardUnsent(chatId: String, messageId: String)
 
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String

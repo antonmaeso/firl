@@ -40,6 +40,9 @@ class ContrastTest {
         "onTheirs/theirs" to (f.onTheirs to f.theirs),
         "onTheirsMuted/theirs" to (f.onTheirsMuted to f.theirs),
         "primary/theirs (author names)" to (s.primary to f.theirs),
+        "onWaiting/waiting" to (f.onWaiting to f.waiting),
+        "onWaitingMuted/waiting" to (f.onWaitingMuted to f.waiting),
+        "error/theirs (not sent)" to (s.error to f.theirs),
     )
 
     private fun check(name: String, s: ColorScheme, f: FirlColors) {

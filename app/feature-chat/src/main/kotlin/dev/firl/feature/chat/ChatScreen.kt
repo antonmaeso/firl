@@ -13,12 +13,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,11 +67,12 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
             items(items, key = { it.key }) { item ->
                 when (item) {
                     is ChatItem.Day -> DayHeading(item.name)
-                    is ChatItem.Line -> Line(item.message, inGroup = group)
+                    is ChatItem.Line -> Line(item.message, inGroup = group, onOpen = model::open)
                 }
             }
         }
         ProblemText(ui.problem, Modifier.padding(horizontal = 16.dp))
+        ui.openedMessage?.let { ReceiptDialog(it, onClose = model::close, onRemove = model::discardOpened) }
         if (ui.chat?.active == false) {
             Text(
                 "You're no longer in this chat. Your messages stay here.",
@@ -113,7 +116,7 @@ private fun DayHeading(name: String) = Text(
 )
 
 @Composable
-private fun Line(message: Message, inGroup: Boolean) = Column(
+private fun Line(message: Message, inGroup: Boolean, onOpen: (String) -> Unit) = Column(
     Modifier.fillMaxWidth(),
     horizontalAlignment = if (message.author.isMe) Alignment.End else Alignment.Start,
 ) {
@@ -122,5 +125,38 @@ private fun Line(message: Message, inGroup: Boolean) = Column(
         mine = message.author.isMe,
         author = message.author.name.takeIf { inGroup },
         footer = listOfNotNull(timeOf(message.sentAtSecs), delivered(message)).joinToString(" · "),
+        tone = toneOf(message),
+        onClick = if (message.author.isMe) ({ onOpen(message.id) }) else null,
     )
+}
+
+/** Who has one of one's own messages, and who not yet; an unsent one can be taken back. */
+@Composable
+private fun ReceiptDialog(message: Message, onClose: () -> Unit, onRemove: () -> Unit) {
+    val r = receiptOf(message) ?: return
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(delivered(message) ?: "Your message") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (r.have.isNotEmpty()) People("Delivered to", r.have)
+                if (r.waiting.isNotEmpty()) People("Not delivered yet", r.waiting)
+                r.note?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        dismissButton = if (r.removable) {
+            { TextButton(onClick = onRemove) { Text("Remove", color = MaterialTheme.colorScheme.error) } }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun People(heading: String, names: List<String>) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(heading, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    names.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
 }

@@ -1400,3 +1400,43 @@ fn checking_deliveries_comes_to_an_end() {
         }
     }
 }
+
+/// Writing a message only keeps it: it's sent in the background, once the
+/// group is caught up with, and reaches someone out of reach later.
+#[test]
+fn a_queued_message_is_sent_in_the_background() {
+    use firl_node::watch::{Event, Watcher};
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    let mut w = Watcher::new(&mut sim.d(0).node());
+    sim.d(0).queue(g, "first").unwrap();
+    sim.d(0).queue(g, "second").unwrap();
+    assert_eq!(sim.d(0).node().unsent(g).len(), 2);
+    assert!(sim.texts(0, g).is_empty(), "not sent yet");
+    assert_eq!(w.changes(&mut sim.d(0).node()), vec![Event::ChatChanged(g)]);
+
+    sim.settle();
+    assert!(sim.d(0).node().unsent(g).is_empty());
+    assert_eq!(sim.texts(0, g), vec!["first", "second"]);
+    assert!(sim.texts(1, g).is_empty());
+
+    sim.set_online(1, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["first", "second"]);
+}
+
+/// The app is killed before a written message was sent: it's sent after
+/// the restart, once.
+#[test]
+fn an_unsent_message_survives_a_restart() {
+    let (mut sim, g) = quiet_pair();
+    sim.d(0).queue(g, "before the crash").unwrap();
+    sim.restart(0);
+    assert_eq!(sim.d(0).node().unsent(g)[0].text, "before the crash");
+    sim.settle();
+    sim.restart(0);
+    sim.settle();
+    assert!(sim.d(0).node().unsent(g).is_empty());
+    assert_eq!(sim.texts(1, g), vec!["before the crash"]);
+}

@@ -44,3 +44,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0038](0038-meeting-on-iphone.md) | Meeting on iPhone: the iPhone reads, Bluetooth and emoji where touch can't (proposed) | yes (2.3 handshake) |
 | [0039](0039-removing-a-contact-on-real-phones.md) | How a phone removes a contact: who is told, and what the other phone does | no |
 | [0040](0040-public-test-relay-in-dev-builds.md) | Dev builds use a public test relay unless told otherwise | no |
+| [0041](0041-writing-a-message-queues-it.md) | Writing a message keeps it on the phone; it's sent in the background | no |

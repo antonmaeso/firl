@@ -119,10 +119,7 @@ async fn two_phones_meet_chat_and_restart() {
         .await;
     assert_eq!(invited.id, chat.id);
 
-    a.node
-        .send(chat.id.clone(), "hello bob 🦀".into())
-        .await
-        .unwrap();
+    a.node.send(chat.id.clone(), "hello bob 🦀".into()).unwrap();
     let got = b
         .log
         .wait("message", |e| match e {
@@ -139,10 +136,7 @@ async fn two_phones_meet_chat_and_restart() {
     b.node.mark_read(chat.id.clone()).unwrap();
     assert_eq!(b.node.chats()[0].unread, 0);
     assert_eq!(b.node.mark_read("00".into()), Err(FirlError::NotFound));
-    b.node
-        .send(chat.id.clone(), "hi alice".into())
-        .await
-        .unwrap();
+    b.node.send(chat.id.clone(), "hi alice".into()).unwrap();
     a.log
         .wait("answer", |e| {
             matches!(e, Event::MessageReceived { .. }).then_some(())
@@ -159,7 +153,7 @@ async fn two_phones_meet_chat_and_restart() {
 
     // Alice's phone hears that Bob's has her message. Someone else's
     // message says nothing about delivery.
-    let hers = |p: &FirlNode| p.messages(chat.id.clone()).unwrap()[0].delivery;
+    let hers = |p: &FirlNode| p.messages(chat.id.clone()).unwrap()[0].delivery.clone();
     for _ in 0..200 {
         if hers(&a.node).unwrap().reached == 1 {
             break;
@@ -169,6 +163,8 @@ async fn two_phones_meet_chat_and_restart() {
     let all = firl_ffi::Delivery {
         reached: 1,
         members: 1,
+        have: vec![a.node.contacts()[0].clone()],
+        waiting: vec![],
     };
     assert_eq!(hers(&a.node), Some(all));
     assert_eq!(hers(&b.node), None);
@@ -181,8 +177,22 @@ async fn two_phones_meet_chat_and_restart() {
     drop(node);
     a.node
         .send(chat.id.clone(), "while you were out".into())
-        .await
         .unwrap();
+    // Sent in the background; Bob's phone is off, so it waits for him.
+    let last = |p: &FirlNode| p.messages(chat.id.clone()).unwrap().pop().unwrap();
+    for _ in 0..300 {
+        if last(&a.node).unsent.is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let out = last(&a.node);
+    assert_eq!(out.text.as_deref(), Some("while you were out"));
+    assert_eq!(out.unsent, None);
+    let waiting = out.delivery.unwrap();
+    assert_eq!((waiting.reached, waiting.have.len()), (0, 0));
+    assert_eq!(waiting.waiting, a.node.contacts());
+    assert!(!out.id.starts_with("unsent-"));
     let (node, log) = open(&dir).await;
     assert_eq!(node.me(), me);
     connect(&a.node, &node);
@@ -201,10 +211,14 @@ async fn mistakes_are_errors_not_crashes() {
     let nobody = a.node.create_chat("x".into(), vec![unknown.clone()]).await;
     assert_eq!(nobody, Err(FirlError::NotFound));
     assert_eq!(
-        a.node.send(unknown.clone(), "x".into()).await,
+        a.node.send(unknown.clone(), "x".into()),
         Err(FirlError::NotFound)
     );
     assert_eq!(a.node.messages("🦀".into()), Err(FirlError::NotFound));
+    assert_eq!(
+        a.node.discard_unsent(unknown.clone(), "unsent-1".into()),
+        Err(FirlError::NotFound)
+    );
     for bad in ["", "x", "é@1", "00@127.0.0.1:1"] {
         assert!(a.node.reach_directly(bad.into()).is_err(), "{bad}");
     }
@@ -249,6 +263,15 @@ async fn mistakes_are_errors_not_crashes() {
     assert!(names(added.as_ref().unwrap_err()), "{added:?}");
     a.node.leave_chat(duo.id.clone()).unwrap();
     assert!(!a.node.chats()[0].active);
+    let after = a.node.send(duo.id.clone(), "still here?".into());
+    assert!(
+        matches!(after, Err(FirlError::NotAllowed { .. })),
+        "{after:?}"
+    );
+    assert!(
+        a.node.messages(duo.id.clone()).unwrap().is_empty(),
+        "nothing kept"
+    );
     assert_eq!(a.node.contacts().len(), 2, "leaving isn't unfriending");
     assert_eq!(a.node.leave_chat("00".into()), Err(FirlError::NotFound));
 }

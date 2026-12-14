@@ -141,6 +141,10 @@ mobile data (B7), B11, and how it feels.
 | B25 | A phone that met nobody | "Meet someone in person first" with a picture and a button that opens Meet someone |
 | B26 | Open a chat with messages from today and earlier days | Each message has its time, each day one heading (Today, Yesterday, then dates); it opens at the newest message |
 | B27 | Three phones in a chat, C in airplane mode. A writes; then C comes back | Under A's message: "Not delivered yet", then "Delivered to 1 of 2", and "Delivered" once C has it. B and C see nothing about it under A's message |
+| B28 | A in airplane mode writes two messages in a chat with B | Send answers at once and the field empties. Both show **gold** with "Waiting to send" or "Not delivered yet", in the order written |
+| B29 | Continue B28: swipe A's app away, open it again, then turn airplane mode off | The two messages are still there (gold), go out once A is online, and turn **maroon** with "Delivered" once B's phone has them. B gets each once, in order |
+| B30 | Three phones in a chat, C in airplane mode. A writes, then taps the message | A's bubble is **maroon with a gold edge** ("Delivered to 1 of 2"). The sheet lists B under "Delivered to" and C under "Not delivered yet", and says delivered isn't read. Tapping B's or C's messages opens nothing |
+| B31 | A, offline, writes a message, taps it and chooses **Remove** | It disappears and is never sent (B never gets it once A is back online) |
 
 ---
 
