@@ -39,3 +39,14 @@ internal fun whoIsIn(chat: Chat): String? {
     val names = if (others.size > 1 && chat.active) listOf("You") + others else others
     return names.joinToString().takeIf { it.isNotEmpty() && it != chat.name }
 }
+
+/** How far one's own message got, or null where there is nothing to say. */
+internal fun delivered(message: Message): String? {
+    val d = message.delivery ?: return null
+    return when {
+        d.members == 0 -> null
+        d.reached >= d.members -> "Delivered"
+        d.reached == 0 -> "Not delivered yet"
+        else -> "Delivered to ${d.reached} of ${d.members}"
+    }
+}

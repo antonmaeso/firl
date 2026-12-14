@@ -1,6 +1,7 @@
 package dev.firl.feature.chat
 
 import dev.firl.domain.Chat
+import dev.firl.domain.Delivery
 import dev.firl.domain.Message
 import dev.firl.domain.Person
 import java.time.ZoneOffset
@@ -38,6 +39,16 @@ class ChatItemsTest {
         val items = withDays(listOf(line("a", 14), line("b", 13), line("c", 14)), now)
         assertEquals(listOf("a", "b", "c"), items.filterIsInstance<ChatItem.Line>().map { it.message.id })
         assertEquals(items.size, items.map { it.key }.toSet().size, "two headings may say the same")
+    }
+
+    @Test
+    fun deliverySaysWhoHasItNotWhoReadIt() {
+        fun said(reached: Int, members: Int) = delivered(Message("m", me, 1, "hi", Delivery(reached, members)))
+        assertEquals("Not delivered yet", said(0, 2))
+        assertEquals("Delivered to 1 of 2", said(1, 2))
+        assertEquals("Delivered", said(2, 2))
+        assertNull(said(0, 0), "everyone left")
+        assertNull(delivered(line("a", 14)), "someone else's")
     }
 
     @Test

@@ -157,6 +157,22 @@ async fn two_phones_meet_chat_and_restart() {
     assert_eq!(ids(&a.node), ids(&b.node));
     assert_eq!(ids(&a.node).len(), 2);
 
+    // Alice's phone hears that Bob's has her message. Someone else's
+    // message says nothing about delivery.
+    let hers = |p: &FirlNode| p.messages(chat.id.clone()).unwrap()[0].delivery;
+    for _ in 0..200 {
+        if hers(&a.node).unwrap().reached == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let all = firl_ffi::Delivery {
+        reached: 1,
+        members: 1,
+    };
+    assert_eq!(hers(&a.node), Some(all));
+    assert_eq!(hers(&b.node), None);
+
     // Bob closes the app. Alice writes; he opens it again and gets only the
     // new message as news, with the old ones still there.
     b.node.stop().await;

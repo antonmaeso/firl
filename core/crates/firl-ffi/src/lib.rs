@@ -15,6 +15,7 @@ use firl_node::driver::Driver;
 use firl_node::replica::ComposeError;
 use firl_node::watch::{self, Watcher};
 use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey, Reject};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -159,6 +160,17 @@ pub struct Message {
     pub sent_at: u64,
     /// The text, or nothing if this phone has no key for it (yet).
     pub text: Option<String>,
+    /// For this phone's own messages: whose phones have it.
+    pub delivery: Option<Delivery>,
+}
+
+/// How far a message got: whose phones have it, not who read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Delivery {
+    /// How many of the others' phones are known to have it.
+    pub reached: u32,
+    /// How many others are in the chat now.
+    pub members: u32,
 }
 
 /// Something changed.
@@ -258,19 +270,25 @@ fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
         name: chat_name(node, id, g.name()),
         members: g.active_members().iter().map(|k| person(node, k)).collect(),
         active: g.is_active(me),
-        last: summary.last.map(|l| message(node, l)),
+        last: summary.last.map(|l| message(node, &node.reached(id), l)),
         unread: summary.unread,
         last_at: summary.at,
     })
 }
 
-fn message(node: &Node, line: ChatLine) -> Message {
+/// `reached`: [`Node::reached`] of the message's group.
+fn message(node: &Node, reached: &BTreeMap<PublicKey, u64>, line: ChatLine) -> Message {
     let author = person(node, &line.author);
+    let delivery = author.is_me.then(|| Delivery {
+        reached: reached.values().filter(|n| **n >= line.seq).count() as u32,
+        members: reached.len() as u32,
+    });
     Message {
         id: format!("{}-{}", author.id, line.seq),
         author,
         sent_at: line.sent_at,
         text: line.text,
+        delivery,
     }
 }
 
@@ -294,7 +312,7 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
         watch::Event::ChatChanged(g) => Event::ChatChanged { chat_id: hex(&g.0) },
         watch::Event::MessageReceived(g, line) => Event::MessageReceived {
             chat_id: hex(&g.0),
-            message: message(node, line),
+            message: message(node, &node.reached(g), line),
         },
     })
 }
@@ -370,7 +388,11 @@ impl FirlNode {
         let group = self.group(&chat_id)?;
         let mut node = self.phone.node();
         let lines = node.messages(group)?;
-        Ok(lines.into_iter().map(|l| message(&node, l)).collect())
+        let reached = node.reached(group);
+        Ok(lines
+            .into_iter()
+            .map(|l| message(&node, &reached, l))
+            .collect())
     }
 
     /// The owner saw everything in this chat that can be read now: none of it

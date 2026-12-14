@@ -21,7 +21,17 @@ data class Chat(
 )
 
 /** A message. [text] is null while this phone has no key for it yet. */
-data class Message(val id: String, val author: Person, val sentAtSecs: Long, val text: String?)
+data class Message(
+    val id: String,
+    val author: Person,
+    val sentAtSecs: Long,
+    val text: String?,
+    /** For one's own messages: whose phones have it. */
+    val delivery: Delivery? = null,
+)
+
+/** How far a message got: [reached] of the [members] others' phones have it. It doesn't say who read it. */
+data class Delivery(val reached: Int, val members: Int)
 
 /** Something changed in the core. */
 sealed interface Change {

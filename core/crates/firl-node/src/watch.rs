@@ -19,7 +19,8 @@ pub enum Event {
     ContactRemoved(PublicKey),
     /// This phone is in a new group.
     ChatAdded(GroupId),
-    /// A group's messages or members changed.
+    /// A group's messages or members changed, or more members have this
+    /// phone's messages.
     ChatChanged(GroupId),
     /// Someone else's message that can be read. Once per message.
     MessageReceived(GroupId, ChatLine),
@@ -31,6 +32,8 @@ struct Seen {
     log: BTreeMap<PublicKey, u64>,
     /// Messages shown, and whether they could be read.
     lines: BTreeMap<(PublicKey, u64), bool>,
+    /// Who has this phone's messages.
+    reached: BTreeMap<PublicKey, u64>,
 }
 
 /// The random numbers of a meeting: every meeting has its own.
@@ -88,11 +91,16 @@ impl Watcher {
             }
             let members: BTreeSet<_> = g.active_members().into_iter().collect();
             let log: BTreeMap<_, _> = g.version_vector().into_iter().collect();
+            let reached = node.reached(group);
             let old = self.chats.get(&group);
             // Nothing arrived, and every message could be read already.
             if old.is_some_and(|o| {
                 o.members == members && o.log == log && o.lines.values().all(|read| *read)
             }) {
+                if let Some(o) = self.chats.get_mut(&group).filter(|o| o.reached != reached) {
+                    o.reached = reached;
+                    events.push(Event::ChatChanged(group));
+                }
                 continue;
             }
             let Ok(all) = node.messages(group) else {
@@ -113,10 +121,15 @@ impl Watcher {
                 members,
                 log,
                 lines,
+                reached,
             };
             match old {
                 None => events.push(Event::ChatAdded(group)),
-                Some(o) if o.members != now.members || o.lines != now.lines => {
+                Some(o)
+                    if o.members != now.members
+                        || o.lines != now.lines
+                        || o.reached != now.reached =>
+                {
                     events.push(Event::ChatChanged(group))
                 }
                 Some(_) => {}
