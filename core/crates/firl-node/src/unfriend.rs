@@ -101,6 +101,9 @@ impl Node {
         self.post(group, body, now)?;
         if !self.groups[&group].is_active(self.id()) {
             for m in members {
+                // One left from an earlier time would count as told: they
+                // heard that time from someone else.
+                self.farewells.remove(&(group, m));
                 self.owe_farewell(group, m);
             }
         }
