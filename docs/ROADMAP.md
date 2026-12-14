@@ -207,7 +207,7 @@ Each experiment ("spike") is small, throwaway code, with a clear pass/fail check
 - **Pass:** 19 of 20 touches swap both codes, as S6; Core NFC passes the
   class `0x80` commands unchanged.
 
-### 0.9 Spike S8: friend relays (ADR 0042, proposed)
+### 0.9 Spike S8: friend relays (ADR 0043, proposed)
 - Before 2.9. One iroh endpoint with a list of relays (a Pi with
   `firl-relay`, then firl's), switching when the first goes away without a
   new cert; `iroh-relay` letting in only listed endpoint ids; an Android
@@ -264,7 +264,8 @@ mobile-specific yet.
 | 2.6 | `firl-cli`: a full client in the terminal (meet via pasted QR, chat, groups, recover) | You can chat between Mac and Linux |
 | 2.7 | `devnet/docker-compose.yml`: relay, wake-up server, ntfy, Toxiproxy, N CLI phones | `docker compose up` + one script runs every scenario |
 | 2.8 | Scenario scripts: offline catch-up, flaky network, lost phone, unfriend, concurrent adds | All pass on the devnet |
-| 2.9 | **Friend home relays** (if ADR 0042 is accepted): ask/accept/stop over Olm, `firl-relay` (iroh-relay letting in only accepted endpoint ids), pairing it with its owner's phone, a list of relays in `EndpointCert`, tried in order with firl's last | Two CLI phones that can't connect directly talk through a friend's relay; through firl's when it's off; someone not accepted is refused |
+| 2.9 | **Friend home relays** (if ADR 0043 is accepted): ask/accept/stop over Olm, `firl-relay` (iroh-relay letting in only accepted endpoint ids), pairing it with its owner's phone, a list of relays in `EndpointCert`, tried in order with firl's last | Two CLI phones that can't connect directly talk through a friend's relay; through firl's when it's off; someone not accepted is refused |
+| 2.10 | **Mail on friend home relays** (ADR 0043 §8): mailbox key and list over Olm, deposit with signed receipt, pick-up and delete, padding, per-friend/per-sender/total limits, 14-day expiry; the "held by a friend" delivery state | Alice writes while Bob is off and then goes off herself; Bob comes on and gets it from the Pi; a full slot refuses rather than drops; the holder can't tell a message from an ack |
 
 ### Gate 2
 - [ ] Full chat (encrypted, multi-group, recovery) works between CLI phones on the devnet
@@ -346,7 +347,7 @@ mobile-specific yet.
 | 5.6 | **Block / report** (required by both stores): block = local; report = the user chooses messages to send to firl's abuse contact | Store-policy checklist ticked |
 | 5.7 | **Delete identity**: revoke key, tell contacts, wipe app | Contacts see the identity as revoked |
 | 5.8 | Accessibility (screen reader labels, text scaling) and translations framework | Basic accessibility check passes |
-| 5.9 | **Friend phone relays** (if ADR 0042 is accepted, after S8's battery numbers): wake windows at each catch-up turn, always on while charging on Wi-Fi, daily data cap; ask/accept/stop screens and what the friend will see | Two phones that can't connect directly talk through a third phone on a charger; battery use within the agreed budget |
+| 5.9 | **Friend phone relays and mailboxes** (if ADR 0043 is accepted, after S8's battery numbers): wake windows at each catch-up turn, always on while charging on Wi-Fi, daily data cap; phones hold sealed mail within their limits; ask/accept/stop screens and what the friend will see | Two phones that can't connect directly talk through a third phone on a charger; a message left on a third phone while the receiver was off arrives when it comes back; battery use within the agreed budget |
 
 ### Gate 5
 - [ ] Feature-complete for public launch
@@ -423,8 +424,8 @@ Then: Apple Developer ($99/yr, firl organisation) → TestFlight internal → ex
 | Rust ↔ Kotlin on iPhone (Gobley) immature | iPhone UI choice | **Spike S5** in Phase 0; SwiftUI fallback |
 | Bluetooth differs between Android brands | Meeting flow unreliable | **Spike S4** on two brands; QR-both-ways fallback |
 | Android makers kill background apps (battery savers) | Late notifications | FCM high-priority wake-ups; in-app guide for problem brands |
-| Friend relays (ADR 0042, proposed) see who talks to whom | People relay less, or feel watched by friends | Plain words on the ask and accept screens; relays used only when direct fails; firl's relays stay the fallback |
-| No mailbox → messages wait if the sender goes offline | Users think messages are lost | Clear "waiting for Sam to come online" status; any-member relaying; revisit mailbox after the MVP test |
+| Friend relays (ADR 0043, proposed) see who talks to whom | People relay less, or feel watched by friends | Plain words on the ask and accept screens; relays used only when direct fails; firl's relays stay the fallback |
+| No mailbox → messages wait if the sender goes offline | Users think messages are lost | Clear "waiting for Sam to come online" status; any-member relaying; friend mailboxes (ADR 0043, proposed) |
 | vodozemac + P2P sync edge cases (missing session keys) | Undecryptable messages | Property tests in Phase 1; key re-request over Olm |
 | Hardware keystore quirks across devices | Some phones can't sign reliably | Test on several devices in Phase 3; refuse list if needed |
 | Store review (user content rules, encryption, age) | Launch delay | Block/report in Phase 5; detailed review notes; 13+ rating |
@@ -437,7 +438,6 @@ Then: Apple Developer ($99/yr, firl organisation) → TestFlight internal → ex
 - Photos and voice notes (end-to-end encrypted, sent peer to peer)
 - Disappearing messages; panic wipe
 - Optional **home node** (needs a design for an exception to one device per person)
-- Optional **mailbox** if friends-test data shows messages wait too long
 - UWB distance check for meetings on supported phones
 - Desktop app (would need a multi-device design)
 - Reproducible builds, so anyone can check the store app matches the source

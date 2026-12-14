@@ -8,7 +8,7 @@
 Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives them plain data classes, one interface for an opened phone, and readable problems.
 
 ## Responsibilities
-- `Person`, `Chat`, `Message`, `Change`, `FirlProblem`.
+- `Person`, `Chat`, `Message` (with `Delivery`: who has it, who not yet; and `Unsent`: queued or refused), `Change`, `FirlProblem`.
 - `Messenger`: queries and commands of one phone; `FirlMessenger` implements it over the core.
 - `PhoneSession`: opens the phone once per run through a `PhoneOpener` the app provides.
 - `forPeople()`: a short text for an error.
@@ -18,7 +18,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - Any rule: the core decides.
 
 ## Public API
-- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send`, `catchUp`, `meetCode`, `whoseCode`, `meet`, `changes`.
+- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send` (returns at once; the core keeps and sends it, ADR 0042), `discardUnsent`, `catchUp`, `meetCode`, `whoseCode`, `meet`, `changes`.
 - `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
 
@@ -45,9 +45,9 @@ Commands: create chat, send, meet. Events: `Change` (from the core's events).
 `FirlProblem.Kind`: `CANNOT_START`, `NOT_FOUND`, `NOT_ALLOWED` (group rules), `MEETING_FAILED`, `CATCHING_UP` (try again soon), `FAILED`. `reason` is for developers; show `forPeople()`.
 
 ## Testing
-- `src/test`: `FirlMessengerTest` (mapping, errors, events, against a fake core), `PhoneSessionTest`.
+- `src/test`: `FirlMessengerTest` (mapping incl. delivery by name and unsent states, errors, events, against a fake core), `PhoneSessionTest`.
 - Run: `cd app && ./gradlew :domain:test`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036.
+- ADRs: 0033, 0035, 0036, 0041.

@@ -102,6 +102,7 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T6 🔒 | Three phones: A asks about B; touch A with C before tapping | A still asks about B |
 | T7 | Switch NFC off on A, then on again, without closing firl | A says "NFC is off", then "Touch phones to meet"; a touch works |
 | T8 | Meet by touch 10 times (**Not them** each time) | Note how many touches worked at once |
+| T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
 
 ## Android app on two phones (dev build, fast track B.3)
 
@@ -147,6 +148,11 @@ mobile data (B7), B11, and how it feels.
 | B31 🔒 | After B19 to B21, look at the chat on every phone; then C removes B as a contact (B14) in a chat of three | All show the same notes at the same places: who started it, who added whom, who left. C "left": A can't see that it was because of B |
 | B32 | Leave firl on the chats list with Home. On a computer: `adb shell am kill dev.firl.dev`. Open firl again, or tap a notification | It starts as usual; tapping a notification opens its chat. No crash |
 | B33 | C is in airplane mode. A adds C to a chat with B, all three having met | "C's phone can't be reached right now. Try again when it's online", not that they haven't met. It works once C is back |
+| B34 | **You** > **Look**: tap **Dark**, then **Light**, then **System**; with System, switch the phone between light and dark; close firl and open it again | Each tap changes every screen at once (bars stay navy with gold, light status-bar icons). System follows the phone. The last choice is still there after reopening |
+| B35 | A in airplane mode writes two messages in a chat with B | Send answers at once and the field empties. Both show **gold** with "Waiting to send" or "Not delivered yet", in the order written |
+| B36 | Continue B35: swipe A's app away, open it again, then turn airplane mode off | The two messages are still there (gold), go out once A is online, and turn **maroon** with "Delivered" once B's phone has them. B gets each once, in order |
+| B37 | Three phones in a chat, C in airplane mode. A writes, then taps the message | A's bubble is **maroon with a gold edge** ("Delivered to 1 of 2"). The sheet lists B under "Delivered to" and C under "Not delivered yet", and says delivered isn't read. Tapping B's or C's messages opens nothing |
+| B38 | A, offline, writes a message, taps it and chooses **Remove** | It disappears and is never sent (B never gets it once A is back online) |
 
 ---
 

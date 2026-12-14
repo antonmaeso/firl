@@ -1,7 +1,7 @@
 //! # firl-node
 //!
 //! One phone's firl core (fast track A.2, ADR 0033): its identity, contacts,
-//! groups, encryption sessions and outbox, kept in a [`firl_ports::Store`],
+//! groups, encryption sessions, outbox and unsent messages, kept in a [`firl_ports::Store`],
 //! driving `firl-rules` and `firl-engine`. Commands return the packets to
 //! send; [`driver`] carries them over a [`firl_ports::Transport`].
 //!
@@ -31,6 +31,7 @@ mod persist;
 pub mod replica;
 mod unfriend;
 mod unread;
+mod unsent;
 pub mod watch;
 
 /// The relay dev builds use unless told otherwise (ADR 0040).
@@ -44,6 +45,7 @@ pub use names::MAX_NAME_CHARS;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};
 pub use persist::LoadError;
 pub use unread::Summary;
+pub use unsent::Unsent;
 /// The transport a host phone uses.
 #[cfg(feature = "host")]
 pub type IrohNetHandle = firl_net_iroh::IrohNet;

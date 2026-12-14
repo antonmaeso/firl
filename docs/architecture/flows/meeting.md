@@ -59,6 +59,8 @@ sequenceDiagram
 ```
 1. `:feature-meet` shows the Meet screen; only then does `NfcTouch`
    (`:platform-android`, port `PhoneTouch`) offer or accept anything.
+   **Start touch** makes it listen again from scratch, as if the screen had
+   just opened.
 2. One touch swaps both codes (`TouchSwap.kt`). Either both hashes match, or
    the touch counts as broken and is repeated.
 3. `Messenger.whoseCode` asks the core who the code belongs to. The core

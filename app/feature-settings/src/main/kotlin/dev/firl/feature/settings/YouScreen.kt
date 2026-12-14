@@ -14,6 +14,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
+import dev.firl.platform.Appearance
 import kotlinx.coroutines.Dispatchers
 
 /** This phone's owner, and the settings there are so far. [onRestart] starts the app again. */
@@ -63,6 +67,9 @@ fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onR
                 Entry("Meet someone", "Touch phones with a friend", onMeet)
                 Entry("Everyone met", if (ui.met == 1) "1 person" else "${ui.met} people", onPeople)
             }
+            Group("Look") {
+                AppearancePicker(ui.appearance, model::chooseAppearance)
+            }
             Group("Dev build") {
                 val kind = if (ui.relayIsDefault) "public test relay" else "your own"
                 Entry("Relay", "${ui.relay ?: "none"} · $kind", model::editRelay)
@@ -96,6 +103,31 @@ private fun RelayDialog(text: String, problem: String?, model: YouViewModel, onR
     confirmButton = { TextButton({ if (model.saveRelay()) onRestart() }) { Text("Save and restart") } },
     dismissButton = { TextButton(model::keepRelay) { Text("Cancel") } },
 )
+
+/** System, Light or Dark, side by side. */
+@Composable
+private fun AppearancePicker(chosen: Appearance, onChoose: (Appearance) -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        Appearance.entries.forEachIndexed { i, choice ->
+            SegmentedButton(
+                selected = choice == chosen,
+                onClick = { onChoose(choice) },
+                shape = SegmentedButtonDefaults.itemShape(i, Appearance.entries.size),
+            ) { Text(choice.label) }
+        }
+    }
+    Quiet(if (chosen == Appearance.SYSTEM) "Light or dark as the phone is set" else "Always ${chosen.label.lowercase()}")
+}
+
+private val Appearance.label
+    get() = when (this) {
+        Appearance.SYSTEM -> "System"
+        Appearance.LIGHT -> "Light"
+        Appearance.DARK -> "Dark"
+    }
 
 @Composable
 private fun Group(title: String, entries: @Composable ColumnScope.() -> Unit) = Column {

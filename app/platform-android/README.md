@@ -10,7 +10,7 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 ## Responsibilities
 - `ZxingQrScanner`: the ZXing camera screen (asks for the camera itself).
 - `NfcTouch`: `PhoneTouch` over NFC. Whichever phone sees the other first reads, the other answers as a card (`TouchCardService`). `TouchSwap.kt` is the exchange, without Android.
-- `PrefsSettings`: private shared preferences.
+- `PrefsSettings`: private shared preferences; the appearance is also Compose state, so the theme changes at once.
 - `AndroidNotifier`: one notification per chat; tapping it starts the app with the chat's id.
 - `FilesFolder`: the app's private `files/phone` folder.
 

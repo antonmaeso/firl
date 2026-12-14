@@ -25,7 +25,12 @@ data class ChatState(
     val draft: String = "",
     val sending: Boolean = false,
     val problem: String? = null,
-)
+    /** The message whose details are open (one's own, tapped), by id. */
+    val opened: String? = null,
+) {
+    /** The opened message as it is now, or null. */
+    val openedMessage: Message? get() = opened?.let { id -> messages.firstOrNull { it.id == id } }
+}
 
 /** One chat: its messages, and sending. */
 class ChatViewModel(
@@ -78,14 +83,41 @@ class ChatViewModel(
     /** The message field changed. */
     fun draftChanged(text: String) = state.update { it.copy(draft = text, problem = null) }
 
-    /** Sends the draft. It stays in the field if sending fails. */
+    /** Shows who has one of one's own messages. */
+    fun open(messageId: String) = state.update { s ->
+        if (s.messages.any { it.id == messageId && it.author.isMe }) s.copy(opened = messageId) else s
+    }
+
+    /** Closes the message details. */
+    fun close() = state.update { it.copy(opened = null) }
+
+    /** Takes back an opened message that hasn't been sent yet. */
+    fun discardOpened() {
+        val id = state.value.opened ?: return
+        viewModelScope.launch {
+            try {
+                withContext(io) { messenger.discardUnsent(chatId, id) }
+                state.update { it.copy(opened = null) }
+                reload()
+            } catch (e: Exception) {
+                state.update { it.copy(opened = null, problem = e.forPeople()) }
+                reload()
+            }
+        }
+    }
+
+    /**
+     * Sends the draft. It's kept on this phone and goes in the background,
+     * shown gold until another phone has it. It stays in the field if the
+     * chat refuses it.
+     */
     fun send() {
         val text = state.value.draft.trim()
         if (text.isEmpty() || state.value.sending) return
         state.update { it.copy(sending = true, problem = null) }
         viewModelScope.launch {
             try {
-                messenger.send(chatId, text)
+                withContext(io) { messenger.send(chatId, text) }
                 state.update { it.copy(sending = false, draft = "") }
                 reload()
             } catch (e: Exception) {

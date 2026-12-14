@@ -11,6 +11,7 @@
 //! | `messages` | group ‖ author ‖ seq (big-endian) | the envelope's frame |
 //! | `own_seq` | group | this phone's last number there (K33) |
 //! | `outbox` | peer ‖ number | an undelivered `Direct` (K28) |
+//! | `unsent` | group ‖ number | an [`Unsent`] chat message, not sent yet |
 //!
 //! Only what a command changed is written (K25), in one batch, before the
 //! command's output leaves the phone (K32).
@@ -18,6 +19,7 @@
 use crate::identity::Identity;
 use crate::node::{Contact, Node};
 use crate::unfriend::Removed;
+use crate::unsent::Unsent;
 use firl_engine::sessions::Sessions;
 use firl_ports::{Batch, Store, StoreError};
 use firl_protocol::records::{
@@ -47,6 +49,9 @@ pub(crate) struct Changes {
     pub own_seq: BTreeSet<GroupId>,
     pub outbox_put: Vec<(PublicKey, u64)>,
     pub outbox_delete: Vec<(PublicKey, u64)>,
+    /// Unsent messages added, changed or sent.
+    pub unsent: BTreeSet<(GroupId, u64)>,
+    pub next_unsent: bool,
 }
 
 /// A contact as saved.
@@ -118,6 +123,12 @@ fn message_key(env: &Envelope) -> Vec<u8> {
     let mut k = env.group.0.to_vec();
     k.extend(env.author.as_bytes());
     k.extend(env.seq.to_be_bytes());
+    k
+}
+
+fn unsent_key(group: GroupId, n: u64) -> Vec<u8> {
+    let mut k = group.0.to_vec();
+    k.extend(n.to_be_bytes());
     k
 }
 
@@ -198,6 +209,17 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
     }
     if !changes.outbox_put.is_empty() {
         b = b.put("me", *b"next_out", node.next_out.to_be_bytes().to_vec());
+    }
+    for (group, n) in &changes.unsent {
+        let key = unsent_key(*group, *n);
+        b = match node.unsent.get(group).and_then(|m| m.get(n)) {
+            Some(u) => b.put("unsent", key, encode(u)),
+            None => b.delete("unsent", key),
+        };
+    }
+    if changes.next_unsent {
+        let n = node.next_unsent.to_be_bytes().to_vec();
+        b = b.put("me", *b"next_unsent", n);
     }
     b
 }
@@ -309,6 +331,18 @@ pub(crate) fn load(
             .or_default()
             .insert(u64_of(n)?, d);
     }
+    let next_unsent = match store.get("me", b"next_unsent")? {
+        Some(v) => u64_of(&v)?,
+        None => 0,
+    };
+    let mut unsent: BTreeMap<GroupId, BTreeMap<u64, Unsent>> = BTreeMap::new();
+    for (k, v) in store.scan("unsent", b"")? {
+        let (g, _) = k
+            .split_first_chunk()
+            .ok_or(LoadError::Damaged("unsent key"))?;
+        let u: Unsent = decode_canonical(&v).map_err(|_| LoadError::Damaged("unsent"))?;
+        unsent.entry(GroupId(*g)).or_default().insert(u.n, u);
+    }
     Ok(Node {
         identity,
         store,
@@ -326,6 +360,8 @@ pub(crate) fn load(
         own_seq,
         outbox,
         next_out,
+        unsent,
+        next_unsent,
         ack_owed: BTreeMap::new(),
         #[cfg(feature = "dev")]
         meeting: None,

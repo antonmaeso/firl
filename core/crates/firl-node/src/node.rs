@@ -216,6 +216,9 @@ pub struct Node {
     /// Pairwise messages not yet delivered, per contact, by number (K28).
     pub(crate) outbox: BTreeMap<PublicKey, BTreeMap<u64, Direct>>,
     pub(crate) next_out: u64,
+    /// Chat messages written but not sent yet, per group, by number.
+    pub(crate) unsent: BTreeMap<GroupId, BTreeMap<u64, crate::unsent::Unsent>>,
+    pub(crate) next_unsent: u64,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
     #[cfg(feature = "dev")]
@@ -251,6 +254,8 @@ impl Node {
             own_seq: BTreeMap::new(),
             outbox: BTreeMap::new(),
             next_out: 0,
+            unsent: BTreeMap::new(),
+            next_unsent: 0,
             ack_owed: BTreeMap::new(),
             #[cfg(feature = "dev")]
             meeting: None,
@@ -644,19 +649,37 @@ impl Node {
         body: Body,
         now: u64,
     ) -> Result<Envelope, NodeError> {
+        self.post_with(group, body, now, Changes::default())
+    }
+
+    /// [`Node::post`], writing `c` in the same batch as the message.
+    pub(crate) fn post_with(
+        &mut self,
+        group: GroupId,
+        body: Body,
+        now: u64,
+        mut c: Changes,
+    ) -> Result<Envelope, NodeError> {
         let own = self.own_seq.get(&group).copied().unwrap_or(0);
         let g = self.groups.get_mut(&group).ok_or(NodeError::UnknownGroup)?;
         if g.last_seq(self.identity.id()) < own {
             return Err(NodeError::Behind);
         }
+        let before = g.clone();
         let env = replica::compose(g, &self.identity, own, now, body)?;
         self.own_seq.insert(group, env.seq);
         // It saw everything, so it acknowledges every change too (K9).
-        self.ack_owed.remove(&group);
-        let mut c = Changes::default();
+        let acked = self.ack_owed.remove(&group);
         c.messages.push(env.clone());
         c.own_seq.insert(group);
-        self.commit(c)?;
+        if let Err(e) = self.commit(c) {
+            // Not saved, and nobody was told: as if it was never written.
+            // Otherwise the next try would send it a second time.
+            self.groups.insert(group, before);
+            self.own_seq.insert(group, own);
+            self.ack_owed.extend(acked.map(|since| (group, since)));
+            return Err(e);
+        }
         Ok(env)
     }
 
@@ -692,6 +715,18 @@ impl Node {
     /// Posts a chat message: encrypted for the group's active members, new
     /// session keys queued over Olm. Sync first (the driver does, K21).
     pub fn send(&mut self, group: GroupId, text: &str, now: u64) -> Result<Outgoing, NodeError> {
+        self.send_with(group, text, now, Changes::default())
+    }
+
+    /// [`Node::send`], also writing `extra` with the message itself, so both
+    /// are saved or neither is.
+    pub(crate) fn send_with(
+        &mut self,
+        group: GroupId,
+        text: &str,
+        now: u64,
+        extra: Changes,
+    ) -> Result<Outgoing, NodeError> {
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         if !g.is_active(self.id()) {
             return Err(NodeError::Compose(ComposeError::Rules(
@@ -711,7 +746,7 @@ impl Node {
         c.sessions = true;
         // Keys and the outbox are saved before the message exists (K28/K32).
         self.commit(c)?;
-        self.post(group, Body::Chat(sealing.sealed), now)?;
+        self.post_with(group, Body::Chat(sealing.sealed), now, extra)?;
         Ok(out)
     }
 

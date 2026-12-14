@@ -25,6 +25,9 @@ packets over the network (ADR 0033).
 - Removing a contact (`unfriend`, ADR 0039): signs and saves it, posts it into
   every group both are in (also later ones), tells those left behind, and drops
   whoever removed this phone's owner.
+- Unsent messages (`unsent.rs`, ADR 0042): writing a message only saves it;
+  the driver sends them in the order written, each group caught up with
+  first, and each leaves the `unsent` table in the batch that posts it.
 - `driver::Driver`: the async side over any `Transport`; implements
   `Inbound`. Never holds the node's lock across a network wait.
 - `meet` (feature `dev` only): meeting with pasted codes plus a `Meet`
@@ -38,9 +41,9 @@ packets over the network (ADR 0033).
 - Not yet (fast track): guardians, recovery, approval revocations, votes; the simulator still covers those (`firl-prototype`, K10).
 
 ## Public API
-- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `unfriend(other, now)`, `leave(group, now)`, `rename(contact, name)` and `name_of` (removed people too; names never leave the phone), `company(group)`, `tick(now)` (unposted unfriends, due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `summary(group)` (last line, unread count) and `mark_read(group)`, `notes(group)` (who started it, came and left, and after how many messages), `reached(group)` (up to which of this phone's messages each member holds), `outbox_peers`, `outbox_for`, `proofs_for`.
+- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `unfriend(other, now)`, `leave(group, now)`, `rename(contact, name)` and `name_of` (removed people too; names never leave the phone), `company(group)`, `tick(now)` (unposted unfriends, due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `summary(group)` (last line, unread count) and `mark_read(group)`, `notes(group)` (who started it, came and left, and after how many messages), `reached(group)` (up to which of this phone's messages each member holds), `queue_send(group, text, now)`, `unsent(group)`, `groups_to_send`, `send_next(group, now)`, `discard_unsent(group, n)`, `Unsent`, `outbox_peers`, `outbox_for`, `proofs_for`.
 - `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
-- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `unfriend` and `leave` (no network; `retry` tells the others), `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
+- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `queue` (no network) and `send_queued` (unsent messages, in order; also run by `retry`), `create_group`, `add_member`, `unfriend` and `leave` (no network; `retry` tells the others), `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::whose_code` (who a code belongs to, to ask before taking it), `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 - `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, meetings with known ones, chats and messages since the last look).
@@ -75,6 +78,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - 🔒 A name given to a contact stays on this phone, through restarts and meeting again (`a_name_given_to_a_contact_stays_on_this_phone`), and holds no invisible characters (`names_are_one_visible_line`).
 - Unread counts survive a restart, skip one's own and locked messages, and are told to nobody (`unread_messages_are_counted_until_read`, `locked_messages_are_not_unread`).
 - A message is delivered to someone only once their phone said it has it (`a_message_is_delivered_once_their_phone_has_it`); asking ends by itself (`checking_deliveries_comes_to_an_end`). 🔒 A false claim counts only for messages that exist (`a_false_claim_counts_only_for_what_exists`).
+- A written message is sent once, in order, also after a restart, and a phone that is behind (K33) keeps it for later (`a_queued_message_is_sent_in_the_background`, `an_unsent_message_survives_a_restart`, `queued_messages_are_sent_in_order_and_once`, `one_that_cant_go_yet_is_kept_for_later`). A full disk doesn't send it twice (`a_full_disk_doesnt_send_it_twice`). One the rules refuse is kept, marked, and never retried (`a_chat_this_phone_left_refuses_at_once`, `one_the_rules_refuse_later_stays_marked_until_discarded`).
 - `catch_up` finds news nobody told this phone about (`catching_up_needs_no_poke`); a delivery check asks only who fetched, not who is away (`a_delivery_check_asks_only_who_fetched`).
 - Someone out of reach is reported as that (`NodeError::OutOfReach`), never as a stranger (`a_phone_out_of_reach_isnt_a_stranger`).
 - Notes end with the same people as the group, also where an unfriending raced an add (`notes_agree_with_who_is_in_the_group`).
@@ -86,10 +90,10 @@ Commands are the `Node` / `Driver` methods above; results are return values
 
 ## Testing
 - `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
-- `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits.
+- `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
 - `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`.
-- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0039.
+- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0039, 0041.

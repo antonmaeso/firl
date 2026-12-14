@@ -1,6 +1,10 @@
 package dev.firl.platform.android
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
 
 /** [Settings] in the app's private shared preferences. */
@@ -12,5 +16,15 @@ class PrefsSettings(context: Context) : Settings {
         set(value) {
             // At once, not later: the app may restart right after.
             prefs.edit().putString("relay_url", value).commit()
+        }
+
+    // Compose state, so the theme changes as soon as the person picks.
+    private var shown by mutableStateOf(Appearance.fromName(prefs.getString("appearance", null)))
+
+    override var appearance: Appearance
+        get() = shown
+        set(value) {
+            shown = value
+            prefs.edit().putString("appearance", value.name).apply()
         }
 }

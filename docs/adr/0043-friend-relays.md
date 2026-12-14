@@ -1,8 +1,8 @@
-# ADR 0042: Friends can relay for each other, by request and opt-in
+# ADR 0043: Friends relay and hold mail for each other, by request and opt-in
 
-- **Status:** proposed (2026-12-14; needs the user's explicit acceptance; changes PLAN.md §7 and ADR 0033 point 4 once accepted)
+- **Status:** proposed (2026-12-14; needs the user's explicit acceptance; changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded: friends' devices may hold mail, firl's servers still hold nothing) and ADR 0033 point 4 once accepted)
 - **Date:** 2026-12-14
-- **Consensus-critical:** no. It adds `Direct` bodies and a list of relays in `EndpointCert` (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version stays 1 until something ships.
+- **Consensus-critical:** no. It adds `Direct` bodies, a list of relays in `EndpointCert` and mailbox packets (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version stays 1 until something ships.
 
 ## Context
 Phones talk directly whenever they can (iroh hole punching). When they can't,
@@ -41,7 +41,14 @@ Limits that shape the design:
   that's one relay (ADR 0040 explains why it's fixed). Contacts look for the
   phone there.
 - **No mailbox (ADR 0007, PLAN.md §15 decision 7).** Today nobody holds a
-  message for someone else except members of the same group.
+  message for someone else except members of the same group, so a message
+  between two phones that are never online at the same time waits.
+
+Later on 2026-12-14 the user answered the mailbox question: **friends should
+hold mail for each other**, so people don't always need to be online. The
+sender should see that a message is being held. The friend holding it
+shouldn't know they are doing it, nor be able to read it, and nobody should
+have to store too much (section 8).
 
 ## Decision (proposed)
 
@@ -147,6 +154,71 @@ this ADR doesn't make firl censorship resistant, because:
 
 Open question Q4 asks whether censorship resistance should become a goal.
 
+### 8. Friend mailboxes: friends hold sealed mail
+When Alice's phone can't reach Bob's, it leaves the message with a friend of
+both who is online, and Bob picks it up when he comes back.
+
+- **Who holds Bob's mail.** The same friends who agreed to relay for Bob
+  (section 1): one ask covers both, so there is no second prompt. Bob's
+  phone picks up to 3 of them, home relays first, then phones that are
+  often online, and tells his contacts over Olm (`MailboxList`). Alice uses
+  the ones she has also met; a phone only accepts connections from people
+  its owner met (ADR 0033), so **a holder has always met both Alice and
+  Bob**. If Alice met none of them, the message waits as today (Q8).
+- **What is left there.** The message as it would have been sent (an Olm
+  `Direct`, or a sync reply already sealed to Bob, ADR 0030), sealed once
+  more to a **mailbox key** of Bob's (X25519, only for this, sent to his
+  contacts with the list), and padded to a fixed size (1, 4, 16 or 64 KB).
+  The holder sees an opaque blob of a standard size for Bob's slot. It
+  can't read it, can't tell a message from a delivery ack or a key share,
+  and can't see Olm headers or Alice's keys inside.
+- **The sender sees it.** The holder answers a deposit with a signed
+  receipt ("held until T"). Alice's bubble then gets its own look among the
+  delivery colours (ADR 0042): not yet with Bob, but safe with a friend;
+  tapping it says "Waiting with a friend until Bob is back". Alice sees
+  which friend, because she chose them; nobody else does. When Bob's
+  phone has it, his usual ack reaches Alice, directly or through her own
+  mailbox, and the bubble moves on as now.
+- **Picking up.** At start and at each catch-up turn (ADR 0041), Bob's phone
+  asks its holders for its slot, takes everything, acks, and the holder
+  deletes it. Bob drops copies he already has (Olm refuses replays; the
+  same message left with two holders is kept once).
+- **The holder doesn't see it in the app.** No list, no names, no count, no
+  notification; the stock app keeps no log of deposits or pick-ups. The only
+  thing shown is the relay setting itself and its storage limit. Held mail
+  lives in the encrypted database (SQLCipher) on a phone, or in
+  `firl-relay`'s own file on a home relay, and is deleted when picked up or
+  expired.
+- **Limits, so nobody stores too much** (defaults; Q5):
+  - per friend held for: 1 MB on a phone (about 1,000 text messages at
+    1 KB), 10 MB on a home relay;
+  - in total: 20 MB on a phone, 500 MB on a home relay;
+  - one sender may use at most half of a friend's slot, so one chatty
+    friend can't fill it;
+  - **14 days**, then it's deleted;
+  - **when full, new mail is refused, never old mail dropped**: Alice gets no
+    receipt, tries Bob's next holder, and otherwise keeps it waiting, so a
+    receipt stays true.
+- **Two holders when possible.** Alice leaves the message with up to 2 of
+  Bob's holders, so one being offline or dropping it doesn't lose it.
+- **firl's servers still hold nothing.** The wake-up server stays stateless
+  (ADR 0007); only friends' devices hold mail.
+
+**What a holder unavoidably learns** (stated on the relay screens, with
+section 5): its device can't avoid seeing that **Alice left something for
+Bob**, how big (rounded up to the padding size), when, and **when Bob picked
+it up**: it needs to know whose slot it is to keep the limits, and Alice and
+Bob connect to it with their own endpoints. It learns nothing about content,
+nor whether it was a message, an ack or a key. The stock app doesn't show or
+keep this, but **a modified app on the holder's phone could record it.** A
+holder can also **refuse or lose mail**; Alice then sees a receipt but no
+delivery, and the second holder covers it.
+
+Why not hide who it's for: rotating, unlinkable slot names would hide the
+recipient only until pick-up, when Bob's endpoint asks for them, and would
+make the per-friend limits impossible. Hiding the sender would need a second
+hop (a relay through another friend); left for later (Q9).
+
 ## Alternatives considered
 - **Keep firl's relays only (today's plan).** Simplest, but every fallback
   connection depends on firl, and firl sees every fallback connection.
@@ -157,12 +229,18 @@ Open question Q4 asks whether censorship resistance should become a goal.
   friends see metadata they didn't agree to share.
 - **Only group members relay (already true at the sync layer).** Helps
   groups, not 1-to-1 chats or meetings, and needs a member awake.
+- **A mailbox on firl's servers** (the alternative ADR 0007 rejected): always
+  online and simple, but firl would hold everyone's mail and see who writes
+  to whom.
+- **Holders that can't tell whose mail it is** (rotating slot names): see
+  section 8; it leaks at pick-up anyway and breaks the limits.
 - **A friend's home device as a full "home node"** holding group data
   (PLAN.md §7). Stronger (it could answer syncs), but needs an exception to
   one device per person; still v2.
 
 ## Consequences
-- Good: fallback traffic can avoid firl entirely; relays spread across
+- Good: messages reach people who are never online at the same time as the
+  sender, without any server holding them; fallback traffic can avoid firl entirely; relays spread across
   people's homes; firl's relay costs drop; fits the "friends in real life"
   idea: the people you met carry your messages.
 - Bad / costs:
@@ -174,18 +252,23 @@ Open question Q4 asks whether censorship resistance should become a goal.
     cert, choosing relays, the ask/accept screens.
   - An unreliable friend relay slows connections, so tries must time out
     fast and fall through to the next.
-- Follow-up work: spike S8; ROADMAP 2.9 (home relays) and 5.9 (phone
-  relays); threat model row; manual test cases when built.
+  - Holders see who writes to whom and when (section 8), and phones give up
+    some storage (capped).
+  - Phone holders are only online in windows; mail only moves when the
+    sender's, holder's and receiver's windows meet. Home relays are much
+    better holders.
+  - ADR 0007's "no mailbox" changes for friends' devices; firl's servers
+    still hold nothing.
+- Follow-up work: spike S8; ROADMAP 2.9 (home relays), 2.10 (mail on home
+  relays), 5.9 (phone relays and mail); threat model row; manual test cases when built.
 
 ## Open questions for the user
 - **Q1. Who may pass through a relay?** (a) Only people its owner accepted
   (recommended: everyone on it met the owner). (b) Also anyone the requester
   gives a signed ticket to: more useful, but strangers to the owner use their
   connection.
-- **Q2. May a friend's phone hold sealed messages until the receiver wakes
-  (a small mailbox among friends)?** This is where intermittent phone relays
-  help most, but it changes decision 7 (ADR 0007). Recommended: not in the
-  first step; decide after the friends test shows how long messages wait.
+- **Q2. Mailboxes among friends: answered yes by the user (2026-12-14),**
+  designed in section 8. Still to accept with the rest of this ADR.
 - **Q3. Order of building.** Recommended: home relays first (2.9), phone
   relays after battery is measured (5.9). Or both together.
 - **Q4. Is censorship resistance a goal?** Recommended: not for launch, but
@@ -193,18 +276,30 @@ Open question Q4 asks whether censorship resistance should become a goal.
   needs its own ADR: HTTPS-looking transport, wake-ups without FCM, and
   distribution outside the stores.
 - **Q5. Limits:** recommended defaults of 10 friends per phone relay, 50 per
-  home relay, 100 MB a day on a phone, changeable in settings.
+  home relay, 100 MB a day on a phone; mail as in section 8 (1 MB per friend
+  and 20 MB in total on a phone, 10 MB and 500 MB on a home relay, 14 days).
 - **Q6. Pairing a home relay with its owner's phone.** A Pi has no NFC.
   Recommended: `firl-relay` shows a one-time code (QR in the terminal, or
   typed), checked inside an encrypted handshake, like ADR 0038's one-way QR.
 
+- **Q7. One ask for relaying and holding mail?** Recommended: yes, "Help Bob
+  reach people while he's away" covers both, so holding mail never shows up
+  as something separate. Or a separate switch for mail.
+- **Q8. When Alice met none of Bob's holders:** recommended: the message
+  waits, as today. Or let Alice use any friend of both, and Bob's phone asks
+  every friend who relays for him (more requests, more people who see it).
+- **Q9. Hiding the sender from the holder** by leaving mail through a second
+  friend: recommended later, if wanted.
+
 ## Affected modules, flows and docs
 - Modules: `firl-protocol` (`EndpointCert` relay list, `DirectPlain` relay
-  bodies), `firl-net-iroh` (relay list, trying relays in order),
+  and mailbox-list bodies, `Packet` deposit/pick-up/receipt), `firl-ports` and `firl-store-sqlcipher` (held mail), `firl-net-iroh` (relay list, trying relays in order),
   `firl-node` (relay grants), new `firl-relay` binary, `firl-ffi`,
   `:domain`, `:feature-settings`, `:feature-contacts`, `:platform-android`
   (foreground service while charging).
-- Flows: new `docs/architecture/flows/relay-for-a-friend.md` when built.
+- Flows: new `docs/architecture/flows/relay-for-a-friend.md` and
+  `docs/architecture/flows/friend-mailbox.md` when built;
+  `docs/architecture/flows/send-message.md` (the "held" state).
 - Protocol docs: `docs/protocol/records.md`, `docs/protocol/wire-format.md`
   when built.
 - Also: PLAN.md §7 and §15, ROADMAP.md (S8, 2.9, 5.9), `docs/threat-model.md`.
