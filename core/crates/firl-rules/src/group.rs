@@ -314,7 +314,12 @@ impl Group {
     }
 
     fn is_ready(&self, e: &Envelope) -> bool {
-        let prev_ok = e.seq == 1 || self.last_seq(e.author) == e.seq - 1;
+        // Number 0 never follows anything: it waits for good (`checked_sub`,
+        // so input from outside can't make this panic; roadmap 1.11).
+        let prev_ok = e.seq == 1
+            || e.seq
+                .checked_sub(1)
+                .is_some_and(|prev| self.last_seq(e.author) == prev);
         let deps_ok = e.deps.iter().all(|(a, n)| self.last_seq(*a) >= *n);
         prev_ok && deps_ok && self.author_known(e)
     }
@@ -493,8 +498,12 @@ impl Group {
             .unwrap_or(0)
     }
 
-    /// Stored messages `from..=to` by `author`.
+    /// Stored messages `from..=to` by `author` (none if `from > to`: the
+    /// numbers come from other phones' sync requests, roadmap 1.11).
     pub fn range(&self, author: PublicKey, from: u64, to: u64) -> Vec<Envelope> {
+        if from > to {
+            return Vec::new();
+        }
         self.log
             .get(&author)
             .map(|m| m.range(from..=to).map(|(_, e)| e.clone()).collect())

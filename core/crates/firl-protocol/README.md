@@ -62,6 +62,7 @@ None.
 ## Testing
 - Unit tests in `src/version.rs`; wire tests and property tests (1000 cases each) in `tests/wire.rs`; record self-checks in `tests/records.rs`, `tests/key_records.rs`, `tests/revocation_records.rs`, `tests/recovery_records.rs`, `tests/device_records.rs`, `tests/network_records.rs` (ADR 0033), properties in `tests/record_properties.rs` (signer helper in `tests/common`).
 - Prototype-level: `core/crates/firl-prototype/tests/wire.rs`.
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `frame` (every record's frame, then its self-check; accepted bytes must be canonical) and `packet` (packet frames as the driver reads them); `docs/testing.md`, "Fuzzing".
 - Run: `cd core && cargo nextest run -p firl-protocol`.
 
 ## Related flows & ADRs
