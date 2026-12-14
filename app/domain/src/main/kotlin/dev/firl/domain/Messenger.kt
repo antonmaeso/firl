@@ -40,7 +40,7 @@ interface Messenger {
     /**
      * Takes someone else's code. Returns them, or null when they haven't
      * taken this phone's code yet: their turn completes the meeting, and a
-     * [Change.ContactAdded] follows.
+     * [Change.ContactAdded] follows, or [Change.MetAgain].
      */
     suspend fun meet(code: String): Person?
 }

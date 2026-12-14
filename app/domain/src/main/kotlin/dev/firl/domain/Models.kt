@@ -17,6 +17,9 @@ sealed interface Change {
     /** Met someone (also when they completed the meeting). */
     data class ContactAdded(val contact: Person) : Change
 
+    /** Met someone who already was a contact. */
+    data class MetAgain(val contact: Person) : Change
+
     /** Added to a chat, or started one. */
     data class ChatAdded(val chat: Chat) : Change
 

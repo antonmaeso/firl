@@ -69,6 +69,7 @@ internal fun CoreMessage.toDomain() =
 
 internal fun Event.toChange(): Change = when (this) {
     is Event.ContactAdded -> Change.ContactAdded(contact.toDomain())
+    is Event.MetAgain -> Change.MetAgain(contact.toDomain())
     is Event.ChatAdded -> Change.ChatAdded(chat.toDomain())
     is Event.ChatChanged -> Change.ChatChanged(chatId)
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain())

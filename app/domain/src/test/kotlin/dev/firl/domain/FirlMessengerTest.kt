@@ -97,6 +97,12 @@ class FirlMessengerTest {
     }
 
     @Test
+    fun meetingAgainArrivesAsAChange() = assertEquals<Change>(
+        Change.MetAgain(Person("bb", "contact-bb", false)),
+        Event.MetAgain(CorePerson("bb", "contact-bb", false)).toChange(),
+    )
+
+    @Test
     fun coreEventsArriveAsChanges() = runTest {
         val node = FakeNode()
         val m = FirlMessenger(node)

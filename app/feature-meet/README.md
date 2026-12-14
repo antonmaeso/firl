@@ -23,7 +23,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 `MeetScreen(model, scanner, phoneTouch, onDone)`, `MeetViewModel(messenger)`.
 
 ## Commands / events
-Command: meet. Listens to `ContactAdded`.
+Command: meet. Listens to `ContactAdded` and `MetAgain`.
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`), `QrScanner`, `PhoneTouch` (`:platform-api`).
