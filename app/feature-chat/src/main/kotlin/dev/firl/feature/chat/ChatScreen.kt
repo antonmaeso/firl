@@ -48,7 +48,8 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
         model.shown(true)
         onPauseOrDispose { model.shown(false) }
     }
-    val items = remember(ui.messages, ui.notes) { chatItems(ui.messages, ui.notes) }
+    val today = rememberToday()
+    val items = remember(ui.messages, ui.notes, today) { chatItems(ui.messages, ui.notes, today) }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     val group = (ui.chat?.members?.count { !it.isMe } ?: 0) > 1
     Column(Modifier.fillMaxSize().imePadding()) {

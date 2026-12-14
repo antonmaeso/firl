@@ -1,45 +1,76 @@
 package dev.firl.domain
 
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 
 /** A message to tell the person about while they look elsewhere. */
 data class News(val chatId: String, val title: String, val text: String)
 
 /** Decides which messages are worth a notification: all but those in the chat on the screen. */
 class Announcer(private val session: PhoneSession) {
-    @Volatile
+    private val lock = Any()
     private var looking: String? = null
 
-    /** [chatId] came on the screen, with the phone awake. */
-    fun opened(chatId: String) {
+    /** The latest news of each chat that wasn't told yet. */
+    private val waiting = LinkedHashMap<String, News>()
+
+    /**
+     * [chatId] came on the screen, with the phone awake. From when this
+     * returns nothing is told about it: remove what was told before after.
+     */
+    fun opened(chatId: String): Unit = synchronized(lock) {
         looking = chatId
+        waiting.remove(chatId)
     }
 
     /** [chatId] left the screen. */
-    fun closed(chatId: String) {
-        if (looking == chatId) looking = null
-    }
+    fun closed(chatId: String): Unit = synchronized(lock) { if (looking == chatId) looking = null }
 
-    /** Messages from now on, once the phone is open. Collect it off the main thread. */
+    /**
+     * Tells messages from now on to [show], once the phone is open. After a
+     * long absence hundreds arrive at once: each chat's latest is told, at
+     * most once a second, as Android drops what comes faster. Never ends.
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val news: Flow<News> = session.messenger.filterNotNull().flatMapLatest { phone ->
-        phone.changes.mapNotNull { change ->
-            (change as? Change.MessageReceived)?.takeIf { it.chatId != looking }?.let { about(phone, it) }
+    suspend fun tell(show: (News) -> Unit): Unit = coroutineScope {
+        val bell = Channel<Unit>(Channel.CONFLATED)
+        launch {
+            // Only notes it down: whoever is slow here loses events.
+            session.messenger.filterNotNull().flatMapLatest { it.changes }
+                .filterIsInstance<Change.MessageReceived>().collect { change ->
+                    val news = about(change) ?: return@collect
+                    synchronized(lock) {
+                        if (news.chatId != looking) {
+                            waiting.remove(news.chatId)
+                            waiting[news.chatId] = news
+                        }
+                    }
+                    bell.trySend(Unit)
+                }
+        }
+        for (ring in bell) {
+            // Under the lock, so it can't come after the chat was opened.
+            synchronized(lock) {
+                waiting.values.forEach(show)
+                waiting.clear()
+            }
+            delay(1.seconds)
         }
     }
 
-    private fun about(phone: Messenger, change: Change.MessageReceived): News? {
+    private fun about(change: Change.MessageReceived): News? {
         val text = change.message.text ?: return null
-        // One chat that can't be read mustn't end the news about the others.
-        val chat = runCatching { phone.chat(change.chatId) }.getOrNull()
         val author = change.message.author.name
-        return when {
-            chat == null || chat.name == author -> News(change.chatId, author, text)
-            else -> News(change.chatId, chat.name, "$author: $text")
+        return when (change.chatName) {
+            "", author -> News(change.chatId, author, text)
+            else -> News(change.chatId, change.chatName, "$author: $text")
         }
     }
 }

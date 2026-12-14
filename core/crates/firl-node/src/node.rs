@@ -71,6 +71,9 @@ pub enum NodeError {
     Compose(ComposeError),
     /// No such group on this phone.
     UnknownGroup,
+    /// This contact's phone didn't answer, and what it alone can show (whom
+    /// they met) is needed.
+    OutOfReach(PublicKey),
     /// Not someone this phone has met.
     NotAContact,
     /// A meeting step failed (see the message).
@@ -100,6 +103,7 @@ impl std::fmt::Display for NodeError {
             NodeError::Compose(ComposeError::Rules(r)) => write!(f, "the rules refuse it: {r:?}"),
             NodeError::Compose(ComposeError::Signing) => f.write_str("the device key didn't sign"),
             NodeError::UnknownGroup => f.write_str("no such group"),
+            NodeError::OutOfReach(_) => f.write_str("their phone can't be reached"),
             NodeError::NotAContact => f.write_str("not a contact"),
             NodeError::Meet(why) => write!(f, "meeting failed: {why}"),
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
@@ -180,6 +184,9 @@ pub struct Outgoing {
     pub directs_for: BTreeSet<PublicKey>,
     /// Contacts to poke about a group.
     pub pokes: Vec<(PublicKey, GroupId)>,
+    /// Contacts to ask what they hold of a group, and only them: they're
+    /// fetching this phone's messages right now.
+    pub checks: Vec<(PublicKey, GroupId)>,
 }
 
 /// One phone.
@@ -533,7 +540,7 @@ impl Node {
                         }
                         self.commit(c)?;
                         if check {
-                            to_sync.push((group, from));
+                            out.checks.push((from, group));
                         }
                         Packet::Reply { group, sealed }
                     }

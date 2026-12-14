@@ -24,6 +24,7 @@ class PhoneSessionTest {
     @Test
     fun problemsReadWell() {
         assertEquals("Catching up, try again in a moment", FirlProblem(FirlProblem.Kind.CATCHING_UP, "x").forPeople())
+        assertEquals("Bo's phone can't be reached right now. Try again when it's online", FirlProblem(FirlProblem.Kind.OUT_OF_REACH, "Bo").forPeople())
         assertEquals("Not allowed: they haven't met", FirlProblem(FirlProblem.Kind.NOT_ALLOWED, "they haven't met").forPeople())
     }
 }

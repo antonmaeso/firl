@@ -82,6 +82,9 @@ private class FakeNode : FirlNodeInterface {
         this.listener = listener
     }
     override suspend fun stop() = Unit
+    override suspend fun catchUp() {
+        calls += "catch up"
+    }
 }
 
 class FirlMessengerTest {
@@ -143,7 +146,8 @@ class FirlMessengerTest {
         m.addMember("c1", "bb")
         m.leaveChat("c1")
         m.markRead("c1")
-        assertEquals(listOf("add bb to c1", "leave c1", "read c1"), node.calls)
+        m.catchUp()
+        assertEquals(listOf("add bb to c1", "leave c1", "read c1", "catch up"), node.calls)
         node.refuse = FirlException.NotAllowed("a and b haven't met")
         assertEquals(FirlProblem.Kind.NOT_ALLOWED, assertFailsWith<FirlProblem> { m.addMember("c1", "bb") }.kind)
         assertFailsWith<FirlProblem> { m.leaveChat("c1") }

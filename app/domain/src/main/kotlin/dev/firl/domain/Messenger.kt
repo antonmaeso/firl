@@ -58,6 +58,9 @@ interface Messenger {
     /** Sends [text] to a chat. */
     suspend fun send(chatId: String, text: String)
 
+    /** Asks everyone in reach for news, for a phone that slept. Returns when that's done. */
+    suspend fun catchUp()
+
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
 

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.shortWhen
 import dev.firl.domain.Chat
+import java.time.ZonedDateTime
 
 /** The line under a chat's name: its last message, and who wrote it where that isn't clear. */
 internal fun preview(chat: Chat): String {
@@ -45,7 +46,7 @@ internal fun preview(chat: Chat): String {
 private const val MANY = 99
 
 @Composable
-internal fun ChatRow(chat: Chat, onOpen: () -> Unit) = Row(
+internal fun ChatRow(chat: Chat, today: ZonedDateTime, onOpen: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -65,7 +66,7 @@ internal fun ChatRow(chat: Chat, onOpen: () -> Unit) = Row(
             )
             if (chat.lastAtSecs > 0) {
                 Text(
-                    shortWhen(chat.lastAtSecs),
+                    shortWhen(chat.lastAtSecs, today),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (new) scheme.primary else scheme.onSurfaceVariant,
                 )

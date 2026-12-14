@@ -18,11 +18,11 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - Any rule: the core decides.
 
 ## Public API
-- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send`, `meetCode`, `whoseCode`, `meet`, `changes`.
+- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send`, `catchUp`, `meetCode`, `whoseCode`, `meet`, `changes`.
 - `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
 
-- `Announcer`: `news` (messages to notify about: all but those in the chat on the screen), `opened`, `closed`; `News`.
+- `Announcer`: `tell(show)` (messages to notify about: each chat's latest, at most once a second, never the chat on the screen: `AnnouncerTest`), `opened`, `closed`; `News`.
 
 ## Commands / events
 Commands: create chat, send, meet. Events: `Change` (from the core's events).

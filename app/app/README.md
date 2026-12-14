@@ -10,7 +10,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 ## Responsibilities
 - `FirlApp`: starts Koin (`appModule` + the variant's `variantModule`).
 - `FirlApp` also shows the `Announcer`'s news with the `Notifier`, and schedules `CatchUp` once a phone is open.
-- `CatchUp`: opens the phone every 15 minutes for 30 seconds (WorkManager, ADR 0041).
+- `CatchUp`: opens the phone every 15 minutes and asks everyone for news (WorkManager, ADR 0041).
 - `Notices.kt`: asks to show notifications; which chat a tapped one opens.
 - `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}` → `chat/{id}/details`; `people` → `person/{id}`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`.
 - `src/dev`: `DevPhoneOpener` opens a phone with software keys (`FirlNode.openDev`), and the core for phones in `src/dev/jniLibs` (built by `scripts/build-android.sh`, not committed).
@@ -36,6 +36,7 @@ None of its own.
 
 ## Invariants & security guarantees
 - Only a `dev` variant: software keys, pasted/scanned codes (ADR 0033, 0036). It must never be published.
+- If Android closed the app but kept its screens, it starts from set-up: the other screens need the open phone (case B32).
 - 🔒 Started from outside, it opens nothing but something shaped like a chat's id (`onlyAChatsIdIsOpened`).
 - No backups or device transfer of the app's data (`res/xml/no_backup.xml`, K26).
 

@@ -27,6 +27,7 @@ import dev.firl.designsystem.FirlTab
 import dev.firl.designsystem.FirlTabs
 import dev.firl.designsystem.FirlTheme
 import dev.firl.domain.Announcer
+import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.contacts.PeopleScreen
@@ -40,19 +41,25 @@ import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 /** The only activity: screens are composables, joined by navigation. */
 class MainActivity : ComponentActivity() {
+    private val session: PhoneSession by inject()
+
     /** The chat a notification wants open, until it is. */
     private val wanted = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Android may have closed the app but kept its screens. Those need the
+        // open phone, so then it starts from set-up, which opens it.
+        val restored = savedInstanceState?.takeIf { session.messenger.value != null }
+        super.onCreate(restored)
         // Restored after a rotation: it was opened then.
-        if (savedInstanceState == null) wanted.value = intent.chatToOpen()
+        if (restored == null) wanted.value = intent.chatToOpen()
         // Light status and navigation icons: both sit on the navy bar colour.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

@@ -12,12 +12,14 @@ syncing, and a foreground service only while a sync runs.
 
 ## Decision
 - **Catching up:** once a phone was opened, WorkManager opens it every 15
-  minutes (the shortest Android allows) while there is a network, for 30
-  seconds. The core does what it always does when it starts: it syncs with
-  everyone in reach. It survives a restart of the phone. There is no service
+  minutes (the shortest Android allows) while there is a network. It asks
+  every contact for news side by side, so one out of reach holds up nobody,
+  and stays 15 seconds more for what is still on its way. It asks even if
+  the app was open all along: a phone puts apps in the background to sleep,
+  and then nobody can tell them anything. It survives a restart of the phone. There is no service
   that runs all the time.
 - **Notifications:** one per chat, with its latest message, for every message
-  that arrives while its chat isn't on the screen. Tapping it opens the chat;
+  that arrives while its chat isn't on the screen (at most one a second). Tapping it opens the chat;
   opening the chat removes it.
 - **What they say:** who and what, like other chat apps. Where the person
   hides private content on the lock screen, only "New message". They are made

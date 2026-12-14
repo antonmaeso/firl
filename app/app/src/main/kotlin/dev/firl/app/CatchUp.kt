@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -27,8 +28,11 @@ class CatchUp(context: Context, params: WorkerParameters) : CoroutineWorker(cont
 
     override suspend fun doWork(): Result {
         try {
-            session.open(session.relayFor(settings.relayUrl))
-            delay(LONG_ENOUGH)
+            val phone = session.open(session.relayFor(settings.relayUrl))
+            // Opening it just now asks everyone too, but this process may
+            // have been asleep with the phone open: then nobody was asked.
+            withTimeoutOrNull(AT_MOST) { phone.catchUp() }
+            delay(FOR_THE_REST)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -38,7 +42,10 @@ class CatchUp(context: Context, params: WorkerParameters) : CoroutineWorker(cont
     }
 
     companion object {
-        private val LONG_ENOUGH = 30.seconds
+        private val AT_MOST = 60.seconds
+
+        /** For keys still on their way, and for others to fetch from here. */
+        private val FOR_THE_REST = 15.seconds
 
         /** The shortest time between two turns Android allows. */
         private const val MINUTES = 15L

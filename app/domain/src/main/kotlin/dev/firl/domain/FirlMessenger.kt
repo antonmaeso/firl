@@ -53,6 +53,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override suspend fun send(chatId: String, text: String) = translate { node.send(chatId, text) }
 
+    override suspend fun catchUp() = translate { node.catchUp() }
+
     override fun meetCode(): String = translate { node.meetCode() }
 
     override fun whoseCode(code: String): Person = translate { node.whoseCode(code.trim()).toDomain() }
@@ -70,6 +72,7 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
     is FirlException.CannotStart -> FirlProblem(FirlProblem.Kind.CANNOT_START, reason)
     is FirlException.NotFound -> FirlProblem(FirlProblem.Kind.NOT_FOUND, "not found")
     is FirlException.NotAllowed -> FirlProblem(FirlProblem.Kind.NOT_ALLOWED, reason)
+    is FirlException.OutOfReach -> FirlProblem(FirlProblem.Kind.OUT_OF_REACH, who)
     is FirlException.MeetingFailed -> FirlProblem(FirlProblem.Kind.MEETING_FAILED, reason)
     is FirlException.CatchingUp -> FirlProblem(FirlProblem.Kind.CATCHING_UP, "catching up")
     is FirlException.Failed -> FirlProblem(FirlProblem.Kind.FAILED, reason)
@@ -115,5 +118,5 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.ContactRemoved -> Change.ContactRemoved(contact.toDomain())
     is Event.ChatAdded -> Change.ChatAdded(chat.toDomain())
     is Event.ChatChanged -> Change.ChatChanged(chatId)
-    is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain())
+    is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
 }
