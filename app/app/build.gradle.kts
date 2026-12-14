@@ -54,6 +54,7 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.koin.androidx.compose)
     implementation(libs.coroutines.android)
+    implementation(libs.work.runtime)
     // JNA for phones (with its native part); the bindings call the core through it.
     implementation("${libs.jna.get().module}:${libs.jna.get().version}@aar")
     testImplementation(libs.kotlin.test)

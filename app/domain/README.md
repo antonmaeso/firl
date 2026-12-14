@@ -22,6 +22,8 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
 
+- `Announcer`: `news` (messages to notify about: all but those in the chat on the screen), `opened`, `closed`; `News`.
+
 ## Commands / events
 Commands: create chat, send, meet. Events: `Change` (from the core's events).
 

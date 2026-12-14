@@ -141,6 +141,9 @@ mobile data (B7), B11, and how it feels.
 | B25 | A phone that met nobody | "Meet someone in person first" with a picture and a button that opens Meet someone |
 | B26 | Open a chat with messages from today and earlier days | Each message has its time, each day one heading (Today, Yesterday, then dates); it opens at the newest message |
 | B27 | Three phones in a chat, C in airplane mode. A writes; then C comes back | Under A's message: "Not delivered yet", then "Delivered to 1 of 2", and "Delivered" once C has it. B and C see nothing about it under A's message |
+| B28 | B opens a chat and allows notifications, then goes to the home screen. A writes; B taps the notification | It names the chat and the message (in a group also who wrote it), and opens that chat. While B looks at the chat, A's messages bring no notification |
+| B29 🔒 | B's phone hides private content on the lock screen. B locks it, A writes | The lock screen says "New message" and nothing about who or what |
+| B30 | B swipes firl away. A writes and keeps firl open for 20 minutes | B gets a notification without opening firl, within about 15 minutes (longer if the phone was left untouched for hours) |
 
 ---
 

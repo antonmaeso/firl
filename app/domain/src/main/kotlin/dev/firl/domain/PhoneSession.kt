@@ -26,6 +26,9 @@ class PhoneSession(private val opener: PhoneOpener) {
     /** The relay to use unless the person chose one; null if they must choose. */
     val defaultRelay: String? get() = opener.defaultRelay
 
+    /** The relay to open with, given the one the person [chose] (blank or null: none). */
+    fun relayFor(chose: String?): String? = chose?.trim()?.ifEmpty { null } ?: defaultRelay
+
     /** Opens the phone, unless it's open already. */
     suspend fun open(relayUrl: String?): Messenger = lock.withLock {
         current.value ?: opener.open(relayUrl).also { current.value = it }

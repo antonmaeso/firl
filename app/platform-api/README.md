@@ -11,6 +11,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 - `QrScanner`: open the camera and get a code back.
 - `PhoneTouch`: swap a few hundred bytes with a phone held against this one.
 - `Settings`: the relay address.
+- `Notifier`: tells the person about messages while they look elsewhere.
 - `AppFolder`: where the phone's data lives.
 
 **Not responsible for:**
@@ -21,6 +22,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 - `QrScanner.rememberScan(onCode)` (composable).
 - `PhoneTouch.rememberTouch(mine, onTheirs, onProblem)` (composable) gives a `TouchState`; `TouchProblem`.
 - `Settings.relayUrl`.
+- `Notifier.show(chatId, title, text)`, `clear(chatId)`.
 - `AppFolder.path()`.
 
 ## Commands / events
@@ -45,4 +47,4 @@ None.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036, 0037.
+- ADRs: 0033, 0035, 0036, 0037, 0041.
