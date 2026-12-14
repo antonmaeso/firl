@@ -24,7 +24,9 @@ sequenceDiagram
     N->>W: wake(sealed token)
     W->>B: content-free push
     B->>T: fetch missing records from Alice (sync)
-    N-->>UI: DeliveryUpdated(delivered to n of m)
+    N->>B: what do you have? (sync summary)
+    B-->>N: Alice's messages up to n
+    N-->>UI: ChatChanged (delivered to n of m)
 ```
 
 ## Steps
@@ -32,4 +34,5 @@ sequenceDiagram
 2. The record (author, next per-author number, `deps` = what Alice has from everyone else, `sent_at` = her clock, or the latest `sent_at` she has seen if her clock is behind (ADR 0027), ciphertext) is checked against the rules on a copy of the group (`firl-rules`; a message that would be void is never sent; ADR 0022), signed via `DeviceSigner` and appended to the log. Event `MessageSent`.
 3. The node offers the record to every reachable member over `Transport`.
 4. For unreachable members it sends their **sealed token** to the wake-up server (`WakeSender`); the server stores nothing (ADR 0007).
-5. Woken phones fetch the record directly from Alice (`sync-catch-up.md`). Event `DeliveryUpdated`.
+5. Woken phones fetch the record directly from Alice (`sync-catch-up.md`).
+6. **Delivered.** When a member fetches Alice's messages, her phone asks afterwards what they hold, with the ordinary sync summary: the answer to a fetch can get lost, so having sent it proves nothing. Every other sync and the `deps` of their messages say the same (`firl-node`, `delivery.rs`). The marks are kept in the database, the app gets `ChatChanged`, and `:feature-chat` shows "Delivered to n of m". It means their phone has the message. Nobody is told who read it.

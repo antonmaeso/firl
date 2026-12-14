@@ -1345,3 +1345,58 @@ fn locked_messages_are_not_unread() {
     let unknown = sim.d(2).node().mark_read(GroupId([7; 32]));
     assert_eq!(unknown, Err(firl_node::NodeError::UnknownGroup));
 }
+
+// ───────────────────────── delivery ─────────────────────────
+
+/// A message counts as delivered to someone once their phone said it has
+/// it, not when it was sent.
+#[test]
+fn a_message_is_delivered_once_their_phone_has_it() {
+    use firl_node::watch::{Event, Watcher};
+    let (mut sim, g) = group_of_three();
+    let (bob, carol) = (sim.id(1), sim.id(2));
+    let has = |sim: &Sim, who| {
+        let node = sim.d(0).node();
+        let own = node.group(g).unwrap().last_seq(node.id());
+        node.reached(g)[&who] == own
+    };
+    sim.set_online(2, false);
+    block_on(sim.d(0).send(g, "hello")).unwrap();
+    assert!(!has(&sim, bob) && !has(&sim, carol));
+    let mut w = Watcher::new(&mut sim.d(0).node());
+    sim.settle();
+    assert!(has(&sim, bob) && !has(&sim, carol));
+    let news = w.changes(&mut sim.d(0).node());
+    assert_eq!(news, vec![Event::ChatChanged(g)], "for the screen");
+    assert_eq!(w.changes(&mut sim.d(0).node()), vec![]);
+
+    sim.set_online(1, false);
+    sim.restart(0);
+    assert!(has(&sim, bob), "kept");
+
+    // Carol gets it from Alice later.
+    sim.set_online(2, true);
+    sim.later(60);
+    sim.settle();
+    assert!(has(&sim, carol));
+    sim.d(2).leave(g).unwrap();
+    sim.settle();
+    let left = sim.d(0).node().reached(g);
+    assert_eq!(left.keys().copied().collect::<Vec<_>>(), [bob]);
+}
+
+/// The check after a delivery ends by itself: quiet phones stay quiet.
+#[test]
+fn checking_deliveries_comes_to_an_end() {
+    let (sim, g) = group_of_three();
+    for i in 0..3 {
+        block_on(sim.d(i).send(g, "hi")).unwrap();
+    }
+    sim.settle();
+    for _ in 0..3 {
+        for i in 0..3 {
+            let synced = block_on(sim.d(i).step());
+            assert!(synced.is_empty(), "{i} still syncs: {synced:?}");
+        }
+    }
+}

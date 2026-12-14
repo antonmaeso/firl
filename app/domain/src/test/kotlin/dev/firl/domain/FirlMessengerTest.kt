@@ -12,6 +12,7 @@ import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Person as CorePerson
 
@@ -24,7 +25,7 @@ private class FakeNode : FirlNodeInterface {
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
     var refuse: FirlException? = null
-    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), 1u, 1_800_000_000uL)
+    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null), 1u, 1_800_000_000uL)
 
     val calls = mutableListOf<String>()
     override suspend fun addMember(chatId: String, contactId: String) {
@@ -56,7 +57,7 @@ private class FakeNode : FirlNodeInterface {
         if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
-        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi"), CoreMessage("m2", ANA, 1_800_000_001uL, null))
+        return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null), CoreMessage("m2", ANA, 1_800_000_001uL, null, null))
     }
     override fun renameContact(contactId: String, name: String): String {
         calls += "call $contactId $name"
@@ -88,6 +89,12 @@ class FirlMessengerTest {
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
             m.messages("c1"),
         )
+    }
+
+    @Test
+    fun deliveryIsCounted() {
+        val mine = CoreMessage("m3", ME, 1_800_000_002uL, "yes", CoreDelivery(1u, 2u)).toDomain()
+        assertEquals(Delivery(reached = 1, members = 2), mine.delivery)
     }
 
     @Test

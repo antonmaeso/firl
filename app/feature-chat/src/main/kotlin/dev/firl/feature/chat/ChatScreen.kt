@@ -121,6 +121,6 @@ private fun Line(message: Message, inGroup: Boolean) = Column(
         message.text,
         mine = message.author.isMe,
         author = message.author.name.takeIf { inGroup },
-        footer = timeOf(message.sentAtSecs),
+        footer = listOfNotNull(timeOf(message.sentAtSecs), delivered(message)).joinToString(" · "),
     )
 }

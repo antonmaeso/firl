@@ -84,7 +84,13 @@ internal fun CoreChat.toDomain() = Chat(
 )
 
 internal fun CoreMessage.toDomain() =
-    Message(id = id, author = author.toDomain(), sentAtSecs = sentAt.toLong(), text = text)
+    Message(
+        id = id,
+        author = author.toDomain(),
+        sentAtSecs = sentAt.toLong(),
+        text = text,
+        delivery = delivery?.let { Delivery(it.reached.toInt(), it.members.toInt()) },
+    )
 
 internal fun Event.toChange(): Change = when (this) {
     is Event.ContactAdded -> Change.ContactAdded(contact.toDomain())
