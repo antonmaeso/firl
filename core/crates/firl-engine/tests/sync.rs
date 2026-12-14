@@ -369,3 +369,32 @@ mod sealed_replies {
         ));
     }
 }
+
+/// 🔒 Found by fuzzing (roadmap 1.11): a member asking for messages
+/// `from` after `to` made the answering phone panic. It gets nothing.
+#[test]
+fn a_backwards_fetch_gets_an_empty_answer() {
+    let (sk, founder) = key(1);
+    let (_, g) = solo_group(&sk, founder);
+    let backwards = Request::Fetch {
+        author: founder,
+        from: 2,
+        to: 1,
+    };
+    assert!(matches!(
+        respond(&g, founder, &backwards),
+        Response::Messages(m) if m.is_empty()
+    ));
+}
+
+/// Found by fuzzing (roadmap 1.11): a received message numbered 0 made
+/// `admit` panic where overflow is checked, before its signature was
+/// looked at. It is let through to `insert`, which keeps it waiting.
+#[test]
+fn a_message_numbered_zero_is_admitted_without_panicking() {
+    let (sk, founder) = key(1);
+    let (id, mut g) = solo_group(&sk, founder);
+    let zero = chat_msg(&sk, founder, id, 0);
+    assert_eq!(receive(&mut g, zero), Ok(()));
+    assert!(g.is_pending(founder, 0));
+}

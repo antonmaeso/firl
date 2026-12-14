@@ -1,0 +1,121 @@
+# Fuzz targets for every decoder (roadmap 1.11). Its own workspace, outside
+# the core's: cargo-fuzz needs nightly, and nothing here ships. The targets'
+# code is in `src/lib.rs`, so the seed test (`tests/seeds.rs`) runs them on
+# stable too. How to run: `docs/testing.md` ("Fuzzing").
+[package]
+name = "firl-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Fuzz targets for firl's decoders: records, packets, sync, meeting codes, recovery QR, Olm messages, the store"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+firl-types = { path = "../crates/firl-types" }
+firl-crypto = { path = "../crates/firl-crypto" }
+firl-protocol = { path = "../crates/firl-protocol" }
+firl-rules = { path = "../crates/firl-rules" }
+firl-engine = { path = "../crates/firl-engine" }
+firl-ports = { path = "../crates/firl-ports", features = ["dev"] }
+# `dev`: the pasted meeting codes and `Packet::Meet` (ADR 0033).
+firl-node = { path = "../crates/firl-node", features = ["dev"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# As in the core's workspace: crypto is very slow unoptimised.
+[profile.dev.package.p256]
+opt-level = 3
+[profile.dev.package.primeorder]
+opt-level = 3
+[profile.dev.package.elliptic-curve]
+opt-level = 3
+[profile.dev.package.ecdsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.blake3]
+opt-level = 3
+
+# Nothing here ships: keep the checks that turn a wrong number into a crash
+# (cargo-fuzz turns them on too), also for `cargo test --release`.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "packet"
+path = "fuzz_targets/packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sync"
+path = "fuzz_targets/sync.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meet_code"
+path = "fuzz_targets/meet_code.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recovery"
+path = "fuzz_targets/recovery.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crypto"
+path = "fuzz_targets/crypto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "direct"
+path = "fuzz_targets/direct.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_packet"
+path = "fuzz_targets/node_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store_load"
+path = "fuzz_targets/store_load.rs"
+test = false
+doc = false
+bench = false
