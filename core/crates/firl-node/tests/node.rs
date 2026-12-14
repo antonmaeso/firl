@@ -1420,3 +1420,58 @@ fn checking_deliveries_comes_to_an_end() {
         }
     }
 }
+
+// ───────────────────────── notes ─────────────────────────
+
+/// Every phone shows the same notes at the same places, and nobody learns
+/// that someone left because of an unfriending.
+#[test]
+fn notes_say_who_came_and_went() {
+    use firl_node::notes::What;
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let (a, b, c) = (sim.id(0), sim.id(1), sim.id(2));
+    let g = block_on(sim.d(0).create_group("pals", &[b])).unwrap();
+    sim.settle();
+    let say = |i: usize, text: &str| {
+        sim.later(5);
+        block_on(sim.d(i).send(g, text)).unwrap();
+        sim.settle();
+    };
+    say(0, "one");
+    sim.later(5);
+    block_on(sim.d(1).add_member(g, c)).unwrap();
+    sim.settle();
+    say(2, "two");
+    sim.later(5);
+    sim.d(2).leave(g).unwrap();
+    sim.settle();
+    say(1, "three");
+    sim.later(5);
+    block_on(sim.d(0).add_member(g, c)).unwrap();
+    sim.settle();
+    sim.later(5);
+    sim.d(2).unfriend(b).unwrap();
+    sim.settle();
+
+    let notes = |i: usize| -> Vec<(PublicKey, What, usize)> {
+        let all = sim.d(i).node().notes(g).unwrap();
+        all.into_iter()
+            .map(|n| (n.author, n.what, n.place))
+            .collect()
+    };
+    let expected = [
+        (a, What::Started, 0),
+        (b, What::Added(c), 1),
+        (c, What::Left(c), 2),
+        (a, What::Added(c), 3),
+        (c, What::Left(c), 3),
+    ];
+    for i in 0..2 {
+        assert_eq!(notes(i), expected, "{i}");
+    }
+    let unknown = sim.d(0).node().notes(GroupId([7; 32]));
+    assert_eq!(unknown, Err(firl_node::NodeError::UnknownGroup));
+}

@@ -5,6 +5,7 @@ import dev.firl.domain.Chat
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Message
 import dev.firl.domain.Messenger
+import dev.firl.domain.Note
 import dev.firl.domain.Person
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -79,6 +80,9 @@ class FakeMessenger : Messenger {
         refuse?.let { throw it }
         chats.replaceAll { if (it.id == chatId) it.copy(members = it.members - me, active = false) else it }
     }
+
+    val notes = mutableMapOf<String, List<Note>>()
+    override fun notes(chatId: String): List<Note> = notes[chatId].orEmpty()
 
     override fun markRead(chatId: String) {
         refuse?.let { throw it }

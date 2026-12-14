@@ -20,9 +20,9 @@ what counts as new (`firl_node::watch`); the app's screens and Flows
 (`:core-bridge`, B.3).
 
 ## Public API
-- `FirlNode`: `me`, `contacts`, `rename_contact`, `remove_contact`, `chats`, `messages(chat_id)`, `create_chat`, `add_member`, `leave_chat`, `mark_read`, `send`, `start(listener)`, `stop`.
+- `FirlNode`: `me`, `contacts`, `rename_contact`, `remove_contact`, `chats`, `messages(chat_id)`, `create_chat`, `add_member`, `leave_chat`, `mark_read`, `notes`, `send`, `start(listener)`, `stop`.
 - Feature `dev` only: `public_test_relay()` (ADR 0040), `FirlNode::open_dev(folder, relay, relay_only)`, `meet_code`, `whose_code(code)` (asks, takes nothing), `meet(code)`, and for tests without a relay `local_address`, `reach_directly`.
-- Records `Person`, `Chat`, `Message`, `Delivery`; `FirlError`.
+- Records `Person`, `Chat`, `Message`, `Delivery`, `Note` (with `What`); `FirlError`.
 - Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files.
 
 Queries read the encrypted database: call them off the UI thread.

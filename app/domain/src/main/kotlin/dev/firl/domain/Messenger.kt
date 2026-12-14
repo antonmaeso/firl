@@ -37,6 +37,9 @@ interface Messenger {
     /** A chat's messages, oldest first. */
     fun messages(chatId: String): List<Message>
 
+    /** Who started a chat, came and left, in order. */
+    fun notes(chatId: String): List<Note>
+
     /**
      * Starts a chat with [memberIds] (everyone must have met everyone). [name]
      * goes to all of them; if blank, each phone names it after the others.

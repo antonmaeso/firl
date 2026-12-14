@@ -8,7 +8,9 @@ import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.What as CoreWhat
 
 /**
  * [Messenger] over the real core. Built against the dev library: meeting by
@@ -36,6 +38,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
     override fun messages(chatId: String): List<Message> = translate {
         node.messages(chatId).map { it.toDomain() }
     }
+
+    override fun notes(chatId: String): List<Note> = translate { node.notes(chatId).map { it.toDomain() } }
 
     override suspend fun createChat(name: String, memberIds: List<String>): Chat = translate {
         node.createChat(name, memberIds).toDomain()
@@ -91,6 +95,18 @@ internal fun CoreMessage.toDomain() =
         text = text,
         delivery = delivery?.let { Delivery(it.reached.toInt(), it.members.toInt()) },
     )
+
+internal fun CoreNote.toDomain() = Note(
+    id = id,
+    by = by.toDomain(),
+    atSecs = at.toLong(),
+    what = when (val w = what) {
+        is CoreWhat.Started -> Note.What.Started
+        is CoreWhat.Added -> Note.What.Added(w.person.toDomain())
+        is CoreWhat.Left -> Note.What.Left(w.person.toDomain())
+    },
+    place = place.toInt(),
+)
 
 internal fun Event.toChange(): Change = when (this) {
     is Event.ContactAdded -> Change.ContactAdded(contact.toDomain())

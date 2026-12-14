@@ -18,7 +18,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - Any rule: the core decides.
 
 ## Public API
-- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send`, `meetCode`, `whoseCode`, `meet`, `changes`.
+- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send`, `meetCode`, `whoseCode`, `meet`, `changes`.
 - `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
 
