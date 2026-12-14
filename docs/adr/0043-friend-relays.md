@@ -306,13 +306,10 @@ go-between instead, when one is online.
   typed), checked inside an encrypted handshake, like ADR 0038's one-way QR.
 - **Q7. One ask for relaying and holding mail: answered yes by the user
   (2026-12-14).** "Help Bob reach people while he's away" covers both.
-- **Q8. When Alice met none of Bob's holders (still open; the user isn't
-  sure).** Recommended: (a) go through a go-between who met one of Bob's
-  holders (section 8, the same path that hides the sender); if none is
-  online, the message waits as today. Alternatives: (b) always just wait;
-  (c) let Alice leave it with any friend of both, and Bob's phone asks every
-  friend who relays for him (more requests, and more people see that Bob
-  gets mail).
+- **Q8. When Alice met none of Bob's holders: answered by the user
+  (2026-12-14).** Through a go-between who met one of Bob's holders
+  (section 8, the same path that hides the sender); if none is online, the
+  message waits as today.
 - **Q9. Hiding the sender from the holder: answered "if possible" by the
   user (2026-12-14).** Section 8: through a go-between when one is online,
   directly otherwise.
