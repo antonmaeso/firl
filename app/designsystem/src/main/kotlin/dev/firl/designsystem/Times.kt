@@ -22,6 +22,16 @@ fun shortWhen(atSecs: Long, now: ZonedDateTime = ZonedDateTime.now(), locale: Lo
     return DateTimeFormatter.ofPattern(pattern, locale).format(at)
 }
 
+/** The day something happened, as a heading at [now]: "Today", "Yesterday", or the date. */
+fun dayOf(atSecs: Long, now: ZonedDateTime = ZonedDateTime.now(), locale: Locale = Locale.getDefault()): String {
+    val at = Instant.ofEpochSecond(atSecs).atZone(now.zone)
+    return when (ChronoUnit.DAYS.between(at.toLocalDate(), now.toLocalDate())) {
+        0L -> "Today"
+        1L -> "Yesterday"
+        else -> DateTimeFormatter.ofPattern(if (at.year == now.year) "EEE d MMM" else "d MMM yyyy", locale).format(at)
+    }
+}
+
 /** The time of day, in [now]'s time zone, the way [locale] writes it. */
 fun timeOf(atSecs: Long, now: ZonedDateTime = ZonedDateTime.now(), locale: Locale = Locale.getDefault()): String =
     DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)

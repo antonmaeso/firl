@@ -139,6 +139,7 @@ mobile data (B7), B11, and how it feels.
 | B23 🔒 | After B22, touch to meet again | A asks "Is this Sam?" and says which `contact-…` the other phone must show; B's phone shows that name as its own. Sam is kept |
 | B24 | B in the chats list, A writes twice; B opens the chat and goes back; then B turns the screen off in the chat and A writes | The chat moves to the top with the last message, its time and "2"; after opening it the number is gone; what came with the screen off is read once B looks again |
 | B25 | A phone that met nobody | "Meet someone in person first" with a picture and a button that opens Meet someone |
+| B26 | Open a chat with messages from today and earlier days | Each message has its time, each day one heading (Today, Yesterday, then dates); it opens at the newest message |
 
 ---
 

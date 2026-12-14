@@ -25,5 +25,15 @@ class TimesTest {
     }
 
     @Test
+    fun aDayIsAHeading() {
+        fun day(year: Int, month: Int, day: Int) =
+            dayOf(ZonedDateTime.of(year, month, day, 23, 59, 0, 0, zone).toEpochSecond(), now, Locale.UK)
+        assertEquals("Today", day(2026, 12, 14))
+        assertEquals("Yesterday", day(2026, 12, 13))
+        assertEquals("Sat 12 Dec", day(2026, 12, 12))
+        assertEquals("30 Dec 2025", day(2025, 12, 30))
+    }
+
+    @Test
     fun aClockThatRunsAheadShowsADate() = assertEquals("16 Dec", at(2026, 12, 16, 8, 0))
 }

@@ -22,8 +22,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -32,6 +35,8 @@ import dev.firl.designsystem.BarAction
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.MessageBubble
 import dev.firl.designsystem.ProblemText
+import dev.firl.designsystem.timeOf
+import dev.firl.domain.Message
 
 /** One chat: messages, oldest first, and a field to write. [onBack] shows a back arrow. */
 @Composable
@@ -42,12 +47,13 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
         model.shown(true)
         onPauseOrDispose { model.shown(false) }
     }
-    LaunchedEffect(ui.messages.size) { if (ui.messages.isNotEmpty()) list.animateScrollToItem(ui.messages.size - 1) }
+    val items = remember(ui.messages) { withDays(ui.messages) }
+    LaunchedEffect(items.size) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     val group = (ui.chat?.members?.count { !it.isMe } ?: 0) > 1
     Column(Modifier.fillMaxSize().imePadding()) {
         FirlTopBar(
             title = ui.chat?.name ?: "",
-            subtitle = ui.chat?.members?.joinToString { it.name },
+            subtitle = ui.chat?.let(::whoIsIn),
             onBack = onBack,
         ) { BarAction("Details", onDetails) }
         LazyColumn(
@@ -56,12 +62,10 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(ui.messages, key = { it.id }) { m ->
-                Column(
-                    Modifier.fillMaxWidth(),
-                    horizontalAlignment = if (m.author.isMe) Alignment.End else Alignment.Start,
-                ) {
-                    MessageBubble(m.text, mine = m.author.isMe, author = if (group) m.author.name else null)
+            items(items, key = { it.key }) { item ->
+                when (item) {
+                    is ChatItem.Day -> DayHeading(item.name)
+                    is ChatItem.Line -> Line(item.message, inGroup = group)
                 }
             }
         }
@@ -97,4 +101,26 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
             }
         }
     }
+}
+
+@Composable
+private fun DayHeading(name: String) = Text(
+    name,
+    Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { heading() },
+    style = MaterialTheme.typography.labelMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textAlign = TextAlign.Center,
+)
+
+@Composable
+private fun Line(message: Message, inGroup: Boolean) = Column(
+    Modifier.fillMaxWidth(),
+    horizontalAlignment = if (message.author.isMe) Alignment.End else Alignment.Start,
+) {
+    MessageBubble(
+        message.text,
+        mine = message.author.isMe,
+        author = message.author.name.takeIf { inGroup },
+        footer = timeOf(message.sentAtSecs),
+    )
 }
