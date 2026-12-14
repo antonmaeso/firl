@@ -1,6 +1,6 @@
 # ADR 0039: How a phone removes a contact
 
-- **Status:** proposed
+- **Status:** accepted (the user approved it, 2026-12-14)
 - **Date:** 2026-12-14
 - **Consensus-critical:** no (the record and the rules are ADR 0005, 0021 and 0022, unchanged; this is what one phone does with them)
 
