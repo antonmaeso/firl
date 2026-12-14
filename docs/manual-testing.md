@@ -148,6 +148,7 @@ mobile data (B7), B11, and how it feels.
 | B31 🔒 | After B19 to B21, look at the chat on every phone; then C removes B as a contact (B14) in a chat of three | All show the same notes at the same places: who started it, who added whom, who left. C "left": A can't see that it was because of B |
 | B32 | Leave firl on the chats list with Home. On a computer: `adb shell am kill dev.firl.dev`. Open firl again, or tap a notification | It starts as usual; tapping a notification opens its chat. No crash |
 | B33 | C is in airplane mode. A adds C to a chat with B, all three having met | "C's phone can't be reached right now. Try again when it's online", not that they haven't met. It works once C is back |
+| B34 | **You** > **Look**: tap **Dark**, then **Light**, then **System**; with System, switch the phone between light and dark; close firl and open it again | Each tap changes every screen at once (bars stay navy with gold, light status-bar icons). System follows the phone. The last choice is still there after reopening |
 
 ---
 

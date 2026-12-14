@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -40,6 +41,7 @@ import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
+import dev.firl.platform.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
@@ -60,13 +62,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(restored)
         // Restored after a rotation: it was opened then.
         if (restored == null) wanted.value = intent.chatToOpen()
-        // Light status and navigation icons: both sit on the navy bar colour.
+        // Light status and navigation icons: both sit on the navy bar colour,
+        // light or dark.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            FirlTheme {
+            // The person's choice on the You tab: System (default), Light or Dark.
+            val appearance = koinInject<Settings>().appearance
+            FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {
                 FirlFrame { Screens(wanted) }
             }
         }
