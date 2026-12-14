@@ -948,6 +948,26 @@ fn the_watcher_reports_each_change_once() {
     assert!(w.changes(&mut sim.d(1).node()).is_empty());
 }
 
+/// K43: both phones hear that a meeting was finished, also between people
+/// who had met before. It's the only way the one who confirmed first knows.
+#[test]
+fn meeting_again_is_reported_too() {
+    use firl_node::watch::{Event, Watcher};
+    let mut sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    let mut w = [0, 1].map(|i| Watcher::new(&mut sim.d(i).node()));
+    sim.meet(0, 1);
+    for (i, other) in [(0, 1), (1, 0)] {
+        let news = w[i].changes(&mut sim.d(i).node());
+        assert_eq!(news, vec![Event::MetAgain(sim.id(other))]);
+        assert!(w[i].changes(&mut sim.d(i).node()).is_empty(), "once");
+    }
+    sim.restart(0);
+    let mut w = Watcher::new(&mut sim.d(0).node());
+    assert!(w.changes(&mut sim.d(0).node()).is_empty());
+}
+
 /// A contact poking about a made-up group doesn't show up as a chat.
 #[test]
 fn the_watcher_ignores_groups_this_phone_isnt_in() {

@@ -41,7 +41,7 @@ packets over the network (ADR 0033).
 - `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::whose_code` (who a code belongs to, to ask before taking it), `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
-- `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, chats and messages since the last look).
+- `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, meetings with known ones, chats and messages since the last look).
 - `host` (features `dev` + `host`): `open_dev_phone(dir, relay, bind, relay_only)`: a phone in a folder (software key and keys in a 0600 file, SQLCipher database, iroh endpoint), for `firl-cli`; `HostError`. Re-exports `GroupId`, `PublicKey`, `IrohNetHandle`.
 
 ## Commands / events

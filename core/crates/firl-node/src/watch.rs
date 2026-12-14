@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Event {
     /// A new contact.
     ContactAdded(PublicKey),
+    /// Met someone who already was a contact.
+    MetAgain(PublicKey),
     /// This phone is in a new group.
     ChatAdded(GroupId),
     /// A group's messages or members changed.
@@ -27,9 +29,13 @@ struct Seen {
     lines: BTreeMap<(PublicKey, u64), bool>,
 }
 
+/// The random numbers of a meeting: every meeting has its own.
+type Meeting = [[u8; 16]; 2];
+
 /// Remembers what was already reported.
 pub struct Watcher {
-    contacts: BTreeSet<PublicKey>,
+    /// Everyone met, and their last meeting.
+    contacts: BTreeMap<PublicKey, Meeting>,
     chats: BTreeMap<GroupId, Seen>,
 }
 
@@ -38,7 +44,7 @@ impl Watcher {
     /// opening the app doesn't announce old messages again.
     pub fn new(node: &mut Node) -> Self {
         let mut w = Watcher {
-            contacts: BTreeSet::new(),
+            contacts: BTreeMap::new(),
             chats: BTreeMap::new(),
         };
         w.changes(node);
@@ -48,12 +54,16 @@ impl Watcher {
     /// Everything that changed since the last call (or since `new`).
     pub fn changes(&mut self, node: &mut Node) -> Vec<Event> {
         let mut events = Vec::new();
-        for id in node.contacts().map(|c| c.id()).collect::<Vec<_>>() {
-            if self.contacts.insert(id) {
-                events.push(Event::ContactAdded(id));
+        let me = node.id();
+        for c in node.contacts() {
+            let id = c.id();
+            let meeting = [c.cert.body.nonce_a, c.cert.body.nonce_b];
+            match self.contacts.insert(id, meeting) {
+                None => events.push(Event::ContactAdded(id)),
+                Some(last) if last != meeting => events.push(Event::MetAgain(id)),
+                Some(_) => {}
             }
         }
-        let me = node.id();
         for group in node.groups().map(|(g, _)| *g).collect::<Vec<_>>() {
             let Some(g) = node.group(group) else { continue };
             // An empty copy while a first sync runs isn't a group yet.

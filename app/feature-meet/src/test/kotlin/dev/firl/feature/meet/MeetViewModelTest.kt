@@ -177,6 +177,21 @@ class MeetViewModelTest {
         assertEquals(null, model.ui.value.secondsLeft)
     }
 
+    /** K43: meeting a contact again ends the wait too. */
+    @Test
+    fun meetingAgainIsSeenByWhoConfirmedFirst() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        model.touched(bytes("beef"))
+        runCurrent()
+        model.confirm()
+        runCurrent()
+        phone.emit(Change.MetAgain(ana))
+        runCurrent()
+        assertEquals("Met contact-bb", model.ui.value.status)
+        assertEquals(null, model.ui.value.secondsLeft)
+    }
+
     @Test
     fun confirmingSecondMeetsAtOnce() = meetTest {
         val phone = hexPhone().apply { codesOf["beef"] = ana }
