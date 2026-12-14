@@ -1,6 +1,6 @@
 # ADR 0035: The Kotlin app calls the core through one small UniFFI object
 
-- **Status:** accepted (fast track B.2, ROADMAP §1a; the full 1.12 review comes after the prototype)
+- **Status:** accepted (fast track B.2, ROADMAP §1a; reviewed at 1.12 on 2026-12-14: `core/crates/firl-ffi/README.md`, "Review (1.12)")
 - **Date:** 2026-12-13
 - **Consensus-critical:** no
 
@@ -36,7 +36,7 @@ keep dev-only parts out of a release library.
   is tested on a computer, also through a real relay.
 - Bad / costs: changes are noticed by looking twice a second, and network
   work runs every 2 s: fine for the prototype, not for battery life (K39).
-- Follow-up: review the whole API at 1.12.
+- Follow-up: review the whole API at 1.12 (done: K60–K63 came of it).
 
 ## Affected modules, flows and docs
 - Modules: `firl-ffi` (new), `firl-node` (`watch`).

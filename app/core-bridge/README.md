@@ -20,7 +20,7 @@ The core is Rust; UniFFI writes the Kotlin that calls it (ADR 0035). This module
 - `CoreEvents(node).start()`, `events: SharedFlow<Event>`.
 
 ## Commands / events
-Passes on the core's events: `ContactAdded`, `ChatAdded`, `ChatChanged`, `MessageReceived`.
+Passes on all of the core's events unchanged: `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`, `ChatAdded`, `ChatChanged`, `MessageReceived` (see `core/crates/firl-ffi/README.md`). Never log them: their `toString()` shows message text (K60).
 
 ## Ports
 - **Uses:** none (calls the core through JNA).
