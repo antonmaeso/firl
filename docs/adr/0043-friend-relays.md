@@ -135,12 +135,18 @@ changes (ADR 0033 already allows that).
   measured before phone relays ship (with K39).
 - A relay can serve at most a set number of friends (Q5).
 
-### 7. Censorship resistance (a side effect, not a goal yet)
+### 7. Not controlled by big companies, and hard to censor (a goal)
+The user stated the project's goal on 2026-12-14: **make the internet safer
+and not controlled by big companies** (PLAN.md §1, goal 7). That makes
+resistance to blocking a goal, not a side effect, and it is why friend
+relays and mailboxes matter: they take firl's servers, and the companies
+behind push and stores, out of the path wherever friends can do the job.
+
 Relays on many home connections that change their address are much harder to
 block than a few firl servers; Tor's Snowflake works on the same idea. Friend
 relays get one important part right: **they are found through people met in
-person and through sync, not through a server that can be blocked.** But
-this ADR doesn't make firl censorship resistant, because:
+person and through sync, not through a server that can be blocked.** This
+ADR alone doesn't get there; what's still missing, for a follow-up ADR:
 - **Traffic must look like ordinary HTTPS.** `iroh-relay` runs over TLS (on
   443 if the owner wants), but the direct QUIC between phones doesn't, and
   China's firewall blocks QUIC by its SNI since 2024 ([Zohaib et al.,
@@ -150,9 +156,14 @@ this ADR doesn't make firl censorship resistant, because:
 - **The app itself:** app stores can remove it in a country (Apple has done
   so in China for others), and Google Play isn't there; people would need
   to sideload it.
-- firl's relays and the wake-up server remain easy to block.
+- firl's relays and the wake-up server remain easy to block, and firl
+  itself is a company: the app should keep working if firl's relays are
+  gone (friends' relays and mailboxes only).
 
-Open question Q4 asks whether censorship resistance should become a goal.
+So the follow-up ADR covers: relay traffic that looks like ordinary HTTPS;
+wake-ups without FCM or APNs (UnifiedPush on Android, already planned;
+friend mailboxes make missed wake-ups matter less); a build outside the
+stores (a signed APK, F-Droid); and a setting to work without firl's relays.
 
 ### 8. Friend mailboxes: friends hold sealed mail
 When Alice's phone can't reach Bob's, it leaves the message with a friend of
@@ -282,7 +293,7 @@ go-between instead, when one is online.
     better holders.
   - ADR 0007's "no mailbox" changes for friends' devices; firl's servers
     still hold nothing.
-- Follow-up work: spike S8; ROADMAP 2.9 (home relays), 2.10 (mail on home
+- Follow-up work: the independence ADR (section 7); spike S8; ROADMAP 2.9 (home relays), 2.10 (mail on home
   relays), 5.9 (phone relays and mail); threat model row; manual test cases when built.
 
 ## Open questions for the user
@@ -294,10 +305,8 @@ go-between instead, when one is online.
   designed in section 8. Still to accept with the rest of this ADR.
 - **Q3. Order of building.** Recommended: home relays first (2.9), phone
   relays after battery is measured (5.9). Or both together.
-- **Q4. Is censorship resistance a goal?** Recommended: not for launch, but
-  keep designs that don't rule it out (no central directory). If yes, it
-  needs its own ADR: HTTPS-looking transport, wake-ups without FCM, and
-  distribution outside the stores.
+- **Q4. Is censorship resistance a goal? Settled by the project's goal
+  (2026-12-14): yes.** Section 7; the rest goes in a follow-up ADR.
 - **Q5. Limits:** recommended defaults of 10 friends per phone relay, 50 per
   home relay, 100 MB a day on a phone; mail as in section 8 (1 MB per friend
   and 20 MB in total on a phone, 10 MB and 500 MB on a home relay, 14 days).

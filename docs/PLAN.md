@@ -19,6 +19,7 @@ Decisions marked **[DECIDE]** need your call. Each has a recommendation.
 4. Any key, approval or contact can be **revoked**, and the revocation spreads to every phone.
 5. Messages are **end-to-end encrypted**. Nobody in between (relay, push service, network) can read them.
 6. No phone numbers, emails, usernames or real-name verification.
+7. **Make the internet safer and not controlled by big companies** (the user, 2026-12-14): no company, firl included, should be able to read, stop or block people talking. Friends' devices do the work where they can (ADR 0043, proposed).
 
 ### Who we defend against
 
@@ -404,7 +405,7 @@ holder doesn't learn it's from her; its device still learns that someone
 left something for Bob, and when he picked it up. Capped (1 MB per friend, 20 MB in total
 on a phone; 14 days; full means refused, never dropped). firl's servers
 still hold nothing. Open: tickets for other contacts, and whether censorship
-resistance becomes a goal (Q1–Q9 in the ADR).
+resistance becomes a goal (it does: goal 7; Q1–Q9 in the ADR).
 
 ### Protocol versioning
 Phones update at different times. Every message and handshake carries a

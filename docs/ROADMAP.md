@@ -441,3 +441,4 @@ Then: Apple Developer ($99/yr, firl organisation) → TestFlight internal → ex
 - UWB distance check for meetings on supported phones
 - Desktop app (would need a multi-device design)
 - Reproducible builds, so anyone can check the store app matches the source
+- **Independence from big companies** (goal 7, ADR 0043 §7): relay traffic that looks like HTTPS, wake-ups without FCM/APNs, a build outside the stores, working without firl's relays; needs its own ADR
