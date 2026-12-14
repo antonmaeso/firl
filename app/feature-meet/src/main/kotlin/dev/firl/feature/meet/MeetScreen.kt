@@ -1,16 +1,25 @@
 package dev.firl.feature.meet
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,13 +36,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.firl.designsystem.Avatar
+import dev.firl.designsystem.DevNote
+import dev.firl.designsystem.FirlIcons
+import dev.firl.designsystem.FirlTopBar
+import dev.firl.designsystem.NoteCard
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.QrCode
+import dev.firl.designsystem.StatusChip
+import dev.firl.designsystem.Steps
 import dev.firl.designsystem.TouchPicture
+import dev.firl.designsystem.WideButton
+import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.TouchState
@@ -45,57 +67,198 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
     val touch = phoneTouch.rememberTouch(model::codeForTouch, model::touched, model::touchFailed)
     var codes by rememberSaveable { mutableStateOf(false) }
     val buzz = LocalHapticFeedback.current
-    LaunchedEffect(ui.confirm) {
-        if (ui.confirm != null) buzz.performHapticFeedback(HapticFeedbackType.LongPress)
+    LaunchedEffect(ui.confirm, ui.met) {
+        if (ui.confirm != null || ui.met != null) buzz.performHapticFeedback(HapticFeedbackType.LongPress)
     }
-    val asked = ui.confirm
-    when {
-        asked != null -> Confirm(asked.name, ui, model)
-        codes || touch == TouchState.MISSING -> Codes(
-            ui, model, scanner, onDone,
-            onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
+    Column(Modifier.fillMaxSize()) {
+        FirlTopBar("Meet someone", onBack = onDone)
+        val asked = ui.confirm
+        val other = ui.waitingFor ?: ui.met
+        when {
+            asked != null -> Confirm(asked.name, ui, model::confirm, model::notThem)
+            other != null -> Finish(other.name, ui, onDone)
+            codes || touch == TouchState.MISSING -> Codes(
+                ui, model, scanner, onDone,
+                onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
+            )
+            else -> Touch(ui, touch, onCodes = { codes = true }, onDone)
+        }
+    }
+}
+
+@Composable
+internal fun Touch(ui: MeetState, touch: TouchState, onCodes: () -> Unit, onDone: () -> Unit) = Step(
+    ui.step,
+    content = {
+        TouchPicture(Modifier.fillMaxWidth().height(210.dp))
+        if (touch == TouchState.READY) {
+            Title("Touch phones to meet")
+            Explain("Both open Meet someone. Hold the phones back to back and keep still until both phones ask.")
+            StatusChip("NFC is on", FirlIcons.Touch)
+        } else {
+            Title("NFC is off")
+            Explain("Switch it on in the phone's settings to meet by touching phones.")
+        }
+        ui.status?.let { Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
+        ui.secondsLeft?.let { TimeLeft(it) }
+        ProblemText(ui.problem)
+    },
+    end = {
+        NoteCard(
+            "The touch only swaps a short code. The rest goes over the internet, end-to-end encrypted, " +
+                "and nothing is saved until you both confirm.",
+            FirlIcons.Online,
         )
-        else -> Touch(ui, touch, onCodes = { codes = true }, onDone)
-    }
-}
+        WideOutlinedButton("Done", onDone)
+        TextButton(onCodes, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Icon(FirlIcons.Code, contentDescription = null, Modifier.padding(end = 8.dp).size(20.dp))
+            Text("Use a code instead")
+        }
+    },
+)
 
 @Composable
-private fun Touch(ui: MeetState, touch: TouchState, onCodes: () -> Unit, onDone: () -> Unit) = Centred {
-    TouchPicture(Modifier.fillMaxWidth().height(200.dp))
-    val status = ui.status
-    if (status != null) {
-        Text(status, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-        ui.secondsLeft?.let { Text("About $it s left.") }
-    } else if (touch == TouchState.READY) {
-        Text("Touch phones to meet", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-        Text("Hold them back to back and keep still until both phones ask.", textAlign = TextAlign.Center)
-    } else {
-        Text("NFC is off", style = MaterialTheme.typography.headlineMedium)
-        Text("Switch it on in the phone's settings to meet by touching phones.", textAlign = TextAlign.Center)
-    }
-    ProblemText(ui.problem)
-    OutlinedButton(onClick = onDone) { Text("Done") }
-    TextButton(onClick = onCodes) { Text("Use a code instead") }
-}
+internal fun Confirm(name: String, ui: MeetState, onConfirm: () -> Unit, onNotThem: () -> Unit) = Step(
+    ui.step,
+    content = {
+        Box(
+            Modifier.padding(top = 48.dp).size(88.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val tint = MaterialTheme.colorScheme.onPrimaryContainer
+            Icon(FirlIcons.Touch, contentDescription = null, Modifier.size(40.dp), tint = tint)
+        }
+        Title("Is this $name?")
+        Explain("Their phone must say that name is theirs. On this one, you are ${ui.myName}.")
+        ui.secondsLeft?.let { TimeLeft(it) }
+    },
+    end = {
+        DevNote("Dev build: name only. Photo and emoji check come in step 2.")
+        WideButton("Confirm", onConfirm, icon = FirlIcons.Check)
+        WideOutlinedButton("Not them", onNotThem, color = MaterialTheme.colorScheme.error)
+    },
+)
 
+/** This side confirmed: what is done, and what the other person still has to do. */
 @Composable
-private fun Confirm(name: String, ui: MeetState, model: MeetViewModel) = Centred {
-    Text("Is this $name?", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-    Text(
-        "Their phone must say that name is theirs. On this one, you are ${ui.myName}.",
-        textAlign = TextAlign.Center,
+internal fun Finish(name: String, ui: MeetState, onDone: () -> Unit) {
+    val met = ui.met != null
+    Step(
+        ui.step,
+        content = {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(name, size = 56.dp)
+                Column {
+                    Text(
+                        if (met) "Met $name" else "Waiting for $name",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Text(
+                        if (met) "You can chat now." else "You confirmed. They still have to.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Stage(Progress.DONE, "Phones touched", "Codes swapped by NFC")
+                Stage(Progress.DONE, "You confirmed", "Your phone signed: you met $name")
+                Stage(
+                    if (met) Progress.DONE else Progress.NOW,
+                    if (met) "They confirmed" else "They confirm",
+                    "Whoever confirms second finishes it for both",
+                )
+                Stage(
+                    if (met) Progress.DONE else Progress.LATER,
+                    "Contact added",
+                    "Finished over the internet, end-to-end encrypted",
+                )
+            }
+            ui.secondsLeft?.let { TimeLeft(it) }
+        },
+        end = {
+            if (!met) {
+                NoteCard(
+                    "Both phones need internet to finish. If they say Not them, nothing is kept.",
+                    FirlIcons.Online,
+                )
+            }
+            if (met) WideButton("Done", onDone) else WideOutlinedButton("Done", onDone)
+        },
     )
-    Button(onClick = model::confirm) { Text("Confirm") }
-    OutlinedButton(onClick = model::notThem) { Text("Not them") }
-    ui.secondsLeft?.let { Text("About $it s left.") }
+}
+
+private enum class Progress { DONE, NOW, LATER }
+
+@Composable
+private fun Stage(progress: Progress, title: String, detail: String) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.semantics(mergeDescendants = true) { }, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        when (progress) {
+            Progress.DONE -> Box(
+                Modifier.size(28.dp).background(scheme.primary, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(FirlIcons.Check, contentDescription = "Done", Modifier.size(16.dp), tint = scheme.onPrimary) }
+            Progress.NOW -> CircularProgressIndicator(
+                Modifier.size(28.dp),
+                strokeWidth = 3.dp,
+                trackColor = scheme.primaryContainer,
+            )
+            Progress.LATER -> Box(Modifier.size(28.dp).border(2.dp, scheme.outlineVariant, CircleShape))
+        }
+        Column(Modifier.padding(top = 3.dp)) {
+            val color = if (progress == Progress.LATER) scheme.onSurfaceVariant else scheme.onBackground
+            Text(title, style = MaterialTheme.typography.titleSmall, color = color)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** One step of meeting by touch: [end] stays at the bottom, and it scrolls where it doesn't fit. */
+@Composable
+private fun Step(
+    step: MeetStep,
+    content: @Composable ColumnScope.() -> Unit,
+    end: @Composable ColumnScope.() -> Unit,
+) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
+            .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            Modifier.padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Steps(listOf("Touch phones", "Confirm", "Finish online"), step.ordinal)
+            content()
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = end)
+    }
 }
 
 @Composable
-private fun Centred(content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-    verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    content = content,
+private fun Title(text: String) = Text(
+    text,
+    style = MaterialTheme.typography.headlineMedium,
+    textAlign = TextAlign.Center,
+    modifier = Modifier.semantics { heading() },
+)
+
+@Composable
+private fun Explain(text: String) =
+    Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun TimeLeft(seconds: Int) = Text(
+    "About $seconds s left",
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
 /** Dev only (ADR 0033): for phones without NFC and the phone tests. */
@@ -119,7 +282,7 @@ private fun Codes(
         Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Take each other's code", style = MaterialTheme.typography.headlineMedium)
+        Text("Take each other's code", style = MaterialTheme.typography.headlineSmall)
         ui.status?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         ui.secondsLeft?.let { Text("About $it s left. If both phones say this, start again on both.") }
         ProblemText(ui.problem)

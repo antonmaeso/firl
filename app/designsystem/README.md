@@ -17,7 +17,11 @@ One look for every screen, and components more than one feature needs.
 - `MessageBubble`: one message, maroon when mine, paper when theirs.
 - `Avatar`: a first letter in a circle, the same tint for the same name.
 - `QrCode`: a code drawn as a QR, black on white.
-- `TouchPicture`: two phones held back to back.
+- `TouchPicture`: two phones held together.
+- `Steps`: how far someone is, e.g. touch, confirm, finish.
+- `NoteCard`, `DevNote`, `StatusChip`: an explanation, something only the dev build does, a state.
+- `WideButton`, `WideOutlinedButton`: a screen's choices, full width.
+- `FirlIcons`: the mockups' line icons.
 - `ProblemText`: an error line.
 
 **Not responsible for:**
@@ -26,7 +30,9 @@ One look for every screen, and components more than one feature needs.
 ## Public API
 `FirlTheme { }`, `FirlTheme.colors`, `FirlFrame { }`, `FirlTopBar(title, …)`,
 `BarAction(text, onClick)`, `MessageBubble(text, mine, author)`, `Avatar(name)`,
-`QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `ProblemText(problem)`; the
+`QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `Steps(names, at)`,
+`NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `WideButton(…)`,
+`WideOutlinedButton(…)`, `FirlIcons`, `ProblemText(problem)`; the
 palette (`FirlPalette`, `FirlLightScheme`, `FirlDarkScheme`) and `FirlTypography`.
 
 Look: the "Navy, maroon and gold" page of the UI mockups (design canvas).

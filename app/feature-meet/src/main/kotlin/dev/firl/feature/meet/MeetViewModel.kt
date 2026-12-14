@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** How far a meeting by touch is. */
+enum class MeetStep { TOUCH, CONFIRM, FINISH }
+
 /** What the meeting screen shows. */
 data class MeetState(
     val myCode: String? = null,
@@ -26,12 +29,23 @@ data class MeetState(
     val status: String? = null,
     /** Touched this person: is it them? Nothing is taken until [MeetViewModel.confirm]. */
     val confirm: Person? = null,
+    /** Confirmed this person, who may still have to confirm us. */
+    val waitingFor: Person? = null,
+    /** Met this person by touch, just now. */
+    val met: Person? = null,
     /** What the other phone calls this one's owner, to compare. */
     val myName: String = "",
     /** Got theirs, and the meeting isn't done: about how long there still is. */
     val secondsLeft: Int? = null,
     val problem: String? = null,
-)
+) {
+    val step: MeetStep
+        get() = when {
+            confirm != null -> MeetStep.CONFIRM
+            waitingFor != null || met != null -> MeetStep.FINISH
+            else -> MeetStep.TOUCH
+        }
+}
 
 /**
  * Meeting in person (dev build: codes swapped by touch, ADR 0037, or shown
@@ -100,6 +114,7 @@ class MeetViewModel(
                 state.update {
                     it.copy(
                         confirm = null,
+                        waitingFor = null,
                         status = null,
                         secondsLeft = null,
                         problem = "Time ran out: start again on both phones",
@@ -110,8 +125,16 @@ class MeetViewModel(
         }
     }
 
-    private fun met(person: Person) =
-        state.update { it.copy(status = "Met ${person.name}", confirm = null, secondsLeft = null, problem = null) }
+    private fun met(person: Person) = state.update {
+        it.copy(
+            status = "Met ${person.name}",
+            confirm = null,
+            waitingFor = null,
+            met = person.takeIf { p -> p.id == touchedBy?.id },
+            secondsLeft = null,
+            problem = null,
+        )
+    }
 
     private suspend fun newCode(onlyIfOld: Boolean = false) {
         withContext(io) {
@@ -163,7 +186,16 @@ class MeetViewModel(
                 else -> {
                     touchedCode = code
                     touchedBy = person
-                    state.update { it.copy(confirm = person, status = null, problem = null, secondsLeft = secondsLeft()) }
+                    state.update {
+                        it.copy(
+                            confirm = person,
+                            waitingFor = null,
+                            met = null,
+                            status = null,
+                            problem = null,
+                            secondsLeft = secondsLeft(),
+                        )
+                    }
                 }
             }
         }
@@ -185,7 +217,7 @@ class MeetViewModel(
     fun confirm() {
         val person = state.value.confirm ?: return
         val code = touchedCode ?: return
-        take(code, "Waiting for ${person.name} to confirm")
+        take(code, waitFor = person)
     }
 
     /** It isn't them. A new code makes the one they were given useless. */
@@ -211,12 +243,23 @@ class MeetViewModel(
         val code = state.value.theirCode.trim()
         if (code.isEmpty()) return
         if (!state.value.busy) touchedBy = null
-        take(code, "Now let them take your code")
+        take(code, waitFor = null)
     }
 
-    private fun take(code: String, thenWait: String) {
+    /** [waitFor]: who was touched; null when the code was scanned or pasted. */
+    private fun take(code: String, waitFor: Person?) {
         if (state.value.busy) return
-        state.update { it.copy(busy = true, confirm = null, problem = null, status = null, secondsLeft = null) }
+        state.update {
+            it.copy(
+                busy = true,
+                confirm = null,
+                waitingFor = waitFor,
+                met = null,
+                problem = null,
+                status = null,
+                secondsLeft = null,
+            )
+        }
         theyFinishedIt = false
         viewModelScope.launch {
             try {
@@ -229,11 +272,12 @@ class MeetViewModel(
                         newCode()
                     }
                     else -> state.update {
-                        it.copy(status = thenWait, secondsLeft = secondsLeft())
+                        val status = "Now let them take your code".takeIf { waitFor == null }
+                        it.copy(status = status, secondsLeft = secondsLeft())
                     }
                 }
             } catch (e: Exception) {
-                state.update { it.copy(busy = false, problem = e.forPeople()) }
+                state.update { it.copy(busy = false, waitingFor = null, problem = e.forPeople()) }
             }
         }
     }

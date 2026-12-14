@@ -25,12 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +73,7 @@ fun FirlTopBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack) { Icon(BackArrow, contentDescription = "Back") }
+                    IconButton(onClick = onBack) { Icon(FirlIcons.Back, contentDescription = "Back") }
                 }
                 Column(Modifier.weight(1f).padding(start = if (onBack != null) 4.dp else 0.dp)) {
                     Text(
@@ -119,17 +113,3 @@ fun BarAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
         ),
     ) { Text(text) }
 }
-
-/** A chevron pointing back, drawn in the current content colour. */
-val BackArrow: ImageVector = ImageVector.Builder("BackArrow", 24.dp, 24.dp, 24f, 24f).apply {
-    path(
-        stroke = SolidColor(Color.Black),
-        strokeLineWidth = 2f,
-        strokeLineCap = StrokeCap.Round,
-        strokeLineJoin = StrokeJoin.Round,
-    ) {
-        moveTo(15f, 18f)
-        lineTo(9f, 12f)
-        lineTo(15f, 6f)
-    }
-}.build()

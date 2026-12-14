@@ -95,8 +95,8 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | # | Steps | Expected |
 |---|---|---|
 | T1 🔒 | Touch them back to back until both ask. Compare the names: each phone also shows its owner's | "Is this contact-…?" on both, names matching crosswise; 0 contacts until confirmed |
-| T2 | After T1, **Confirm** on A, then on B | A: "Waiting for contact-… to confirm"; then both "Met contact-…", 1 contact each |
-| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | B is back to its code at once; A waits, then "Time ran out: start again on both phones"; nobody is added |
+| T2 | After T1, **Confirm** on A, then on B | A: "Waiting for contact-…", with "They confirm" still turning; then both "Met contact-…" with every step ticked, 1 contact each |
+| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | B is back to its code at once; A waits, then goes back to touching with "Time ran out: start again on both phones"; nobody is added |
 | T4 | Pull the phones apart at once | "Too quick: touch again and hold still", or nothing; the next touch works |
 | T5 🔒 | B on the chats screen, A on Meet someone; touch | A: "Open “Meet someone” on the other phone too", or nothing; B shows nothing |
 | T6 🔒 | Three phones: A asks about B; touch A with C before tapping | A still asks about B |
