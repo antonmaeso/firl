@@ -26,6 +26,7 @@ import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.contacts.PeopleScreen
 import dev.firl.feature.contacts.PersonScreen
+import dev.firl.feature.groups.ChatDetailsScreen
 import dev.firl.feature.groups.NewGroupScreen
 import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.SetupScreen
@@ -62,6 +63,7 @@ object Routes {
     const val MEET = "meet"
     const val NEW_CHAT = "new-chat"
     const val CHAT = "chat/{id}"
+    const val DETAILS = "chat/{id}/details"
     const val PERSON = "person/{id}"
 
     /** The screens with the tab bar under them. */
@@ -69,6 +71,9 @@ object Routes {
 
     /** The route of one chat. */
     fun chat(id: String) = "chat/$id"
+
+    /** The route of one chat's members. */
+    fun details(id: String) = "chat/$id/details"
 
     /** The route of one contact. */
     fun person(id: String) = "person/$id"
@@ -149,7 +154,15 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         }
         composable(Routes.CHAT) { entry ->
             val id = entry.arguments?.getString("id").orEmpty()
-            ChatScreen(koinViewModel(key = id) { parametersOf(id) }, onBack = { nav.popBackStack() })
+            ChatScreen(
+                koinViewModel(key = id) { parametersOf(id) },
+                onBack = { nav.popBackStack() },
+                onDetails = { nav.navigate(Routes.details(id)) },
+            )
+        }
+        composable(Routes.DETAILS) { entry ->
+            val id = entry.arguments?.getString("id").orEmpty()
+            ChatDetailsScreen(koinViewModel(key = id) { parametersOf(id) }, onBack = { nav.popBackStack() })
         }
     }
 }

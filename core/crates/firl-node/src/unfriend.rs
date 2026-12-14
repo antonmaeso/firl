@@ -81,15 +81,30 @@ impl Node {
                 .map(|(id, _)| *id)
                 .collect();
             for group in shared {
-                let members = self.groups[&group].active_members();
                 let body = Body::Revoke(GroupRevocation::Contact(r.clone()));
-                if self.post(group, body, now).is_ok() && !self.groups[&group].is_active(me) {
-                    for m in members {
-                        self.owe_farewell(group, m);
-                    }
-                }
+                let _ = self.post_leaving(group, body, now);
             }
         }
+    }
+
+    /// Leaves `group`. Its messages stay here, read-only. Needs no network:
+    /// the others hear when they're in reach.
+    pub fn leave(&mut self, group: GroupId, now: u64) -> Result<(), NodeError> {
+        self.post_leaving(group, Body::Leave, now)
+    }
+
+    /// Posts something that takes this phone out of `group`, and remembers
+    /// whom to tell.
+    fn post_leaving(&mut self, group: GroupId, body: Body, now: u64) -> Result<(), NodeError> {
+        let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
+        let members = g.active_members();
+        self.post(group, body, now)?;
+        if !self.groups[&group].is_active(self.id()) {
+            for m in members {
+                self.owe_farewell(group, m);
+            }
+        }
+        Ok(())
     }
 
     /// Removes contacts whose own unfriend of this phone's owner is in

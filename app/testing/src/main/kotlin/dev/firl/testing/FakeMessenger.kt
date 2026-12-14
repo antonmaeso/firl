@@ -57,6 +57,17 @@ class FakeMessenger : Messenger {
         return chat
     }
 
+    override suspend fun addMember(chatId: String, personId: String) {
+        refuse?.let { throw it }
+        val newcomer = contacts.first { it.id == personId }
+        chats.replaceAll { if (it.id == chatId) it.copy(members = it.members + newcomer) else it }
+    }
+
+    override fun leaveChat(chatId: String) {
+        refuse?.let { throw it }
+        chats.replaceAll { if (it.id == chatId) it.copy(members = it.members - me, active = false) else it }
+    }
+
     override suspend fun send(chatId: String, text: String) {
         refuse?.let { throw it }
         val list = messages[chatId] ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)

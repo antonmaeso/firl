@@ -6,6 +6,7 @@ import dev.firl.feature.chat.ChatViewModel
 import dev.firl.feature.chat.ChatsViewModel
 import dev.firl.feature.contacts.PeopleViewModel
 import dev.firl.feature.contacts.PersonViewModel
+import dev.firl.feature.groups.ChatDetailsViewModel
 import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
@@ -38,5 +39,6 @@ val appModule = module {
     viewModel { YouViewModel(get(), get(), get()) }
     viewModel { MeetViewModel(get()) }
     viewModel { NewGroupViewModel(get()) }
+    viewModel { (id: String) -> ChatDetailsViewModel(get(), id) }
     viewModel { params -> ChatViewModel(get(), params.get()) }
 }

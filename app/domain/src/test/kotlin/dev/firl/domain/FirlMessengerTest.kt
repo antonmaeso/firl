@@ -26,7 +26,15 @@ private class FakeNode : FirlNodeInterface {
     var refuse: FirlException? = null
     val chat = CoreChat("c1", "pals", listOf(ME, ANA), true)
 
-    override suspend fun addMember(chatId: String, contactId: String) = Unit
+    val calls = mutableListOf<String>()
+    override suspend fun addMember(chatId: String, contactId: String) {
+        refuse?.let { throw it }
+        calls += "add $contactId to $chatId"
+    }
+    override fun leaveChat(chatId: String) {
+        refuse?.let { throw it }
+        calls += "leave $chatId"
+    }
     override fun chats() = listOf(chat, CoreChat("c2", "Allotment", listOf(ME, ANA), true))
     override fun contacts() = listOf(ANA)
     override suspend fun createChat(name: String, contactIds: List<String>): CoreChat {
@@ -88,6 +96,18 @@ class FirlMessengerTest {
         assertEquals(listOf("bb"), node.removed)
         assertEquals(FirlProblem.Kind.NOT_FOUND, assertFailsWith<FirlProblem> { m.removeContact("cc") }.kind)
         assertEquals(Change.ContactRemoved(Person("bb", "contact-bb", false)), Event.ContactRemoved(ANA).toChange())
+    }
+
+    @Test
+    fun addingAndLeavingReachTheCore() = runTest {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        m.addMember("c1", "bb")
+        m.leaveChat("c1")
+        assertEquals(listOf("add bb to c1", "leave c1"), node.calls)
+        node.refuse = FirlException.NotAllowed("a and b haven't met")
+        assertEquals(FirlProblem.Kind.NOT_ALLOWED, assertFailsWith<FirlProblem> { m.addMember("c1", "bb") }.kind)
+        assertFailsWith<FirlProblem> { m.leaveChat("c1") }
     }
 
     @Test
