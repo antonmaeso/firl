@@ -6,7 +6,7 @@
 
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
-use firl_ports::{Address, BoxFuture, Inbound, Transport};
+use firl_ports::{Address, BoxFuture, Inbound, Transport, WakeError, WakeSender};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
@@ -40,6 +40,9 @@ const RETRY_ROUND_SECS: u64 = 30;
 /// many per contact, and for how long.
 const MAX_UNKNOWN_GROUPS: usize = 8;
 const UNKNOWN_GROUP_SECS: u64 = 24 * 60 * 60;
+/// The least time between two wake-ups of one contact (ADR 0046): one
+/// wake-up is enough for their phone to fetch everything waiting.
+pub const WAKE_GAP_SECS: u64 = 60;
 
 /// When to try a contact again: each failure doubles the wait.
 #[derive(Debug, Default, Clone, Copy)]
@@ -81,6 +84,10 @@ pub struct Driver<T: Transport> {
     sending: AtomicBool,
     /// When to try unsent messages again after an error.
     queue_backoff: Mutex<Backoff>,
+    /// Asks the wake-up server to wake contacts out of reach (ADR 0046).
+    waker: Mutex<Option<Arc<dyn WakeSender>>>,
+    /// When each contact was last woken. Not saved.
+    woken: Mutex<BTreeMap<PublicKey, u64>>,
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -147,6 +154,46 @@ impl<T: Transport> Driver<T> {
             retries: Mutex::new(retries),
             sending: AtomicBool::new(false),
             queue_backoff: Mutex::new(Backoff::default()),
+            waker: Mutex::new(None),
+            woken: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// From now on, contacts out of reach are woken through `waker` when
+    /// there is news for them (ADR 0046). Without one, nobody is woken.
+    pub fn set_waker(&self, waker: Arc<dyn WakeSender>) {
+        *lock(&self.waker) = Some(waker);
+    }
+
+    /// Asks the wake-up server to wake `peer`, who couldn't be reached and
+    /// has news waiting: only with a token from them, and at most once per
+    /// [`WAKE_GAP_SECS`]. True if the server sent the push. A token whose
+    /// address is gone is dropped.
+    pub async fn wake(&self, peer: PublicKey) -> bool {
+        let Some(waker) = lock(&self.waker).clone() else {
+            return false;
+        };
+        let Some(token) = self.node().wake_token_of(peer).map(<[u8]>::to_vec) else {
+            return false;
+        };
+        let now = self.now();
+        {
+            let mut woken = lock(&self.woken);
+            if woken
+                .get(&peer)
+                .is_some_and(|at| now < at.saturating_add(WAKE_GAP_SECS))
+            {
+                return false;
+            }
+            woken.insert(peer, now);
+        }
+        match waker.wake(&token).await {
+            Ok(()) => true,
+            Err(WakeError::Gone) => {
+                let _ = self.node().forget_wake_token(peer);
+                false
+            }
+            Err(_) => false,
         }
     }
 
@@ -203,10 +250,16 @@ impl<T: Transport> Driver<T> {
         for (peer, group) in out.pokes {
             if !self.poke(peer, group).await {
                 let now = self.now();
-                let mut retries = lock(&self.retries);
-                let retry = retries.entry(peer).or_default();
-                retry.pokes.insert(group);
-                retry.backoff.failed(now);
+                {
+                    let mut retries = lock(&self.retries);
+                    let retry = retries.entry(peer).or_default();
+                    retry.pokes.insert(group);
+                    retry.backoff.failed(now);
+                }
+                // News for someone out of reach: wake their phone, which
+                // then fetches it (ADR 0046). Retries never wake anyone, so
+                // a restart doesn't wake every contact.
+                self.wake(peer).await;
             }
         }
     }

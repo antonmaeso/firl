@@ -157,6 +157,21 @@ mobile data (B7), B11, and how it feels.
 
 ---
 
+## Wake-up server (roadmap 2.4, ADR 0046)
+
+On the Pi or any computer, from `core/`. W2 needs a ntfy (see
+`docs/running.md` §4); the others need nothing else.
+
+| # | Try | Expected |
+|---|---|---|
+| W1 | `cargo run -p firl-wake-server -- keygen /tmp/wk`, then run it with `FIRL_WAKE_KEY=/tmp/wk` and `curl localhost:8470/key` | The same public key that `keygen` printed; `/tmp/wk` is `-rw-------`; a second `keygen /tmp/wk` refuses to overwrite it |
+| W2 | With a ntfy at `http://<pi>:8080` and the server started with `FIRL_WAKE_ALLOW_LOCAL=1`: watch `curl -s http://<pi>:8080/upTest/json`, seal `http://<pi>:8080/upTest?up=1` with `cargo run -p firl-wake-server -- seal <public key> up 'http://<pi>:8080/upTest?up=1' > token` and `curl -i --data-binary @token localhost:8470/wake` | `204`; the ntfy watcher shows one message, with no text from firl |
+| W3 🔒 | Post the same token four times in a row | `204 204 204 429` |
+| W4 🔒 | Post a token with one byte changed, a 10-byte file, and a 5000-byte file | `400`, `400`, `413`; nothing reaches ntfy |
+| W5 🔒 | Run the server under `strace -f -e trace=openat,write` while doing W2 and W3 | No file opened for writing; nothing written to stdout or stderr |
+| W6 🔒 | Start it without `FIRL_WAKE_ALLOW_LOCAL` and repeat W2 | `422`: an endpoint in a private network is refused |
+| W7 | Stop the server (`Ctrl-C` or `kill -9`) and start it again; repeat W2 with the same token | `204` again: nothing was lost |
+
 ## Later phases (to be filled in when they land)
 
 Each phase adds its own section here with the same table format. Planned

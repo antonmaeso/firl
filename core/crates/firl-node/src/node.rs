@@ -82,6 +82,8 @@ pub enum NodeError {
     /// longer holds (lost data, an old backup): it must fetch them from
     /// the other members before posting again (K33).
     Behind,
+    /// Not a push address, or not a wake-up token (ADR 0046).
+    BadToken,
 }
 
 impl From<firl_ports::StoreError> for NodeError {
@@ -107,6 +109,7 @@ impl std::fmt::Display for NodeError {
             NodeError::NotAContact => f.write_str("not a contact"),
             NodeError::Meet(why) => write!(f, "meeting failed: {why}"),
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
+            NodeError::BadToken => f.write_str("not a push address or wake-up token"),
         }
     }
 }
@@ -221,6 +224,10 @@ pub struct Node {
     pub(crate) next_unsent: u64,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
+    /// Where this phone is woken, and the wake-up server's key (ADR 0046).
+    pub(crate) push: Option<(firl_wake::PushAddress, firl_wake::ServerPublicKey)>,
+    /// The sealed tokens contacts gave to wake their phones.
+    pub(crate) wake_tokens: BTreeMap<PublicKey, Vec<u8>>,
     #[cfg(feature = "dev")]
     pub(crate) meeting: Option<crate::meet::Pending>,
 }
@@ -257,6 +264,8 @@ impl Node {
             unsent: BTreeMap::new(),
             next_unsent: 0,
             ack_owed: BTreeMap::new(),
+            push: None,
+            wake_tokens: BTreeMap::new(),
             #[cfg(feature = "dev")]
             meeting: None,
         };

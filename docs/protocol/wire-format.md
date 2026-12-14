@@ -88,6 +88,16 @@ the QUIC-authenticated remote endpoint id.
 | `ProofsAsk { members }` | `Proofs(ProofSet)` / `Refused` | MetCerts and links with those people only |
 | `Meet { sig, device_keys, cert }` | `Meet { … }` / `Refused` | dev-only second half of a pasted-code meeting |
 
+### Wake-up tokens (ADR 0046; not consensus-critical)
+Only a phone and the wake-up server read these; no group depends on them.
+A token is always 567 bytes:
+`"FW" ‖ version 1 ‖ key id (first 4 bytes of the server's X25519 key) ‖ HPKE encapsulated key (32) ‖ ciphertext (512 + 16)`.
+HPKE (RFC 9180) base mode, X25519 + HKDF-SHA256 + ChaCha20-Poly1305, info
+`firl/wake-token/1`, the 7-byte header as associated data. Plaintext:
+`kind (1: UnifiedPush endpoint, 2: FCM token, 3: kept for APNs) ‖ length (u16 big-endian) ‖ address (UTF-8) ‖ zeros` to 512 bytes;
+anything else (padding, kind, characters) is refused. Phones send it as the
+whole body of `POST /wake`. `firl-wake` is the only implementation.
+
 ### Over a byte pipe (Bluetooth; ADR 0044)
 The same packets, over a link that carries an ordered, reliable stream of
 chunks of at most its MTU (`firl_ports::BytePipe`). One pipe per exchange:

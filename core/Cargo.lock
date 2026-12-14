@@ -1014,6 +1014,7 @@ dependencies = [
  "firl-rules",
  "firl-store-sqlcipher",
  "firl-types",
+ "firl-wake",
  "getrandom 0.4.4",
  "serde",
  "tempfile",
@@ -1086,6 +1087,35 @@ version = "0.1.0"
 dependencies = [
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "firl-wake"
+version = "0.1.0"
+dependencies = [
+ "hpke",
+]
+
+[[package]]
+name = "firl-wake-server"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "firl-wake",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]

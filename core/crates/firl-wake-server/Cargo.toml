@@ -1,0 +1,33 @@
+[package]
+name = "firl-wake-server"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The stateless wake-up server: opens sealed tokens in memory and sends a content-free push (ADR 0007, ADR 0046)"
+
+[dependencies]
+firl-wake = { path = "../firl-wake" }
+# Async runtime and HTTP (server and client). All already in the tree
+# through iroh; no logging crate is set up, so nothing is ever printed.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "sync", "signal"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+# FCM HTTP v1: RS256-signed service-account JWT, and JSON.
+ring = "0.17"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+# Keyed hashes for the in-memory rate limit, and the per-process key.
+blake3 = "1"
+getrandom = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

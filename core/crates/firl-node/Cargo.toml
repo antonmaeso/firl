@@ -23,6 +23,7 @@ firl-protocol = { path = "../firl-protocol" }
 firl-ports = { path = "../firl-ports" }
 firl-rules = { path = "../firl-rules" }
 firl-engine = { path = "../firl-engine" }
+firl-wake = { path = "../firl-wake" }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 firl-store-sqlcipher = { path = "../firl-store-sqlcipher", optional = true }

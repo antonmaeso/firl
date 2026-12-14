@@ -32,6 +32,7 @@ pub mod replica;
 mod unfriend;
 mod unread;
 mod unsent;
+mod wake;
 pub mod watch;
 
 /// The relay dev builds use unless told otherwise (ADR 0040).
@@ -40,6 +41,7 @@ pub use firl_net_iroh::public_test_relay;
 pub use firl_protocol::records::GroupId;
 pub use firl_rules::Reject;
 pub use firl_types::PublicKey;
+pub use firl_wake::{PushAddress, ServerPublicKey};
 pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};

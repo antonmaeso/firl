@@ -1651,3 +1651,205 @@ fn catching_up_needs_no_poke() {
     block_on(sim.d(1).catch_up());
     assert_eq!(sim.texts(1, g).len(), 1);
 }
+
+// ---------- waking phones out of reach (roadmap 2.4, ADR 0046) ----------
+
+/// A wake-up server in the test: it opens tokens with its key, like the
+/// real one, and "pushes" by remembering the address.
+struct FakeWakeServer {
+    key: firl_wake::ServerSecretKey,
+    pushed: Mutex<Vec<firl_wake::PushAddress>>,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+impl FakeWakeServer {
+    fn new() -> Arc<FakeWakeServer> {
+        Arc::new(FakeWakeServer {
+            key: firl_wake::ServerSecretKey::generate(),
+            pushed: Mutex::new(Vec::new()),
+            gone: false.into(),
+        })
+    }
+
+    fn pushed(&self) -> Vec<firl_wake::PushAddress> {
+        self.pushed.lock().unwrap().clone()
+    }
+}
+
+impl firl_ports::WakeSender for FakeWakeServer {
+    fn wake<'a>(&'a self, sealed: &'a [u8]) -> BoxFuture<'a, Result<(), firl_ports::WakeError>> {
+        let r = match firl_wake::open(sealed, std::slice::from_ref(&self.key)) {
+            Err(_) => Err(firl_ports::WakeError::Refused),
+            Ok(_) if self.gone.load(Ordering::SeqCst) => Err(firl_ports::WakeError::Gone),
+            Ok(address) => {
+                self.pushed.lock().unwrap().push(address);
+                Ok(())
+            }
+        };
+        Box::pin(async move { r })
+    }
+}
+
+fn push_of(i: usize) -> firl_wake::PushAddress {
+    firl_wake::PushAddress::UnifiedPush(format!("https://ntfy.test/up-phone-{i}?up=1"))
+}
+
+/// Phone `j` sets its push address and hands its sealed token to `i` (by
+/// hand until tokens travel over Olm, K100); `i` wakes through `server`.
+fn hand_token(sim: &Sim, server: &Arc<FakeWakeServer>, i: usize, j: usize) {
+    sim.d(j)
+        .node()
+        .set_push(push_of(j), server.key.public())
+        .unwrap();
+    let token = sim.d(j).node().wake_token_for(sim.id(i)).unwrap();
+    sim.d(i).node().accept_wake_token(sim.id(j), token).unwrap();
+    sim.d(i).set_waker(server.clone());
+}
+
+#[test]
+fn a_phone_out_of_reach_is_woken_and_fetches_the_message() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "wake up")).unwrap();
+    assert_eq!(
+        server.pushed(),
+        vec![push_of(1)],
+        "the server opened phone 1's address"
+    );
+    // The push wakes phone 1's app, which catches up; phone 0 hands over
+    // the message's key as for anyone back in reach.
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(
+        sim.texts(1, g).len(),
+        1,
+        "fetched without being poked again"
+    );
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["wake up"]);
+}
+
+#[test]
+fn a_phone_in_reach_is_not_woken() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    block_on(sim.d(0).send(g, "you're here")).unwrap();
+    assert!(server.pushed().is_empty());
+}
+
+#[test]
+fn a_phone_is_woken_at_most_once_a_minute_and_only_with_a_token() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    sim.d(0).set_waker(server.clone());
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "no token yet")).unwrap();
+    assert!(server.pushed().is_empty(), "no token, no wake-up");
+
+    hand_token(&sim, &server, 0, 1);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    block_on(sim.d(0).send(g, "two")).unwrap();
+    sim.later(30);
+    block_on(sim.d(0).send(g, "three")).unwrap();
+    assert_eq!(server.pushed().len(), 1, "one wake-up fetches them all");
+    sim.later(31);
+    block_on(sim.d(0).send(g, "four")).unwrap();
+    assert_eq!(server.pushed().len(), 2);
+}
+
+#[test]
+fn queued_messages_wake_too_but_retries_and_restarts_dont() {
+    let (mut sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    sim.set_online(1, false);
+    sim.d(0).queue(g, "written while you slept").unwrap();
+    block_on(sim.d(0).send_queued());
+    assert_eq!(server.pushed().len(), 1);
+    // Retrying the poke later, and a restart that pokes everyone, wake nobody.
+    sim.later(120);
+    sim.settle();
+    sim.restart(0);
+    sim.d(0).set_waker(server.clone());
+    sim.later(120);
+    sim.settle();
+    assert_eq!(server.pushed().len(), 1);
+}
+
+#[test]
+fn a_gone_address_drops_the_token() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    server.gone.store(true, Ordering::SeqCst);
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "anyone?")).unwrap();
+    assert!(sim.d(0).node().wake_token_of(sim.id(1)).is_none());
+}
+
+#[test]
+fn push_settings_and_contacts_tokens_survive_a_restart() {
+    let (mut sim, _g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    let held = sim.d(0).node().wake_token_of(sim.id(1)).unwrap().to_vec();
+    sim.restart(0);
+    sim.restart(1);
+    assert_eq!(sim.d(0).node().wake_token_of(sim.id(1)), Some(&held[..]));
+    let push = sim.d(1).node().push().cloned().unwrap();
+    assert_eq!(push, (push_of(1), server.key.public()));
+    sim.d(1).node().clear_push().unwrap();
+    sim.restart(1);
+    assert!(sim.d(1).node().push().is_none());
+    assert!(sim.d(1).node().wake_token_for(sim.id(0)).is_none());
+}
+
+/// 🔒 Each contact gets its own sealing, can't read it, and only contacts'
+/// tokens are kept.
+#[test]
+fn tokens_are_sealed_per_contact_and_only_contacts_tokens_are_kept() {
+    let (sim, _g) = group_of_three();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    let for_0 = sim.d(1).node().wake_token_for(sim.id(0)).unwrap();
+    let for_2 = sim.d(1).node().wake_token_for(sim.id(2)).unwrap();
+    assert_ne!(
+        for_0, for_2,
+        "two contacts can't tell they hold the same phone's token"
+    );
+    let address = b"up-phone-1";
+    assert!(!for_0.windows(address.len()).any(|w| w == address));
+    let stranger = Identity::new(Arc::new(SoftwareSigner::generate())).id();
+    assert!(sim.d(1).node().wake_token_for(stranger).is_none());
+    assert_eq!(
+        sim.d(0).node().accept_wake_token(stranger, for_0.clone()),
+        Err(firl_node::NodeError::NotAContact)
+    );
+    assert_eq!(
+        sim.d(0)
+            .node()
+            .accept_wake_token(sim.id(2), b"not a token".to_vec()),
+        Err(firl_node::NodeError::BadToken)
+    );
+    assert_eq!(
+        sim.d(1).node().set_push(
+            firl_wake::PushAddress::UnifiedPush("ftp://x".into()),
+            server.key.public()
+        ),
+        Err(firl_node::NodeError::BadToken)
+    );
+}
+
+#[test]
+fn a_removed_contact_is_never_woken() {
+    let (sim, _g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    assert!(sim.d(0).node().wake_token_of(sim.id(1)).is_none());
+    assert!(!block_on(sim.d(0).wake(sim.id(1))));
+    assert!(server.pushed().is_empty());
+}

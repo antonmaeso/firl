@@ -48,3 +48,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0042](0042-writing-a-message-queues-it.md) | Writing a message keeps it on the phone; it's sent in the background | no |
 | [0043](0043-friend-relays.md) | Friends relay and hold mail for each other, by request and opt-in (proposed) | no |
 | [0044](0044-byte-pipe-framing.md) | Exchanges over a byte pipe (Bluetooth), framed in `firl-ports` | no |
+| [0046](0046-wake-up-tokens-and-server.md) | Wake-up tokens sealed to the server's key, and the stateless wake-up server (proposed: handing tokens over needs approval) | no (handing over: a `DirectBody` variant) |
