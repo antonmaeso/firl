@@ -398,8 +398,10 @@ when, and knows those people; the app says so when asking and accepting.
 Alice leaves the message with a friend of both who relays for Bob, sealed to
 a mailbox key of Bob's and padded, so the holder can't read it or tell what
 it is. Alice gets a receipt and sees "waiting with a friend". The holder's
-app shows nothing about it; its device does learn that Alice left something
-for Bob, and when he picked it up. Capped (1 MB per friend, 20 MB in total
+app shows nothing about it (one ask covers relaying and mail). Where
+possible Alice hands it over through a go-between, another friend, so the
+holder doesn't learn it's from her; its device still learns that someone
+left something for Bob, and when he picked it up. Capped (1 MB per friend, 20 MB in total
 on a phone; 14 days; full means refused, never dropped). firl's servers
 still hold nothing. Open: tickets for other contacts, and whether censorship
 resistance becomes a goal (Q1–Q9 in the ADR).

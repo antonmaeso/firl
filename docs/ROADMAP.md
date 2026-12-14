@@ -265,7 +265,7 @@ mobile-specific yet.
 | 2.7 | `devnet/docker-compose.yml`: relay, wake-up server, ntfy, Toxiproxy, N CLI phones | `docker compose up` + one script runs every scenario |
 | 2.8 | Scenario scripts: offline catch-up, flaky network, lost phone, unfriend, concurrent adds | All pass on the devnet |
 | 2.9 | **Friend home relays** (if ADR 0043 is accepted): ask/accept/stop over Olm, `firl-relay` (iroh-relay letting in only accepted endpoint ids), pairing it with its owner's phone, a list of relays in `EndpointCert`, tried in order with firl's last | Two CLI phones that can't connect directly talk through a friend's relay; through firl's when it's off; someone not accepted is refused |
-| 2.10 | **Mail on friend home relays** (ADR 0043 §8): mailbox key and list over Olm, deposit with signed receipt, pick-up and delete, padding, per-friend/per-sender/total limits, 14-day expiry; the "held by a friend" delivery state | Alice writes while Bob is off and then goes off herself; Bob comes on and gets it from the Pi; a full slot refuses rather than drops; the holder can't tell a message from an ack |
+| 2.10 | **Mail on friend home relays** (ADR 0043 §8): mailbox key and list over Olm, deposit with signed receipt, through a go-between friend when one is online, pick-up and delete, padding, per-friend/per-sender/total limits, 14-day expiry; the "held by a friend" delivery state | Alice writes while Bob is off and then goes off herself; Bob comes on and gets it from the Pi; a full slot refuses rather than drops; the holder can't tell a message from an ack |
 
 ### Gate 2
 - [ ] Full chat (encrypted, multi-group, recovery) works between CLI phones on the devnet

@@ -159,12 +159,12 @@ When Alice's phone can't reach Bob's, it leaves the message with a friend of
 both who is online, and Bob picks it up when he comes back.
 
 - **Who holds Bob's mail.** The same friends who agreed to relay for Bob
-  (section 1): one ask covers both, so there is no second prompt. Bob's
+  (section 1): one ask covers both, so there is no second prompt (the user
+  chose this, Q7). Bob's
   phone picks up to 3 of them, home relays first, then phones that are
-  often online, and tells his contacts over Olm (`MailboxList`). Alice uses
-  the ones she has also met; a phone only accepts connections from people
-  its owner met (ADR 0033), so **a holder has always met both Alice and
-  Bob**. If Alice met none of them, the message waits as today (Q8).
+  often online, and tells his contacts over Olm (`MailboxList`). A phone
+  only accepts connections from people its owner met (ADR 0033), so **a
+  holder has always met Bob and whoever hands it the mail**.
 - **What is left there.** The message as it would have been sent (an Olm
   `Direct`, or a sync reply already sealed to Bob, ADR 0030), sealed once
   more to a **mailbox key** of Bob's (X25519, only for this, sent to his
@@ -172,8 +172,31 @@ both who is online, and Bob picks it up when he comes back.
   The holder sees an opaque blob of a standard size for Bob's slot. It
   can't read it, can't tell a message from a delivery ack or a key share,
   and can't see Olm headers or Alice's keys inside.
+- **Hiding the sender, when possible (the user wants this, Q9).** Alice
+  doesn't hand the mail to the holder herself. She gives it to a
+  **go-between**: another friend of hers who is online and has met the
+  holder. Alice seals the deposit to the holder (only the holder can open
+  the outer layer, which names Bob's slot), and the go-between passes it on
+  without being able to open it.
+  - The **holder** sees the go-between, not Alice: "someone left something
+    for Bob through Dan".
+  - The **go-between** sees that Alice sent something to the holder, but not
+    for whom, nor what.
+  - Only the holder and the go-between **together** can tell Alice wrote to
+    Bob.
+  - Alice asks her online friends in turn "can you reach this holder?"; a
+    friend who never met the holder says no. Alice learns a little about who
+    her friends know, only about Bob's holders.
+  - The go-between counts against a holder's per-sender limit in Alice's
+    place, so the limit is per go-between.
+  - **If no go-between is online, Alice hands it over herself**, and that
+    holder sees it came from her ("if possible"). This also answers some of
+    Q8: Alice can now reach a holder of Bob's she never met, through a
+    friend who did.
+  - Bob isn't hidden: he picks up from his own slot with his own endpoint.
 - **The sender sees it.** The holder answers a deposit with a signed
-  receipt ("held until T"). Alice's bubble then gets its own look among the
+  receipt ("held until T") over the hash of the sealed blob, passed back
+  through the go-between; Alice checks it against the holder's key. Alice's bubble then gets its own look among the
   delivery colours (ADR 0042): not yet with Bob, but safe with a friend;
   tapping it says "Waiting with a friend until Bob is back". Alice sees
   which friend, because she chose them; nobody else does. When Bob's
@@ -193,8 +216,8 @@ both who is online, and Bob picks it up when he comes back.
   - per friend held for: 1 MB on a phone (about 1,000 text messages at
     1 KB), 10 MB on a home relay;
   - in total: 20 MB on a phone, 500 MB on a home relay;
-  - one sender may use at most half of a friend's slot, so one chatty
-    friend can't fill it;
+  - one sender (or go-between) may use at most half of a friend's slot, so
+    one chatty friend can't fill it;
   - **14 days**, then it's deleted;
   - **when full, new mail is refused, never old mail dropped**: Alice gets no
     receipt, tries Bob's next holder, and otherwise keeps it waiting, so a
@@ -205,10 +228,10 @@ both who is online, and Bob picks it up when he comes back.
   (ADR 0007); only friends' devices hold mail.
 
 **What a holder unavoidably learns** (stated on the relay screens, with
-section 5): its device can't avoid seeing that **Alice left something for
-Bob**, how big (rounded up to the padding size), when, and **when Bob picked
-it up**: it needs to know whose slot it is to keep the limits, and Alice and
-Bob connect to it with their own endpoints. It learns nothing about content,
+section 5): its device can't avoid seeing that **someone it met left
+something for Bob** (Alice herself, or the go-between in her place), how big (rounded up to the padding size), when, and **when Bob picked
+it up**: it needs to know whose slot it is to keep the limits, and whoever
+connects to it does so with their own endpoint. It learns nothing about content,
 nor whether it was a message, an ack or a key. The stock app doesn't show or
 keep this, but **a modified app on the holder's phone could record it.** A
 holder can also **refuse or lose mail**; Alice then sees a receipt but no
@@ -216,8 +239,8 @@ delivery, and the second holder covers it.
 
 Why not hide who it's for: rotating, unlinkable slot names would hide the
 recipient only until pick-up, when Bob's endpoint asks for them, and would
-make the per-friend limits impossible. Hiding the sender would need a second
-hop (a relay through another friend); left for later (Q9).
+make the per-friend limits impossible. The sender is hidden by the
+go-between instead, when one is online.
 
 ## Alternatives considered
 - **Keep firl's relays only (today's plan).** Simplest, but every fallback
@@ -281,15 +304,18 @@ hop (a relay through another friend); left for later (Q9).
 - **Q6. Pairing a home relay with its owner's phone.** A Pi has no NFC.
   Recommended: `firl-relay` shows a one-time code (QR in the terminal, or
   typed), checked inside an encrypted handshake, like ADR 0038's one-way QR.
-
-- **Q7. One ask for relaying and holding mail?** Recommended: yes, "Help Bob
-  reach people while he's away" covers both, so holding mail never shows up
-  as something separate. Or a separate switch for mail.
-- **Q8. When Alice met none of Bob's holders:** recommended: the message
-  waits, as today. Or let Alice use any friend of both, and Bob's phone asks
-  every friend who relays for him (more requests, more people who see it).
-- **Q9. Hiding the sender from the holder** by leaving mail through a second
-  friend: recommended later, if wanted.
+- **Q7. One ask for relaying and holding mail: answered yes by the user
+  (2026-12-14).** "Help Bob reach people while he's away" covers both.
+- **Q8. When Alice met none of Bob's holders (still open; the user isn't
+  sure).** Recommended: (a) go through a go-between who met one of Bob's
+  holders (section 8, the same path that hides the sender); if none is
+  online, the message waits as today. Alternatives: (b) always just wait;
+  (c) let Alice leave it with any friend of both, and Bob's phone asks every
+  friend who relays for him (more requests, and more people see that Bob
+  gets mail).
+- **Q9. Hiding the sender from the holder: answered "if possible" by the
+  user (2026-12-14).** Section 8: through a go-between when one is online,
+  directly otherwise.
 
 ## Affected modules, flows and docs
 - Modules: `firl-protocol` (`EndpointCert` relay list, `DirectPlain` relay
@@ -302,4 +328,4 @@ hop (a relay through another friend); left for later (Q9).
   `docs/architecture/flows/send-message.md` (the "held" state).
 - Protocol docs: `docs/protocol/records.md`, `docs/protocol/wire-format.md`
   when built.
-- Also: PLAN.md §7 and §15, ROADMAP.md (S8, 2.9, 5.9), `docs/threat-model.md`.
+- Also: PLAN.md §7 and §15, ROADMAP.md (S8, 2.9, 2.10, 5.9), `docs/threat-model.md`.
