@@ -144,6 +144,7 @@ mobile data (B7), B11, and how it feels.
 | B28 | B opens a chat and allows notifications, then goes to the home screen. A writes; B taps the notification | It names the chat and the message (in a group also who wrote it), and opens that chat. While B looks at the chat, A's messages bring no notification |
 | B29 🔒 | B's phone hides private content on the lock screen. B locks it, A writes | The lock screen says "New message" and nothing about who or what |
 | B30 | B swipes firl away. A writes and keeps firl open for 20 minutes | B gets a notification without opening firl, within about 15 minutes (longer if the phone was left untouched for hours) |
+| B31 🔒 | After B19 to B21, look at the chat on every phone; then C removes B as a contact (B14) in a chat of three | All show the same notes at the same places: who started it, who added whom, who left. C "left": A can't see that it was because of B |
 
 ---
 

@@ -33,6 +33,24 @@ data class Message(
 /** How far a message got: [reached] of the [members] others' phones have it. It doesn't say who read it. */
 data class Delivery(val reached: Int, val members: Int)
 
+/**
+ * Something that happened in a chat, shown between its messages: after the
+ * first [place] of them.
+ */
+data class Note(val id: String, val by: Person, val atSecs: Long, val what: What, val place: Int) {
+    /** What happened. */
+    sealed interface What {
+        /** [by] started the chat. */
+        data object Started : What
+
+        /** [by] added [person]. */
+        data class Added(val person: Person) : What
+
+        /** [person] left. */
+        data class Left(val person: Person) : What
+    }
+}
+
 /** Something changed in the core. */
 sealed interface Change {
     /** Met someone (also when they completed the meeting). */

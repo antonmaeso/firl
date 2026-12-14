@@ -44,6 +44,7 @@ sequenceDiagram
 ## Adding and leaving, on the phones
 - **Add:** `:feature-groups` calls `addMember` (`firl-ffi`: `add_member`, `Driver::add_member`). The phone syncs the group, asks the newcomer for their MetCerts with the members, posts `Add` and pokes everyone. If two people haven't met, nothing is posted and the app names them.
 - **Leave:** `leaveChat` (`leave_chat`, `Node::leave`) posts `Leave` at once, without a network. The others hear through farewells, as in steps 3 and 4 below.
+- **Notes:** every phone shows "Priya added Jo, …" and "Jo left" between the messages, from the group's own log (`Node::notes`), at the same places. Someone who left because they removed a contact just "left": the reason isn't shown (ADR 0039).
 
 ## Removing a contact, on the phones (ADR 0039)
 1. `:feature-contacts` asks to confirm, then calls `removeContact` (`firl-ffi`: `remove_contact`, `firl-node`: `Node::unfriend`). No network is needed.

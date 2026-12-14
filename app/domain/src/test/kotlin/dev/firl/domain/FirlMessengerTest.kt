@@ -14,7 +14,9 @@ import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.What as CoreWhat
 
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
@@ -36,6 +38,11 @@ private class FakeNode : FirlNodeInterface {
         refuse?.let { throw it }
         calls += "leave $chatId"
     }
+    override fun notes(chatId: String) = listOf(
+        CoreNote("n1", ME, 5uL, CoreWhat.Started, 0u),
+        CoreNote("n2", ME, 6uL, CoreWhat.Added(ANA), 1u),
+        CoreNote("n3", ANA, 7uL, CoreWhat.Left(ANA), 2u),
+    )
     override fun markRead(chatId: String) {
         calls += "read $chatId"
     }
@@ -89,6 +96,17 @@ class FirlMessengerTest {
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
             m.messages("c1"),
         )
+    }
+
+    @Test
+    fun notesBecomePlainModels() {
+        val (me, ana) = Person("aa", "me", true) to Person("bb", "contact-bb", false)
+        val expected = listOf(
+            Note("n1", me, 5, Note.What.Started, 0),
+            Note("n2", me, 6, Note.What.Added(ana), 1),
+            Note("n3", ana, 7, Note.What.Left(ana), 2),
+        )
+        assertEquals(expected, FirlMessenger(FakeNode()).notes("c1"))
     }
 
     @Test

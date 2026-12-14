@@ -1,7 +1,7 @@
 //! Two phones on this computer, used the way the app will (real network
 //! connections, no relay).
 
-use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person};
+use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person, What};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -148,6 +148,11 @@ async fn two_phones_meet_chat_and_restart() {
             matches!(e, Event::MessageReceived { .. }).then_some(())
         })
         .await;
+
+    let started = b.node.notes(chat.id.clone()).unwrap();
+    assert_eq!(started.len(), 1);
+    assert_eq!((&started[0].what, started[0].place), (&What::Started, 0));
+    assert_eq!(started[0].by.id, a.node.me().id);
 
     // Both show the same messages, in the same order.
     let ids = |p: &FirlNode| -> Vec<(String, Option<String>)> {

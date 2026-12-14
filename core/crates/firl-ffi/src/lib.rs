@@ -12,6 +12,7 @@
 uniffi::setup_scaffolding!();
 
 use firl_node::driver::Driver;
+use firl_node::notes;
 use firl_node::replica::ComposeError;
 use firl_node::watch::{self, Watcher};
 use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey, Reject};
@@ -173,6 +174,38 @@ pub struct Delivery {
     pub members: u32,
 }
 
+/// What a [`Note`] says.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum What {
+    /// `by` started the chat.
+    Started,
+    /// `by` added this person.
+    Added {
+        /// Who.
+        person: Person,
+    },
+    /// This person left, for whatever reason.
+    Left {
+        /// Who.
+        person: Person,
+    },
+}
+
+/// Something that happened in a chat, shown between its messages.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Note {
+    /// Unique within its chat, also among its messages.
+    pub id: String,
+    /// Whose doing it was.
+    pub by: Person,
+    /// When they say it was, in unix seconds.
+    pub at: u64,
+    /// What happened.
+    pub what: What,
+    /// How many of the chat's messages come before it.
+    pub place: u32,
+}
+
 /// Something changed.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum Event {
@@ -292,6 +325,22 @@ fn message(node: &Node, reached: &BTreeMap<PublicKey, u64>, line: ChatLine) -> M
     }
 }
 
+fn note(node: &Node, n: notes::Note) -> Note {
+    let by = person(node, &n.author);
+    let person = |k| person(node, &k);
+    Note {
+        id: format!("{}-{}", by.id, n.seq),
+        by,
+        at: n.sent_at,
+        what: match n.what {
+            notes::What::Started => What::Started,
+            notes::What::Added(k) => What::Added { person: person(k) },
+            notes::What::Left(k) => What::Left { person: person(k) },
+        },
+        place: n.place as u32,
+    }
+}
+
 fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
     Some(match e {
         watch::Event::ContactAdded(k) => Event::ContactAdded {
@@ -393,6 +442,15 @@ impl FirlNode {
             .into_iter()
             .map(|l| message(&node, &reached, l))
             .collect())
+    }
+
+    /// What else happened in a chat: who started it, came and left. In
+    /// order; each says after how many messages it belongs.
+    pub fn notes(&self, chat_id: String) -> Result<Vec<Note>, FirlError> {
+        let group = self.group(&chat_id)?;
+        let node = self.phone.node();
+        let notes = node.notes(group)?;
+        Ok(notes.into_iter().map(|n| note(&node, n)).collect())
     }
 
     /// The owner saw everything in this chat that can be read now: none of it

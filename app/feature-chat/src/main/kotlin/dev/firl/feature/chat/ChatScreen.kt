@@ -2,6 +2,7 @@ package dev.firl.feature.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,7 +48,7 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
         model.shown(true)
         onPauseOrDispose { model.shown(false) }
     }
-    val items = remember(ui.messages) { withDays(ui.messages) }
+    val items = remember(ui.messages, ui.notes) { chatItems(ui.messages, ui.notes) }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     val group = (ui.chat?.members?.count { !it.isMe } ?: 0) > 1
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -65,6 +66,7 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
             items(items, key = { it.key }) { item ->
                 when (item) {
                     is ChatItem.Day -> DayHeading(item.name)
+                    is ChatItem.Happened -> Happened(inWords(item.note))
                     is ChatItem.Line -> Line(item.message, inGroup = group)
                 }
             }
@@ -111,6 +113,18 @@ private fun DayHeading(name: String) = Text(
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     textAlign = TextAlign.Center,
 )
+
+@Composable
+private fun Happened(text: String) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        text,
+        Modifier.background(scheme.primaryContainer, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = scheme.onPrimaryContainer,
+        textAlign = TextAlign.Center,
+    )
+}
 
 @Composable
 private fun Line(message: Message, inGroup: Boolean) = Column(
