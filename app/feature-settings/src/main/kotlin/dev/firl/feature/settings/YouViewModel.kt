@@ -6,6 +6,7 @@ import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.domain.forPeople
 import dev.firl.domain.relayProblem
+import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,8 @@ data class YouState(
     /** The relay field while it's being changed. */
     val editing: String? = null,
     val relayProblem: String? = null,
+    /** Light, dark, or as the phone is set. */
+    val appearance: Appearance = Appearance.SYSTEM,
     val problem: String? = null,
 )
 
@@ -38,7 +41,7 @@ class YouViewModel(
     private val settings: Settings,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-    private val state = MutableStateFlow(YouState())
+    private val state = MutableStateFlow(YouState(appearance = settings.appearance))
 
     /** The screen's state. */
     val ui: StateFlow<YouState> = state.asStateFlow()
@@ -70,6 +73,12 @@ class YouViewModel(
         } catch (e: Exception) {
             state.value.copy(problem = e.forPeople())
         }
+    }
+
+    /** Keeps [choice] as how the app looks; the theme follows at once. */
+    fun chooseAppearance(choice: Appearance) {
+        settings.appearance = choice
+        state.update { it.copy(appearance = choice) }
     }
 
     /** Opens the relay field: empty means the build's own. */

@@ -52,6 +52,24 @@ enum class Unsent {
     REFUSED,
 }
 
+/**
+ * Something that happened in a chat, shown between its messages: after the
+ * first [place] of them.
+ */
+data class Note(val id: String, val by: Person, val atSecs: Long, val what: What, val place: Int) {
+    /** What happened. */
+    sealed interface What {
+        /** [by] started the chat. */
+        data object Started : What
+
+        /** [by] added [person]. */
+        data class Added(val person: Person) : What
+
+        /** [person] left. */
+        data class Left(val person: Person) : What
+    }
+}
+
 /** Something changed in the core. */
 sealed interface Change {
     /** Met someone (also when they completed the meeting). */
@@ -73,7 +91,7 @@ sealed interface Change {
     data class ChatChanged(val chatId: String) : Change
 
     /** Someone else's message arrived. */
-    data class MessageReceived(val chatId: String, val message: Message) : Change
+    data class MessageReceived(val chatId: String, val message: Message, val chatName: String = "") : Change
 }
 
 /** Why a command didn't work. [reason] is for developers, not users. */
@@ -88,6 +106,9 @@ class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reaso
 
         /** The rules don't allow it (e.g. not everyone has met everyone). */
         NOT_ALLOWED,
+
+        /** Someone's phone is needed and didn't answer; the reason says whose. */
+        OUT_OF_REACH,
 
         /** The meeting code was wrong, too old or already used. */
         MEETING_FAILED,

@@ -5,6 +5,7 @@ import dev.firl.domain.Chat
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Message
 import dev.firl.domain.Messenger
+import dev.firl.domain.Note
 import dev.firl.domain.Person
 import dev.firl.domain.Unsent
 import kotlinx.coroutines.CompletableDeferred
@@ -81,6 +82,9 @@ class FakeMessenger : Messenger {
         chats.replaceAll { if (it.id == chatId) it.copy(members = it.members - me, active = false) else it }
     }
 
+    val notes = mutableMapOf<String, List<Note>>()
+    override fun notes(chatId: String): List<Note> = notes[chatId].orEmpty()
+
     override fun markRead(chatId: String) {
         refuse?.let { throw it }
         chats.replaceAll { if (it.id == chatId) it.copy(unread = 0) else it }
@@ -101,6 +105,8 @@ class FakeMessenger : Messenger {
         val list = messages[chatId] ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
         if (!list.removeAll { it.id == messageId && it.unsent != null }) throw FirlProblem(FirlProblem.Kind.NOT_FOUND, messageId)
     }
+
+    override suspend fun catchUp() = Unit
 
     override fun meetCode(): String = codeText(++codes)
 

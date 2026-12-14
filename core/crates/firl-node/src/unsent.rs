@@ -133,7 +133,10 @@ impl Node {
 #[cfg(all(test, feature = "dev"))]
 mod tests {
     use crate::node::tests::node_in_a_group;
+    use firl_ports::{Batch, MemoryStore, Op, Store, StoreError};
     use firl_protocol::records::Body;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     const NOW: u64 = 1_800_000_100;
 
@@ -171,6 +174,46 @@ mod tests {
         assert!(a.discard_unsent(g, n).unwrap());
         assert!(a.unsent(g).is_empty());
         assert!(!a.discard_unsent(g, n).unwrap());
+    }
+
+    /// A store that fails to save a posted message while `full`.
+    struct Full(Box<dyn Store>, Arc<AtomicBool>);
+
+    impl Store for Full {
+        fn get(&self, table: &str, key: &[u8]) -> Result<Option<Vec<u8>>, StoreError> {
+            self.0.get(table, key)
+        }
+        fn scan(&self, table: &str, prefix: &[u8]) -> Result<firl_ports::Entries, StoreError> {
+            self.0.scan(table, prefix)
+        }
+        fn write(&mut self, batch: Batch) -> Result<(), StoreError> {
+            let posts = |op: &Op| matches!(op, Op::Put { table, .. } if table == "messages");
+            if batch.ops.iter().any(posts) && self.1.load(Ordering::SeqCst) {
+                return Err(StoreError::Backend("disk full".into()));
+            }
+            self.0.write(batch)
+        }
+    }
+
+    /// The disk is full just as a message is sent: it stays unsent, the chat
+    /// doesn't show it as sent, and it goes once there is room. Once.
+    #[test]
+    fn a_full_disk_doesnt_send_it_twice() {
+        let (mut a, g, _) = node_in_a_group();
+        let full = Arc::new(AtomicBool::new(true));
+        let real = std::mem::replace(&mut a.store, Box::new(MemoryStore::new()));
+        a.store = Box::new(Full(real, full.clone()));
+        a.queue_send(g, "once", NOW).unwrap();
+        let seq = a.group(g).unwrap().last_seq(a.id());
+        assert!(a.send_next(g, NOW).unwrap().is_err());
+        assert_eq!(a.group(g).unwrap().last_seq(a.id()), seq);
+        assert!(a.messages(g).unwrap().is_empty());
+        assert!(!a.unsent(g)[0].refused);
+        full.store(false, Ordering::SeqCst);
+        a.send_next(g, NOW).unwrap().unwrap();
+        assert!(a.unsent(g).is_empty());
+        let texts: Vec<_> = a.messages(g).unwrap().into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, vec![Some("once".into())]);
     }
 
     /// K33: a phone that is behind doesn't post; the message

@@ -8,6 +8,7 @@ navigation = "2.9.0"
 coroutines = "1.11.0"
 jna = "5.19.1"
 koin = "4.2.2"
+work = "2.12.0"
 zxing = "3.5.4"
 zxing-embedded = "4.3.0"
 konsist = "0.18.1"
@@ -32,6 +33,7 @@ coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", ve
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 koin-androidx-compose = { module = "io.insert-koin:koin-androidx-compose", version.ref = "koin" }
+work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxing-embedded" }
 konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }

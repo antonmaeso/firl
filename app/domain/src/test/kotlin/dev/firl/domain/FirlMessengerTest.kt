@@ -14,8 +14,10 @@ import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.Unsent as CoreUnsent
+import uniffi.firl_ffi.What as CoreWhat
 
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
@@ -37,6 +39,11 @@ private class FakeNode : FirlNodeInterface {
         refuse?.let { throw it }
         calls += "leave $chatId"
     }
+    override fun notes(chatId: String) = listOf(
+        CoreNote("n1", ME, 5uL, CoreWhat.Started, 0u),
+        CoreNote("n2", ME, 6uL, CoreWhat.Added(ANA), 1u),
+        CoreNote("n3", ANA, 7uL, CoreWhat.Left(ANA), 2u),
+    )
     override fun markRead(chatId: String) {
         calls += "read $chatId"
     }
@@ -80,6 +87,9 @@ private class FakeNode : FirlNodeInterface {
         this.listener = listener
     }
     override suspend fun stop() = Unit
+    override suspend fun catchUp() {
+        calls += "catch up"
+    }
 }
 
 class FirlMessengerTest {
@@ -94,6 +104,17 @@ class FirlMessengerTest {
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
             m.messages("c1"),
         )
+    }
+
+    @Test
+    fun notesBecomePlainModels() {
+        val (me, ana) = Person("aa", "me", true) to Person("bb", "contact-bb", false)
+        val expected = listOf(
+            Note("n1", me, 5, Note.What.Started, 0),
+            Note("n2", me, 6, Note.What.Added(ana), 1),
+            Note("n3", ana, 7, Note.What.Left(ana), 2),
+        )
+        assertEquals(expected, FirlMessenger(FakeNode()).notes("c1"))
     }
 
     @Test
@@ -149,7 +170,8 @@ class FirlMessengerTest {
         m.addMember("c1", "bb")
         m.leaveChat("c1")
         m.markRead("c1")
-        assertEquals(listOf("add bb to c1", "leave c1", "read c1"), node.calls)
+        m.catchUp()
+        assertEquals(listOf("add bb to c1", "leave c1", "read c1", "catch up"), node.calls)
         node.refuse = FirlException.NotAllowed("a and b haven't met")
         assertEquals(FirlProblem.Kind.NOT_ALLOWED, assertFailsWith<FirlProblem> { m.addMember("c1", "bb") }.kind)
         assertFailsWith<FirlProblem> { m.leaveChat("c1") }

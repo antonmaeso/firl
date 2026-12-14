@@ -9,7 +9,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
 - `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; contact count, buttons to meet and start a chat, what to do before meeting anyone; reads again on every change.
-- `ChatScreen` + `ChatViewModel`: messages oldest first with their times and, for one's own, whose phones have them, under a heading per day (locked ones say so), sending; one's own bubbles coloured by how far they got (gold until another phone has it, gold edge while only some have, red edge if not sent, ADR 0041); tapping one's own lists who has it and who not yet, and takes back one not sent; marks them read while the chat is on the screen; reads again when this chat changes.
+- `ChatScreen` + `ChatViewModel`: messages oldest first with their times and, for one's own, whose phones have them, under a heading per day, with notes of who started the chat, came and left (locked ones say so), sending; one's own bubbles coloured by how far they got (gold until another phone has it, gold edge while only some have, red edge if not sent, ADR 0042); tapping one's own lists who has it and who not yet, and takes back one not sent; marks them read while the chat is on the screen; reads again when this chat changes.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
@@ -40,9 +40,9 @@ Commands: send, mark read, discard unsent. Listens to every `Change`.
 Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
-- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); `ChatItemsTest`: days, titles, delivery, colours and what a tap shows.
+- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); `ChatItemsTest`: days, titles, delivery, notes, colours and what a tap shows.
 - Run: `cd app && ./gradlew :feature-chat:test`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036, 0041.
+- ADRs: 0033, 0035, 0036, 0042.

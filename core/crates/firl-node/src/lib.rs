@@ -26,6 +26,7 @@ mod identity;
 pub mod meet;
 mod names;
 mod node;
+pub mod notes;
 mod persist;
 pub mod replica;
 mod unfriend;

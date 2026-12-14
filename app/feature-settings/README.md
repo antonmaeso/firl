@@ -8,14 +8,14 @@
 The You tab. Recovery words, notifications and deleting the identity come with Phase 3.
 
 ## Responsibilities
-- `YouScreen` + `YouViewModel`: the name others see, how many people were met, and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change.
+- `YouScreen` + `YouViewModel`: the name others see, how many people were met, and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts.
 
 **Not responsible for:**
 - Opening the phone with the relay (`:feature-onboarding`), restarting the app (`:app`).
 - Meeting, the list of people, moving between screens (`:app`).
 
 ## Public API
-`YouScreen(model, onMeet, onPeople, onRestart)`, `YouViewModel(messenger, session, settings)`, `YouState`.
+`YouScreen(model, onMeet, onPeople, onRestart)`, `YouViewModel(messenger, session, settings)` (`chooseAppearance(choice)`), `YouState`.
 
 ## Commands / events
 No commands. Listens to every `Change`.

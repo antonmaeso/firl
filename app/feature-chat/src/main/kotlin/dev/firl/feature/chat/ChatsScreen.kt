@@ -40,6 +40,7 @@ fun ChatsScreen(
 ) {
     val ui by model.ui.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { model.refresh() }
+    val today = rememberToday()
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("Chats", large = true) { BarAction("Meet someone", onMeet) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -64,7 +65,7 @@ fun ChatsScreen(
                         }
                     }
                 }
-                items(ui.chats, key = { it.id }) { chat -> ChatRow(chat) { onOpen(chat.id) } }
+                items(ui.chats, key = { it.id }) { chat -> ChatRow(chat, today) { onOpen(chat.id) } }
             }
             if (ui.contacts > 0) {
                 ExtendedFloatingActionButton(

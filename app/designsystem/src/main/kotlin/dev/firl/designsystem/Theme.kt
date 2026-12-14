@@ -23,7 +23,8 @@ val FirlShapes = Shapes(
 
 /**
  * firl's look: navy bars with a gold line, maroon actions, warm paper, Fraunces
- * headings over Inter. Light or dark with the system.
+ * headings over Inter. Dark when [dark]: the system's choice unless the
+ * caller passes the person's own.
  */
 @Composable
 fun FirlTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {

@@ -1252,6 +1252,26 @@ fn leaving_a_group_reaches_the_others_and_can_be_undone() {
     assert!(!hers.contains(&"without her".to_string()), "{hers:?}");
 }
 
+/// Someone who leaves, is added again and leaves again tells everyone at
+/// once, also those who heard of the first time through someone else.
+#[test]
+fn leaving_again_is_told_at_once() {
+    let (sim, g) = group_of_three();
+    for round in 0..3 {
+        sim.later(5);
+        sim.d(2).leave(g).unwrap();
+        sim.settle();
+        for i in 0..2 {
+            let left = [sim.id(0), sim.id(1)].into();
+            assert_eq!(members(&sim, i, g), left, "round {round}, phone {i}");
+        }
+        sim.later(5);
+        block_on(sim.d(0).add_member(g, sim.id(2))).unwrap();
+        sim.settle();
+        assert_eq!(members(&sim, 2, g).len(), 3, "round {round}");
+    }
+}
+
 #[test]
 fn leaving_an_unknown_group_is_an_error() {
     let sim = Sim::new(1);
@@ -1439,4 +1459,170 @@ fn an_unsent_message_survives_a_restart() {
     sim.settle();
     assert!(sim.d(0).node().unsent(g).is_empty());
     assert_eq!(sim.texts(1, g), vec!["before the crash"]);
+}
+
+// ───────────────────────── notes ─────────────────────────
+
+/// Every phone shows the same notes at the same places, and nobody learns
+/// that someone left because of an unfriending.
+#[test]
+fn notes_say_who_came_and_went() {
+    use firl_node::notes::What;
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let (a, b, c) = (sim.id(0), sim.id(1), sim.id(2));
+    let g = block_on(sim.d(0).create_group("pals", &[b])).unwrap();
+    sim.settle();
+    let say = |i: usize, text: &str| {
+        sim.later(5);
+        block_on(sim.d(i).send(g, text)).unwrap();
+        sim.settle();
+    };
+    say(0, "one");
+    sim.later(5);
+    block_on(sim.d(1).add_member(g, c)).unwrap();
+    sim.settle();
+    say(2, "two");
+    sim.later(5);
+    sim.d(2).leave(g).unwrap();
+    sim.settle();
+    say(1, "three");
+    sim.later(5);
+    block_on(sim.d(0).add_member(g, c)).unwrap();
+    sim.settle();
+    sim.later(5);
+    sim.d(2).unfriend(b).unwrap();
+    sim.settle();
+
+    let notes = |i: usize| -> Vec<(PublicKey, What, usize)> {
+        let all = sim.d(i).node().notes(g).unwrap();
+        all.into_iter()
+            .map(|n| (n.author, n.what, n.place))
+            .collect()
+    };
+    let expected = [
+        (a, What::Started, 0),
+        (b, What::Added(c), 1),
+        (c, What::Left(c), 2),
+        (a, What::Added(c), 3),
+        (c, What::Left(c), 3),
+    ];
+    for i in 0..2 {
+        assert_eq!(notes(i), expected, "{i}");
+    }
+    let unknown = sim.d(0).node().notes(GroupId([7; 32]));
+    assert_eq!(unknown, Err(firl_node::NodeError::UnknownGroup));
+}
+
+/// An unfriending made while out of reach races the other being added
+/// again. However the rules order them, the notes end with the same people
+/// as the group.
+#[test]
+fn notes_agree_with_who_is_in_the_group() {
+    use firl_node::notes::What;
+    let mut unnoticed = 0;
+    for _ in 0..24 {
+        let (sim, g) = group_of_three();
+        let (a, b, c) = (sim.id(0), sim.id(1), sim.id(2));
+        sim.set_online(1, false);
+        sim.later(5);
+        sim.d(2).leave(g).unwrap();
+        sim.later(60);
+        sim.settle();
+        block_on(sim.d(0).add_member(g, c)).unwrap();
+        for _ in 0..3 {
+            sim.later(60);
+            sim.settle();
+        }
+        sim.d(1).unfriend(c).unwrap();
+        sim.later(5);
+        sim.set_online(1, true);
+        for _ in 0..4 {
+            sim.later(60);
+            sim.settle();
+        }
+        for i in [0, 2] {
+            let node = sim.d(i).node();
+            let notes = node.notes(g).unwrap();
+            let mut inside = BTreeSet::from([a, b, c]);
+            for n in &notes {
+                match n.what {
+                    What::Started => {}
+                    What::Added(k) => assert!(inside.insert(k), "{notes:?}"),
+                    What::Left(k) => assert!(inside.remove(&k), "{notes:?}"),
+                }
+                unnoticed += usize::from(matches!(n.what, What::Left(k) if k != n.author));
+            }
+            let now: BTreeSet<_> = node
+                .group(g)
+                .unwrap()
+                .active_members()
+                .into_iter()
+                .collect();
+            assert_eq!(inside, now, "{notes:?}");
+        }
+    }
+    assert!(unnoticed > 0, "the race came up");
+}
+
+// ───────────────────────── phones out of reach ─────────────────────────
+
+/// Asking whether a message arrived doesn't wait for members out of reach.
+#[test]
+fn a_delivery_check_asks_only_who_fetched() {
+    let (sim, g) = group_of_three();
+    block_on(sim.d(0).send(g, "hi")).unwrap();
+    sim.set_online(2, false);
+    block_on(sim.d(1).step());
+    let before = sim.refused();
+    let done = block_on(sim.d(0).step());
+    assert_eq!(done.len(), 1, "it asked");
+    assert_eq!(sim.refused(), before, "but not who is away");
+    let node = sim.d(0).node();
+    let own = node.group(g).unwrap().last_seq(sim.id(0));
+    assert_eq!(node.reached(g)[&sim.id(1)], own);
+}
+
+/// "Haven't met" is only said of people whose phones could show it.
+#[test]
+fn a_phone_out_of_reach_isnt_a_stranger() {
+    use firl_node::NodeError;
+    let sim = Sim::new(4);
+    for (i, j) in [(0, 1), (0, 2), (1, 2), (0, 3)] {
+        sim.meet(i, j);
+    }
+    let (b, c, d) = (sim.id(1), sim.id(2), sim.id(3));
+    let g = block_on(sim.d(0).create_group("pals", &[b])).unwrap();
+    sim.settle();
+    sim.set_online(2, false);
+    let add = |who| block_on(sim.d(0).add_member(g, who));
+    assert_eq!(add(c), Err(NodeError::OutOfReach(c)));
+    // 🔒 Bob and Dave really haven't met, and Dave's phone says so.
+    assert!(matches!(add(d), Err(NodeError::Compose(_))));
+    // One of the two is enough to show it.
+    assert!(block_on(sim.d(0).create_group("b shows it", &[b, c])).is_ok());
+    sim.set_online(1, false);
+    let none = block_on(sim.d(0).create_group("nobody can", &[b, c]));
+    assert!(matches!(none, Err(NodeError::OutOfReach(_))), "{none:?}");
+    sim.set_online(2, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(add(c), Ok(()));
+}
+
+/// A phone that slept and wakes up asks everyone by itself: whoever told
+/// the news may be gone, and nobody pokes about it again.
+#[test]
+fn catching_up_needs_no_poke() {
+    let (sim, g) = group_of_three();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "while you slept")).unwrap();
+    block_on(sim.d(2).step());
+    sim.set_online(0, false);
+    sim.set_online(1, true);
+    assert!(sim.texts(1, g).is_empty());
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g).len(), 1);
 }

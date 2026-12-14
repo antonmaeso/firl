@@ -12,7 +12,7 @@ sequenceDiagram
     participant W as Wake-up server
     participant B as Bob's phone
     UI->>N: SendMessage(group, text)
-    N->>N: keep it in `unsent` (Store), return at once (ADR 0041)
+    N->>N: keep it in `unsent` (Store), return at once (ADR 0042)
     N-->>UI: ChatChanged (shown gold: waiting to send)
     Note over N: in the background, in the order written
     N->>T: sync the group with reachable members first (ADR 0028)
@@ -33,10 +33,11 @@ sequenceDiagram
 ```
 
 ## Steps
-0. `SendMessage` command. The node only saves the text in its `unsent` table and returns, also offline; the chat shows it gold, "Waiting to send" (ADR 0041). The driver sends unsent messages in the order written, also after a restart (`Driver::send_queued`, from the retry loop and right after the command). One the rules refuse (e.g. the writer was removed meanwhile) stays, marked refused ("Not sent"), until the owner removes it; any other failure is tried again with back-off.
+0. `SendMessage` command. The node only saves the text in its `unsent` table and returns, also offline; the chat shows it gold, "Waiting to send" (ADR 0042). The driver sends unsent messages in the order written, also after a restart (`Driver::send_queued`, from the retry loop and right after the command). One the rules refuse (e.g. the writer was removed meanwhile) stays, marked refused ("Not sent"), until the owner removes it; any other failure is tried again with back-off.
 1. Sending one. The node first syncs the group with every member it can reach (`sync-catch-up.md`), so a removal it hadn't heard of is applied before it picks the readers (K21, ADR 0028). The engine encrypts with the sender's Megolm session for the readers `firl-rules` reports (the other active members), rotating it first if due and sending the new key to each reader over Olm (ADR 0004, ADR 0024; `session-rotation.md`). The record carries `Body::Chat(Sealed)`: there is no plaintext chat on the wire.
 2. The record (author, next per-author number, `deps` = what Alice has from everyone else, `sent_at` = her clock, or the latest `sent_at` she has seen if her clock is behind (ADR 0027), ciphertext) is checked against the rules on a copy of the group (`firl-rules`; a message that would be void is never sent; ADR 0022), signed via `DeviceSigner` and appended to the log, in the same batch that takes it out of `unsent` (sent once, never twice). Event `MessageSent`.
 3. The node offers the record to every reachable member over `Transport`.
 4. For unreachable members it sends their **sealed token** to the wake-up server (`WakeSender`); the server stores nothing (ADR 0007).
 5. Woken phones fetch the record directly from Alice (`sync-catch-up.md`).
 6. **Delivered.** When a member fetches Alice's messages, her phone asks afterwards what they hold, with the ordinary sync summary: the answer to a fetch can get lost, so having sent it proves nothing. Every other sync and the `deps` of their messages say the same (`firl-node`, `delivery.rs`). The marks are kept in the database, the app gets `ChatChanged`, and `:feature-chat` shows "Delivered to n of m". The bubble is gold while nobody's phone has it, maroon with a gold edge while only some have it, maroon once all have it; tapping it lists who has it and who not yet (`Delivery.have` / `waiting`). It means their phone has the message. Nobody is told who read it.
+7. **On Bob's phone.** A message that can be read becomes `MessageReceived`. `:domain`'s `Announcer` drops it if its chat is on the screen; otherwise `:platform-android` shows a notification, and tapping it opens the chat. With the app closed, `:app`'s `CatchUp` opens the phone every 15 minutes and asks every contact for news (`Driver::catch_up`), until the wake-up server exists (ADR 0041, K41).

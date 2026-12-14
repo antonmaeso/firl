@@ -1,7 +1,7 @@
 //! Two phones on this computer, used the way the app will (real network
 //! connections, no relay).
 
-use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person};
+use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person, What};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -123,7 +123,9 @@ async fn two_phones_meet_chat_and_restart() {
     let got = b
         .log
         .wait("message", |e| match e {
-            Event::MessageReceived { chat_id, message } => Some((chat_id.clone(), message.clone())),
+            Event::MessageReceived {
+                chat_id, message, ..
+            } => Some((chat_id.clone(), message.clone())),
             _ => None,
         })
         .await;
@@ -142,6 +144,11 @@ async fn two_phones_meet_chat_and_restart() {
             matches!(e, Event::MessageReceived { .. }).then_some(())
         })
         .await;
+
+    let started = b.node.notes(chat.id.clone()).unwrap();
+    assert_eq!(started.len(), 1);
+    assert_eq!((&started[0].what, started[0].place), (&What::Started, 0));
+    assert_eq!(started[0].by.id, a.node.me().id);
 
     // Both show the same messages, in the same order.
     let ids = |p: &FirlNode| -> Vec<(String, Option<String>)> {
@@ -352,6 +359,13 @@ async fn names_for_people_stay_on_the_phone() {
     // Someone removed is still who the old chat was with.
     b.node.leave_chat(b.node.chats()[0].id.clone()).unwrap();
     assert_eq!(b.node.chats()[0].name, theirs);
+    b.node.stop().await;
+    let away = a.node.add_member(
+        a.node.create_chat("x".into(), vec![]).await.unwrap().id,
+        bob.id.clone(),
+    );
+    let who = "Bob the builder".to_string();
+    assert_eq!(away.await, Err(FirlError::OutOfReach { who }));
     let nobody = a.node.rename_contact("00".into(), "x".into());
     assert_eq!(nobody, Err(FirlError::NotFound));
 }

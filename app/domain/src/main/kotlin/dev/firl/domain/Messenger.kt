@@ -37,6 +37,9 @@ interface Messenger {
     /** A chat's messages, oldest first. */
     fun messages(chatId: String): List<Message>
 
+    /** Who started a chat, came and left, in order. */
+    fun notes(chatId: String): List<Note>
+
     /**
      * Starts a chat with [memberIds] (everyone must have met everyone). [name]
      * goes to all of them; if blank, each phone names it after the others.
@@ -61,6 +64,9 @@ interface Messenger {
 
     /** Removes one of your messages that wasn't sent (yet), e.g. a refused one. */
     fun discardUnsent(chatId: String, messageId: String)
+
+    /** Asks everyone in reach for news, for a phone that slept. Returns when that's done. */
+    suspend fun catchUp()
 
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String

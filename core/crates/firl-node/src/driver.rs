@@ -9,6 +9,7 @@ use crate::replica::ComposeError;
 use firl_ports::{Address, BoxFuture, Inbound, Transport};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
+use firl_rules::Reject;
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -71,6 +72,8 @@ pub struct Driver<T: Transport> {
     clock: Clock,
     /// Groups to sync because a contact poked (group, who poked).
     poked: Mutex<Vec<(GroupId, PublicKey)>>,
+    /// Contacts to ask what they hold of a group ([`Outgoing::checks`]).
+    checks: Mutex<BTreeSet<(PublicKey, GroupId)>>,
     /// Pokes and syncs that haven't got through yet (K36). Not saved: a
     /// restarted phone pokes everyone once instead.
     retries: Mutex<BTreeMap<PublicKey, Retry>>,
@@ -104,6 +107,14 @@ fn address(cert: &EndpointCert) -> Address {
     }
 }
 
+/// The two people without a proof that they met, if that's the problem.
+fn not_met(e: &NodeError) -> Option<(PublicKey, PublicKey)> {
+    match e {
+        NodeError::Compose(ComposeError::Rules(Reject::HaveNotMet(a, b))) => Some((*a, *b)),
+        _ => None,
+    }
+}
+
 fn frame(p: Packet) -> Vec<u8> {
     to_frame(&PacketFrame::new(p))
 }
@@ -132,6 +143,7 @@ impl<T: Transport> Driver<T> {
             net,
             clock,
             poked: Mutex::new(Vec::new()),
+            checks: Mutex::new(BTreeSet::new()),
             retries: Mutex::new(retries),
             sending: AtomicBool::new(false),
             queue_backoff: Mutex::new(Backoff::default()),
@@ -427,6 +439,35 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// Syncs every group with every member in reach, members side by side:
+    /// one out of reach costs the others nothing. Two members may both send
+    /// the same missing messages; that's the price.
+    pub async fn catch_up(&self) {
+        let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
+        {
+            let node = self.node();
+            for (group, _) in node.groups() {
+                for (peer, _) in node.poke_all(*group).pokes {
+                    shared.entry(peer).or_default().push(*group);
+                }
+            }
+        }
+        let until = self.now().saturating_add(RETRY_ROUND_SECS);
+        let each = |(peer, groups): (PublicKey, Vec<GroupId>)| {
+            Box::pin(async move {
+                // As in `step`: without a waiting Hello they'd refuse.
+                self.deliver_outbox(peer).await;
+                for group in groups {
+                    let r = self.sync_from(group, peer, until).await;
+                    if r.unreachable.contains(&peer) {
+                        break;
+                    }
+                }
+            }) as BoxFuture<'_, ()>
+        };
+        join_all(shared.into_iter().map(each).collect()).await;
+    }
+
     /// Syncs, then posts a chat message and delivers its keys and pokes.
     pub async fn send(&self, group: GroupId, text: &str) -> Result<(), NodeError> {
         // Catch up first, so a removal not heard of yet doesn't get the
@@ -477,16 +518,25 @@ impl<T: Transport> Driver<T> {
         let mut everyone = members.to_vec();
         everyone.push(me);
         let mut proofs = Vec::new();
+        let mut silent = BTreeSet::new();
         for m in members {
             let ask = Packet::ProofsAsk {
                 members: everyone.clone(),
             };
-            if let Some(Packet::Proofs(p)) = self.ask(*m, ask).await {
-                proofs.push(p);
+            match self.ask(*m, ask).await {
+                Some(Packet::Proofs(p)) => proofs.push(p),
+                _ => {
+                    silent.insert(*m);
+                }
             }
         }
         let now = self.now();
-        let (group, out) = self.node().create_group(name, members, proofs, now)?;
+        let made = self.node().create_group(name, members, proofs, now);
+        let (group, out) = made.map_err(|e| match not_met(&e) {
+            // Either of the two could have shown that they met.
+            Some((a, b)) if silent.contains(&a) && silent.contains(&b) => NodeError::OutOfReach(a),
+            _ => e,
+        })?;
         self.flush(out).await;
         Ok(group)
     }
@@ -499,11 +549,18 @@ impl<T: Transport> Driver<T> {
             .add_proofs_ask(group)
             .ok_or(NodeError::UnknownGroup)?;
         let proofs = match self.ask(newcomer, ask).await {
-            Some(Packet::Proofs(p)) => p,
-            _ => Default::default(),
+            Some(Packet::Proofs(p)) => Some(p),
+            _ => None,
         };
+        let silent = proofs.is_none();
         let now = self.now();
-        let out = self.node().add_member(group, newcomer, proofs, now)?;
+        let added = self
+            .node()
+            .add_member(group, newcomer, proofs.unwrap_or_default(), now);
+        let out = added.map_err(|e| match not_met(&e) {
+            Some(_) if silent => NodeError::OutOfReach(newcomer),
+            _ => e,
+        })?;
         self.flush(out).await;
         Ok(())
     }
@@ -579,6 +636,23 @@ impl<T: Transport> Driver<T> {
                 }
             }
         }
+        // Only whoever just fetched is asked: the others may be out of reach,
+        // and every one of those would cost a timeout.
+        let checks = std::mem::take(&mut *lock(&self.checks));
+        for (peer, group) in checks {
+            let now = self.now();
+            let r = self
+                .sync_from(group, peer, now.saturating_add(RETRY_ROUND_SECS))
+                .await;
+            if r.unreachable.contains(&peer) {
+                let now = self.now();
+                self.sync_later(group, peer, now);
+                if let Some(r) = lock(&self.retries).get_mut(&peer) {
+                    r.backoff.failed(now);
+                }
+            }
+            reports.push((group, r));
+        }
         let peers = self.node().outbox_peers();
         for peer in peers {
             self.deliver_outbox(peer).await;
@@ -618,10 +692,11 @@ impl<T: Transport> Inbound for Driver<T> {
         let mut node = self.node();
         let from = node.accept_cert(&endpoint, &cert)?;
         let mut to_sync = Vec::new();
-        let (answer, _out) = node.handle(from, request, now, &mut to_sync).ok()?;
+        let (answer, out) = node.handle(from, request, now, &mut to_sync).ok()?;
         drop(node);
         // Pairwise replies wait in the outbox; `step` delivers them.
         lock(&self.poked).extend(to_sync);
+        lock(&self.checks).extend(out.checks);
         Some(frame(answer))
     }
 }

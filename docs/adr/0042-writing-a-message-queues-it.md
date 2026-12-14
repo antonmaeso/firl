@@ -1,4 +1,4 @@
-# ADR 0041: Writing a message keeps it on the phone; it's sent in the background
+# ADR 0042: Writing a message keeps it on the phone; it's sent in the background
 
 - **Status:** proposed
 - **Date:** 2026-12-14

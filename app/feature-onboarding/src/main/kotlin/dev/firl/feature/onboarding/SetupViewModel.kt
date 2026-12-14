@@ -26,7 +26,7 @@ data class SetupState(
  * opening failed.
  */
 class SetupViewModel(private val session: PhoneSession, private val settings: Settings) : ViewModel() {
-    private val state = MutableStateFlow(SetupState(relayUrl = settings.relayUrl?.ifEmpty { null } ?: session.defaultRelay.orEmpty()))
+    private val state = MutableStateFlow(SetupState(relayUrl = session.relayFor(settings.relayUrl).orEmpty()))
 
     /** The screen's state. */
     val ui: StateFlow<SetupState> = state.asStateFlow()
@@ -41,7 +41,7 @@ class SetupViewModel(private val session: PhoneSession, private val settings: Se
     /** Opens the phone with the relay in the field (blank: the build's own, if any). */
     fun open() {
         val chosen = state.value.relayUrl.trim().ifEmpty { null }
-        val relay = chosen ?: session.defaultRelay
+        val relay = session.relayFor(chosen)
         relay?.let(::relayProblem)?.let { problem ->
             state.update { it.copy(problem = problem) }
             return

@@ -5,6 +5,7 @@ import dev.firl.domain.Messenger
 import dev.firl.domain.Person
 import dev.firl.domain.PhoneOpener
 import dev.firl.domain.PhoneSession
+import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
@@ -33,6 +34,7 @@ class YouViewModelTest {
 
     private val settings = object : Settings {
         override var relayUrl: String? = "http://192.168.1.50:3340"
+        override var appearance = Appearance.SYSTEM
     }
 
     @Test
@@ -68,5 +70,28 @@ class YouViewModelTest {
         model.refresh()
         runCurrent()
         assertEquals(PUBLIC to true, model.ui.value.relay to model.ui.value.relayIsDefault)
+    }
+
+    @Test
+    fun theLookFollowsThePhoneUntilLightOrDarkIsChosen() = runTest(main.dispatcher) {
+        settings.appearance = Appearance.DARK
+        val model = YouViewModel(FakeMessenger(), PhoneSession(Opener), settings, main.dispatcher)
+        assertEquals(Appearance.DARK, model.ui.value.appearance, "the saved choice is shown")
+        model.chooseAppearance(Appearance.LIGHT)
+        assertEquals(Appearance.LIGHT, settings.appearance)
+        assertEquals(Appearance.LIGHT, model.ui.value.appearance)
+        model.chooseAppearance(Appearance.SYSTEM)
+        assertEquals(Appearance.SYSTEM, settings.appearance)
+    }
+
+    @Test
+    fun systemFollowsThePhoneAndLightOrDarkDoNot() {
+        assertTrue(Appearance.SYSTEM.isDark(systemDark = true))
+        assertFalse(Appearance.SYSTEM.isDark(systemDark = false))
+        assertFalse(Appearance.LIGHT.isDark(systemDark = true))
+        assertTrue(Appearance.DARK.isDark(systemDark = false))
+        assertEquals(Appearance.SYSTEM, Appearance.fromName(null), "nothing saved yet")
+        assertEquals(Appearance.SYSTEM, Appearance.fromName("SEPIA"), "unknown")
+        assertEquals(Appearance.DARK, Appearance.fromName("DARK"))
     }
 }

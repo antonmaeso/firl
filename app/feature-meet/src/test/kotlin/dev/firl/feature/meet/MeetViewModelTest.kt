@@ -337,6 +337,40 @@ class MeetViewModelTest {
     }
 
     @Test
+    fun startTouchListensAgainWithAFreshCode() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        runCurrent()
+        model.touchFailed(TouchProblem.BROKEN)
+        val before = model.ui.value
+        model.startTouch()
+        runCurrent()
+        val after = model.ui.value
+        assertEquals(before.touchAttempt + 1, after.touchAttempt, "NFC listens again")
+        assertEquals(null, after.problem)
+        assertEquals("Ready: hold the phones back to back now", after.status)
+        assert(after.myCode != before.myCode) { "a fresh code: the full time to confirm" }
+        model.touchFailed(TouchProblem.BROKEN)
+        assertEquals(null, model.ui.value.status, "the problem replaces it")
+    }
+
+    /** 🔒 Start touch mustn't cancel a meeting under way with a new code. */
+    @Test
+    fun startTouchKeepsTheCodeWhileAMeetingIsUnderWay() = meetTest {
+        val phone = hexPhone()
+        val model = model(phone)
+        runCurrent()
+        model.theirCodeChanged("first")
+        model.take()
+        runCurrent()
+        val code = model.ui.value.myCode
+        model.startTouch()
+        runCurrent()
+        assertEquals(code, model.ui.value.myCode)
+        assertEquals(1, model.ui.value.touchAttempt)
+    }
+
+    @Test
     fun aTouchThatGaveNothingSaysWhatToDo() = meetTest {
         val phone = hexPhone()
         val model = model(phone)

@@ -8,8 +8,10 @@ import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.Unsent as CoreUnsent
+import uniffi.firl_ffi.What as CoreWhat
 
 /**
  * [Messenger] over the real core. Built against the dev library: meeting by
@@ -38,6 +40,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
         node.messages(chatId).map { it.toDomain() }
     }
 
+    override fun notes(chatId: String): List<Note> = translate { node.notes(chatId).map { it.toDomain() } }
+
     override suspend fun createChat(name: String, memberIds: List<String>): Chat = translate {
         node.createChat(name, memberIds).toDomain()
     }
@@ -51,6 +55,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
     override suspend fun send(chatId: String, text: String) = translate { node.send(chatId, text) }
 
     override fun discardUnsent(chatId: String, messageId: String) = translate { node.discardUnsent(chatId, messageId) }
+
+    override suspend fun catchUp() = translate { node.catchUp() }
 
     override fun meetCode(): String = translate { node.meetCode() }
 
@@ -69,6 +75,7 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
     is FirlException.CannotStart -> FirlProblem(FirlProblem.Kind.CANNOT_START, reason)
     is FirlException.NotFound -> FirlProblem(FirlProblem.Kind.NOT_FOUND, "not found")
     is FirlException.NotAllowed -> FirlProblem(FirlProblem.Kind.NOT_ALLOWED, reason)
+    is FirlException.OutOfReach -> FirlProblem(FirlProblem.Kind.OUT_OF_REACH, who)
     is FirlException.MeetingFailed -> FirlProblem(FirlProblem.Kind.MEETING_FAILED, reason)
     is FirlException.CatchingUp -> FirlProblem(FirlProblem.Kind.CATCHING_UP, "catching up")
     is FirlException.Failed -> FirlProblem(FirlProblem.Kind.FAILED, reason)
@@ -102,6 +109,18 @@ internal fun CoreMessage.toDomain() =
         },
     )
 
+internal fun CoreNote.toDomain() = Note(
+    id = id,
+    by = by.toDomain(),
+    atSecs = at.toLong(),
+    what = when (val w = what) {
+        is CoreWhat.Started -> Note.What.Started
+        is CoreWhat.Added -> Note.What.Added(w.person.toDomain())
+        is CoreWhat.Left -> Note.What.Left(w.person.toDomain())
+    },
+    place = place.toInt(),
+)
+
 internal fun Event.toChange(): Change = when (this) {
     is Event.ContactAdded -> Change.ContactAdded(contact.toDomain())
     is Event.MetAgain -> Change.MetAgain(contact.toDomain())
@@ -109,5 +128,5 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.ContactRemoved -> Change.ContactRemoved(contact.toDomain())
     is Event.ChatAdded -> Change.ChatAdded(chat.toDomain())
     is Event.ChatChanged -> Change.ChatChanged(chatId)
-    is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain())
+    is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
 }
