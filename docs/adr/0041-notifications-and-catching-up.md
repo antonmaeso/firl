@@ -1,6 +1,6 @@
 # ADR 0041: Notifications, and catching up every 15 minutes
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-14
 - **Consensus-critical:** no
 
