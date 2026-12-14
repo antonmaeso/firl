@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import dev.firl.feature.onboarding.SetupScreen
 import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
+import dev.firl.platform.Settings
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -40,13 +42,16 @@ import org.koin.core.parameter.parametersOf
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Light status and navigation icons: both sit on the navy bar colour.
+        // Light status and navigation icons: both sit on the navy bar colour,
+        // light or dark.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
-            FirlTheme {
+            // The person's choice on the You tab: System (default), Light or Dark.
+            val appearance = koinInject<Settings>().appearance
+            FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {
                 FirlFrame { Screens() }
             }
         }

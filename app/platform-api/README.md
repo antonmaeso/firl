@@ -10,7 +10,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 ## Responsibilities
 - `QrScanner`: open the camera and get a code back.
 - `PhoneTouch`: swap a few hundred bytes with a phone held against this one.
-- `Settings`: the relay address.
+- `Settings`: the relay address, and light/dark/system (`Appearance`).
 - `AppFolder`: where the phone's data lives.
 
 **Not responsible for:**
@@ -20,7 +20,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
 - `PhoneTouch.rememberTouch(mine, onTheirs, onProblem)` (composable) gives a `TouchState`; `TouchProblem`.
-- `Settings.relayUrl`.
+- `Settings.relayUrl`, `Settings.appearance`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).
 - `AppFolder.path()`.
 
 ## Commands / events

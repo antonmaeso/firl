@@ -9,7 +9,8 @@ One look for every screen, and components more than one feature needs.
 
 ## Responsibilities
 - `FirlTheme`: Material 3 in navy, maroon and gold on warm paper; Fraunces
-  headings over Inter text; light/dark with the system. `FirlTheme.colors`
+  headings over Inter text; light or dark (`FirlTheme(dark)`, the system's
+  by default; `:app` passes the person's choice). `FirlTheme.colors`
   adds what Material has no slot for (bars, gold trim, bubbles).
 - `FirlFrame`: the app's frame (bar colour behind the system bars, paper inside).
 - `FirlTopBar`, `BarAction`: a navy title bar with a gold line under it, and a

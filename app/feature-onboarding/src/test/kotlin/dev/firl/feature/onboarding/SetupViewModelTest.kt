@@ -4,6 +4,7 @@ import dev.firl.domain.FirlProblem
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
 import dev.firl.domain.PhoneSession
+import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
@@ -14,7 +15,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.extension.RegisterExtension
 
-private class MemorySettings(override var relayUrl: String? = null) : Settings
+private class MemorySettings(
+    override var relayUrl: String? = null,
+    override var appearance: Appearance = Appearance.SYSTEM,
+) : Settings
 
 private const val PUBLIC = "https://public.relay.test/"
 

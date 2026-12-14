@@ -132,6 +132,7 @@ mobile data (B7), B11, and how it feels.
 | B16 | After B14, meet again (T1, T2) and start a new chat | Both are contacts again and messages arrive; the old chat stays read-only on A |
 | B17 | A: **You** > **Relay**, type `pi:3340`, **Save and restart**; then the Pi's full address; write B and back; then B the same. Later empty the field on A, then B | The first is refused ("starts with http://"). Then firl restarts, You shows the new relay, and messages still arrive both ways after each step |
 | B18 | Fresh install in flight mode, open firl; then switch the network on | The chats screen opens anyway; meeting works once the network is back |
+| B19 | **You** > **Look**: tap **Dark**, then **Light**, then **System**; with System, switch the phone between light and dark; close firl and open it again | Each tap changes every screen at once (bars stay navy with gold, light status-bar icons). System follows the phone. The last choice is still there after reopening |
 
 ---
 
