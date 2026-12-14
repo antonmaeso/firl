@@ -22,6 +22,9 @@ packets over the network (ADR 0033).
 - Sync over the network: `begin_sync` / `SyncRun::next_request` /
   `on_sync_reply` / `finish_sync`, the first-responder planner from
   `firl-engine`, `admit` before insert (K4, K29), refusal proofs (K5).
+- Removing a contact (`unfriend`, ADR 0039): signs and saves it, posts it into
+  every group both are in (also later ones), tells those left behind, and drops
+  whoever removed this phone's owner.
 - `driver::Driver`: the async side over any `Transport`; implements
   `Inbound`. Never holds the node's lock across a network wait.
 - `meet` (feature `dev` only): meeting with pasted codes plus a `Meet`
@@ -32,13 +35,12 @@ packets over the network (ADR 0033).
 - The rules (`firl-rules`), encryption and sync logic (`firl-engine`),
   record formats (`firl-protocol`), the network itself (`firl-net-iroh`),
   hardware keys (the app's `DeviceSigner`).
-- Not yet (fast track): guardians, recovery, unfriending, held revocations,
-  votes; the simulator still covers those (`firl-prototype`, K10).
+- Not yet (fast track): guardians, recovery, approval revocations, votes; the simulator still covers those (`firl-prototype`, K10).
 
 ## Public API
-- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `tick(now)` (due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `outbox_peers`, `outbox_for`, `proofs_for`.
+- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `unfriend(other, now)`, `name_of` (removed people too), `tick(now)` (unposted unfriends, due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `outbox_peers`, `outbox_for`, `proofs_for`.
 - `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
-- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
+- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `create_group`, `add_member`, `unfriend` (no network; `retry` tells the others), `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::whose_code` (who a code belongs to, to ask before taking it), `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 - `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, meetings with known ones, chats and messages since the last look).
@@ -68,6 +70,9 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Asking whose code it is signs, sends and keeps nothing (`asking_whose_code_it_is_signs_and_starts_nothing`), and forged, expired or own codes are nobody's (`a_bad_code_is_nobodys`).
 - Meeting codes expire (`a_stale_meeting_code_is_refused`). Hour-long test codes don't compile in a release build (`scripts/check-test-codes.sh`), are refused by other builds (`a_normal_build_refuses_a_test_code`) and don't stretch normal codes (`a_relabelled_code_is_refused_by_its_owner`).
 
+- Removing a contact leaves the shared groups and no others, works offline and survives a restart (`removing_a_contact_leaves_the_shared_groups_only`, `someone_out_of_reach_hears_later_also_after_a_restart`, `someone_who_missed_it_hears_when_they_write`, `a_new_group_with_a_removed_person_is_left`).
+- 🔒 A removed person gets no MetCerts and can't invite this phone (`a_removed_person_cant_start_a_chat_or_ask_for_proofs`). Only their signer's unfriend counts (`a_forged_unfriend_removes_nobody`), codes from before it don't undo it (`a_code_from_before_the_removal_doesnt_undo_it`), and it doesn't count against a later meeting (`meeting_again_makes_them_contacts_again`).
+
 ## Errors
 `NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
 
@@ -78,5 +83,5 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/sync-catch-up.md`, `send-message.md`, `meeting.md`.
-- ADRs: 0018, 0024, 0028, 0030, 0033.
+- Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`.
+- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0039.

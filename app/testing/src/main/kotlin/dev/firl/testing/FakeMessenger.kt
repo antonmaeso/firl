@@ -36,6 +36,14 @@ class FakeMessenger : Messenger {
 
     override fun me() = me
     override fun contacts() = contacts.toList()
+    override fun removeContact(id: String) {
+        refuse?.let { throw it }
+        if (!contacts.removeAll { it.id == id }) throw FirlProblem(FirlProblem.Kind.NOT_FOUND, id)
+        chats.replaceAll { c ->
+            if (c.members.any { it.id == id }) c.copy(members = c.members - me, active = false) else c
+        }
+    }
+
     override fun chats() = chats.sortedBy { it.name.lowercase() }
     override fun chat(chatId: String) = chats.firstOrNull { it.id == chatId }
     override fun messages(chatId: String): List<Message> =

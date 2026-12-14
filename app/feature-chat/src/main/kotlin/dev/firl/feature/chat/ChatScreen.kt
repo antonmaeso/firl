@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.FirlTopBar
@@ -59,7 +60,15 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null) {
             }
         }
         ProblemText(ui.problem, Modifier.padding(horizontal = 16.dp))
-        if (ui.chat?.active != false) {
+        if (ui.chat?.active == false) {
+            Text(
+                "You're no longer in this chat. Your messages stay here.",
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        } else {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
                 Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLowest)

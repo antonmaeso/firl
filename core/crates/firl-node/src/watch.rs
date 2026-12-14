@@ -13,6 +13,8 @@ pub enum Event {
     ContactAdded(PublicKey),
     /// Met someone who already was a contact.
     MetAgain(PublicKey),
+    /// A contact was removed, by either side.
+    ContactRemoved(PublicKey),
     /// This phone is in a new group.
     ChatAdded(GroupId),
     /// A group's messages or members changed.
@@ -63,6 +65,12 @@ impl Watcher {
                 Some(last) if last != meeting => events.push(Event::MetAgain(id)),
                 Some(_) => {}
             }
+        }
+        let gone = |id: &PublicKey| node.contact(*id).is_none();
+        let removed: Vec<_> = self.contacts.keys().copied().filter(gone).collect();
+        for id in removed {
+            self.contacts.remove(&id);
+            events.push(Event::ContactRemoved(id));
         }
         for group in node.groups().map(|(g, _)| *g).collect::<Vec<_>>() {
             let Some(g) = node.group(group) else { continue };

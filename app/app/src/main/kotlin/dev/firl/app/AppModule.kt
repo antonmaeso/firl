@@ -5,6 +5,7 @@ import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatViewModel
 import dev.firl.feature.chat.ChatsViewModel
 import dev.firl.feature.contacts.PeopleViewModel
+import dev.firl.feature.contacts.PersonViewModel
 import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
@@ -33,6 +34,7 @@ val appModule = module {
     viewModel { SetupViewModel(get(), get()) }
     viewModel { ChatsViewModel(get()) }
     viewModel { PeopleViewModel(get()) }
+    viewModel { (id: String) -> PersonViewModel(get(), id) }
     viewModel { YouViewModel(get(), get()) }
     viewModel { MeetViewModel(get()) }
     viewModel { NewGroupViewModel(get()) }

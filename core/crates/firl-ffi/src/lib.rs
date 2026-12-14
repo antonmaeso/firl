@@ -145,6 +145,11 @@ pub enum Event {
         /// Who.
         contact: Person,
     },
+    /// A contact was removed, by this phone's owner or by them.
+    ContactRemoved {
+        /// Who.
+        contact: Person,
+    },
     /// A new chat: someone added this phone, or it started one.
     ChatAdded {
         /// The chat.
@@ -180,8 +185,8 @@ fn hex(bytes: &[u8]) -> String {
 
 fn person(node: &Node, key: &PublicKey) -> Person {
     let is_me = *key == node.id();
-    let name = match node.contact(*key) {
-        Some(c) => c.name.clone(),
+    let name = match node.name_of(*key) {
+        Some(name) => name.to_string(),
         None if is_me => "me".into(),
         None => format!("unknown-{}", hex(&key.as_bytes()[1..5])),
     };
@@ -219,6 +224,9 @@ fn event(node: &Node, e: watch::Event) -> Option<Event> {
             contact: person(node, &k),
         },
         watch::Event::MetAgain(k) => Event::MetAgain {
+            contact: person(node, &k),
+        },
+        watch::Event::ContactRemoved(k) => Event::ContactRemoved {
             contact: person(node, &k),
         },
         watch::Event::ChatAdded(g) => Event::ChatAdded {
@@ -271,6 +279,14 @@ impl FirlNode {
     pub fn contacts(&self) -> Vec<Person> {
         let node = self.phone.node();
         node.contacts().map(|c| person(&node, &c.id())).collect()
+    }
+
+    /// Removes a contact and leaves every chat shared with them (ADR 0005).
+    /// Works without a network: the others hear when they're in reach.
+    /// Only meeting again undoes it. Writes to the database.
+    pub fn remove_contact(&self, contact_id: String) -> Result<(), FirlError> {
+        let contact = self.contact(&contact_id)?;
+        Ok(self.phone.unfriend(contact)?)
     }
 
     /// Every chat, in no particular order.

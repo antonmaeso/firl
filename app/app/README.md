@@ -9,7 +9,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 
 ## Responsibilities
 - `FirlApp`: starts Koin (`appModule` + the variant's `variantModule`).
-- `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`.
+- `MainActivity`: one activity, routes `setup` → `chats` → `meet`, `new-chat`, `chat/{id}`; `people` → `person/{id}`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`.
 - `src/dev`: `DevPhoneOpener` opens a phone with software keys (`FirlNode.openDev`), and the core for phones in `src/dev/jniLibs` (built by `scripts/build-android.sh`, not committed).
 - Manifest: internet only (the camera is asked for by the scanner), backups off.
 

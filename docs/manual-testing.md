@@ -108,7 +108,7 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 Setup: `docs/running.md` §5. Phones A and B, the relay on the Pi.
 
 `python3 scripts/phone-tests.py` does B1, B3 and B5 on the two phones by
-itself, and with `--all` also B4, B6 and B8–B10 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
+itself, and with `--all` also B4, B6, B8–B10, B14 and B16 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
 B10 with this computer as the third person). Left for people: the camera (B2),
 mobile data (B7), B11, and how it feels.
 
@@ -127,6 +127,9 @@ mobile data (B7), B11, and how it feels.
 | B11 | Like B2, but after B scanned A, wait until B says the time ran out, then scan both ways again | B keeps its QR code until then, and says "Time ran out: start again on both phones"; the second try meets |
 | B12 | Open each screen in light, then dark mode (system setting) | Navy top bar with a gold line under it, serif titles; maroon buttons, my messages maroon and theirs on paper; light status-bar icons; all text readable in both modes |
 | B13 | On the chats screen tap **People**, then **You**, then Android's Back; open a chat | A navy bar with three tabs, the current one gold. People lists everyone met, You shows the name the other phone knows you by and the relay. Back leads to Chats. No tab bar inside a chat or while meeting |
+| B14 🔒 | Two contacts with a chat together, both phones open. A: **People**, tap B, **Remove contact**, read the question, **Keep**; then again and **Remove** | Nothing happens after Keep. After Remove: B is gone from A's People; the chat stays on A but can only be read. Within about 10 seconds A is gone from B's People and from the chat's names; B wasn't removed from the chat |
+| B15 | Like B14, but with B in flight mode; close firl on A and open it again; then switch B's network back on | A removed B at once. B hears about it within about a minute of being back |
+| B16 | After B14, meet again (T1, T2) and start a new chat | Both are contacts again and messages arrive; the old chat stays read-only on A |
 
 ---
 

@@ -5,9 +5,12 @@
 use firl_node::driver::{Clock, Driver};
 use firl_node::{Identity, Node};
 use firl_ports::{
-    Address, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport, TransportError,
+    Address, Batch, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport,
+    TransportError,
 };
-use firl_protocol::records::{GroupId, Packet, PacketFrame};
+use firl_protocol::records::{
+    Body, ContactRevocation, GroupId, GroupRevocation, Packet, PacketFrame,
+};
 use firl_protocol::{from_frame, to_frame};
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
@@ -979,4 +982,235 @@ fn the_watcher_ignores_groups_this_phone_isnt_in() {
     assert!(sim.d(1).node().group(made_up).is_some(), "an empty copy");
     assert!(w.changes(&mut sim.d(1).node()).is_empty());
     sim.d(1).node().finish_sync(run, sim.now());
+}
+
+// ───────────────────────── removing a contact (ADR 0005, 0039) ─────────────────────────
+
+/// Is `who` a contact of `i`?
+fn has_contact(sim: &Sim, i: usize, who: usize) -> bool {
+    sim.d(i).node().contact(sim.id(who)).is_some()
+}
+
+/// Who is in `g`, as phone `i` sees it.
+fn members(sim: &Sim, i: usize, g: GroupId) -> BTreeSet<PublicKey> {
+    let node = sim.d(i).node();
+    node.group(g)
+        .unwrap()
+        .active_members()
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn removing_a_contact_leaves_the_shared_groups_only() {
+    let (sim, g) = group_of_three();
+    let with_carol = block_on(sim.d(0).create_group("two", &[sim.id(2)])).unwrap();
+    block_on(sim.d(1).send(g, "before")).unwrap();
+    sim.settle();
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    assert!(!has_contact(&sim, 0, 1), "gone at once");
+    sim.settle();
+    // Alice left the group she shared with Bob; nobody else did.
+    for i in 0..3 {
+        assert_eq!(members(&sim, i, g), [sim.id(1), sim.id(2)].into(), "{i}");
+    }
+    assert_eq!(members(&sim, 2, with_carol), [sim.id(0), sim.id(2)].into());
+    // One side is enough: Bob's phone dropped her too. Carol keeps both.
+    assert!(!has_contact(&sim, 1, 0));
+    assert!(has_contact(&sim, 2, 0) && has_contact(&sim, 2, 1));
+    // Old messages stay, with a name; new ones don't reach her.
+    block_on(sim.d(1).send(g, "after")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), ["before"]);
+    assert_eq!(sim.texts(2, g), ["before", "after"]);
+    assert!(sim.d(0).node().name_of(sim.id(1)).is_some());
+}
+
+/// In a chat of two, only the one who left can tell the other.
+#[test]
+fn someone_out_of_reach_hears_later_also_after_a_restart() {
+    let mut sim = Sim::new(2);
+    sim.meet(0, 1);
+    let g = block_on(sim.d(0).create_group("two", &[sim.id(1)])).unwrap();
+    sim.settle();
+    sim.set_online(1, false);
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    sim.settle();
+    sim.restart(0);
+    assert!(!has_contact(&sim, 0, 1), "saved");
+    assert!(
+        members(&sim, 1, g).contains(&sim.id(0)),
+        "Bob can't know yet"
+    );
+    sim.set_online(1, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(members(&sim, 1, g), [sim.id(1)].into());
+    assert!(!has_contact(&sim, 1, 0));
+    // He knows: nobody is poked about it any more.
+    sim.restart(0);
+    let before = sim.net.world.lock().unwrap().reached.len();
+    sim.later(60);
+    sim.settle();
+    assert_eq!(sim.net.world.lock().unwrap().reached.len(), before);
+}
+
+/// Whoever still counts this phone in hears about it when they write.
+#[test]
+fn someone_who_missed_it_hears_when_they_write() {
+    let (sim, g) = group_of_three();
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    // Carol began to fetch it, and lost the connection halfway.
+    let (_, ask) = sim.d(2).node().begin_sync(g, None).next_request().unwrap();
+    assert!(matches!(
+        sim.hand_over(2, 0, ask),
+        Some(Packet::Reply { .. })
+    ));
+    sim.settle();
+    assert!(members(&sim, 2, g).contains(&sim.id(0)), "not heard yet");
+    sim.hand_over(2, 0, Packet::Poke { group: g }).unwrap();
+    sim.settle();
+    assert_eq!(members(&sim, 2, g), [sim.id(1), sim.id(2)].into());
+}
+
+/// Carol doesn't know, and starts a group with both: Alice leaves it.
+#[test]
+fn a_new_group_with_a_removed_person_is_left() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    sim.settle();
+    // They shared no group, so Bob wasn't told (it's private).
+    assert!(has_contact(&sim, 1, 0));
+    let g = block_on(sim.d(2).create_group("all", &[sim.id(0), sim.id(1)])).unwrap();
+    // She's out as soon as she has the group, so nothing she writes next
+    // can reach Bob.
+    block_on(sim.d(0).sync(g, Some(sim.id(2))));
+    assert!(block_on(sim.d(0).send(g, "hi")).is_err());
+    sim.settle();
+    for i in 0..3 {
+        assert_eq!(members(&sim, i, g), [sim.id(1), sim.id(2)].into(), "{i}");
+    }
+    assert!(!has_contact(&sim, 1, 0));
+}
+
+#[test]
+fn a_removed_person_cant_start_a_chat_or_ask_for_proofs() {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    let err = block_on(sim.d(0).create_group("two", &[sim.id(1)]));
+    assert_eq!(err, Err(firl_node::NodeError::NotAContact));
+    let ask = Packet::ProofsAsk {
+        members: vec![sim.id(0), sim.id(1)],
+    };
+    assert!(matches!(sim.hand_over(1, 0, ask), Some(Packet::Refused)));
+    // Bob hasn't heard, so his phone lets him try. Nothing shows up here.
+    let g = block_on(sim.d(1).create_group("two", &[sim.id(0)])).unwrap();
+    block_on(sim.d(1).send(g, "hello?")).unwrap();
+    sim.settle();
+    assert!(sim.d(0).node().group(g).is_none());
+}
+
+#[test]
+fn meeting_again_makes_them_contacts_again() {
+    let mut sim = Sim::new(2);
+    sim.meet(0, 1);
+    let old = block_on(sim.d(0).create_group("old", &[sim.id(1)])).unwrap();
+    sim.settle();
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    sim.settle();
+    sim.later(10);
+    sim.meet(0, 1);
+    // The old group still holds the unfriend: it doesn't count any more.
+    block_on(sim.d(1).sync(old, None));
+    sim.restart(0);
+    sim.restart(1);
+    sim.settle();
+    assert!(has_contact(&sim, 0, 1) && has_contact(&sim, 1, 0));
+    let g = block_on(sim.d(1).create_group("new", &[sim.id(0)])).unwrap();
+    block_on(sim.d(1).send(g, "hi again")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), ["hi again"]);
+    assert_eq!(members(&sim, 0, g).len(), 2);
+}
+
+/// Alice confirmed Bob's code, then removed him: him taking her code after
+/// that mustn't bring him back.
+#[test]
+fn a_code_from_before_the_removal_doesnt_undo_it() {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    let a = sim.d(0).node().meet_code(sim.now()).unwrap();
+    let b = sim.d(1).node().meet_code(sim.now()).unwrap();
+    assert!(block_on(sim.d(0).meet(&b)).unwrap().is_none());
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    let _ = block_on(sim.d(1).meet(&a));
+    assert!(!has_contact(&sim, 0, 1));
+}
+
+/// Nobody can make two others drop each other: only the unfriender's own
+/// signature counts.
+#[test]
+fn a_forged_unfriend_removes_nobody() {
+    let (sim, g) = group_of_three();
+    let mallory = sim.phones[2].identity.clone();
+    let forged = ContactRevocation::sign(sim.id(0), sim.id(1), sim.now(), |b| mallory.sign(b));
+    let env = {
+        let node = sim.d(2).node();
+        let log = node.group(g).unwrap();
+        let mut deps = log.version_vector();
+        deps.remove(&sim.id(2));
+        let body = Body::Revoke(GroupRevocation::Contact(forged.unwrap()));
+        let seq = log.last_seq(sim.id(2)) + 1;
+        mallory.envelope(g, seq, deps, sim.now(), body).unwrap()
+    };
+    // Mallory's phone is changed: it keeps and serves the message anyway.
+    let p = &sim.phones[2];
+    let key = [&g.0[..], env.author.as_bytes(), &env.seq.to_be_bytes()[..]].concat();
+    let mut store = p.store.clone();
+    store
+        .write(Batch::new().put("messages", key, to_frame(&env)))
+        .unwrap();
+    let mut sim = sim;
+    sim.restart(2);
+    sim.settle();
+    for i in 0..2 {
+        block_on(sim.d(i).sync(g, None));
+    }
+    assert!(has_contact(&sim, 0, 1) && has_contact(&sim, 1, 0));
+    assert_eq!(members(&sim, 0, g).len(), 3);
+}
+
+#[test]
+fn the_watcher_reports_a_removal_on_both_phones() {
+    use firl_node::watch::{Event, Watcher};
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    block_on(sim.d(0).create_group("two", &[sim.id(1)])).unwrap();
+    sim.settle();
+    let mut seen: Vec<Watcher> = (0..2).map(|i| Watcher::new(&mut sim.d(i).node())).collect();
+    sim.later(10);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    sim.settle();
+    for (i, other) in [(0, 1), (1, 0)] {
+        let events = seen[i].changes(&mut sim.d(i).node());
+        let gone = Event::ContactRemoved(sim.id(other));
+        assert_eq!(
+            events.iter().filter(|e| **e == gone).count(),
+            1,
+            "{events:?}"
+        );
+        assert!(events.iter().any(|e| matches!(e, Event::ChatChanged(_))));
+        assert!(seen[i].changes(&mut sim.d(i).node()).is_empty());
+    }
 }
