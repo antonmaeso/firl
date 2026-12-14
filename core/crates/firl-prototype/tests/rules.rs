@@ -176,6 +176,30 @@ fn revoked_approval_makes_the_child_leave_groups_with_that_contact() {
 }
 
 #[test]
+fn approving_again_lets_the_child_back_in_with_that_contact() {
+    // PLAN.md §4: after a revoked approval the child can't be re-added with
+    // that contact "unless the parent approves again".
+    let mut sim = family();
+    let g = sim.create_group("Carol", "Park", &["Kid", "Sam"]).unwrap();
+    sim.now += 10;
+    sim.revoke_approval("Mum", "Kid", "Sam");
+    sync_all(&mut sim, g, &FAMILY);
+    assert_eq!(status(&mut sim, "Carol", g, "Kid"), Some(Status::Left));
+    sim.now += 10;
+    sim.approve("Mum", "Kid", "Sam");
+    sim.add_member("Carol", "Kid", g).unwrap();
+    sync_all(&mut sim, g, &FAMILY);
+    assert_agree(&mut sim, g, &FAMILY);
+    for viewer in ["Carol", "Kid", "Sam"] {
+        assert_eq!(
+            status(&mut sim, viewer, g, "Kid"),
+            Some(Status::Active),
+            "{viewer}"
+        );
+    }
+}
+
+#[test]
 fn revocation_wins_over_a_racing_add() {
     // Carol adds Sam while, at the same moment, Mum revokes Sam for Kid.
     // Neither phone has seen the other's action. Revocations win: the add is

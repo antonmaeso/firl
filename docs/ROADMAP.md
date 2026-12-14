@@ -244,6 +244,9 @@ mobile-specific yet.
 | 1.12 | UniFFI API surface for the app (what Kotlin can call) | Reviewed; documented in code |
 
 ### Gate 1
+Review prepared in [`docs/gate1-review.md`](gate1-review.md): each decided
+rule with its code and tests, the gaps, and the decisions for the Phase 1
+review (boxes left for the user to tick).
 - [ ] All rules from `PLAN.md` §15 are implemented and have tests
 - [ ] Property tests and fuzzers clean
 - [ ] `docs/threat-model.md` first draft

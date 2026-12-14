@@ -1,7 +1,7 @@
 //! Two iroh endpoints on this machine (no relay, direct addresses).
 
 use firl_net_iroh::IrohNet;
-use firl_ports::{Address, Inbound, Transport, TransportError};
+use firl_ports::{Address, Inbound, Transport, TransportError, MAX_FRAME};
 use std::sync::{Arc, Mutex};
 
 /// Answers `request` reversed, and remembers who called.
@@ -78,4 +78,19 @@ async fn an_unknown_endpoint_is_unreachable() {
     };
     let r = a.request(&to, b"c".to_vec(), b"x".to_vec()).await;
     assert!(matches!(r, Err(TransportError::Unreachable(_))), "{r:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_over_the_limit_is_never_sent() {
+    // ADR 0033: each packet is at most 1 MiB.
+    let (a, b, echo) = pair().await;
+    let to = Address {
+        endpoint: b.endpoint_id(),
+        relay: None,
+    };
+    let r = a
+        .request(&to, b"cert".to_vec(), vec![0; MAX_FRAME + 1])
+        .await;
+    assert!(matches!(r, Err(TransportError::Broken(_))), "{r:?}");
+    assert!(echo.callers.lock().unwrap().is_empty(), "nothing reached b");
 }

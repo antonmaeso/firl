@@ -1119,6 +1119,31 @@ fn a_removed_person_cant_start_a_chat_or_ask_for_proofs() {
     assert!(sim.d(0).node().group(g).is_none());
 }
 
+/// ADR 0033: proofs hold only MetCerts between the phone asked and the
+/// people asked about, never about anyone else it met.
+#[test]
+fn proofs_are_only_about_the_people_asked_about() {
+    let sim = Sim::new(4);
+    sim.meet(0, 1);
+    sim.meet(1, 2);
+    sim.meet(1, 3);
+    let ask = Packet::ProofsAsk {
+        members: vec![sim.id(2)],
+    };
+    let Some(Packet::Proofs(p)) = sim.hand_over(0, 1, ask) else {
+        panic!("a contact gets an answer");
+    };
+    assert_eq!(p.certs.len(), 1);
+    assert!(p.certs[0].connects(sim.id(1), sim.id(2)));
+    let stranger = Packet::ProofsAsk {
+        members: vec![Identity::new(Arc::new(SoftwareSigner::generate())).id()],
+    };
+    let Some(Packet::Proofs(p)) = sim.hand_over(0, 1, stranger) else {
+        panic!("a contact gets an answer");
+    };
+    assert!(p.certs.is_empty(), "nothing about people it never met");
+}
+
 #[test]
 fn meeting_again_makes_them_contacts_again() {
     let mut sim = Sim::new(2);

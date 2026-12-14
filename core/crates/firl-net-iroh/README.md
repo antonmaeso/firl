@@ -49,7 +49,7 @@ None.
 `TransportError::Unreachable` (no address, relay down, timeout) or `Broken` (stream failed, no answer). `BindError` at start-up.
 
 ## Testing
-- `tests/exchange.rs`: two endpoints on localhost: answers, authenticated caller, large frames, unanswered streams, unknown endpoints.
+- `tests/exchange.rs`: two endpoints on localhost: answers, authenticated caller, large frames, frames over the 1 MiB limit (`a_frame_over_the_limit_is_never_sent`), unanswered streams, unknown endpoints.
 - `tests/relay_only.rs` (feature `dev`): a relay-only endpoint has no IP sockets and ignores direct addresses. Traffic through a real relay is manual (N9).
 - `firl-node/tests/iroh.rs`: two phones meet and chat over real iroh connections.
 - Run: `cd core && cargo nextest run -p firl-net-iroh` and `cargo nextest run -p firl-node --features dev`.
