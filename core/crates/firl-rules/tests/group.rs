@@ -437,3 +437,34 @@ fn honest_votes_at_the_posting_time_still_remove() {
         "2 live votes of 3"
     );
 }
+
+/// Found by fuzzing (roadmap 1.11): a message numbered 0 made `would_wait`
+/// (and `insert`) subtract 1 from 0, a panic wherever overflow is checked.
+/// Number 0 never comes after anything, so it waits for good, as release
+/// builds already decided.
+#[test]
+fn a_message_numbered_zero_waits_without_panicking() {
+    let (a, b, _, _) = keys();
+    let (g, env) = create(&a, &[&a, &b], "Pizza");
+    let mut group = Group::new(g);
+    group.insert(env).unwrap();
+    let zero = msg(&b, g, 0, &[], 2, chat("zero"));
+    assert!(group.would_wait(&zero));
+    assert_eq!(group.insert(zero), Ok(()));
+    assert!(!group.has(b.pk, 0));
+    assert!(group.is_pending(b.pk, 0));
+}
+
+/// Found by fuzzing (roadmap 1.11): a sync `Fetch` from a member with
+/// `from` after `to` made `range` panic (`BTreeMap::range`), so one member
+/// could crash every phone it asked. An empty range holds nothing.
+#[test]
+fn a_backwards_range_is_empty() {
+    let (a, b, _, _) = keys();
+    let (g, env) = create(&a, &[&a, &b], "Pizza");
+    let mut group = Group::new(g);
+    group.insert(env).unwrap();
+    assert_eq!(group.range(a.pk, 1, 1).len(), 1);
+    assert!(group.range(a.pk, 2, 1).is_empty());
+    assert!(group.range(a.pk, u64::MAX, 0).is_empty());
+}

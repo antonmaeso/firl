@@ -103,6 +103,9 @@ None (library API; `firl-engine` will wrap it in commands and events).
   `vote_liveness_is_judged_at_the_posting_time`,
   `a_vote_dated_after_its_message_is_void`; ADR 0027).
 - A key moves only with power over it in this group (`a_recovery_key_that_isnt_registered_has_no_power`, `friends_who_were_not_chosen_have_no_power`, `a_parent_can_move_their_child_and_nobody_else_can`); the first recovery cert for a key can't be replaced (`the_first_recovery_cert_for_a_key_wins`).
+- Numbers from outside never make it panic (found by fuzzing, roadmap 1.11):
+  a message numbered 0 waits for good (`a_message_numbered_zero_waits_without_panicking`),
+  and `range` with `from > to` is empty (`a_backwards_range_is_empty`).
 - The recovery key (or parent) beats a thief's device move, in either order (`the_recovery_key_beats_a_thief_with_the_old_phone_in_either_order`); a moved or revoked key's later messages are void (`a_revoked_key_is_out_and_its_later_messages_void`).
 
 ## Errors
@@ -113,8 +116,8 @@ should check a message on a copy before sending, so it never sends one that
 would be void.
 
 ## Testing
-- `tests/group.rs` (23): storing, waiting, refusing, void cases, finality,
-  times (ADR 0027).
+- `tests/group.rs` (25): storing, waiting, refusing, void cases, finality,
+  times (ADR 0027), malformed numbers (1.11).
 - `tests/incremental.rs` (6 + 1 ignored benchmark): in-order messages
   applied without a replay, late and concurrent messages, guardian links,
   unfriends and removal cut-offs, each checked against a full replay.
@@ -125,6 +128,8 @@ would be void.
   unfriended pair ends up together, and the state against a full replay
   after every insert).
 - Scenarios with simulated phones: `firl-prototype/tests/rules.rs` (18).
+- Fuzzing (roadmap 1.11): `core/fuzz` feeds decoded messages to `insert`
+  (targets `frame`, `sync`, `node_packet`); `docs/testing.md`, "Fuzzing".
 - Run: `cd core && cargo test -p firl-rules`.
 
 ## Related flows & ADRs
