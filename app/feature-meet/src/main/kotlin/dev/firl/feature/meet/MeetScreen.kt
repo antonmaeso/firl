@@ -64,7 +64,7 @@ import dev.firl.platform.TouchState
 @Composable
 fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch, onDone: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
-    val touch = phoneTouch.rememberTouch(model::codeForTouch, model::touched, model::touchFailed)
+    val touch = phoneTouch.rememberTouch(ui.touchAttempt, model::codeForTouch, model::touched, model::touchFailed)
     var codes by rememberSaveable { mutableStateOf(false) }
     val buzz = LocalHapticFeedback.current
     LaunchedEffect(ui.confirm, ui.met) {
@@ -81,13 +81,19 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
                 ui, model, scanner, onDone,
                 onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
             )
-            else -> Touch(ui, touch, onCodes = { codes = true }, onDone)
+            else -> Touch(ui, touch, model::startTouch, onCodes = { codes = true }, onDone)
         }
     }
 }
 
 @Composable
-internal fun Touch(ui: MeetState, touch: TouchState, onCodes: () -> Unit, onDone: () -> Unit) = Step(
+internal fun Touch(
+    ui: MeetState,
+    touch: TouchState,
+    onStart: () -> Unit,
+    onCodes: () -> Unit,
+    onDone: () -> Unit,
+) = Step(
     ui.step,
     content = {
         TouchPicture(Modifier.fillMaxWidth().height(210.dp))
@@ -109,6 +115,9 @@ internal fun Touch(ui: MeetState, touch: TouchState, onCodes: () -> Unit, onDone
                 "and nothing is saved until you both confirm.",
             FirlIcons.Online,
         )
+        // NFC already listens while this screen is shown: this starts it again
+        // by hand, e.g. when a touch did nothing.
+        if (touch == TouchState.READY) WideButton("Start touch", onStart, icon = FirlIcons.Touch)
         WideOutlinedButton("Done", onDone)
         TextButton(onCodes, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Icon(FirlIcons.Code, contentDescription = null, Modifier.padding(end = 8.dp).size(20.dp))

@@ -102,6 +102,7 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T6 🔒 | Three phones: A asks about B; touch A with C before tapping | A still asks about B |
 | T7 | Switch NFC off on A, then on again, without closing firl | A says "NFC is off", then "Touch phones to meet"; a touch works |
 | T8 | Meet by touch 10 times (**Not them** each time) | Note how many touches worked at once |
+| T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
 
 ## Android app on two phones (dev build, fast track B.3)
 

@@ -12,6 +12,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 
 - `MeetScreen` opens on the touch screen; QR and paste are behind **Use a code instead**, and come first only on a phone without NFC.
 - Shows the three steps of meeting by touch (`MeetStep`), as in the mockups (`docs/design/`): touch, confirm, and finish, with who still has to confirm.
+- **Start touch** starts NFC listening again by hand (`touchAttempt`), with a fresh code unless a meeting is under way. NFC also listens without it, while the screen is shown.
 - By touch: gives a fresh code for every touch, asks "Is this …?" and takes their code only after **Confirm**.
 
 **Not responsible for:**
@@ -39,6 +40,7 @@ Command: meet. Listens to `ContactAdded` and `MetAgain`.
 - A finished meeting uses the code up, so a new one is shown for the next person (`aMeetingUsesTheCodeUpSoTheNextPersonGetsANewOne`).
 - Both taking at the same moment still meets (`whenBothTakeAtOnceTheMeetingStillCounts`).
 - 🔒 A touch takes nothing until the person confirms (`aTouchAsksFirst`, `notThemDropsIt`, `askingEndsWithTheCode`).
+- **Start touch** clears the problem and gives a fresh code (`startTouchListensAgainWithAFreshCode`), but 🔒 keeps the code while a meeting is under way (`startTouchKeepsTheCodeWhileAMeetingIsUnderWay`).
 - 🔒 While one person is asked about or waited for, a touch by someone else is ignored (`anotherTouchCantSwapThePerson`).
 - A failed code stays in the field and the reason is shown (`aBadCodeIsShown`).
 - No Android imports, no other feature (`:architecture-tests`).

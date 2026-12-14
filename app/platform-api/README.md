@@ -19,7 +19,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
-- `PhoneTouch.rememberTouch(mine, onTheirs, onProblem)` (composable) gives a `TouchState`; `TouchProblem`.
+- `PhoneTouch.rememberTouch(attempt, mine, onTheirs, onProblem)` (composable) gives a `TouchState`; a new `attempt` starts listening again from scratch; `TouchProblem`.
 - `Settings.relayUrl`.
 - `AppFolder.path()`.
 
