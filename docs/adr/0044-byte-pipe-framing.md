@@ -1,6 +1,6 @@
 # ADR 0044: Exchanges over a byte pipe (Bluetooth), framed in `firl-ports`
 
-- **Status:** proposed
+- **Status:** accepted (roadmap 2.2; accepted by the user 2026-12-14)
 - **Date:** 2026-12-14
 - **Consensus-critical:** no. No record, frame kind, signed bytes or rule changes; the packets are ADR 0033's kind 16 `Packet`s, byte for byte. Only how they are carried over a new kind of link. The protocol version stays 1.
 
