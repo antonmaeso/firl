@@ -6,6 +6,7 @@
 //! | `contacts` | identity key | [`SavedContact`] |
 //! | `removed` | identity key | [`SavedRemoved`]: a former contact |
 //! | `farewells` | group ‖ peer | nothing: the peer must hear this phone left |
+//! | `read` | group ‖ author | the last of their messages the owner has read |
 //! | `messages` | group ‖ author ‖ seq (big-endian) | the envelope's frame |
 //! | `own_seq` | group | this phone's last number there (K33) |
 //! | `outbox` | peer ‖ number | an undelivered `Direct` (K28) |
@@ -37,6 +38,8 @@ pub(crate) struct Changes {
     pub contacts: BTreeSet<PublicKey>,
     /// Farewells that came up or were heard.
     pub farewells: BTreeSet<(GroupId, PublicKey)>,
+    /// Read marks that moved.
+    pub read: BTreeSet<(GroupId, PublicKey)>,
     pub messages: Vec<Envelope>,
     pub own_seq: BTreeSet<GroupId>,
     pub outbox_put: Vec<(PublicKey, u64)>,
@@ -161,6 +164,13 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
             b.delete("farewells", key)
         };
     }
+    for (group, author) in &changes.read {
+        if let Some(n) = node.read.get(&(*group, *author)) {
+            let mut key = group.0.to_vec();
+            key.extend(author.as_bytes());
+            b = b.put("read", key, n.to_be_bytes().to_vec());
+        }
+    }
     for env in &changes.messages {
         b = b.put("messages", message_key(env), to_frame(env));
     }
@@ -242,6 +252,13 @@ pub(crate) fn load(
             .ok_or(LoadError::Damaged("farewell"))?;
         farewells.insert((GroupId(*g), key_of(peer)?));
     }
+    let mut read = BTreeMap::new();
+    for (k, v) in store.scan("read", b"")? {
+        let (g, author) = k
+            .split_first_chunk()
+            .ok_or(LoadError::Damaged("read mark"))?;
+        read.insert((GroupId(*g), key_of(author)?), u64_of(&v)?);
+    }
     // Every group is rebuilt from its messages (the rules are
     // deterministic), inserting them one at a time in stored order; a
     // batch insert is still open (K3).
@@ -286,6 +303,7 @@ pub(crate) fn load(
         removed,
         new_farewells: farewells.iter().copied().collect(),
         farewells,
+        read,
         groups,
         own_seq,
         outbox,

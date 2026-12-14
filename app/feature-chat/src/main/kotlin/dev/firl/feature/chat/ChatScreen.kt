@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.BarAction
 import dev.firl.designsystem.FirlTopBar
@@ -37,6 +38,10 @@ import dev.firl.designsystem.ProblemText
 fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
+    LifecycleResumeEffect(model) {
+        model.shown(true)
+        onPauseOrDispose { model.shown(false) }
+    }
     LaunchedEffect(ui.messages.size) { if (ui.messages.isNotEmpty()) list.animateScrollToItem(ui.messages.size - 1) }
     val group = (ui.chat?.members?.count { !it.isMe } ?: 0) > 1
     Column(Modifier.fillMaxSize().imePadding()) {

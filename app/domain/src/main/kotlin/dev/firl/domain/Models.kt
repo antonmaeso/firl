@@ -7,7 +7,18 @@ data class Person(val id: String, val name: String, val isMe: Boolean) {
 }
 
 /** A chat of two or more people. Read-only once this phone's owner left it. */
-data class Chat(val id: String, val name: String, val members: List<Person>, val active: Boolean)
+data class Chat(
+    val id: String,
+    val name: String,
+    val members: List<Person>,
+    val active: Boolean,
+    /** The last message. */
+    val last: Message? = null,
+    /** How many of the others' messages haven't been read on this phone. */
+    val unread: Int = 0,
+    /** When the last message was sent or, without one, when something last happened here. */
+    val lastAtSecs: Long = 0,
+)
 
 /** A message. [text] is null while this phone has no key for it yet. */
 data class Message(val id: String, val author: Person, val sentAtSecs: Long, val text: String?)
