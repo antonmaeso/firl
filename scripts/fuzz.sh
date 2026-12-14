@@ -20,12 +20,15 @@ targets=("$@")
 if [ ${#targets[@]} -eq 0 ]; then
   mapfile -t targets < <(cargo +nightly fuzz list)
 fi
+# Build for the host: a prebuilt cargo-fuzz (as CI installs it) is a musl
+# binary and would otherwise target musl, which nightly here doesn't have.
+host="$(rustc +nightly -vV | sed -n 's/^host: //p')"
 cargo run -q --release --manifest-path fuzz/Cargo.toml --example write_seeds -- fuzz/corpus
 for t in "${targets[@]}"; do
   echo "=== $t: ${secs} s"
   # -timeout: one input taking over 10 s counts as a hang;
   # -rss_limit_mb: over 2 GB counts as running out of memory.
   # shellcheck disable=SC2086
-  cargo +nightly fuzz run "$t" "fuzz/corpus/$t" -- \
+  cargo +nightly fuzz run --target "$host" "$t" "fuzz/corpus/$t" -- \
     -max_total_time="$secs" -timeout=10 -rss_limit_mb=2048 -print_final_stats=1 ${FUZZ_FLAGS:-}
 done
