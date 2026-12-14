@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,9 +30,9 @@ import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 
-/** This phone's owner, and the settings there are so far. */
+/** This phone's owner, and the settings there are so far. [onRestart] starts the app again. */
 @Composable
-fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit) {
+fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onRestart: () -> Unit) {
     val ui by model.ui.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { model.refresh() }
     Column(Modifier.fillMaxSize()) {
@@ -59,12 +62,38 @@ fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit) {
                 Entry("Everyone met", if (ui.met == 1) "1 person" else "${ui.met} people", onPeople)
             }
             Group("Dev build") {
-                Entry("Relay", "${ui.relay ?: "none"} · release builds use firl's own")
+                val kind = if (ui.relayIsDefault) "public test relay" else "your own"
+                Entry("Relay", "${ui.relay ?: "none"} · $kind", model::editRelay)
                 Entry("Test keys", "Not for real use: they aren't in the phone's secure chip yet")
             }
         }
     }
+    ui.editing?.let { RelayDialog(it, ui.relayProblem, model, onRestart) }
 }
+
+@Composable
+private fun RelayDialog(text: String, problem: String?, model: YouViewModel, onRestart: () -> Unit) = AlertDialog(
+    onDismissRequest = model::keepRelay,
+    title = { Text("Relay") },
+    text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Empty: the public test relay. Friends look for you at the relay you used last, " +
+                    "so change one phone at a time, and write each other in between.",
+            )
+            OutlinedTextField(
+                value = text,
+                onValueChange = model::relayChanged,
+                label = { Text("Your own relay") },
+                placeholder = { Text("http://192.168.1.50:3340") },
+                singleLine = true,
+            )
+            ProblemText(problem)
+        }
+    },
+    confirmButton = { TextButton({ if (model.saveRelay()) onRestart() }) { Text("Save and restart") } },
+    dismissButton = { TextButton(model::keepRelay) { Text("Cancel") } },
+)
 
 @Composable
 private fun Group(title: String, entries: @Composable ColumnScope.() -> Unit) = Column {

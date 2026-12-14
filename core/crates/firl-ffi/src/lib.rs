@@ -416,6 +416,14 @@ impl Drop for FirlNode {
     }
 }
 
+/// **Dev only** (ADR 0040): the public relay to use unless the person chose
+/// their own.
+#[cfg(feature = "dev")]
+#[uniffi::export]
+pub fn public_test_relay() -> String {
+    firl_node::public_test_relay()
+}
+
 /// **Dev only** (ADR 0033): software keys and pasted codes.
 #[cfg(feature = "dev")]
 #[uniffi::export]

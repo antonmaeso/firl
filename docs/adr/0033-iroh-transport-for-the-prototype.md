@@ -58,7 +58,7 @@ endpoint belongs to which contact, and how sync requests, sealed replies
    The packet frame uses the same version header and the same "refuse newer
    before parsing" rule as every other frame (ADR 0020).
 4. **Relays and addresses.** The relay is configured (`RelayMode::Custom`;
-   the Pi in development). n0's public relays and address lookup are off;
+   the Pi in development). n0's public relays (except in dev builds since ADR 0040) and address lookup are off;
    a contact's address is their certified endpoint id plus the relay in
    their cert. Public address lookup for moved identities stays roadmap 2.5.
 5. **Delivery stays sync.** Nothing is pushed except Olm messages and pokes;

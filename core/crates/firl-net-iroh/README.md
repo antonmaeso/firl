@@ -11,7 +11,7 @@ across the internet. iroh gives QUIC with hole punching and a fallback relay
 
 ## Responsibilities
 - `IrohNet`: an iroh endpoint with ALPN `firl/1`, the configured relay only
-  (n0's public relays and address lookup off), a connection cache.
+  (n0's address lookup off, its public relays only in dev builds), a connection cache.
 - `Transport::request`: one bidirectional stream per exchange: caller's
   cert frame, request frame, answer frame, each `u32` big-endian length
   (≤ 1 MiB) then the bytes; 15 s timeout; one retry on a broken cached
@@ -25,7 +25,7 @@ identity key), storing the endpoint secret (the app keeps it with its data),
 Bluetooth (roadmap 2.2).
 
 ## Public API
-- `IrohNet::bind(secret, relay, bind_addr) -> (IrohNet, InboundSlot)`, `IrohNet::bind_relay_only(secret, relay)` (feature `dev` only: no IP sockets, everything through the relay), `IrohNet::new_secret()`, `endpoint_id()`, `local_addrs()`, `add_direct(endpoint, addr)`, `online()`, `close()`; implements `Transport`.
+- `IrohNet::bind(secret, relay, bind_addr) -> (IrohNet, InboundSlot)`, `IrohNet::bind_relay_only(secret, relay)` (feature `dev` only: no IP sockets, everything through the relay), `public_test_relay()` (feature `dev` only, ADR 0040), `IrohNet::new_secret()`, `endpoint_id()`, `local_addrs()`, `add_direct(endpoint, addr)`, `online()`, `close()`; implements `Transport`.
 - `InboundSlot::set(Arc<dyn Inbound>)`: start answering (set once the driver exists).
 - `ALPN`, `EXCHANGE_TIMEOUT`, `BindError`.
 

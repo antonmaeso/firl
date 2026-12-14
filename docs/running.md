@@ -389,9 +389,11 @@ on another computer or by another CI run (K42): `adb uninstall dev.firl.dev`
 first, which deletes firl's contacts and chats on that phone.
 
 ### Use it
-1. Start the relay on the Pi (§4). On each phone, first screen: type the
-   relay, e.g. `http://192.168.1.50:3340`, tap **Start**. On mobile data
-   the Pi must be reachable from outside (§4, "Later").
+1. Open firl. It starts by itself on a public test relay (ADR 0040), also on
+   mobile data. To use the Pi instead: start its relay (§4), then **You** >
+   **Relay**, type e.g. `http://192.168.1.50:3340`, **Save and restart**. Both
+   phones can use different relays. Friends look for a phone at the relay it
+   used last, so change one phone at a time.
 2. **Meet someone** on both phones, with NFC on. Touch them back to back and
    hold still until both ask "Is this contact-…?", then **Confirm** on both.
    Both show "Met …". Without NFC: **Use a code instead**; on one, **Scan their code** and point at

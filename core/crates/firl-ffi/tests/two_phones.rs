@@ -247,3 +247,11 @@ async fn removing_a_contact_reaches_the_other_phone() {
     let theirs = theirs.unwrap();
     assert!(theirs.active && theirs.members.iter().all(|m| m.is_me));
 }
+
+/// Other phones reach this one at the relay named here: it must be one URL
+/// that stays the same.
+#[test]
+fn the_public_test_relay_is_one_secure_address() {
+    let relay = firl_ffi::public_test_relay();
+    assert_eq!(relay, "https://euc1-1.relay.n0.iroh.link/");
+}

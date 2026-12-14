@@ -1,5 +1,7 @@
 package dev.firl.app
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -82,6 +85,13 @@ private fun Screens() {
     }
 }
 
+/** Starts the app again from nothing. The core has saved everything. */
+private fun Context.restartApp() {
+    val start = packageManager.getLaunchIntentForPackage(packageName)?.component ?: return
+    startActivity(Intent.makeRestartActivityTask(start))
+    Runtime.getRuntime().exit(0)
+}
+
 /** Chats stays at the bottom, so Back from the other tabs leads there. */
 private fun NavController.openTab(route: String) = navigate(route) {
     popUpTo(Routes.CHATS) { saveState = true }
@@ -121,10 +131,12 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
             )
         }
         composable(Routes.YOU) {
+            val context = LocalContext.current
             YouScreen(
                 koinViewModel(),
                 onMeet = { nav.navigate(Routes.MEET) },
                 onPeople = { nav.openTab(Routes.PEOPLE) },
+                onRestart = context::restartApp,
             )
         }
         composable(Routes.MEET) {

@@ -29,6 +29,9 @@ pub mod replica;
 mod unfriend;
 pub mod watch;
 
+/// The relay dev builds use unless told otherwise (ADR 0040).
+#[cfg(all(feature = "dev", feature = "host"))]
+pub use firl_net_iroh::public_test_relay;
 pub use firl_protocol::records::GroupId;
 pub use firl_types::PublicKey;
 pub use identity::Identity;

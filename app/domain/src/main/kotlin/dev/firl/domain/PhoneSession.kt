@@ -8,6 +8,9 @@ import kotlinx.coroutines.sync.withLock
 
 /** Opens this phone's data. The app provides it (dev only for now: software keys). */
 fun interface PhoneOpener {
+    /** The relay to use unless the person chose one; null if they must choose. */
+    val defaultRelay: String? get() = null
+
     /** Opens or creates the phone, reaching others through [relayUrl] (or only directly). */
     suspend fun open(relayUrl: String?): Messenger
 }
@@ -19,6 +22,9 @@ class PhoneSession(private val opener: PhoneOpener) {
 
     /** The open phone, or null before [open]. */
     val messenger: StateFlow<Messenger?> = current.asStateFlow()
+
+    /** The relay to use unless the person chose one; null if they must choose. */
+    val defaultRelay: String? get() = opener.defaultRelay
 
     /** Opens the phone, unless it's open already. */
     suspend fun open(relayUrl: String?): Messenger = lock.withLock {
@@ -41,3 +47,7 @@ fun Throwable.forPeople(): String = when (this) {
     }
     else -> "Something went wrong: ${message ?: javaClass.simpleName}"
 }
+
+/** Why [url] can't be a relay, for a person to read; null if it can. */
+fun relayProblem(url: String): String? =
+    if (url.startsWith("http://") || url.startsWith("https://")) null else "The relay starts with http:// or https://"

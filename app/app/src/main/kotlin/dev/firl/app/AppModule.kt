@@ -35,7 +35,7 @@ val appModule = module {
     viewModel { ChatsViewModel(get()) }
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }
-    viewModel { YouViewModel(get(), get()) }
+    viewModel { YouViewModel(get(), get(), get()) }
     viewModel { MeetViewModel(get()) }
     viewModel { NewGroupViewModel(get()) }
     viewModel { params -> ChatViewModel(get(), params.get()) }

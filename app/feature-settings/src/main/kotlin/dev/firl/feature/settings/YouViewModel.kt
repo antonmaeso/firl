@@ -3,13 +3,16 @@ package dev.firl.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.Messenger
+import dev.firl.domain.PhoneSession
 import dev.firl.domain.forPeople
+import dev.firl.domain.relayProblem
 import dev.firl.platform.Settings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -18,14 +21,20 @@ data class YouState(
     /** What others call this phone's owner, until people have names. */
     val name: String = "",
     val met: Int = 0,
-    /** Dev build: the relay typed at set-up. */
+    /** The relay in use. */
     val relay: String? = null,
+    /** Is [relay] the build's own (dev: a public test relay)? */
+    val relayIsDefault: Boolean = false,
+    /** The relay field while it's being changed. */
+    val editing: String? = null,
+    val relayProblem: String? = null,
     val problem: String? = null,
 )
 
 /** About this phone's owner; read again whenever anything changes. */
 class YouViewModel(
     private val messenger: Messenger,
+    private val session: PhoneSession,
     private val settings: Settings,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
@@ -48,9 +57,40 @@ class YouViewModel(
 
     private suspend fun reload() {
         state.value = try {
-            withContext(io) { YouState(messenger.me().firstName, messenger.contacts().size, settings.relayUrl) }
+            val (name, met, chosen) = withContext(io) {
+                Triple(messenger.me().firstName, messenger.contacts().size, settings.relayUrl?.ifEmpty { null })
+            }
+            state.value.copy(
+                name = name,
+                met = met,
+                relay = chosen ?: session.defaultRelay,
+                relayIsDefault = chosen == null,
+                problem = null,
+            )
         } catch (e: Exception) {
             state.value.copy(problem = e.forPeople())
         }
+    }
+
+    /** Opens the relay field: empty means the build's own. */
+    fun editRelay() = state.update { it.copy(editing = if (it.relayIsDefault) "" else it.relay.orEmpty(), relayProblem = null) }
+
+    /** The relay field changed. */
+    fun relayChanged(text: String) = state.update { it.copy(editing = text, relayProblem = null) }
+
+    /** Leaves the relay as it is. */
+    fun keepRelay() = state.update { it.copy(editing = null, relayProblem = null) }
+
+    /** Keeps the typed relay. True if the app must now start again to use it. */
+    fun saveRelay(): Boolean {
+        val chosen = state.value.editing?.trim()?.ifEmpty { null }
+        chosen?.let(::relayProblem)?.let { problem ->
+            state.update { it.copy(relayProblem = problem) }
+            return false
+        }
+        val before = state.value.relay
+        settings.relayUrl = chosen.takeIf { it != session.defaultRelay }
+        keepRelay()
+        return (chosen ?: session.defaultRelay) != before
     }
 }

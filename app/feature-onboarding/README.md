@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `SetupScreen` + `SetupViewModel`: relay field (http/https), opens through `PhoneSession`, remembers the relay; on the next start opens straight away.
+- `SetupScreen` + `SetupViewModel`: relay field (http/https), opens through `PhoneSession`. Opens straight away with the chosen relay or the build's own (ADR 0040); asks only when there is neither or opening failed.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
