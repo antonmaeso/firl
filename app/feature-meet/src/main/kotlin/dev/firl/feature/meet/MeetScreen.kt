@@ -56,6 +56,7 @@ import dev.firl.designsystem.Steps
 import dev.firl.designsystem.TouchPicture
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.domain.Person
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.TouchState
@@ -75,7 +76,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
         val asked = ui.confirm
         val other = ui.waitingFor ?: ui.met
         when {
-            asked != null -> Confirm(asked.name, ui, model::confirm, model::notThem)
+            asked != null -> Confirm(asked, ui, model::confirm, model::notThem)
             other != null -> Finish(other.name, ui, onDone)
             codes || touch == TouchState.MISSING -> Codes(
                 ui, model, scanner, onDone,
@@ -118,7 +119,7 @@ internal fun Touch(ui: MeetState, touch: TouchState, onCodes: () -> Unit, onDone
 )
 
 @Composable
-internal fun Confirm(name: String, ui: MeetState, onConfirm: () -> Unit, onNotThem: () -> Unit) = Step(
+internal fun Confirm(asked: Person, ui: MeetState, onConfirm: () -> Unit, onNotThem: () -> Unit) = Step(
     ui.step,
     content = {
         Box(
@@ -128,8 +129,9 @@ internal fun Confirm(name: String, ui: MeetState, onConfirm: () -> Unit, onNotTh
             val tint = MaterialTheme.colorScheme.onPrimaryContainer
             Icon(FirlIcons.Touch, contentDescription = null, Modifier.size(40.dp), tint = tint)
         }
-        Title("Is this $name?")
-        Explain("Their phone must say that name is theirs. On this one, you are ${ui.myName}.")
+        Title("Is this ${asked.name}?")
+        // Always the name from their key: the other phone can only show that.
+        Explain("Their phone must say it is ${asked.firstName}. On this one, you are ${ui.myName}.")
         ui.secondsLeft?.let { TimeLeft(it) }
     },
     end = {

@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,7 +45,12 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
             if (ui.person != null) {
                 Avatar(name)
                 Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-                Text("Met in person", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val key = ui.person?.firstName
+                Text(
+                    if (key == name) "Met in person" else "Met in person · $key",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(model::editName) { Text(if (key == name) "Give them a name" else "Change name") }
                 SharedChats(ui.shared, onOpenChat)
             }
             ProblemText(ui.problem, Modifier.padding(horizontal = 20.dp))
@@ -61,6 +67,20 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
                 WideOutlinedButton("Remove contact", model::ask, color = MaterialTheme.colorScheme.error)
             }
         }
+    }
+    ui.naming?.let { text ->
+        AlertDialog(
+            onDismissRequest = model::keepName,
+            title = { Text("Their name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Only on this phone: nobody else sees it.")
+                    OutlinedTextField(text, model::nameChanged, label = { Text("Name") }, singleLine = true)
+                }
+            },
+            confirmButton = { TextButton(model::saveName) { Text("Save") } },
+            dismissButton = { TextButton(model::keepName) { Text("Cancel") } },
+        )
     }
     if (ui.asking) {
         AlertDialog(

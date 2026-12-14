@@ -23,6 +23,8 @@ data class PersonState(
     /** Asking "really?" before removing. */
     val asking: Boolean = false,
     val removing: Boolean = false,
+    /** The name field while it's being changed. */
+    val naming: String? = null,
     /** Not a contact (any more), whichever side ended it: leave the screen. */
     val gone: Boolean = false,
     val problem: String? = null,
@@ -56,6 +58,31 @@ class PersonViewModel(
             state.update { it.copy(person = person ?: it.person, shared = shared, gone = person == null) }
         } catch (e: Exception) {
             state.update { it.copy(problem = e.forPeople()) }
+        }
+    }
+
+    /** Opens the name field: empty means the name from their key. */
+    fun editName() = state.update { s ->
+        s.copy(naming = s.person?.let { if (it.name == it.firstName) "" else it.name }, problem = null)
+    }
+
+    /** The name field changed. */
+    fun nameChanged(text: String) = state.update { it.copy(naming = text) }
+
+    /** Leaves the name as it is. */
+    fun keepName() = state.update { it.copy(naming = null) }
+
+    /** Keeps the typed name, on this phone only. */
+    fun saveName() {
+        val name = state.value.naming ?: return
+        keepName()
+        viewModelScope.launch {
+            try {
+                withContext(io) { messenger.renameContact(personId, name) }
+                reload()
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            }
         }
     }
 

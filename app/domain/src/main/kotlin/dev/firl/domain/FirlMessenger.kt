@@ -24,6 +24,8 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override fun contacts(): List<Person> = node.contacts().map { it.toDomain() }
 
+    override fun renameContact(id: String, name: String): String = translate { node.renameContact(id, name) }
+
     override fun removeContact(id: String) = translate { node.removeContact(id) }
 
     override fun chats(): List<Chat> = node.chats().map { it.toDomain() }.sortedBy { it.name.lowercase() }
@@ -76,6 +78,7 @@ internal fun CoreMessage.toDomain() =
 internal fun Event.toChange(): Change = when (this) {
     is Event.ContactAdded -> Change.ContactAdded(contact.toDomain())
     is Event.MetAgain -> Change.MetAgain(contact.toDomain())
+    is Event.ContactRenamed -> Change.ContactRenamed(contact.toDomain())
     is Event.ContactRemoved -> Change.ContactRemoved(contact.toDomain())
     is Event.ChatAdded -> Change.ChatAdded(chat.toDomain())
     is Event.ChatChanged -> Change.ChatChanged(chatId)

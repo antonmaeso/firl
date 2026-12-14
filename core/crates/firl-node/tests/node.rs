@@ -1258,3 +1258,32 @@ fn leaving_an_unknown_group_is_an_error() {
     let err = sim.d(0).leave(GroupId([7; 32]));
     assert_eq!(err, Err(firl_node::NodeError::UnknownGroup));
 }
+
+// ───────────────────────── names ─────────────────────────
+
+/// A name belongs to this phone: it survives a restart, a removal and
+/// meeting again, and the other person never gets it.
+#[test]
+fn a_name_given_to_a_contact_stays_on_this_phone() {
+    use firl_node::watch::{Event, Watcher};
+    let mut sim = Sim::new(2);
+    sim.meet(0, 1);
+    let bob = sim.id(1);
+    let first = sim.d(0).node().name_of(bob).unwrap().to_string();
+    let mut w = Watcher::new(&mut sim.d(0).node());
+    assert_eq!(sim.d(0).node().rename(bob, " Bob\n").unwrap(), "Bob");
+    let news = w.changes(&mut sim.d(0).node());
+    assert_eq!(news, vec![Event::ContactRenamed(bob)]);
+    sim.restart(0);
+    let name = |sim: &Sim| sim.d(0).node().name_of(bob).unwrap().to_string();
+    assert_eq!(name(&sim), "Bob");
+    sim.meet(0, 1);
+    assert_eq!(name(&sim), "Bob", "met again");
+    sim.later(10);
+    sim.d(0).unfriend(bob).unwrap();
+    assert!(sim.d(0).node().rename(bob, "x").is_err(), "not a contact");
+    sim.later(10);
+    sim.meet(0, 1);
+    assert_eq!(name(&sim), "Bob", "removed and met again");
+    assert_eq!(sim.d(0).node().rename(bob, "  ").unwrap(), first);
+}

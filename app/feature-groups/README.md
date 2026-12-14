@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `NewGroupScreen` + `NewGroupViewModel`: choose contacts and a name (default: their names); the core refuses a group whose members haven't all met, and the reason is shown.
+- `NewGroupScreen` + `NewGroupViewModel`: choose contacts and a name (none: each phone shows its own names for the others); the core refuses a group whose members haven't all met, and the reason is shown.
 - `ChatDetailsScreen` + `ChatDetailsViewModel`: the members, adding a contact, leaving after a question.
 
 **Not responsible for:**
@@ -33,6 +33,7 @@ Commands: create chat, add member, leave chat. Listens to every `Change`.
 - The all-pairs rule is the core's; a refusal is shown, no chat appears (`aRefusalIsShown`, `aRefusalSaysWhy`).
 - Nobody leaves without confirming (`leavingIsConfirmedFirst`).
 - No Android imports, no other feature (`:architecture-tests`).
+- 🔒 This phone's names for people are never sent as a chat's name (`aChatWithoutANameIsNamedAfterThePeople`).
 
 ## Errors
 Errors are shown with `forPeople()`; nothing is thrown to the screen.

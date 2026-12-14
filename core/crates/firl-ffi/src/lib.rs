@@ -167,6 +167,11 @@ pub enum Event {
         /// Who.
         contact: Person,
     },
+    /// A contact got another name on this phone: names shown may be old.
+    ContactRenamed {
+        /// Who, with the new name.
+        contact: Person,
+    },
     /// A contact was removed, by this phone's owner or by them.
     ContactRemoved {
         /// Who.
@@ -219,12 +224,25 @@ fn person(node: &Node, key: &PublicKey) -> Person {
     }
 }
 
+/// The chat's name, or who it is with when it was started without one. That
+/// is put together on each phone, from its own names for people.
+fn chat_name(node: &Node, id: GroupId, given: Option<&str>) -> String {
+    match given.unwrap_or_default().trim() {
+        "" => {
+            let with = node.company(id);
+            let names: Vec<String> = with.iter().map(|k| person(node, k).name).collect();
+            names.join(", ")
+        }
+        given => given.to_string(),
+    }
+}
+
 fn chat(node: &Node, id: GroupId) -> Option<Chat> {
     let g = node.group(id)?;
     // An empty copy while a first sync runs isn't a chat yet.
     g.was_named(node.id()).then(|| Chat {
         id: hex(&id.0),
-        name: g.name().unwrap_or_default().to_string(),
+        name: chat_name(node, id, g.name()),
         members: g.active_members().iter().map(|k| person(node, k)).collect(),
         active: g.is_active(node.id()),
     })
@@ -246,6 +264,9 @@ fn event(node: &Node, e: watch::Event) -> Option<Event> {
             contact: person(node, &k),
         },
         watch::Event::MetAgain(k) => Event::MetAgain {
+            contact: person(node, &k),
+        },
+        watch::Event::ContactRenamed(k) => Event::ContactRenamed {
             contact: person(node, &k),
         },
         watch::Event::ContactRemoved(k) => Event::ContactRemoved {
@@ -303,6 +324,13 @@ impl FirlNode {
         node.contacts().map(|c| person(&node, &c.id())).collect()
     }
 
+    /// Calls a contact `name` on this phone only; blank gives back the name
+    /// from their key. Returns the name as kept. Writes to the database.
+    pub fn rename_contact(&self, contact_id: String, name: String) -> Result<String, FirlError> {
+        let contact = self.contact(&contact_id)?;
+        Ok(self.phone.node().rename(contact, &name)?)
+    }
+
     /// Removes a contact and leaves every chat shared with them (ADR 0005).
     /// Works without a network: the others hear when they're in reach.
     /// Only meeting again undoes it. Writes to the database.
@@ -325,7 +353,9 @@ impl FirlNode {
         Ok(lines.into_iter().map(|l| message(&node, l)).collect())
     }
 
-    /// Starts a chat with contacts. Everyone must have met everyone.
+    /// Starts a chat with contacts. Everyone must have met everyone. `name`
+    /// goes to all of them; if blank, each phone shows its own names for the
+    /// others.
     pub async fn create_chat(
         &self,
         name: String,

@@ -273,3 +273,40 @@ fn the_public_test_relay_is_one_secure_address() {
     let relay = firl_ffi::public_test_relay();
     assert_eq!(relay, "https://euc1-1.relay.n0.iroh.link/");
 }
+
+/// A chat started without a name shows each phone's own names for people,
+/// and those never reach the other phone.
+#[tokio::test(flavor = "multi_thread")]
+async fn names_for_people_stay_on_the_phone() {
+    let (a, b) = (phone().await, phone().await);
+    let bob = meet(&a, &b).await;
+    let kept = a
+        .node
+        .rename_contact(bob.id.clone(), " Bob the builder ".into());
+    assert_eq!(kept.unwrap(), "Bob the builder");
+    a.log
+        .wait("the new name", |e| match e {
+            Event::ContactRenamed { contact } if contact.name == "Bob the builder" => Some(()),
+            _ => None,
+        })
+        .await;
+    let chat = a.node.create_chat("  ".into(), vec![bob.id.clone()]);
+    assert_eq!(chat.await.unwrap().name, "Bob the builder");
+    let theirs = b
+        .log
+        .wait("chat", |e| match e {
+            Event::ChatAdded { chat } => Some(chat.name.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(
+        theirs,
+        b.node.contacts()[0].name,
+        "Bob's own name for Alice"
+    );
+    // Someone removed is still who the old chat was with.
+    b.node.leave_chat(b.node.chats()[0].id.clone()).unwrap();
+    assert_eq!(b.node.chats()[0].name, theirs);
+    let nobody = a.node.rename_contact("00".into(), "x".into());
+    assert_eq!(nobody, Err(FirlError::NotFound));
+}

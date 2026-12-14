@@ -25,6 +25,8 @@ class FakeMessenger : Messenger {
     /** Codes that say whose they are. */
     val ownerOf = mutableMapOf<String, Person>()
     val taken = mutableListOf<String>()
+    /** The names chats were started with: what everyone in them gets. */
+    val namesSent = mutableListOf<String>()
     /** If set, [meet] waits for it, like a slow network. */
     var meetWaits: CompletableDeferred<Unit>? = null
 
@@ -36,6 +38,14 @@ class FakeMessenger : Messenger {
 
     override fun me() = me
     override fun contacts() = contacts.toList()
+    override fun renameContact(id: String, name: String): String {
+        refuse?.let { throw it }
+        val at = contacts.indexOfFirst { it.id == id }
+        val kept = name.trim().ifEmpty { contacts[at].firstName }
+        contacts[at] = contacts[at].copy(name = kept)
+        return kept
+    }
+
     override fun removeContact(id: String) {
         refuse?.let { throw it }
         if (!contacts.removeAll { it.id == id }) throw FirlProblem(FirlProblem.Kind.NOT_FOUND, id)
@@ -51,7 +61,9 @@ class FakeMessenger : Messenger {
 
     override suspend fun createChat(name: String, memberIds: List<String>): Chat {
         refuse?.let { throw it }
-        val chat = Chat("c${chats.size + 1}", name, listOf(me) + contacts.filter { it.id in memberIds }, true)
+        namesSent += name
+        val shown = name.ifBlank { contacts.filter { it.id in memberIds }.sortedBy { it.id }.joinToString { it.name } }
+        val chat = Chat("c${chats.size + 1}", shown, listOf(me) + contacts.filter { it.id in memberIds }, true)
         chats += chat
         messages[chat.id] = mutableListOf()
         return chat

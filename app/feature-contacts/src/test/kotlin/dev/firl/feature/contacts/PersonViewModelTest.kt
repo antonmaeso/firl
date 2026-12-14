@@ -80,6 +80,25 @@ class PersonViewModelTest {
     }
 
     @Test
+    fun aNameCanBeGivenAndTakenBack() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        model.editName()
+        assertEquals("Ana", model.ui.value.naming)
+        model.nameChanged("Ana from work")
+        model.saveName()
+        runCurrent()
+        assertEquals("Ana from work", model.ui.value.person!!.name)
+        model.editName()
+        model.nameChanged("")
+        model.saveName()
+        runCurrent()
+        assertEquals(ana.firstName, model.ui.value.person!!.name)
+        model.editName()
+        assertEquals("", model.ui.value.naming, "the key's name isn't offered for editing")
+    }
+
+    @Test
     fun itSaysWhoLeavesWhat() {
         assertEquals("You leave the chat you share with Ana. Ana stays in it.", whatRemovingDoes("Ana", 1))
         assertEquals("You leave the 2 chats you share with Ana. Ana stays in them.", whatRemovingDoes("Ana", 2))
