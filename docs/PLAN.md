@@ -337,7 +337,7 @@ ways by camera. This is slower but works everywhere.
 | Need | Technology |
 |---|---|
 | Internet P2P | **iroh** (Rust, QUIC, hole punching), running inside the core |
-| Relay fallback | **Self-hosted `iroh-relay`** in 2–3 regions (small VPS each). Never use someone else's relays in production |
+| Relay fallback | **Self-hosted `iroh-relay`** in 2–3 regions (small VPS each). Never use someone else's relays in production. *Proposed (ADR 0042): friends you met can relay for you, by request, with firl's relays last* |
 | Nearby / offline | **Bluetooth LE** with L2CAP channels for speed. Native code feeds bytes into the core through a `Transport` trait |
 | Phone was offline | Phones catch each other up (the existing sync planner). No mailbox (decided) |
 | Waking a sleeping iPhone | **APNs** push. A **Notification Service Extension** runs the Rust core briefly to fetch and decrypt, then shows the notification. Android: **FCM** data message |
@@ -384,6 +384,18 @@ online, it waits. This is reduced by:
   careful exception to "one device per person", so it's v2.*
 - **Mailbox-ready protocol:** messages are self-contained encrypted blobs, so an
   optional mailbox can be added later without changing the protocol.
+
+### Friend relays (proposed, ADR 0042, not yet accepted)
+People can relay for friends they met, by request: a friend asks, you accept,
+decline or stop. A relay forwards only between people its owner accepted.
+**Home relays** (a PC or Pi running `firl-relay`) come first; **phone relays**
+later, in short wake windows and all the time while charging on Wi-Fi, never
+in the background on iPhone. Phones try: direct, friend home relays, friend
+phone relays, firl's relays last; so `EndpointCert` carries a short list of
+relays. A friend relay can't read anything, but sees who talks to whom and
+when, and knows those people; the app says so when asking and accepting.
+Open: tickets for other contacts, a small mailbox on friends' phones (would
+change decision 7), and whether censorship resistance becomes a goal.
 
 ### Protocol versioning
 Phones update at different times. Every message and handshake carries a
@@ -600,6 +612,7 @@ Android phones, through a Raspberry Pi relay) comes first: `ROADMAP.md` §1a.
 | 15 | Crate granularity | ✅ **Decided: start with fewer crates (17.3) and split along the documented boundaries as they grow** |
 | 16 | Dependency injection (Kotlin) | ✅ **Decided: Koin** (works with Kotlin Multiplatform) |
 | 17 | Documentation and testing | ✅ **Decided: every module documented; interaction docs kept current; unit + integration + e2e tests required; enforced by CI and `CLAUDE.md`** (sections 18, 19) |
+| 18 | Friends relaying for each other | **Proposed (ADR 0042):** opt-in, by request, only between people who met; home relays first, phone relays later; firl's relays last. Open questions Q1–Q6 in the ADR |
 
 ---
 
