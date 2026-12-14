@@ -79,13 +79,17 @@ parts need the Android SDK, so may only build in CI):
 ```bash
 scripts/build-android.sh && cd app && ./gradlew test konsistTest assembleDevDebug
 ```
-From Phase 3 (instrumented and Maestro tests don't exist yet):
+From Phase 3 (instrumented tests don't exist yet):
 ```bash
 cd app && ./gradlew connectedCheck
 ```
+End-to-end tests on phones run **only at key moments**, not on every change:
+before merging a change to meeting, chat, sync or the FFI, and with `--all`
+before a release (`docs/testing.md`). They take over the phones, so ask first:
 ```bash
-maestro test e2e/
+python3 scripts/phone-tests.py
 ```
+(Maestro, `maestro test e2e/`, comes with Phase 3, at the same moments.)
 If you couldn't run a level (e.g. no emulator), say which and why.
 
 ---

@@ -1052,6 +1052,7 @@ each level it affects. A bug fix starts with a failing test that reproduces it.
 | Trigger | Runs |
 |---|---|
 | Every change (locally + CI) | unit, integration (in-process + simulator + property), lint, doc checks, dependency checks |
-| Every change touching `app/` or the FFI | + Android instrumented tests + Maestro e2e on emulators |
+| Every change touching `app/` or the FFI | + Android instrumented tests |
+| Key moments: before merging a change to meeting, chat, sync or the FFI | + quick e2e (start, meet, chat); never on every change (decided 2026-12-14) |
 | Nightly | + devnet scenarios, long fuzzing, full property-test runs (more cases) |
 | Release candidate | everything + the real-device checklist |

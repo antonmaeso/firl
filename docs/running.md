@@ -337,7 +337,20 @@ The phone and the computer must be on the same Wi-Fi.
 Pairing is kept; after the phone restarts or Wi-Fi changes, only step 3 is
 needed again (the port changes each time). The offline case of
 `scripts/phone-tests.py` (B8) needs one phone on a cable, because switching
-its Wi-Fi off also cuts wireless adb.
+its Wi-Fi off also cuts wireless adb. An emulator counts as one.
+
+### An emulator as the second phone
+For `scripts/phone-tests.py` with only one phone at hand. One at a time: two
+overload a computer with 16 GB of memory and fill its disk. `-read-only`
+leaves the saved emulator as it was.
+```bash
+~/Library/Android/sdk/emulator/emulator -list-avds
+~/Library/Android/sdk/emulator/emulator -avd <name> -read-only -no-snapshot -no-audio -gpu host -cores 2 -memory 2048 -port 5580
+```
+Give it about 5 minutes to settle, install the app with
+`adb -s emulator-5580 install -r <apk>`, then run
+`python3 scripts/phone-tests.py --phones emulator-5580 <your phone>`. It has
+no NFC, so it can't meet by touch. Stop it with `adb -s emulator-5580 emu kill`.
 
 ### Build and install
 ```bash
