@@ -198,17 +198,21 @@ mobile data (B7), B11, and how it feels.
 
 The release APK: **firl-release-apk** from CI, or `cd app && ./gradlew
 installHardwareRelease` (`docs/running.md` §5). It installs next to the dev
-build (app id `dev.firl`). It can't open a phone yet (K150), so these cases
-stop at the set-up screen. One phone is enough.
+build (app id `dev.firl`). It opens a phone only with a hardware key under
+the release policy (ADR 0060): StrongBox or the TEE, and a screen lock. One
+phone is enough for R1–R6; R7–R8 need a phone without StrongBox/TEE or without
+a screen lock.
 
 | # | Steps | Expected |
 |---|---|---|
-| R1 | Install the release APK with `adb install -r app-hardware-release.apk`; open **firl** (not **firl dev**) | Both icons are there, named "firl" and "firl dev". firl opens on the set-up screen with no relay filled in. Typing a relay and starting says "Couldn't start: this build can't keep keys in the phone's hardware yet". No crash |
+| R1 🔒 | On a phone with a screen lock: install the release APK with `adb install -r app-hardware-release.apk`; open **firl** (not **firl dev**); type a relay and start; then **You** | Both icons are there, named "firl" and "firl dev". firl opens on the set-up screen with no relay filled in. Starting may ask to unlock; then the chats screen. **You** → **Your key** says "separate security chip (StrongBox), checked" or "secure area (TEE), checked" (never "Software key"). Close and reopen firl: the same identity, no new set-up. No crash |
 | R2 🔒 | In firl (release): take a screenshot (power + volume down); start the phone's screen recorder, then stop it; open Recents | Android refuses the screenshot (or saves a black image); the recording is black where firl is; firl's card in Recents is blank |
 | R3 🔒 | With the phone on a cable: `adb shell dumpsys package dev.firl \| grep -E "flags=\|privateFlags="`, then `adb shell bmgr backupnow dev.firl` | `flags` has no `ALLOW_BACKUP`; `bmgr` says backup isn't allowed for `dev.firl` (or that it has no data to back up), never `Success`. The same for `dev.firl.dev` |
 | R4 | In firl dev: take a screenshot of the meeting screen; then `python3 scripts/phone-tests.py` | The screenshot works (dev builds keep them for the phone tests); the phone tests pass (B1, B3, B5) |
 | R5 🔒 | In firl dev, chat with a unique word (e.g. `zebrafish42`); then `adb logcat -d \| grep -c zebrafish42` | `0`: firl logs no message text |
 | R6 | In firl dev: **Meet someone** | **Use a code instead** is there, and the codes work (B2, B3) |
+| R7 🔒 | In firl (release) on a phone without a screen lock (Settings → Security → Screen lock: None; clear firl's data first) | Starting says "Couldn't start: Set a screen lock (PIN, pattern or password) first"; nothing opens |
+| R8 🔒 | Install the release APK on an emulator (no StrongBox or TEE key attestation) and start | "Couldn't start" with "This phone can't keep keys in secure hardware" (or the core's attestation refusal); nothing opens |
 
 ---
 
@@ -232,9 +236,8 @@ On the Pi or any computer, from `core/`. W2 needs a ntfy (see
 Each phase adds its own section here with the same table format. Planned
 areas, so nothing is forgotten:
 
-- **Hardware keys:** now "Hardware keys" above (H cases). Still to add with
-  the release flavor (K132): a phone without StrongBox/TEE or without a
-  screen lock is refused 🔒; a modified (re-signed) app can't meet 🔒.
+- **Hardware keys:** now "Hardware keys" above (H cases) and R1, R7, R8.
+  Still to add: a modified (re-signed) app can't meet 🔒.
 - **S3 iroh:** two phones chat over the devnet relay; Wi-Fi ↔ mobile data
   switch; airplane mode and back.
 - **S4 Bluetooth:** two phones connect over BLE; out of range is refused 🔒.

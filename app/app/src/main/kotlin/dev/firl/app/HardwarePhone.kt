@@ -1,14 +1,18 @@
 package dev.firl.app
 
 import android.content.Context
+import dev.firl.domain.FirlProblem
 import dev.firl.platform.DeviceSigner
 import dev.firl.platform.SignerException
+import dev.firl.platform.UnsupportedPhoneException
 import dev.firl.platform.android.KeyPolicy
 import dev.firl.platform.android.KeystoreDbKey
 import dev.firl.platform.android.KeystoreSigner
 import dev.firl.platform.android.UnlockState
 import kotlinx.coroutines.Dispatchers
+import java.security.GeneralSecurityException
 import kotlinx.coroutines.withContext
+import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNode
 import uniffi.firl_ffi.HardwareKey
 import uniffi.firl_ffi.KeyException
@@ -53,4 +57,22 @@ suspend fun openHardwarePhone(
     } finally {
         storage.fill(0)
     }
+}
+
+/**
+ * Runs [open], turning each way opening a phone fails (the core refuses, the
+ * phone can't keep the keys as asked, the keystore fails) into a
+ * [FirlProblem] of kind `CANNOT_START`, which the set-up screen shows.
+ */
+internal inline fun <T> cannotStart(open: () -> T): T = try {
+    open()
+} catch (e: FirlException) {
+    throw FirlProblem(FirlProblem.Kind.CANNOT_START, e.message.orEmpty())
+} catch (e: UnsupportedPhoneException) {
+    throw FirlProblem(FirlProblem.Kind.CANNOT_START, e.message.orEmpty())
+} catch (e: GeneralSecurityException) {
+    // The keystore failed, or the wrapped storage key didn't open.
+    throw FirlProblem(FirlProblem.Kind.CANNOT_START, "the phone's keystore: ${e.javaClass.simpleName}")
+} catch (e: IllegalStateException) {
+    throw FirlProblem(FirlProblem.Kind.CANNOT_START, e.message.orEmpty())
 }

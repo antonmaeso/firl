@@ -451,9 +451,10 @@ cd app && ./gradlew installDevDebug          # every phone plugged in
 Rebuild with `scripts/build-android.sh` after any change in `core/`.
 
 The **release build** (`hardwareRelease`, app id `dev.firl`, called "firl")
-installs next to the dev one. It can't open a phone until hardware keys
-exist (K150), blocks screenshots, and is signed with the debug key for now
-(K151):
+installs next to the dev one. It opens a phone only with hardware keys
+(StrongBox or the TEE, and a screen lock: ADR 0060), so not on an emulator;
+it has no default relay, blocks screenshots, and is signed with the debug
+key for now (K151):
 ```bash
 cd app && ./gradlew installHardwareRelease
 ```

@@ -25,6 +25,7 @@ fi
 cargo build --release -p firl-ffi
 # The test relays' addresses (ADR 0040) and the software signer too; the
 # app's release APK gets the same check (scripts/check-release-apk.sh).
+release_open='fn_constructor_firlnode_open([^a-z_]|$)'
 dev_only='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay|relay\.n0\.iroh|SoftwareSigner'
 for lib in target/release/libfirl_ffi.so target/release/libfirl_ffi.dylib; do
   [ -f "$lib" ] || continue
@@ -32,5 +33,7 @@ for lib in target/release/libfirl_ffi.so target/release/libfirl_ffi.dylib; do
     echo "✗ $lib contains dev-only calls, test relays or the software signer"; exit 1
   fi
   grep -qa "create_chat" "$lib" || { echo "✗ $lib: can't find its calls, so this check is blind"; exit 1; }
+  # Its one way to open a phone: with a hardware key (ADR 0060).
+  grep -qaE "$release_open" "$lib" || { echo "✗ $lib has no hardware-key constructor (open)"; exit 1; }
 done
 echo "✓ release builds have no hour-long test codes and no dev-only calls"

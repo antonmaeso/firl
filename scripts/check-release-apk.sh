@@ -3,9 +3,10 @@
 # rules"), and must keep its data off backups:
 #  - its libfirl_ffi.so: no dev-only call of firl-ffi (software-key phones,
 #    pasted codes, the test relay, direct addresses), as UniFFI names them,
-#    no test relay address, no software signer;
+#    no test relay address, no software signer; but the hardware-key
+#    constructor (`open`, ADR 0060), its only way to open a phone;
 #  - its code (classes*.dex): not the dev opener, not the dev bindings, not the
-#    test relay, not the screen for meeting by code;
+#    test relay, not the screen for meeting by code; but the release opener;
 #  - its merged manifest: backups off, data-extraction rules set, not debuggable.
 # Each dev marker must be found in the dev APK, so the check can't go blind
 # when something is renamed.
@@ -22,6 +23,8 @@ bad() { echo "✗ $*"; fail=1; }
 # The same as scripts/check-test-codes.sh looks for in the desktop library:
 # the dev-only calls, and the test relays' addresses (ADR 0040).
 lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay|relay\.n0\.iroh'
+# Always in a release library: its one way to open a phone (ADR 0060).
+lib_release='fn_constructor_firlnode_open([^a-z_]|$)'
 # Never in a release library; the dev one may not hold it either, once optimised.
 lib_never='SoftwareSigner'
 # Kotlin: the dev opener, the dev bindings' calls, the code screen's texts.
@@ -44,6 +47,7 @@ for so in $(libs "$release"); do
   if unzip -p "$release" "$so" | grep -qaE "$lib_dev"; then bad "release $so has dev-only calls or test relays"; fi
   if unzip -p "$release" "$so" | grep -qaF "$lib_never"; then bad "release $so has the software signer"; fi
   unzip -p "$release" "$so" | grep -qa "create_chat" || bad "release $so: can't find its calls, so this check is blind"
+  unzip -p "$release" "$so" | grep -qaE "$lib_release" || bad "release $so has no hardware-key constructor (open)"
 done
 for so in $(libs "$dev"); do
   for marker in open_dev meet_code public_test_relay 'relay\.n0\.iroh'; do
@@ -57,6 +61,8 @@ trap 'rm -f "$release_dex" "$dev_dex"' EXIT
 dex "$release" >"$release_dex"
 dex "$dev" >"$dev_dex"
 grep -qa 'dev/firl/domain/FirlMessenger' "$release_dex" || bad "release: can't read its code, so this check is blind"
+# The release opener, with hardware keys (ADR 0060).
+grep -qaF 'dev/firl/app/HardwarePhoneOpener' "$release_dex" || bad "release code lacks its opener (HardwarePhoneOpener)"
 for marker in "${dex_dev[@]}"; do
   if grep -qaF "$marker" "$release_dex"; then bad "release code holds '$marker'"; fi
   grep -qaF "$marker" "$dev_dex" || bad "dev code lacks '$marker': update this check"

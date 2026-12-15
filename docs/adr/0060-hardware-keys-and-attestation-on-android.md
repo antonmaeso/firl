@@ -165,8 +165,7 @@ person sees it, inside the encrypted meeting channel.
     checked; the first real chain must come from a phone (manual cases H3).
   - Clearing the screen lock invalidates the identity key; recovery
     (ADR 0008) is then the way back.
-- Follow-up work: fetch and hand in the revocation list (K130); a release
-  flavor that uses `KeyPolicy.RELEASE` (K132, roadmap 3.3); prompt before
+- Follow-up work: fetch and hand in the revocation list (K130); prompt before
   Confirm rather than after (K134); GrapheneOS boot keys; Apple App Attest
   behind `Verifier` (Phase 9).
 
@@ -185,3 +184,5 @@ person sees it, inside the encrypted meeting channel.
 - Also: ADR 0002, 0003, 0019, 0045; PLAN.md 3.2–3.4; ROADMAP 3.1;
   `docs/known-issues.md` (K26, K90, K130–K135); `docs/manual-testing.md`
   (H cases); `docs/threat-model.md`.
+- The release flavour (ADR 0070) uses `KeyPolicy.RELEASE` through
+  `HardwarePhoneOpener` (K132 closed when the two were merged).
