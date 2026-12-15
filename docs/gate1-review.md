@@ -1,8 +1,10 @@
 # Gate 1 review: decided rules, their code and their tests
 
 **Status:** prepared 2026-12-14 for the Phase 1 review (`docs/ROADMAP.md` §4,
-Gate 1). It reports what was found; ticking the Gate 1 boxes is the user's
-call. Test names below are real test functions (Rust `fn`, Kotlin `fun`),
+Gate 1); the user accepted every recommendation below on 2026-12-14, and the
+fixes were made on 2026-12-15 (see "What was done after the review" at the
+end; the tables above it are as reviewed, with the changed rows noted). It
+reports what was found; ticking the Gate 1 boxes is the user's call. Test names below are real test functions (Rust `fn`, Kotlin `fun`),
 checked by grepping the tree on this date.
 
 ## Gate 1 checklist status
@@ -31,9 +33,9 @@ later; **n/a** = a decision about process or tools, not a rule in code.
 | 15.4 | vodozemac; group sessions rotate after 100 messages or 7 days and on every membership change (ADR 0004, 0024) | `firl-engine::sessions` (`ROTATE_AFTER_MESSAGES`, `ROTATE_AFTER_SECS`) | `sessions_rotate_after_100_messages_or_7_days`, `a_removed_member_cant_read_new_messages`, `a_removed_member_cant_decrypt_new_messages`, `someone_who_left_cant_decrypt_new_messages`, `nobody_gets_a_key_reshared_after_leaving_the_readers`, `a_thief_with_the_old_phone_cant_read_after_recovery` | tested |
 | 15.5 | One device per person; a new phone is a key rotation (ADR 0006) | One P-256 identity key per person (`firl-types`, `firl-protocol`); `KeyRotation` in `firl-rules` | `the_recovery_key_moves_a_member_to_a_new_key`, `a_moved_key_cannot_be_added_back`, `lose_a_phone_recover_and_keep_chatting_in_every_group` | tested |
 | 15.6a | Recovery with the QR / 24 words (ADR 0008, 0023) | `firl-crypto::recovery`; rotation in `firl-rules`; hand-over in `firl-prototype::sim` | `words_match_the_bip39_vectors`, `derived_key_never_changes`, `qr_round_trips_and_damage_is_caught`, `debug_never_shows_the_secret`, `wrong_words_recover_nothing`, `someone_elses_words_move_that_person_not_you`, `lose_a_phone_recover_and_keep_chatting_in_every_group` | tested (simulator; not in `firl-node`, K71) |
-| 15.6b | Social recovery: 3 of 5 chosen friends, in person, 48 h wait the old key can cancel | `firl-protocol` (`MIN_RECOVERY_FRIENDS`, `SOCIAL_RECOVERY_DELAY_SECS`), `firl-rules` (`Authority::Friends`) | `rotation_with_too_few_friends_is_rejected`, `rotation_with_a_friend_counted_twice_is_rejected`, `friends_rotation_waits_48_hours`, `friends_need_to_wait_48_hours`, `the_old_key_can_cancel_during_the_wait`, `a_cancel_signed_before_the_move_does_not_count`, `cancel_only_counts_during_the_wait`, `friends_who_were_not_chosen_have_no_power` | **differs**: any 3 of however many (≥ 3) are chosen, no limit of 5 (K70). The in-person flow is Phase 5 |
+| 15.6b | Social recovery: 3 of 5 chosen friends, in person, 48 h wait the old key can cancel | `firl-protocol` (`MIN_RECOVERY_FRIENDS`, `SOCIAL_RECOVERY_DELAY_SECS`), `firl-rules` (`Authority::Friends`) | `rotation_with_too_few_friends_is_rejected`, `rotation_with_a_friend_counted_twice_is_rejected`, `friends_rotation_waits_48_hours`, `friends_need_to_wait_48_hours`, `the_old_key_can_cancel_during_the_wait`, `a_cancel_signed_before_the_move_does_not_count`, `cancel_only_counts_during_the_wait`, `friends_who_were_not_chosen_have_no_power` | **differs**: any 3 of however many (≥ 3) are chosen, no limit of 5 (K70). The in-person flow is Phase 5. *Since 2026-12-15: tested, a majority of the chosen, at least 3 (ADR 0050)* |
 | 15.6c | One parent alone recovers a supervised child, at once | `firl-rules` (`Authority::Parent`, rank 2) | `a_parent_can_move_their_child_and_nobody_else_can`, `recovery_key_and_parent_rotations_are_immediate` | tested |
-| 15.6d | Recovery brings back identity, contacts, all groups and guardian links | `firl-rules` carry-over; `firl-prototype::sim::recover_from_words` | `contacts_come_back_and_still_count_for_new_groups`, `new_groups_after_recovery_need_no_new_meeting`, `a_recovered_phone_gets_a_group_its_move_reached_later`, `meetings_with_the_old_key_count_for_the_new_one`, `a_child_who_recovered_with_the_words_is_still_supervised_k72` (ignored: fails) | **differs**: guardian links and approvals don't come back for new groups (K72) |
+| 15.6d | Recovery brings back identity, contacts, all groups and guardian links | `firl-rules` carry-over; `firl-prototype::sim::recover_from_words` | `contacts_come_back_and_still_count_for_new_groups`, `new_groups_after_recovery_need_no_new_meeting`, `a_recovered_phone_gets_a_group_its_move_reached_later`, `meetings_with_the_old_key_count_for_the_new_one`, `a_child_who_recovered_with_the_words_is_still_supervised_k72` (ignored: fails) | **differs**: guardian links and approvals don't come back for new groups (K72). *Since 2026-12-15: tested, the K72 test passes (ADR 0051)* |
 | 15.7 | No mailbox; stateless wake-up server; members relay for each other (ADR 0007) | Members relay: `firl-engine::sync`, `firl-node`. Wake-up server: not built | `messages_hop_between_phones_over_bluetooth_without_internet`, `tampered_messages_are_rejected_and_fetched_elsewhere`, `a_phone_that_was_offline_catches_up` | **deferred**: the wake-up server is roadmap 2.4 (members relaying is tested) |
 | 15.8 | Removal by majority vote (more than half of the other members, votes live 7 days); anyone can leave (ADR 0010) | `firl-protocol` (`RemovalVote`, `VOTE_LIFETIME_SECS`), `firl-rules` | `removal_needs_more_than_half_of_the_others`, `concurrent_votes_count_once_synced`, `votes_expire_after_seven_days`, `removal_vote_expires_after_7_days`, `removal_vote_forged_is_rejected`, `voting_against_yourself_is_malformed`, `honest_votes_at_the_posting_time_still_remove`, `anyone_can_leave`, `leaving_a_group_reaches_the_others_and_can_be_undone` | tested (votes not in `firl-node`, K71) |
 | 15.9 | Unfriend is one-sided; the unfriender leaves shared groups (ADR 0005, 0039) | `firl-protocol` (`ContactRevocation`), `firl-rules`, `firl-node::unfriend` | `unfriender_leaves_every_shared_group_and_only_those`, `unfriended_person_added_later_makes_the_unfriender_leave`, `unfriend_cancels_the_meeting_for_future_adds`, `unfriend_forged_by_someone_else_is_rejected`, `removing_a_contact_leaves_the_shared_groups_only`, `a_forged_unfriend_removes_nobody`, `removing_a_contact_reaches_the_other_phone` | tested (open: K1, K31, K34) |
@@ -141,3 +143,35 @@ the user decides.**
 
 Also before the gate (actions, not decisions): measure coverage (K11), and
 check the fuzz targets (1.11) once they land.
+
+## What was done after the review (2026-12-15)
+
+The user accepted all the recommendations above on 2026-12-14. Branch
+`gate1-fixes`, one commit per item; protocol version stays 1 in each ADR.
+
+| # | Decision | Done | ADR | Tests |
+|---|---|---|---|---|
+| K29 | (b) a deterministic bound on future dates | **Stopped, not built.** A bound "relative to the causal past" can't tell a quiet group from a forged date: voiding would void honest chat after any quiet hour, and the workable form (a "trusted time" for time checks, anchored on other members' messages) makes friends' recovery and guardian end dates wait for another member's message in quiet groups (today's `friends_need_to_wait_48_hours` would fail). That cost wasn't in the review, so the user chooses among ADR 0048's options. The engine's 5-minute hold stays. The app's clock warning is K120 | 0048 (proposed) | none yet (listed in the ADR) |
+| K31 | (b) never cut off the excused revocation itself | Done: a revocation whose effect ran at a final action is applied at its own turn; K31 closed | 0049 | `an_excused_revocation_is_never_void_by_its_own_effect_k31` (both orders), `a_stale_unfriend_cannot_undo_an_add_everyone_acknowledged` now requires it applied; the convergence property compares the new state too |
+| K70 | (c) a threshold that grows with the list | Done: a majority of the chosen friends, at least 3 (3 of 5, 4 of 7), for friends-signed moves and revocations; PLAN.md §3.5/§15 updated; K70 closed | 0050 | `social_recovery_needs_a_majority_of_the_chosen_friends_k70` (3 of 7 and 3 of 6 refused, 4 of 7 accepted, …), `three_of_seven_friends_cant_revoke_a_key_but_four_can_k70`, threshold table and property test in `firl-protocol` |
+| K72 | (a) now, (b) as an ADR | (a) done in the simulator: recovery hands back guardian links and approvals that name the old key. (b) proposed: MetCerts that mark a supervised child. K72 narrowed to (b); `firl-node` gets (a) with guardians (K71) | 0051 (part 1 accepted, part 2 proposed) | `a_child_who_recovered_with_the_words_is_still_supervised_k72` un-ignored and passing (also: an approved contact still works, the child's own new group carries the link) |
+| K47 | (fix with ranges or a cap) | Done: the planner plans a bounded window per summary (2,000 per author, 20,000 in all) and the rest window by window in the same sync; the fuzz target's `PLAN_LIMIT` is gone; K47 closed | 0052 | `a_summary_claiming_two_to_the_sixty_messages_is_planned_quickly_k47`, `the_largest_number_is_planned_without_overflow_k47`, `an_honest_long_catch_up_comes_a_window_at_a_time_k47`, fuzz `a_huge_summary_is_planned_quickly` |
+| K7 | (b) keep the bound as a rule, count rounds | Done, with a finding: counting showed the bound **is** reached. Racing removal votes whose cut-offs undo each other have no fixed point (seed 456 of 500 seeded runs; reproduced by a unit test), so (a), a proof, is impossible as the rules stand. Runs that reach it are reported as K7 (excused) rather than failing; K7 stays open for the user to decide whether such cycles need a rule of their own | 0053 | `racing_removals_that_undo_each_other_stop_at_the_round_bound_k7`, `a_history_with_a_cut_off_records_its_replay_rounds`, the convergence property (bound never exceeded), `RunSummary::replay_rounds` in every simulator run |
+| K8 | (a) keep | Recorded in PLAN.md §4; K8 closed | — | existing |
+| K12 | (a) confirm the precise wording | PLAN.md §4 now states the precise rule; K12 closed | — | existing |
+| K1, K16, K34 | (c) with K29; (a) for now; (c) in Phase 5 | Left, as asked; known-issues rows record the decisions. K1 (c) and K16 wait for the user's K29 choice | — | — |
+
+**Gate 1 items after these fixes** (not ticked; the user's call):
+- *All §15 rules implemented and tested*: closer, still **not met**. The two
+  "differs" rows (15.6b, 15.6d) are now tested. Left: ADR 0023's "votes don't
+  carry over to the moved key" has no test (the K72 test now covers a
+  guardian link and approval made with the old key counting for the new
+  one, in a new group); 15.17 coverage isn't measured (K11); three rules are
+  deferred by the roadmap; guardians and votes on real phones are K71.
+- *Property tests and fuzzers clean*: property tests pass (the default 16
+  seeds, and 500 seeded runs with K7 and K34 excused); the fuzz crate's tests
+  pass. A new excused issue (K7, 1 in 500) is the user's to judge; a full
+  10,000-seed run wasn't repeated here.
+- *Threat model draft*: unchanged (done); the K72 row now names its test.
+- *Coverage*: still not measured (K11).
+
