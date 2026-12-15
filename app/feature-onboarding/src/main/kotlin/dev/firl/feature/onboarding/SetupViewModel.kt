@@ -3,6 +3,8 @@ package dev.firl.feature.onboarding
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.RecoveryState
+import dev.firl.domain.RecoveryStatus
 import dev.firl.domain.forPeople
 import dev.firl.domain.relayProblem
 import dev.firl.platform.Settings
@@ -12,18 +14,47 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Where to go once the phone is open. */
+enum class AfterSetup {
+    /** The chats: the usual. */
+    CHATS,
+
+    /** A new phone nobody knows yet: the welcome (name, recovery words). */
+    WELCOME,
+
+    /** A recovery the app forgot the words of: type them again. */
+    RECOVER,
+}
+
 /** What the set-up screen shows. */
 data class SetupState(
     val relayUrl: String = "",
     val opening: Boolean = false,
     val ready: Boolean = false,
+    /** Once [ready]: where to go. */
+    val next: AfterSetup = AfterSetup.CHATS,
     val problem: String? = null,
 )
 
 /**
+ * Where a phone opened just now goes: the welcome until it was done or
+ * skipped (and only while nobody knows this phone: an older install with
+ * friends skips it), the recover screen if a recovery needs its words again.
+ */
+fun afterSetup(recovery: RecoveryStatus, welcomed: Boolean): AfterSetup {
+    val state = recovery.state
+    return when {
+        state is RecoveryState.Recovering && state.needsWords -> AfterSetup.RECOVER
+        state is RecoveryState.Recovering -> AfterSetup.CHATS
+        !welcomed && recovery.canRecover -> AfterSetup.WELCOME
+        else -> AfterSetup.CHATS
+    }
+}
+
+/**
  * Opens this phone through the relay the person chose, or the build's own
  * (dev: a public test relay). Asks only when there is neither, or when
- * opening failed.
+ * opening failed. Then says where to go ([AfterSetup]).
  */
 class SetupViewModel(private val session: PhoneSession, private val settings: Settings) : ViewModel() {
     private val state = MutableStateFlow(SetupState(relayUrl = session.relayFor(settings.relayUrl).orEmpty()))
@@ -49,10 +80,11 @@ class SetupViewModel(private val session: PhoneSession, private val settings: Se
         state.update { it.copy(opening = true, problem = null) }
         viewModelScope.launch {
             try {
-                session.open(relay)
+                val phone = session.open(relay)
                 // The build's own isn't kept: a later build may name another.
                 settings.relayUrl = chosen.takeIf { it != session.defaultRelay }
-                state.update { it.copy(opening = false, ready = true) }
+                val next = afterSetup(phone.recovery(), settings.welcomed)
+                state.update { it.copy(opening = false, ready = true, next = next) }
             } catch (e: Exception) {
                 state.update { it.copy(opening = false, problem = e.forPeople()) }
             }

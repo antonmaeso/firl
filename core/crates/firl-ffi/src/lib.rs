@@ -35,7 +35,10 @@
 //!
 //! ## Logs
 //! Nothing here logs. [`Message`]'s `Debug` leaves out the text; no type here
-//! holds a secret key or a meeting code. (One exception: if the app's
+//! holds a secret key or a meeting code. Recovery words cross this layer
+//! only as [`FirlNode::set_up_recovery`]'s result and as the input of
+//! [`FirlNode::recover`] and [`check_recovery_words`]; they are never kept,
+//! never in an error or a `Debug`. (One exception: if the app's
 //! [`EventListener`] throws, Rust's panic hook prints that exception's
 //! message to stderr.)
 
@@ -56,6 +59,14 @@ use tokio::task::JoinHandle;
 
 /// How often the background work runs.
 const TICK: Duration = Duration::from_secs(2);
+
+/// When the background work first looks in the directory, after starting.
+const DIRECTORY_FIRST: Duration = Duration::from_secs(10);
+
+/// How often it looks in the directory after that (each friend at most
+/// every 6 hours, `firl_node::driver`); every [`DIRECTORY_FIRST`] while a
+/// recovered phone waits for the cards of friends who answered it.
+const DIRECTORY_EVERY: Duration = Duration::from_secs(60);
 
 /// This library's threads, started on first use. If the system can't start
 /// them, opening a phone fails with [`FirlError::CannotStart`] instead of a
@@ -115,6 +126,13 @@ pub enum FirlError {
     /// This phone must first get back its own earlier messages. It's
     /// catching up: try again soon.
     CatchingUp,
+    /// Recovery couldn't be set up or begun: the words aren't valid (a
+    /// typo), this phone isn't new and empty any more, recovery is already
+    /// set up, or there is no directory ([`FirlNode::use_directory`]).
+    RecoveryFailed {
+        /// Why (never the words).
+        reason: String,
+    },
     /// The database or something inside failed. Nothing was sent.
     Failed {
         /// What went wrong.
@@ -131,6 +149,7 @@ impl std::fmt::Display for FirlError {
             FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
             FirlError::OutOfReach { who } => write!(f, "{who}'s phone can't be reached"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
+            FirlError::RecoveryFailed { reason } => write!(f, "recovery failed: {reason}"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
     }
@@ -146,6 +165,7 @@ impl From<NodeError> for FirlError {
             NodeError::UnknownGroup | NodeError::NotAContact => FirlError::NotFound,
             NodeError::Meet(why) => FirlError::MeetingFailed { reason: why.into() },
             NodeError::Behind => FirlError::CatchingUp,
+            NodeError::Recovery(why) => FirlError::RecoveryFailed { reason: why.into() },
             _ => FirlError::Failed { reason },
         }
     }
@@ -402,6 +422,71 @@ pub struct Meeting {
 impl std::fmt::Debug for Meeting {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Meeting({}, {:?})", self.id, self.state)
+    }
+}
+
+/// Where this phone is with recovery (ADR 0008, ADR 0047). A query result
+/// of [`FirlNode::recovery`]; holds no word or key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RecoveryState {
+    /// No recovery words yet: losing this phone loses its identity.
+    NotSetUp,
+    /// Recovery words were made (or typed in a recovery that is over) at
+    /// `since`, unix seconds. They can't be shown again: they aren't kept.
+    SetUp {
+        /// When.
+        since: u64,
+    },
+    /// This phone is recovering an old identity since `since`: friends'
+    /// phones are finding it (their [`Event::ContactAdded`] come one by one).
+    /// Open for 30 days.
+    Recovering {
+        /// When it began, unix seconds.
+        since: u64,
+        /// The app was restarted before any friend's phone answered: type
+        /// the words again ([`FirlNode::recover`]) so they can be answered.
+        needs_words: bool,
+    },
+}
+
+/// Recovery on this phone: [`FirlNode::recovery`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct RecoveryStatus {
+    /// Set up, recovering, or neither.
+    pub state: RecoveryState,
+    /// Could this phone still recover an old identity? Only while nobody
+    /// knows it (no contacts or chats yet).
+    pub can_recover: bool,
+    /// Is a directory in use ([`FirlNode::use_directory`])? Without one a
+    /// recovery can't begin and moved friends aren't found.
+    pub has_directory: bool,
+}
+
+/// How far typed recovery words are ([`check_recovery_words`]). Holds no
+/// word.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct WordsCheck {
+    /// How many words were typed.
+    pub count: u32,
+    /// Which of them (from 1) aren't recovery words (a typo).
+    pub unknown: Vec<u32>,
+    /// Exactly 24 recovery words that add up: a recovery accepts them.
+    pub valid: bool,
+}
+
+/// Checks typed recovery words word by word, for a screen to show while
+/// they're typed: how many, which aren't recovery words, and whether all
+/// 24 add up (their checksum). Case and extra spaces don't matter.
+///
+/// Query, no I/O, keeps nothing; in every build. Can't fail. The words are
+/// a secret: don't log them.
+#[uniffi::export]
+pub fn check_recovery_words(words: String) -> WordsCheck {
+    let c = firl_node::check_recovery_words(&words);
+    WordsCheck {
+        count: c.count as u32,
+        unknown: c.unknown.into_iter().map(|i| i as u32).collect(),
+        valid: c.valid,
     }
 }
 
@@ -885,8 +970,100 @@ impl FirlNode {
         .await;
     }
 
+    /// Makes recovery words for this phone (ADR 0008): 24 words, returned
+    /// once and kept nowhere (only a public recovery key is kept). Show
+    /// them (on a screen no screenshot can take), have them written down,
+    /// then drop them. Friends met from now on can find this phone's
+    /// successor; those met before learn it with the next proofs. Until
+    /// the first meeting, calling it again makes new words that replace
+    /// the old ones (e.g. they weren't written down).
+    ///
+    /// Local command: writes the database on the caller's thread. Errors:
+    /// `RecoveryFailed` (set up already and someone may have the recovery
+    /// key, or this phone is recovering: words can't be replaced then),
+    /// `Failed`.
+    pub fn set_up_recovery(&self) -> Result<Vec<String>, FirlError> {
+        let mut node = self.phone.node();
+        let words = node.set_up_recovery(now())?;
+        Ok(words.split(' ').map(String::from).collect())
+    }
+
+    /// Recovers an old identity on this new phone from its 24 recovery
+    /// words (ADR 0047): this phone's key takes the old one's place, and
+    /// friends' phones find it through the directory, one by one, as they
+    /// come online ([`Event::ContactAdded`] for each, then their chats). Old
+    /// messages aren't recovered. The words are kept in memory only: after a
+    /// restart, [`RecoveryState::Recovering`] says if they're needed again
+    /// (typing them again resumes). A recovery not answered by anyone yet
+    /// can be begun again with other words.
+    ///
+    /// Network command (`suspend`): publishes this phone's moved card, on
+    /// this library's threads (a failed publish is tried again in the
+    /// background). Errors: `RecoveryFailed` (the words aren't valid, this
+    /// phone isn't new and empty, or no [`FirlNode::use_directory`] yet),
+    /// `Failed`. The words are a secret: never in an error.
+    pub async fn recover(&self, words: String) -> Result<(), FirlError> {
+        if !self.phone.has_directory() {
+            return Err(FirlError::RecoveryFailed {
+                reason: "no directory to be found through".into(),
+            });
+        }
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.recover(&words).await?) }).await
+    }
+
+    /// Recovery on this phone: set up or not, recovering, and whether it
+    /// could still recover.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn recovery(&self) -> RecoveryStatus {
+        let node = self.phone.node();
+        let now = now();
+        let state = match (node.recovering_since(), node.recovery_cert()) {
+            (Some(since), _) if node.recovering(now) => RecoveryState::Recovering {
+                since,
+                needs_words: node.recovery_needs_words(now),
+            },
+            (_, Some(cert)) => RecoveryState::SetUp {
+                since: cert.body.created_at,
+            },
+            (_, None) => RecoveryState::NotSetUp,
+        };
+        RecoveryStatus {
+            state,
+            can_recover: node.can_recover(),
+            has_directory: self.phone.has_directory(),
+        }
+    }
+
+    /// Uses the public directory, the Mainline DHT (ADR 0047), to find
+    /// friends who recovered on a new phone, and to be found after a
+    /// recovery here. `bootstrap`: `host:port` of DHT nodes to join
+    /// through (e.g. one on your own relay machine); empty for Mainline's
+    /// usual ones. Call it once, before [`FirlNode::start`]; calling it
+    /// again replaces the directory. [`FirlNode::start`] looks in it about
+    /// every minute, and only for friends who can't be reached (each at most
+    /// every 6 hours).
+    ///
+    /// Local command: returns at once. The DHT client (its own thread and a
+    /// UDP socket) starts on this library's threads, as joining looks up
+    /// the bootstrap nodes' names; [`FirlNode::recovery`]'s `has_directory`
+    /// says when it's ready. If it can't start (no UDP socket), it stays
+    /// false. Nothing is published or looked up yet. Can't fail.
+    pub fn use_directory(&self, bootstrap: Vec<String>) {
+        let phone = self.phone.clone();
+        self.runtime.spawn_blocking(move || {
+            let bootstrap = (!bootstrap.is_empty()).then_some(bootstrap);
+            if let Ok(directory) = firl_node::directory::mainline(bootstrap.as_deref()) {
+                phone.set_directory(directory);
+            }
+        });
+    }
+
     /// Starts the background work (catching up, receiving, retrying,
-    /// sending) and reports changes to `listener`. Calling it again replaces
+    /// sending, and, with [`FirlNode::use_directory`], looking in the
+    /// directory about every minute) and reports changes to `listener`.
+    /// Calling it again replaces
     /// both; events already reported aren't repeated.
     ///
     /// Returns at once; the work runs on this library's threads until
@@ -912,6 +1089,25 @@ impl FirlNode {
             loop {
                 retrying.retry().await;
                 tokio::time::sleep(TICK).await;
+            }
+        }));
+        // The directory (ADR 0047), apart too: a lookup can take a while.
+        // First after the retries had a moment to reach everyone, so only
+        // friends really out of reach are looked up.
+        let finding = self.phone.clone();
+        background.push(self.runtime.spawn(async move {
+            tokio::time::sleep(DIRECTORY_FIRST).await;
+            loop {
+                finding.directory_round(false).await;
+                // Someone handed this recovered phone its old key: their
+                // card is due any moment, so look again soon.
+                let soon = !finding.node().waiting().is_empty();
+                let wait = if soon {
+                    DIRECTORY_FIRST
+                } else {
+                    DIRECTORY_EVERY
+                };
+                tokio::time::sleep(wait).await;
             }
         }));
         let phone = self.phone.clone();

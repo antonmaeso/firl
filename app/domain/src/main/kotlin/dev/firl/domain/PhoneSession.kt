@@ -47,6 +47,7 @@ fun Throwable.forPeople(): String = when (this) {
         FirlProblem.Kind.OUT_OF_REACH -> "$reason's phone can't be reached right now. Try again when it's online"
         FirlProblem.Kind.MEETING_FAILED -> "Meeting failed: $reason"
         FirlProblem.Kind.CATCHING_UP -> "Catching up, try again in a moment"
+        FirlProblem.Kind.RECOVERY_FAILED -> recoveryProblem(reason)
         FirlProblem.Kind.FAILED -> "Something went wrong: $reason"
     }
     else -> "Something went wrong: ${message ?: javaClass.simpleName}"
@@ -55,3 +56,12 @@ fun Throwable.forPeople(): String = when (this) {
 /** Why [url] can't be a relay, for a person to read; null if it can. */
 fun relayProblem(url: String): String? =
     if (url.startsWith("http://") || url.startsWith("https://")) null else "The relay starts with http:// or https://"
+
+/** What a person reads when recovery failed for [reason] (the core's, in English). */
+private fun recoveryProblem(reason: String): String = when {
+    "valid recovery words" in reason -> "Those words don't add up. Check each one for a typo"
+    "new, empty phone" in reason -> "This phone already has its own friends or chats: recover on a new phone"
+    "already set up" in reason -> "Recovery is already set up on this phone"
+    "directory" in reason -> "Recovery can't start: no connection to the directory. Try again later"
+    else -> "Recovery failed: $reason"
+}

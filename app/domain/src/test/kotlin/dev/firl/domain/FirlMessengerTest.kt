@@ -3,6 +3,7 @@ package dev.firl.domain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.CoroutineStart
@@ -19,6 +20,9 @@ import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
+import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
+import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
 
@@ -111,6 +115,24 @@ private class FakeNode : FirlNodeInterface {
     override suspend fun stop() = Unit
     override suspend fun catchUp() {
         calls += "catch up"
+    }
+    var directory: List<String>? = null
+    var recovery = CoreRecoveryStatus(CoreRecoveryState.NotSetUp, true, false)
+    override fun useDirectory(bootstrap: List<String>) {
+        refuse?.let { throw it }
+        directory = bootstrap
+        recovery = recovery.copy(hasDirectory = true)
+    }
+    override fun recovery() = recovery
+    override fun setUpRecovery(): List<String> {
+        if (recovery.state != CoreRecoveryState.NotSetUp) throw FirlException.RecoveryFailed("recovery is already set up")
+        recovery = recovery.copy(state = CoreRecoveryState.SetUp(5uL))
+        return List(24) { "word$it" }
+    }
+    override suspend fun recover(words: String) {
+        refuse?.let { throw it }
+        calls += "recover ${words.split(" ").size} words"
+        recovery = recovery.copy(state = CoreRecoveryState.Recovering(6uL, false))
     }
 }
 
@@ -252,6 +274,44 @@ class FirlMessengerTest {
         assertEquals(Person("bb", "contact-bb", false), m.whoseCode(" their-code "))
         val p = assertFailsWith<FirlProblem> { m.whoseCode("other") }
         assertEquals(FirlProblem.Kind.MEETING_FAILED, p.kind)
+    }
+
+    @Test
+    fun recoveryReachesTheCore() = runTest {
+        val node = FakeNode()
+        val m = FirlMessenger(node, directory = listOf("192.168.1.50:6881"))
+        assertEquals(listOf("192.168.1.50:6881"), node.directory, "the directory is set up when opened")
+        assertEquals(RecoveryStatus(RecoveryState.NotSetUp, canRecover = true, hasDirectory = true), m.recovery())
+        val words = m.setUpRecovery()
+        assertEquals(24, words.words.size)
+        // 🔒 The words stay out of logs.
+        assertEquals("RecoveryWords(24 words)", words.toString())
+        assertEquals(RecoveryState.SetUp(5), m.recovery().state)
+        val again = assertFailsWith<FirlProblem> { m.setUpRecovery() }
+        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, again.kind)
+        assertEquals("Recovery is already set up on this phone", again.forPeople())
+        m.recover(words.words.joinToString(" "))
+        assertEquals("recover 24 words", node.calls.last())
+        assertEquals(RecoveryState.Recovering(6, needsWords = false), m.recovery().state)
+        node.refuse = FirlException.RecoveryFailed("those aren't valid recovery words")
+        val typo = assertFailsWith<FirlProblem> { m.recover("abandon") }
+        assertEquals("Those words don't add up. Check each one for a typo", typo.forPeople())
+        node.refuse = FirlException.RecoveryFailed("recover on a new, empty phone")
+        assertTrue("new phone" in assertFailsWith<FirlProblem> { m.recover("abandon") }.forPeople())
+    }
+
+    @Test
+    fun withoutADirectoryThePhoneStillOpens() {
+        val node = FakeNode().apply { refuse = FirlException.CannotStart("no UDP") }
+        val m = FirlMessenger(node)
+        assertEquals(false, m.recovery().hasDirectory)
+        assertEquals(null, FakeNode().also { FirlMessenger(it, directory = null) }.directory, "none asked for")
+    }
+
+    @Test
+    fun typedWordsAreCheckedByTheCore() {
+        val m = FirlMessenger(FakeNode(), checkWords = { CoreWordsCheck(it.split(" ").size.toUInt(), listOf(2u), false) })
+        assertEquals(WordsCheck(3, listOf(2), false), m.checkRecoveryWords("a b c"))
     }
 
     @Test

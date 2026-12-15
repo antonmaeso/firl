@@ -129,12 +129,13 @@ Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi
 
 `python3 scripts/phone-tests.py` does B1, B3 and B5 on the two phones by
 itself, and with `--all` also B4, B6, B8–B10, B14 and B16 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
-B10 with this computer as the third person). Left for people: the camera (B2),
+B10 with this computer as the third person), and O3 and O6 (`--only recovery`: it reads the words from the screen's
+accessibility tree, which `FLAG_SECURE` doesn't hide). Left for people: the camera (B2),
 mobile data (B7), B11, and how it feels.
 
 | # | Steps | Expected |
 |---|---|---|
-| B1 | Install on A and B, open firl | No question about a relay; **You** shows the public test relay. Chats screen: "You are me · 0 contacts" |
+| B1 | Install on A and B, open firl; on the welcome **Skip**, then **Later** | No question about a relay; **You** shows the public test relay. Chats screen: "You are me · 0 contacts" |
 | B2 | A and B: **Meet someone**, **Use a code instead**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code" and about how long is left, then both "Met contact-…"; the chats screen says 1 contact |
 | B3 | Same as B2, but copy A's code and paste it on B (e.g. through a note app), and back | Same result |
 | B4 🔒 | On B, take a code A showed more than 2 minutes ago (a screenshot) | "Meeting failed"; no contact |
@@ -173,6 +174,32 @@ mobile data (B7), B11, and how it feels.
 | B37 | Three phones in a chat, C in airplane mode. A writes, then taps the message | A's bubble is **maroon with a gold edge** ("Delivered to 1 of 2"). The sheet lists B under "Delivered to" and C under "Not delivered yet", and says delivered isn't read. Tapping B's or C's messages opens nothing |
 | B38 | A, offline, writes a message, taps it and chooses **Remove** | It disappears and is never sent (B never gets it once A is back online) |
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
+
+---
+
+## Welcome and recovery in the app (roadmap 3.2, ADR 0062)
+
+Dev build on real phones (`docs/running.md` §5), A and B online. "Fresh" means
+uninstalled and installed again (or **Settings > Apps > firl > Storage > Clear
+storage**). The recovery cases use the public Mainline DHT, so the phones need
+the internet (UDP); write down which network each case ran on.
+
+| # | Steps | Expected |
+|---|---|---|
+| O1 | Fresh A: open firl. Type `Sam`, **Next**, then **Later**. Look at **You**; close firl from recents and open it again | Welcome, then "Recovery words" with **Show my words** and **Later**; then the chats. **You** shows "Sam", "On this phone only. Others see contact-… until they name you", and under **Recovery** "Set up recovery words: Not set up". Reopening goes straight to the chats |
+| O2 🔒 | Fresh A: **Skip**, **Show my words**. Try a screenshot (power + volume down), a screen recording, and look at A in the recent apps | 24 numbered words. The screenshot is refused or black, the recording black, and the recent apps show a blank card |
+| O3 | Continue O2: write the words down, **I wrote them down**; answer the first word wrongly; **See the words again**; **I wrote them down**; answer all three | "That isn't word N. Look at your paper again"; the same words again; the check starts over with the same three numbers; then "Recovery is set up", **Done** goes to the chats. **You**: "Recovery words: Set up today …" and **Make new words** (nobody met yet) |
+| O4 | Fresh A: **Skip**, **Show my words**, then swipe firl away before **I wrote them down**; open it again | The welcome again; **Show my words** gives **other** words (the first ones were never checked, nobody has them) |
+| O5 🔒 | After O3, meet B (T1, T2). Look at **You** > **Recovery** | No **Make new words** any more; "Lost phone? Recover: On a new phone: this one has friends or chats of its own", which opens nothing |
+| O6 🔒 | A with words set up (O3) **before** meeting B, a chat with B with messages. Uninstall firl on A and install it again (or use a third phone). On the welcome tap **Had firl on a phone you lost? Recover**; type the 24 words; **Start recovering**, **Done**. Open firl on B | Each word goes into the numbered list as you type a space; "All 24 words add up"; "Recovering". Within about 2 minutes with both online: A's chats screen says 1 contact, B keeps A's name and still has 1 contact, the old chat comes back on A with the old messages locked, and new messages go both ways |
+| O7 🔒 | On the Recover screen: type a word with a typo, then swap two words of a correct list | "Word N isn't a recovery word: check its spelling" and the word stays in the field; with all 24 typed "The words don't add up: …" and no **Start recovering**; tapping a word puts it back in the field to change it |
+| O8 | As O6, but B in airplane mode. After **Done** on A, swipe firl away on A and open it again; then B back online | A opens on the Recover screen: "firl was closed before any friend found this phone. Type your 24 words again …"; after typing them, B finds A as in O6. **You** on A said "Recovering … Type your words again" before |
+| O9 | As O6, but with firl swiped away on B the whole time (don't open it) | B finds A within about 15 minutes, in the background (catch-up, ADR 0041); B gets a notification once A writes |
+| O10 🔒 | A fresh phone recovers with 24 valid words nobody uses (another fresh install's, from O2) | "Recovering", but nobody finds it, and B (who never met that identity) changes nothing |
+| O11 🔒 | On a computer, `adb logcat` during O3 and O6; afterwards search it for two of the words | Neither word appears anywhere |
+| O12 🔒 | On the words and Recover screens, look at the keyboard while typing; then in a notes app type the first letters of one of the words | No suggestions on firl's word fields; the notes app doesn't suggest the word (the keyboard didn't learn it) |
+| O13 | **You**: tap the name card, change the name, **Save**; then empty it and **Save** | The new name at once and after a restart; empty shows "contact-…" and "What others see until people have names" again |
+| O14 | Repeat O6 with both phones on mobile data only (Wi-Fi off) | Same as O6 (some mobile networks block UDP: then note it, it's K142) |
 
 ---
 

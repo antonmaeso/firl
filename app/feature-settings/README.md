@@ -1,24 +1,25 @@
 # :feature-settings
 
-> About this phone's owner, and the settings there are so far.
+> About this phone's owner, their recovery, and the settings there are so far.
 
 **Consensus-critical:** no (an app module: every rule is in the Rust core)
 
 ## Purpose
-The You tab. Recovery words, notifications and deleting the identity come with Phase 3.
+The You tab (roadmap 3.2, screen 8). Notifications and deleting the identity come later in Phase 3.
 
 ## Responsibilities
-- `YouScreen` + `YouViewModel`: the name others see, how many people were met, and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts.
+- `YouScreen` + `YouViewModel`: the name given at the welcome (kept on this phone only, can be changed; the name others see is shown with it), how many people were met, and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts.
+- **Recovery** (ADR 0062): set up the words if not yet; once set up, that they can't be shown again (firl doesn't keep them), and **Make new words** while nobody has met this phone; while recovering, since when and how many friends found it, and **Type your words again** if needed; **Lost phone? Recover** on a phone nobody knows (else it says to use a new phone); a warning when there is no directory.
 
 **Not responsible for:**
 - Opening the phone with the relay (`:feature-onboarding`), restarting the app (`:app`).
 - Meeting, the list of people, moving between screens (`:app`).
 
 ## Public API
-`YouScreen(model, onMeet, onPeople, onRestart)`, `YouViewModel(messenger, session, settings)` (`chooseAppearance(choice)`), `YouState`.
+`YouScreen(model, onMeet, onPeople, onRestart, onRecoveryWords, onRecover)`, `YouViewModel(messenger, session, settings)` (`chooseAppearance(choice)`, `editName`, `nameChanged`, `saveName`, `keepName`), `YouState` (with `ownName`, `recovery`).
 
 ## Commands / events
-No commands. Listens to every `Change`.
+Query: `Messenger.recovery()`. Commands: none in the core (the name and relay are settings). Listens to every `Change`.
 
 ## Ports
 - **Uses:** `Messenger`, `PhoneSession` (`:domain`), `Settings` (`:platform-api`).
@@ -30,6 +31,7 @@ No commands. Listens to every `Change`.
 
 ## Invariants & security guarantees
 - Says that the dev build's keys are test keys.
+- Never shows recovery words: they aren't kept (`recoveryIsShownAsItIs`).
 - Never shows a key, only the short name made from its first bytes.
 - No Android imports, no other feature (`:architecture-tests`).
 
@@ -41,5 +43,5 @@ Errors are shown with `forPeople()`; what was read before stays.
 - Run: `cd app && ./gradlew :feature-settings:test`.
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/meeting.md`.
-- ADRs: 0033, 0036, 0040.
+- Flows: `docs/architecture/flows/meeting.md`, `onboarding.md`, `recovery-qr.md`.
+- ADRs: 0033, 0036, 0040, 0062.

@@ -6,21 +6,40 @@ import kotlinx.coroutines.flow.map
 import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.checkRecoveryWords
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
+import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
+import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
+import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 
 /**
  * [Messenger] over the real core. Built against the dev library: meeting by
  * pasted or scanned code is dev-only (ADR 0033); meeting by touch (ADR 0045)
  * is in every build.
+ *
+ * [directory]: DHT nodes (`host:port`) to join the directory through (ADR
+ * 0047), empty for the usual ones, null for none (then recovery can't
+ * begin and friends who moved aren't found). Set before the background work
+ * starts. [checkWords] is the core's word check (a function of the library,
+ * replaceable in tests).
  */
-class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
+class FirlMessenger(
+    private val node: FirlNodeInterface,
+    directory: List<String>? = emptyList(),
+    private val checkWords: (String) -> CoreWordsCheck = ::checkRecoveryWords,
+) : Messenger {
+    init {
+        // Without it the phone still works; the You tab says recovery can't start.
+        if (directory != null) runCatching { node.useDirectory(directory) }
+    }
+
     private val events = CoreEvents(node).also { it.start() }
 
     override val changes: Flow<Change> = events.events.map { it.toChange() }
@@ -70,6 +89,16 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override suspend fun cancelMeeting() = node.cancelMeeting()
 
+    override fun recovery(): RecoveryStatus = node.recovery().toDomain()
+
+    override fun setUpRecovery(): RecoveryWords = translate { RecoveryWords(node.setUpRecovery()) }
+
+    override fun checkRecoveryWords(words: String): WordsCheck = checkWords(words).let { c ->
+        WordsCheck(c.count.toInt(), c.unknown.map { it.toInt() }, c.valid)
+    }
+
+    override suspend fun recover(words: String) = translate { node.recover(words) }
+
     override fun meetCode(): String = translate { node.meetCode() }
 
     override fun whoseCode(code: String): Person = translate { node.whoseCode(code.trim()).toDomain() }
@@ -90,8 +119,19 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
     is FirlException.OutOfReach -> FirlProblem(FirlProblem.Kind.OUT_OF_REACH, who)
     is FirlException.MeetingFailed -> FirlProblem(FirlProblem.Kind.MEETING_FAILED, reason)
     is FirlException.CatchingUp -> FirlProblem(FirlProblem.Kind.CATCHING_UP, "catching up")
+    is FirlException.RecoveryFailed -> FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, reason)
     is FirlException.Failed -> FirlProblem(FirlProblem.Kind.FAILED, reason)
 }
+
+internal fun CoreRecoveryStatus.toDomain() = RecoveryStatus(
+    state = when (val s = state) {
+        is CoreRecoveryState.NotSetUp -> RecoveryState.NotSetUp
+        is CoreRecoveryState.SetUp -> RecoveryState.SetUp(s.since.toLong())
+        is CoreRecoveryState.Recovering -> RecoveryState.Recovering(s.since.toLong(), s.needsWords)
+    },
+    canRecover = canRecover,
+    hasDirectory = hasDirectory,
+)
 
 internal fun CorePerson.toDomain() = Person(id = id, name = name, isMe = isMe)
 

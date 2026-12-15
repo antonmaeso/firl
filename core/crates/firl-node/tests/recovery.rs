@@ -560,6 +560,36 @@ fn recovering_needs_valid_words_and_an_empty_phone() {
     // Setting up recovery twice is refused (groups keep the first cert).
     let now = sim.now();
     assert!(sim.d(1).node().set_up_recovery(now).is_err());
+    // A recovering phone keeps the old words, even before anyone answered.
+    block_on(sim.d(n).recover(&words)).unwrap();
+    assert!(sim.d(n).node().set_up_recovery(now).is_err());
+}
+
+/// Words nobody can have yet (no meeting so far) can be made again, e.g.
+/// when the first ones weren't written down; the new ones count.
+#[test]
+fn new_words_replace_unused_ones_until_the_first_meeting() {
+    let mut sim = Sim::new();
+    let (a, first) = sim.phone(true);
+    let now = sim.now();
+    let second = sim.d(a).node().set_up_recovery(now).unwrap().to_string();
+    assert_ne!(first.unwrap(), second);
+    let r = RecoverySecret::from_words(&second).unwrap().public_key();
+    let cert = sim.d(a).node().recovery_cert().cloned().unwrap();
+    assert_eq!(cert.body.recovery, Some(r));
+    sim.phone(true);
+    sim.meet(a, 1);
+    assert!(
+        sim.d(a).node().set_up_recovery(now).is_err(),
+        "Bob has them"
+    );
+    let at_bob = sim
+        .d(1)
+        .node()
+        .contact_recovery(sim.id(a))
+        .cloned()
+        .unwrap();
+    assert_eq!(at_bob.body.recovery, Some(r));
 }
 
 /// Contacts learn each other's recovery keys at the meeting; a phone that
@@ -579,4 +609,97 @@ fn recovery_certs_travel_with_meetings_and_proofs() {
     let _ = sim.d(1).node().set_up_recovery(now).unwrap();
     block_on(sim.d(0).create_group("g", &[sim.id(1), sim.id(2)])).unwrap();
     assert!(sim.d(0).node().contact_recovery(sim.id(1)).is_some());
+}
+
+/// Roadmap 3.2: a new phone that set up its own words at the start (the
+/// app's welcome) can still recover an old identity while nobody knows it;
+/// its own words are replaced by the old ones. Once someone knows it, it
+/// can't.
+#[test]
+fn a_fresh_phone_with_its_own_words_can_still_recover() {
+    let (mut sim, g, words) = friends();
+    sim.lose(0);
+    let (n, own) = sim.phone(true);
+    assert!(own.is_some());
+    assert!(sim.d(n).node().can_recover());
+    block_on(sim.d(n).recover(&words)).unwrap();
+    let r = RecoverySecret::from_words(&words).unwrap().public_key();
+    let cert = sim.d(n).node().recovery_cert().cloned().unwrap();
+    assert_eq!(cert.body.recovery, Some(r), "the old words count now");
+    sim.look();
+    assert!(sim.d(1).node().contact(sim.id(n)).is_some());
+    assert_eq!(sim.status(n, g, sim.id(n)), Some(Status::Active));
+    // Known now: another recovery on it is refused.
+    assert!(!sim.d(n).node().can_recover());
+    let (_, other) = sim.phone(true);
+    assert!(matches!(
+        block_on(sim.d(n).recover(&other.unwrap())),
+        Err(NodeError::Recovery(_))
+    ));
+}
+
+/// After a restart mid-recovery the words are needed again, but only
+/// until a first contact has handed over the old key (the move is kept).
+#[test]
+fn the_words_are_needed_again_after_a_restart_until_someone_answered() {
+    let (mut sim, _, words) = friends();
+    let n = alice_recovers(&mut sim, &words);
+    let now = sim.now();
+    assert_eq!(sim.d(n).node().recovering_since(), Some(now));
+    assert!(!sim.d(n).node().recovery_needs_words(now));
+    sim.restart(n);
+    assert!(
+        sim.d(n).node().recovery_needs_words(now),
+        "secret forgotten"
+    );
+    block_on(sim.d(n).recover(&words)).unwrap();
+    assert!(!sim.d(n).node().recovery_needs_words(now));
+    block_on(sim.d(1).directory_round(true));
+    assert_eq!(sim.d(n).node().moves().len(), 1);
+    sim.restart(n);
+    assert!(
+        !sim.d(n).node().recovery_needs_words(now),
+        "the move is signed and kept"
+    );
+    // Once the recovery is over (30 days), nothing is needed.
+    let later = now + MOVED_CARD_SECS + 1;
+    assert!(!sim.d(n).node().recovering(later));
+    assert!(!sim.d(n).node().recovery_needs_words(later));
+}
+
+/// Typed words are checked word by word, for the recover screen.
+#[test]
+fn typed_words_are_checked_word_by_word() {
+    use firl_node::check_recovery_words;
+    let mut sim = Sim::new();
+    let (_, words) = sim.phone(true);
+    let words = words.unwrap();
+    let all = check_recovery_words(&words);
+    assert_eq!(
+        (all.count, all.unknown.clone(), all.valid),
+        (24, vec![], true)
+    );
+    let shouty = format!("  {}  ", words.to_uppercase().replace(' ', "   "));
+    assert!(
+        check_recovery_words(&shouty).valid,
+        "case and spaces ignored"
+    );
+    let list: Vec<&str> = words.split(' ').collect();
+    let half = check_recovery_words(&list[..12].join(" "));
+    assert_eq!((half.count, half.valid), (12, false));
+    assert!(half.unknown.is_empty());
+    let mut typo = list.clone();
+    typo[4] = "zzzz";
+    typo[9] = "abandonn";
+    let check = check_recovery_words(&typo.join(" "));
+    assert_eq!((check.unknown, check.valid), (vec![5, 10], false));
+    // A word changed for another known one: every word is known, but they
+    // don't add up (all but 1 in 256 such changes are caught).
+    let mut swapped = list.clone();
+    swapped[0] = if list[0] == "zoo" { "abandon" } else { "zoo" };
+    let joined = swapped.join(" ");
+    let check = check_recovery_words(&joined);
+    assert!(check.unknown.is_empty());
+    assert_eq!(check.valid, RecoverySecret::from_words(&joined).is_ok());
+    assert_eq!(check_recovery_words("").count, 0);
 }

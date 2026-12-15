@@ -95,6 +95,27 @@ interface Messenger {
     /** It isn't them (or the emoji differ): the other phone is told, nothing is kept. */
     suspend fun cancelMeeting()
 
+    /** Recovery on this phone: set up or not, recovering, whether it could still recover. */
+    fun recovery(): RecoveryStatus
+
+    /**
+     * Makes this phone's 24 recovery words (ADR 0008), once: they aren't
+     * kept, so they can never be shown again. Show them on a secure screen,
+     * never log them. Throws [FirlProblem] (`RECOVERY_FAILED`) if set up already.
+     */
+    fun setUpRecovery(): RecoveryWords
+
+    /** Checks typed recovery words word by word. Keeps nothing. */
+    fun checkRecoveryWords(words: String): WordsCheck
+
+    /**
+     * Recovers an old identity on this new phone from its 24 [words] (ADR
+     * 0047): friends' phones find it one by one as they come online
+     * ([Change.ContactAdded]). Old messages don't come back. Throws
+     * [FirlProblem] (`RECOVERY_FAILED`): a typo, or this phone isn't new.
+     */
+    suspend fun recover(words: String)
+
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
 

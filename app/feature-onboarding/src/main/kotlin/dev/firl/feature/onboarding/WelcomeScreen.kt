@@ -1,0 +1,97 @@
+package dev.firl.feature.onboarding
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.firl.designsystem.FirlTopBar
+import dev.firl.designsystem.WideButton
+import dev.firl.designsystem.WideOutlinedButton
+import kotlinx.coroutines.Dispatchers
+
+/**
+ * The welcome on a new phone: a name, then recovery words. [onWords] shows
+ * the words, [onRecover] recovers an old identity instead, [onDone] goes to
+ * the chats (words later).
+ */
+@Composable
+fun WelcomeScreen(model: WelcomeViewModel, onWords: () -> Unit, onRecover: () -> Unit, onDone: () -> Unit) {
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
+    LaunchedEffect(ui.done) { if (ui.done) onDone() }
+    Column(Modifier.fillMaxSize()) {
+        when (ui.step) {
+            WelcomeStep.NAME -> FirlTopBar("Welcome", large = true)
+            WelcomeStep.WORDS -> FirlTopBar("Recovery words", onBack = model::back)
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (ui.step) {
+                WelcomeStep.NAME -> NameStep(ui.name, model, onRecover)
+                WelcomeStep.WORDS -> WordsStep(onWords, model::later)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameStep(name: String, model: WelcomeViewModel, onRecover: () -> Unit) {
+    Text(
+        "firl is for people you've met in person: you add friends by touching phones.",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    Text(
+        "What's your name? It stays on this phone: friends give you their own name for you.",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    OutlinedTextField(
+        value = name,
+        onValueChange = model::nameChanged,
+        label = { Text("Your name") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    WideButton("Next", model::next)
+    WideOutlinedButton("Skip", model::skipName)
+    TextButton(onClick = onRecover) { Text("Had firl on a phone you lost? Recover") }
+}
+
+@Composable
+private fun WordsStep(onWords: () -> Unit, onLater: () -> Unit) {
+    Text(
+        "If you lose this phone, 24 recovery words bring your friends and chats back on a new one. " +
+            "Old messages don't come back.",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    Text(
+        "They're shown once and firl doesn't keep them, so have paper and a pen ready. " +
+            "Anyone with them can take over your identity: keep them safe, never type them anywhere else.",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    WideButton("Show my words", onWords)
+    WideOutlinedButton("Later", onLater)
+    Text(
+        "Later: in You, under Recovery.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}

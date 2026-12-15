@@ -32,12 +32,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
+import dev.firl.designsystem.dayOf
+import dev.firl.domain.RecoveryState
+import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
 import kotlinx.coroutines.Dispatchers
 
-/** This phone's owner, and the settings there are so far. [onRestart] starts the app again. */
+/**
+ * This phone's owner, their recovery, and the settings there are so far.
+ * [onRestart] starts the app again; [onRecoveryWords] sets up recovery
+ * words; [onRecover] recovers an old identity ("Lost phone? Recover").
+ */
 @Composable
-fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onRestart: () -> Unit) {
+fun YouScreen(
+    model: YouViewModel,
+    onMeet: () -> Unit,
+    onPeople: () -> Unit,
+    onRestart: () -> Unit,
+    onRecoveryWords: () -> Unit = {},
+    onRecover: () -> Unit = {},
+) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(Unit) { model.refresh() }
@@ -46,7 +60,8 @@ fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onR
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             ProblemText(ui.problem, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             Surface(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                onClick = model::editName,
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp),
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceBright,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -56,10 +71,16 @@ fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onR
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Avatar(ui.name)
+                    Avatar(ui.ownName ?: ui.name)
                     Column {
-                        Text(ui.name, style = MaterialTheme.typography.titleLarge)
-                        Quiet("What others see until people have names")
+                        Text(ui.ownName ?: ui.name, style = MaterialTheme.typography.titleLarge)
+                        Quiet(
+                            if (ui.ownName == null) {
+                                "What others see until people have names"
+                            } else {
+                                "On this phone only. Others see ${ui.name} until they name you"
+                            },
+                        )
                     }
                 }
             }
@@ -75,10 +96,81 @@ fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onR
                 Entry("Relay", "${ui.relay ?: "none"} · $kind", model::editRelay)
                 Entry("Test keys", "Not for real use: they aren't in the phone's secure chip yet")
             }
+            // Last, so the entries above stay where scripts/phone-tests.py finds them.
+            Group("Recovery") {
+                ui.recovery?.let { RecoveryEntries(it, ui.met, onRecoveryWords, onRecover) }
+            }
         }
     }
     ui.editing?.let { RelayDialog(it, ui.relayProblem, model, onRestart) }
+    ui.editingName?.let { NameDialog(it, model) }
 }
+
+/** Recovery on this phone (roadmap 3.2, screen 8): the words, and "Lost phone? Recover". */
+@Composable
+private fun RecoveryEntries(r: RecoveryStatus, met: Int, onRecoveryWords: () -> Unit, onRecover: () -> Unit) {
+    when (val state = r.state) {
+        RecoveryState.NotSetUp -> Entry(
+            "Set up recovery words",
+            "Not set up: if you lose this phone, you lose your friends and chats",
+            onRecoveryWords,
+        )
+        is RecoveryState.SetUp -> {
+            Entry(
+                "Recovery words",
+                "Set up ${onDay(state.sinceSecs)}. firl doesn't keep them, so they can't be shown again: keep your paper safe",
+            )
+            if (r.canRecover) {
+                Entry("Make new words", "Lost the paper? Until you meet someone, new words can replace them", onRecoveryWords)
+            }
+        }
+        is RecoveryState.Recovering -> {
+            val found = if (met == 1) "1 friend" else "$met friends"
+            Entry("Recovering", "Since ${onDay(state.sinceSecs)}: friends' phones find this one as they come online. $found so far")
+            if (state.needsWords) {
+                Entry("Type your words again", "firl was closed before any friend found this phone", onRecover)
+            }
+        }
+    }
+    if (r.canRecover) {
+        Entry("Lost phone? Recover", "Bring back your friends and chats from your 24 words", onRecover)
+    } else if (r.state !is RecoveryState.Recovering) {
+        Entry("Lost phone? Recover", "On a new phone: this one has friends or chats of its own")
+    }
+    if (!r.hasDirectory) {
+        Text(
+            "No connection to the directory: recovery can't start, and friends who moved can't be found",
+            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+/** "today", "yesterday" or "on Mon 3 Dec". */
+private fun onDay(secs: Long): String = when (val day = dayOf(secs)) {
+    "Today", "Yesterday" -> day.lowercase()
+    else -> "on $day"
+}
+
+@Composable
+private fun NameDialog(text: String, model: YouViewModel) = AlertDialog(
+    onDismissRequest = model::keepName,
+    title = { Text("Your name") },
+    text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Kept on this phone only. Friends give you their own name for you.")
+            OutlinedTextField(
+                value = text,
+                onValueChange = model::nameChanged,
+                label = { Text("Your name") },
+                singleLine = true,
+            )
+        }
+    },
+    confirmButton = { TextButton(model::saveName) { Text("Save") } },
+    dismissButton = { TextButton(model::keepName) { Text("Cancel") } },
+)
 
 @Composable
 private fun RelayDialog(text: String, problem: String?, model: YouViewModel, onRestart: () -> Unit) = AlertDialog(

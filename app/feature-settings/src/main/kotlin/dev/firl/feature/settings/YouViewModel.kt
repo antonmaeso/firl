@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.RecoveryStatus
 import dev.firl.domain.forPeople
 import dev.firl.domain.relayProblem
 import dev.firl.platform.Appearance
@@ -31,10 +32,19 @@ data class YouState(
     val relayProblem: String? = null,
     /** Light, dark, or as the phone is set. */
     val appearance: Appearance = Appearance.SYSTEM,
+    /** The name given at the welcome, kept on this phone only; null if none. */
+    val ownName: String? = null,
+    /** Recovery on this phone; null until read. */
+    val recovery: RecoveryStatus? = null,
+    /** The name field while it's being changed. */
+    val editingName: String? = null,
     val problem: String? = null,
 )
 
-/** About this phone's owner; read again whenever anything changes. */
+/**
+ * About this phone's owner, their recovery (roadmap 3.2, screen 8) and the
+ * settings; read again whenever anything changes.
+ */
 class YouViewModel(
     private val messenger: Messenger,
     private val session: PhoneSession,
@@ -63,11 +73,14 @@ class YouViewModel(
             val (name, met, chosen) = withContext(io) {
                 Triple(messenger.me().firstName, messenger.contacts().size, settings.relayUrl?.ifEmpty { null })
             }
+            val recovery = withContext(io) { messenger.recovery() }
             state.value.copy(
                 name = name,
                 met = met,
                 relay = chosen ?: session.defaultRelay,
                 relayIsDefault = chosen == null,
+                ownName = settings.ownName,
+                recovery = recovery,
                 problem = null,
             )
         } catch (e: Exception) {
@@ -80,6 +93,22 @@ class YouViewModel(
         settings.appearance = choice
         state.update { it.copy(appearance = choice) }
     }
+
+    /** Opens the name field. */
+    fun editName() = state.update { it.copy(editingName = it.ownName.orEmpty()) }
+
+    /** The name field changed. */
+    fun nameChanged(text: String) = state.update { it.copy(editingName = text.take(MAX_NAME)) }
+
+    /** Keeps the typed name (blank: none). It stays on this phone. */
+    fun saveName() {
+        val name = state.value.editingName?.trim()?.ifEmpty { null }
+        settings.ownName = name
+        state.update { it.copy(ownName = name, editingName = null) }
+    }
+
+    /** Leaves the name as it is. */
+    fun keepName() = state.update { it.copy(editingName = null) }
 
     /** Opens the relay field: empty means the build's own. */
     fun editRelay() = state.update { it.copy(editing = if (it.relayIsDefault) "" else it.relay.orEmpty(), relayProblem = null) }
@@ -101,5 +130,10 @@ class YouViewModel(
         settings.relayUrl = chosen.takeIf { it != session.defaultRelay }
         keepRelay()
         return (chosen ?: session.defaultRelay) != before
+    }
+
+    private companion object {
+        /** As long as the core keeps names (`firl_node::MAX_NAME_CHARS`). */
+        const val MAX_NAME = 40
     }
 }

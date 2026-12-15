@@ -48,6 +48,7 @@ dependencies {
     implementation(project(":feature-groups"))
     implementation(project(":feature-contacts"))
     implementation(project(":feature-settings"))
+    implementation(project(":feature-recovery"))
     implementation(platform(libs.compose.bom))
     implementation(libs.activity.compose)
     implementation(libs.navigation.compose)

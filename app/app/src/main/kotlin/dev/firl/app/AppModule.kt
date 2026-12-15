@@ -11,6 +11,9 @@ import dev.firl.feature.groups.ChatDetailsViewModel
 import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
+import dev.firl.feature.onboarding.WelcomeViewModel
+import dev.firl.feature.recovery.RecoverViewModel
+import dev.firl.feature.recovery.WordsViewModel
 import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
 import dev.firl.platform.Notifier
@@ -38,6 +41,9 @@ val appModule = module {
     // Screens after set-up only: the phone is open by then.
     factory<Messenger> { get<PhoneSession>().require() }
     viewModel { SetupViewModel(get(), get()) }
+    viewModel { WelcomeViewModel(get()) }
+    viewModel { WordsViewModel(get()) }
+    viewModel { RecoverViewModel(get()) }
     viewModel { ChatsViewModel(get()) }
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }

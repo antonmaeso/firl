@@ -1,6 +1,6 @@
 # :feature-onboarding
 
-> Set-up: which relay to use, then open the phone.
+> Set-up (which relay, then open the phone) and the welcome on a new phone.
 
 **Consensus-critical:** no (an app module: every rule is in the Rust core)
 
@@ -8,17 +8,18 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `SetupScreen` + `SetupViewModel`: relay field (http/https), opens through `PhoneSession`. Opens straight away with the chosen relay or the build's own (ADR 0040); asks only when there is neither or opening failed.
+- `SetupScreen` + `SetupViewModel`: relay field (http/https), opens through `PhoneSession`. Opens straight away with the chosen relay or the build's own (ADR 0040); asks only when there is neither or opening failed. Then says where to go (`afterSetup`, `AfterSetup`): the welcome on a new phone nobody knows until it was done or skipped, the Recover screen when a recovery needs its words again, else the chats.
+- `WelcomeScreen` + `WelcomeViewModel` (roadmap 3.2, screen 1, ADR 0062): a name (kept on this phone only in `Settings.ownName`; no photo yet, K143) or **Skip**; then why the recovery words matter, **Show my words** or **Later**; and "Had firl on a phone you lost? Recover". The words and Recover screens are `:feature-recovery`'s; `:app` moves between them.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
 - Any rule: the core decides.
 
 ## Public API
-`SetupScreen(model, onReady)`, `SetupViewModel(session, settings)`.
+`SetupScreen(model, onReady: (AfterSetup) -> Unit)`, `SetupViewModel(session, settings)`, `afterSetup(recovery, welcomed)`; `WelcomeScreen(model, onWords, onRecover, onDone)`, `WelcomeViewModel(settings)`.
 
 ## Commands / events
-Command: open the phone.
+Command: open the phone. Query: `Messenger.recovery()` (where to go next).
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`), `Settings` (`:platform-api`).
@@ -30,15 +31,16 @@ Command: open the phone.
 
 ## Invariants & security guarantees
 - A relay without `http://`/`https://` is refused before anything opens (`aRelayWithoutSchemeIsRefused`).
+- The welcome shows once, only on a phone nobody knows (`aNewPhoneGoesToTheWelcome`, `wherePhonesGoOnceOpen`); the name never leaves the phone (`theNameIsKeptOnThisPhone`).
 - No Android imports, no other feature (`:architecture-tests`).
 
 ## Errors
 Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
-- `src/test`: ``SetupViewModelTest`` against `FakeMessenger` (`:testing`).
+- `src/test`: `SetupViewModelTest`, `WelcomeViewModelTest` against `FakeMessenger` (`:testing`).
 - Run: `cd app && ./gradlew :feature-onboarding:test`.
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036.
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `onboarding.md`.
+- ADRs: 0033, 0035, 0036, 0062.

@@ -10,9 +10,10 @@ phone to Kotlin as plain objects, `suspend` functions and events (fast track
 B.2, ADR 0035).
 
 ## Responsibilities
-- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events.
-- Runs the background work (catching up, receiving, retrying) on its own
-  threads, and commands to the end even if the waiting coroutine is cancelled.
+- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events, recovery (set up the words, recover from them, status) and the directory it is found through (ADR 0047, ADR 0062).
+- Runs the background work (catching up, receiving, retrying, the directory
+  10 s after starting and then every minute) on its own threads, and
+  commands to the end even if the waiting coroutine is cancelled.
 - Turns keys and group ids into hex text, errors into `FirlException`s.
 
 **Not responsible for:** any rule, encryption or sync (`firl-node` and below);
@@ -56,6 +57,11 @@ threads to the end, even if the coroutine is cancelled).
 | `meeting()` → the meeting by touch, if any | Q | none | all |
 | `confirmMeeting()` → new contact, or none while the other still has to | N | `MeetingFailed`, `Failed` | all |
 | `cancelMeeting()` ("Not them", leaving the screen) | N | none | all |
+| `setUpRecovery()` → the 24 words (once; new ones replace unused ones until the first meeting) | C | `RecoveryFailed`, `Failed` | all |
+| `recover(words)` (a phone nobody knows; publishes its moved card) | N | `RecoveryFailed` (bad words, not a new phone, no directory), `Failed` | all |
+| `recovery()` → `RecoveryStatus` | Q (in memory) | none | all |
+| `useDirectory(bootstrap)` (the Mainline DHT; empty: the usual nodes) | C (returns at once; the client starts on this library's threads) | none (`recovery().hasDirectory` stays false) | all |
+| `checkRecoveryWords(words)` (function) → `WordsCheck` | Q (no I/O) | none | all |
 | `meetCode()` | C (in memory) | `MeetingFailed` | **dev** |
 | `whoseCode(code)` (ADR 0037) | Q | `MeetingFailed` | **dev** |
 | `meet(code)` → new contact or none | N | `MeetingFailed`, `Failed` | **dev** |
@@ -69,6 +75,7 @@ threads to the end, even if the coroutine is cancelled).
 | Enum `Unsent` (`Queued`, `Refused`) | data | | all |
 | Record `Note` (`id`, `by`, `at`, `what`, `place`), enum `What` (`Started`, `Added`, `Left`) | data | | all |
 | Record `Meeting` (`id`, `person`, `emoji`, `state`), record `Emoji` (`symbol`, `name`), enum `MeetingState` (`Comparing`, `WaitingForThem`, `Met`, `Cancelled`, `Expired`) | data; `Debug` leaves out the emoji | | all |
+| Record `RecoveryStatus` (`state`, `canRecover`, `hasDirectory`), enum `RecoveryState` (`NotSetUp`, `SetUp { since }`, `Recovering { since, needsWords }`), record `WordsCheck` (`count`, `unknown`, `valid`) | data; hold no word or key | | all |
 | Enum `Event` (see below) | data | | all |
 | Error `FirlError` → `FirlException` | see Errors | | all |
 
@@ -83,14 +90,16 @@ messages already there when the phone was opened). Events say what to read
 again; they are not a log to rebuild state from.
 
 ## Ports
-- **Uses:** everything through `firl-node` (`host`): software `DeviceSigner`, `Store` (SQLCipher), `Transport` (iroh).
+- **Uses:** everything through `firl-node` (`host`): software `DeviceSigner`, `Store` (SQLCipher), `Transport` (iroh), `Directory` (Mainline DHT, `use_directory`).
 
 ## Depends on / used by
-- **Depends on:** `firl-node` (feature `host`; the meeting handshake through it, `firl-meet`), `firl-types`; external: `uniffi` 0.33 (bindings), `tokio`.
+- **Depends on:** `firl-node` (feature `host`; the meeting handshake through it, `firl-meet`; the Mainline DHT through it, `firl-net-iroh`), `firl-types`; external: `uniffi` 0.33 (bindings), `tokio`; for tests only, `tempfile` and `mainline` (a local DHT).
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
 - Without the `dev` feature there is no way to open a phone or use pasted codes, and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven). A hardware-key constructor comes in Phase 3.
+- 🔒 Recovery words cross this layer only as `setUpRecovery`'s result and as the input of `recover` and `checkRecoveryWords`; they are never kept, and never in an error (`recovery_words_are_made_and_checked`, Kotlin `aNewPhoneRecoversOnlyWithValidWordsAndADirectory`). They are plain strings on both sides (K140).
+- A phone someone knows can't recover, and its words can't be replaced (`aPhoneSomeoneKnowsCantRecover`).
 - 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text (K60).
 - No `unwrap`/`expect` on a path Kotlin can reach. A panic below still doesn't cross into Kotlin: UniFFI catches it (as `InternalException`; this needs the default `panic = "unwind"`), and in this library's threads it becomes `FirlError::Failed`. If the system can't start threads, opening fails with `CannotStart`.
 - A chat the rules don't allow is an error, and no chat appears (`mistakes_are_errors_not_crashes`). Writing in a chat one has left is an error at once, and nothing is kept (`mistakes_are_errors_not_crashes`).
@@ -99,17 +108,18 @@ again; they are not a log to rebuild state from.
 - Uses UniFFI's generated `unsafe` glue, so it can't use the workspace lints that forbid `unsafe`; no hand-written `unsafe`.
 
 ## Errors
-`FirlError` (`FirlException` in Kotlin): `CannotStart`, `NotFound` (also: an id this library didn't give out), `NotAllowed` (the group rules), `MeetingFailed`, `OutOfReach` (`who`: a phone whose answer is needed is off), `CatchingUp` (try again soon), `Failed`. `reason` is for developers, not for users. Which command gives which error: the table above.
+`FirlError` (`FirlException` in Kotlin): `CannotStart`, `NotFound` (also: an id this library didn't give out), `NotAllowed` (the group rules), `MeetingFailed`, `OutOfReach` (`who`: a phone whose answer is needed is off), `CatchingUp` (try again soon), `RecoveryFailed` (bad words, not a new phone, set up already, no directory), `Failed`. `reason` is for developers, not for users. Which command gives which error: the table above.
 
 ## Testing
 - `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`).
+- `tests/recovery.rs` (feature `dev`, roadmap 3.2): words made, replaced until the first meeting, checked word by word; a recovery needs valid words, a directory and an empty phone; 🔒 errors never hold the words; a phone restored from the words is found by a friend's background work through a local Mainline DHT (`mainline::Testnet`) and chats in the old chat (`a_recovered_phone_is_found_by_a_friends_background_work`, about 80 s).
 - `tests/two_phones.rs` (feature `dev`): two phones meet (by code, and by touch with emoji: `two_phones_meet_by_touch_and_chat`), chat, restart; 🔒 "Not them" keeps nothing on either phone (`not_them_keeps_nothing`); mistakes are errors (including leaving twice).
-- `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, and, with `FIRL_TEST_RELAY` set, through a real relay.
+- `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, and, with `FIRL_TEST_RELAY` set, through a real relay; `RecoveryTest`: words, the word check, recovering only with valid words and a directory, the words needed again after a reopen, a known phone can't recover.
 - Run: `cd core && cargo nextest run -p firl-ffi --features dev`, and `scripts/test-ffi.sh` (needs Gradle and Java 17+).
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`.
-- ADRs: 0033, 0035, 0037, 0041, 0045.
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`, `recovery-qr.md`, `onboarding.md`.
+- ADRs: 0033, 0035, 0037, 0041, 0045, 0047, 0062.
 
 ## Review (1.12)
 Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`

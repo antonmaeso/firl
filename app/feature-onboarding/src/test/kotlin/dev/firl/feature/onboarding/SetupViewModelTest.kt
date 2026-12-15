@@ -4,6 +4,8 @@ import dev.firl.domain.FirlProblem
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.RecoveryState
+import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
@@ -15,9 +17,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.extension.RegisterExtension
 
-private class MemorySettings(
+internal class MemorySettings(
     override var relayUrl: String? = null,
     override var appearance: Appearance = Appearance.SYSTEM,
+    override var ownName: String? = null,
+    override var welcomed: Boolean = false,
 ) : Settings
 
 private const val PUBLIC = "https://public.relay.test/"
@@ -90,5 +94,29 @@ class SetupViewModelTest {
         fail = false
         model.open()
         assertTrue(model.ui.value.ready)
+    }
+
+    /** Roadmap 3.2: a new phone gets the welcome once; one known to friends never does. */
+    @Test
+    fun aNewPhoneGoesToTheWelcome() {
+        val settings = MemorySettings("http://pi:3340")
+        assertEquals(AfterSetup.WELCOME, SetupViewModel(PhoneSession { FakeMessenger() }, settings).ui.value.next)
+        settings.welcomed = true
+        assertEquals(AfterSetup.CHATS, SetupViewModel(PhoneSession { FakeMessenger() }, settings).ui.value.next)
+    }
+
+    @Test
+    fun wherePhonesGoOnceOpen() {
+        val new = RecoveryStatus(RecoveryState.NotSetUp, canRecover = true)
+        val known = RecoveryStatus(RecoveryState.SetUp(1), canRecover = false)
+        assertEquals(AfterSetup.WELCOME, afterSetup(new, welcomed = false))
+        assertEquals(AfterSetup.WELCOME, afterSetup(new.copy(state = RecoveryState.SetUp(1)), welcomed = false), "words not checked yet")
+        assertEquals(AfterSetup.CHATS, afterSetup(new, welcomed = true))
+        assertEquals(AfterSetup.CHATS, afterSetup(known, welcomed = false), "an older install with friends")
+        val forgot = RecoveryStatus(RecoveryState.Recovering(1, needsWords = true), canRecover = true)
+        assertEquals(AfterSetup.RECOVER, afterSetup(forgot, welcomed = true))
+        assertEquals(AfterSetup.RECOVER, afterSetup(forgot, welcomed = false))
+        val found = forgot.copy(state = RecoveryState.Recovering(1, needsWords = false))
+        assertEquals(AfterSetup.CHATS, afterSetup(found, welcomed = false))
     }
 }

@@ -145,7 +145,7 @@ only, never in CI and not for every change:**
 | When | Run | Takes about |
 |---|---|---|
 | Before merging a change to meeting, chat, sync or the FFI | `phone-tests.py` (start, meet, chat) | 3 minutes |
-| Before a release, and after a consensus or storage change | `phone-tests.py --all` | 10 minutes |
+| Before a release, and after a consensus or storage change | `phone-tests.py --all` (with recovery through the public DHT) | 15 minutes |
 | Looking into one thing | `phone-tests.py --only <names>` | |
 
 Everything else relies on the tests above, which run in seconds. One of the

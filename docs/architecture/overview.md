@@ -63,8 +63,9 @@ Android modules (`app/`, `docs/PLAN.md` 17.5; dev-only prototype, ADR 0036):
 | `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`) | interfaces to the phone |
 | `:platform-android` | existing | their Android implementations |
 | `:designsystem` | existing | theme, QR code, error line |
-| `:feature-onboarding`, `:feature-meet`, `:feature-chat`, `:feature-groups`, `:feature-contacts`, `:feature-settings` | existing (B.3) | screens + view models |
-| `:feature-guardian`, `:feature-recovery` | planned | |
+| `:feature-onboarding`, `:feature-meet`, `:feature-chat`, `:feature-groups`, `:feature-contacts`, `:feature-settings` | existing (B.3; welcome and recovery settings: roadmap 3.2) | screens + view models |
+| `:feature-recovery` | existing (roadmap 3.2, ADR 0062) | recovery words (shown once, checked back) and the Recover screen |
+| `:feature-guardian` | planned | |
 | `:app` | existing (`dev` flavor only) | Koin wiring, navigation, the core for phones |
 | `:testing`, `:architecture-tests` | existing | test helpers; Konsist module rules |
 

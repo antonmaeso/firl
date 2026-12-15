@@ -220,6 +220,11 @@ impl<T: Transport> Driver<T> {
         *lock(&self.directory) = Some(directory);
     }
 
+    /// Has [`Driver::set_directory`] given it a directory?
+    pub fn has_directory(&self) -> bool {
+        lock(&self.directory).is_some()
+    }
+
     fn dir(&self) -> Option<Arc<dyn Directory>> {
         lock(&self.directory).clone()
     }
