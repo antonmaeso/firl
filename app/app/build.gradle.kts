@@ -47,8 +47,8 @@ android {
     // parts; the dev flavour adds them back here.
     val core = rootDir.resolve("../core/target")
     sourceSets {
-        getByName("dev") { java.srcDir(core.resolve("kotlin")) }
-        getByName("hardware") { java.srcDir(core.resolve("kotlin-release")) }
+        getByName("dev") { kotlin.srcDir(core.resolve("kotlin")) }
+        getByName("hardware") { kotlin.srcDir(core.resolve("kotlin-release")) }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
