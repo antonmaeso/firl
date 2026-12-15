@@ -438,6 +438,10 @@ no NFC, so it can't meet by touch. Stop it with `adb -s emulator-5580 emu kill`.
 scripts/build-android.sh                    # the core for phones + the Kotlin bindings
 FIRL_ANDROID_TARGETS=arm64-v8a scripts/build-android.sh   # phones only (faster)
 ```
+It builds two cores: the dev one and the release one (`hardware` flavour,
+ADR 0070). `FIRL_ANDROID_FLAVOURS=dev scripts/build-android.sh` builds only
+the dev one for phones (faster).
+
 Then open the `app/` folder in Android Studio, pick the `devDebug` variant
 (**Build → Select Build Variant**), plug in a phone and press **Run ▶**. Or
 from a terminal:
@@ -445,6 +449,16 @@ from a terminal:
 cd app && ./gradlew installDevDebug          # every phone plugged in
 ```
 Rebuild with `scripts/build-android.sh` after any change in `core/`.
+
+The **release build** (`hardwareRelease`, app id `dev.firl`, called "firl")
+installs next to the dev one. It can't open a phone until hardware keys
+exist (K150), blocks screenshots, and is signed with the debug key for now
+(K151):
+```bash
+cd app && ./gradlew installHardwareRelease
+```
+CI keeps it as **firl-release-apk** (`app-hardware-release.apk`), next to
+the dev APK below.
 
 ### Without building: the APK from CI
 Every CI run (each push to any branch, `main` included, and each pull

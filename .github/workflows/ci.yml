@@ -105,9 +105,9 @@ jobs:
       - run: scripts/test-ffi.sh
 
   android:
-    name: Android app, dev variant (B.3, ADR 0036)
+    name: Android app, dev and release variants (ADR 0036, 0070)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -124,16 +124,26 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
-      # The core for phones (K27: SQLCipher's OpenSSL cross-compiled by the NDK).
+      # The core for phones, dev and release (K27: SQLCipher's OpenSSL
+      # cross-compiled by the NDK).
       - run: scripts/build-android.sh
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-      - run: ../scripts/with-download-retry.sh ./gradlew --console=plain test konsistTest assembleDevDebug
+      - run: ../scripts/with-download-retry.sh ./gradlew --console=plain test konsistTest assembleDevDebug assembleHardwareRelease
         working-directory: app
+      # Release safety (roadmap 3.3): nothing dev-only in the release APK,
+      # backups off in its merged manifest.
+      - run: scripts/check-release-apk.sh app/app/build/outputs/apk/hardware/release/*.apk app/app/build/outputs/apk/dev/debug/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: firl-dev-apk
           path: app/app/build/outputs/apk/dev/debug/*.apk
+          retention-days: 14
+      # Signed with the debug key until a release key exists (K151).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firl-release-apk
+          path: app/app/build/outputs/apk/hardware/release/*.apk
           retention-days: 14
 
   docs:

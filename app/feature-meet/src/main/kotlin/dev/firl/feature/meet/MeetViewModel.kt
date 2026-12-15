@@ -44,6 +44,8 @@ data class MeetState(
     val problem: String? = null,
     /** Goes up each time the person taps Start touch: NFC listens again from scratch. */
     val touchAttempt: Int = 0,
+    /** This build meets by code too (dev builds only, ADR 0033, 0070). */
+    val byCode: Boolean = false,
 ) {
     val step: MeetStep
         get() = when {
@@ -59,7 +61,8 @@ data class MeetState(
  * show the same emoji, and each person confirms; whoever confirms second
  * completes it for both.
  *
- * Dev builds also meet by code, shown as QR or pasted (ADR 0033): both
+ * Dev builds also meet by code, shown as QR or pasted (ADR 0033), when the
+ * [Messenger] has [Messenger.byCode] (release builds don't, ADR 0070): both
  * phones take each other's code; whoever is second completes it. The core
  * holds one such meeting at a time: a new code cancels a half-finished one,
  * so once this phone took theirs, its own code stays until it expires.
@@ -68,7 +71,10 @@ class MeetViewModel(
     private val messenger: Messenger,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-    private val state = MutableStateFlow(MeetState())
+    /** Meeting by code: null in release builds. */
+    private val byCode = messenger.byCode
+
+    private val state = MutableStateFlow(MeetState(byCode = byCode != null))
 
     /** The screen's state. */
     val ui: StateFlow<MeetState> = state.asStateFlow()
@@ -151,6 +157,7 @@ class MeetViewModel(
     }
 
     private suspend fun newCode(onlyIfOld: Boolean = false) {
+        if (byCode == null) return
         withContext(io) {
             synchronized(making) {
                 // A touch may have made one, and given it away, just now.
@@ -160,7 +167,7 @@ class MeetViewModel(
     }
 
     private fun makeCode(): String? = try {
-        messenger.meetCode().also { code ->
+        byCode?.meetCode()?.also { code ->
             codeAge = 0
             state.update { it.copy(myCode = code) }
         }
@@ -318,6 +325,7 @@ class MeetViewModel(
 
     /** Takes a scanned or pasted code (dev); [waitFor] is always null now. */
     private fun take(code: String, waitFor: Person?) {
+        val byCode = byCode ?: return
         if (state.value.busy) return
         state.update {
             it.copy(
@@ -333,7 +341,7 @@ class MeetViewModel(
         theyFinishedIt = false
         viewModelScope.launch {
             try {
-                val person = messenger.meet(code)
+                val person = byCode.meet(code)
                 state.update { it.copy(busy = false, theirCode = "") }
                 when {
                     theyFinishedIt -> {} // both took at once: already told

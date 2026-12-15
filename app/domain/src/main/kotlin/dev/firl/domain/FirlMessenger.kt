@@ -18,11 +18,12 @@ import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
 
 /**
- * [Messenger] over the real core. Built against the dev library: meeting by
- * pasted or scanned code is dev-only (ADR 0033); meeting by touch (ADR 0045)
- * is in every build.
+ * [Messenger] over the real core. Built against the release library's
+ * bindings (ADR 0070), so it can only call what every build has: meeting by
+ * touch (ADR 0045), contacts, chats. The dev variant passes in [devCodes],
+ * the dev library's meeting by code (ADR 0033); without them [byCode] is null.
  */
-class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
+class FirlMessenger(private val node: FirlNodeInterface, devCodes: DevCodeCalls? = null) : Messenger {
     private val events = CoreEvents(node).also { it.start() }
 
     override val changes: Flow<Change> = events.events.map { it.toChange() }
@@ -74,11 +75,32 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override suspend fun cancelMeeting() = node.cancelMeeting()
 
-    override fun meetCode(): String = translate { node.meetCode() }
+    override val byCode: CodeMeeting? = devCodes?.let(::FirlCodeMeeting)
+}
 
-    override fun whoseCode(code: String): Person = translate { node.whoseCode(code.trim()).toDomain() }
+/**
+ * The dev library's three calls for meeting by code, which the release
+ * library doesn't have (ADR 0033, 0070). Only the dev variant of `:app`
+ * implements it, by calling its `FirlNode`; they may throw `FirlException`.
+ */
+interface DevCodeCalls {
+    /** `FirlNode.meetCode()`. */
+    fun meetCode(): String
 
-    override suspend fun meet(code: String): Person? = translate { node.meet(code.trim())?.toDomain() }
+    /** `FirlNode.whoseCode(code)`. */
+    fun whoseCode(code: String): CorePerson
+
+    /** `FirlNode.meet(code)`. */
+    suspend fun meet(code: String): CorePerson?
+}
+
+/** [CodeMeeting] over the dev library: trims what was pasted, and turns errors into [FirlProblem]s. */
+private class FirlCodeMeeting(private val calls: DevCodeCalls) : CodeMeeting {
+    override fun meetCode(): String = translate { calls.meetCode() }
+
+    override fun whoseCode(code: String): Person = translate { calls.whoseCode(code.trim()).toDomain() }
+
+    override suspend fun meet(code: String): Person? = translate { calls.meet(code.trim())?.toDomain() }
 }
 
 internal inline fun <T> translate(f: () -> T): T = try {

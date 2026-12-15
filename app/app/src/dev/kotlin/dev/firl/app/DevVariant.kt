@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import android.content.Context
+import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.FirlMessenger
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Messenger
@@ -16,14 +17,23 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNode
+import uniffi.firl_ffi.Person
 import uniffi.firl_ffi.publicTestRelay
+
+/**
+ * Dev only (ADR 0033, 0070): screenshots stay possible, as the phone tests
+ * read the QR codes in them (`scripts/phone-tests.py`). Release builds
+ * block them.
+ */
+internal const val SECURE_SCREENS = false
 
 /**
  * Dev builds (ADR 0033, 0060): a new install keeps its keys in the Android
  * Keystore like a release build, but may fall back to software keys
  * (emulators) and asks for an unlock only on a phone with a screen lock; an
  * install from before hardware keys keeps its software keys (the `secrets`
- * file) until its data is cleared. Meetings go without attestation.
+ * file) until its data is cleared. Meetings go without attestation, also by
+ * shown, scanned or pasted codes (`DevCodeCalls`, ADR 0070).
  */
 class DevPhoneOpener(
     private val context: Context,
@@ -50,8 +60,17 @@ class DevPhoneOpener(
         } catch (e: IllegalStateException) {
             throw FirlProblem(FirlProblem.Kind.CANNOT_START, e.message.orEmpty())
         }
-        return FirlMessenger(node)
+        return FirlMessenger(node, NodeCodes(node))
     }
+}
+
+/** The dev library's meeting by code, which `:domain` can't call itself (ADR 0070, K61). */
+private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
+    override fun meetCode(): String = node.meetCode()
+
+    override fun whoseCode(code: String): Person = node.whoseCode(code)
+
+    override suspend fun meet(code: String): Person? = node.meet(code)
 }
 
 /** This variant's part of the wiring. */

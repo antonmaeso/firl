@@ -98,6 +98,19 @@ interface Messenger {
     /** It isn't them (or the emoji differ): the other phone is told, nothing is kept. */
     suspend fun cancelMeeting()
 
+    /**
+     * Meeting by a code shown as QR or pasted, or null: only dev builds have
+     * it (ADR 0033, 0070). Release builds meet by touch only.
+     */
+    val byCode: CodeMeeting? get() = null
+}
+
+/**
+ * Meeting by code (ADR 0033): both phones take each other's code; whoever is
+ * second completes it. **Dev builds only:** the release library has none of
+ * it (ADR 0070), so a release app's [Messenger.byCode] is null.
+ */
+interface CodeMeeting {
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
 

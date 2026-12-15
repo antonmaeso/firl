@@ -12,6 +12,13 @@ android {
         version = release(37) { minorApiLevel = 1 }
     }
     defaultConfig { minSdk = 28 }
+    // The app's flavours (ADR 0070): only `dev` has the screen for meeting by
+    // code (src/dev); `hardware`, the release one, has an empty one.
+    flavorDimensions += "keys"
+    productFlavors {
+        create("dev") { dimension = "keys" }
+        create("hardware") { dimension = "keys" }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

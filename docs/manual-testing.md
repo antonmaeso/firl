@@ -194,6 +194,22 @@ mobile data (B7), B11, and how it feels.
 | B38 | A, offline, writes a message, taps it and chooses **Remove** | It disappears and is never sent (B never gets it once A is back online) |
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
 
+## Release build on a phone (roadmap 3.3, ADR 0070)
+
+The release APK: **firl-release-apk** from CI, or `cd app && ./gradlew
+installHardwareRelease` (`docs/running.md` §5). It installs next to the dev
+build (app id `dev.firl`). It can't open a phone yet (K150), so these cases
+stop at the set-up screen. One phone is enough.
+
+| # | Steps | Expected |
+|---|---|---|
+| R1 | Install the release APK with `adb install -r app-hardware-release.apk`; open **firl** (not **firl dev**) | Both icons are there, named "firl" and "firl dev". firl opens on the set-up screen with no relay filled in. Typing a relay and starting says "Couldn't start: this build can't keep keys in the phone's hardware yet". No crash |
+| R2 🔒 | In firl (release): take a screenshot (power + volume down); start the phone's screen recorder, then stop it; open Recents | Android refuses the screenshot (or saves a black image); the recording is black where firl is; firl's card in Recents is blank |
+| R3 🔒 | With the phone on a cable: `adb shell dumpsys package dev.firl \| grep -E "flags=\|privateFlags="`, then `adb shell bmgr backupnow dev.firl` | `flags` has no `ALLOW_BACKUP`; `bmgr` says backup isn't allowed for `dev.firl` (or that it has no data to back up), never `Success`. The same for `dev.firl.dev` |
+| R4 | In firl dev: take a screenshot of the meeting screen; then `python3 scripts/phone-tests.py` | The screenshot works (dev builds keep them for the phone tests); the phone tests pass (B1, B3, B5) |
+| R5 🔒 | In firl dev, chat with a unique word (e.g. `zebrafish42`); then `adb logcat -d \| grep -c zebrafish42` | `0`: firl logs no message text |
+| R6 | In firl dev: **Meet someone** | **Use a code instead** is there, and the codes work (B2, B3) |
+
 ---
 
 ## Wake-up server (roadmap 2.4, ADR 0046)

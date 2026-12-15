@@ -30,7 +30,10 @@ data class Message(
     val delivery: Delivery? = null,
     /** For one's own messages not sent yet: why. */
     val unsent: Unsent? = null,
-)
+) {
+    /** 🔒 Leaves out [text]: what people write never goes into a log (K60). */
+    override fun toString() = "Message($id, by=${author.id}, at=$sentAtSecs, delivery=$delivery, unsent=$unsent)"
+}
 
 /**
  * How far a message got: [reached] of the [members] others' phones have it;

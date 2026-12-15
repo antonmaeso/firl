@@ -93,9 +93,9 @@ again; they are not a log to rebuild state from.
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
-- Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven).
+- Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven, and for the test relays' addresses; `scripts/check-release-apk.sh` checks the release APK's library the same way, ADR 0070).
 - 🔒 Every signature from the app's `HardwareKey` is turned into the core's form and checked against its public key before use; a wrong one is `Unavailable`, a locked key `NeedsAuth` (the core tries again later) (`a_phone_with_the_apps_key_meets_chats_and_reopens`, `aKotlinKeyMeetsAndALockedOneWaits`). A key that isn't P-256, or a storage key that isn't 32 bytes, is `CannotStart` (`a_bad_key_or_storage_key_cannot_start`, `aShortStorageKeyCannotStart`).
-- 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text (K60).
+- 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text: the app logs nothing (a Konsist rule) and maps them to `:domain` models whose `toString()` hides it (ADR 0070).
 - No `unwrap`/`expect` on a path Kotlin can reach. A panic below still doesn't cross into Kotlin: UniFFI catches it (as `InternalException`; this needs the default `panic = "unwind"`), and in this library's threads it becomes `FirlError::Failed`. If the system can't start threads, opening fails with `CannotStart`.
 - A chat the rules don't allow is an error, and no chat appears (`mistakes_are_errors_not_crashes`). Writing in a chat one has left is an error at once, and nothing is kept (`mistakes_are_errors_not_crashes`).
 - A message written while the other phone is off is sent in the background and lists them as waiting (`two_phones_meet_chat_and_restart`).
@@ -142,7 +142,7 @@ behind `dev`; typed errors, no panics across the FFI).
   message text; K61 `:domain` calls dev-only items from its main code; K62
   `me`/`contacts`/`chats` can't report a database failure (`chats` leaves
   the chat out); K63 no length limit on message text and names at the FFI,
-  while a frame holds at most 1 MiB.
+  while a frame holds at most 1 MiB. (K60 and K61 were resolved in roadmap 3.3, ADR 0070.)
 - **Small, noted:** a device key that refuses to sign is reported as
   `NotAllowed` (it is `NodeError::Compose`); can't happen with software
   keys. Ids are compared as given (lower-case hex). When the app's listener

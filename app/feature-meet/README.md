@@ -10,7 +10,8 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 ## Responsibilities
 - `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting. While it waits, the code stays and the time left is shown.
 
-- `MeetScreen` opens on the touch screen; QR and paste are behind **Use a code instead**, and come first only on a phone without NFC.
+- `MeetScreen` opens on the touch screen; QR and paste are behind **Use a code instead**, and come first only on a phone without NFC. Only in dev builds: they come when the `Messenger` has `byCode` (ADR 0070).
+- Two flavours, as `:app`'s (ADR 0070): `src/dev` holds the code screen (`Codes`); `src/hardware`, the release one, an empty `Codes`, so a release APK holds none of it. A release phone without NFC says it can't meet.
 - Shows the three steps of meeting by touch (`MeetStep`), as in the mockups (`docs/design/`): touch, confirm, and finish, with who still has to confirm.
 - **Start touch** starts NFC listening again by hand (`touchAttempt`), with a fresh touch unless a meeting is under way. NFC also listens without it, while the screen is shown.
 - By touch: gives a fresh touch (`Messenger.touchOffer`) for every touch, hands theirs to `Messenger.touched`, shows the four emoji with "Is this …?", and only **Confirm** on both phones makes them contacts (`confirmMeeting`); **Not them** cancels on both (`cancelMeeting`). Follows the core's meeting on `MeetingChanged` and every tick.
@@ -24,7 +25,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 `MeetScreen(model, scanner, phoneTouch, onDone)`, `MeetViewModel(messenger)`.
 
 ## Commands / events
-Commands: touchOffer, touched, confirmMeeting, cancelMeeting; meet (dev, by code). Listens to `ContactAdded`, `MetAgain` and `MeetingChanged`.
+Commands: touchOffer, touched, confirmMeeting, cancelMeeting; `byCode.meetCode`/`meet` (dev only). Listens to `ContactAdded`, `MetAgain` and `MeetingChanged`.
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`), `QrScanner`, `PhoneTouch` (`:platform-api`).
@@ -43,6 +44,7 @@ Commands: touchOffer, touched, confirmMeeting, cancelMeeting; meet (dev, by code
 - **Start touch** listens again (`startTouchListensAgain`), but 🔒 keeps the meeting while one is under way (`startTouchKeepsTheCodeWhileAMeetingIsUnderWay`); the next person can touch after a meeting (`theNextPersonCanTouch`).
 - 🔒 While one person is asked about or waited for, a touch by someone else is ignored (`anotherTouchCantSwapThePerson`).
 - A failed code stays in the field and the reason is shown (`aBadCodeIsShown`).
+- 🔒 A release build (no `byCode`) shows and takes no codes, and still meets by touch (`aReleaseBuildHasNoCodes`); a dev build does (`aDevBuildMeetsByCode`). `scripts/check-release-apk.sh` checks that the code screen's texts aren't in a release APK.
 - No Android imports, no other feature (`:architecture-tests`).
 
 ## Errors
@@ -50,8 +52,8 @@ Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
 - `src/test`: ``MeetViewModelTest`` against `FakeMessenger` (`:testing`).
-- Run: `cd app && ./gradlew :feature-meet:test`.
+- Run: `cd app && ./gradlew :feature-meet:test` (both flavours).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036, 0037, 0045.
+- ADRs: 0033, 0035, 0036, 0037, 0045, 0070.

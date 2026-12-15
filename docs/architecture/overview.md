@@ -56,18 +56,18 @@ Servers (no phone runs them)
 | `firl-wake` | existing (roadmap 2.4, ADR 0046) | no | sealed wake-up tokens: a push address sealed to the server's key (HPKE) |
 | `firl-wake-server` | existing (roadmap 2.4, ADR 0046; binary) | no | stateless wake-up server: opens tokens in memory, UnifiedPush and FCM senders, in-memory rate limit, no logs, no storage |
 
-Android modules (`app/`, `docs/PLAN.md` 17.5; dev-only prototype, ADR 0036):
+Android modules (`app/`, `docs/PLAN.md` 17.5; a dev and a release flavour, ADR 0036, 0070):
 
 | Module | Status | Job |
 |---|---|---|
-| `:core-bridge` | existing | generated UniFFI bindings; the core's events as a Flow |
+| `:core-bridge` | existing | compiles against the release core's UniFFI bindings (ADR 0070); the core's events as a Flow |
 | `:domain` | existing | plain models, `Messenger`, `PhoneSession` |
 | `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`, `PhoneTouch`, `Notifier`; `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`, ADR 0060) | interfaces to the phone |
 | `:platform-android` | existing (Keystore identity key and storage key, unlock prompt, ADR 0060) | their Android implementations |
 | `:designsystem` | existing | theme, QR code, error line |
 | `:feature-onboarding`, `:feature-meet`, `:feature-chat`, `:feature-groups`, `:feature-contacts`, `:feature-settings` | existing (B.3) | screens + view models |
 | `:feature-guardian`, `:feature-recovery` | planned | |
-| `:app` | existing (`dev` flavor only) | Koin wiring, navigation, the core for phones |
+| `:app` | existing (flavours `dev` and `hardware`, the release one: ADR 0070) | Koin wiring, navigation, the core for phones |
 | `:testing`, `:architecture-tests` | existing | test helpers; Konsist module rules |
 
 ## Consensus-critical vs local

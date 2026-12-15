@@ -27,6 +27,14 @@ import uniffi.firl_ffi.What as CoreWhat
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
 
+/** The dev library's meeting by code, as the dev variant passes it in. */
+private class FakeCodes : DevCodeCalls {
+    override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
+    override fun meetCode() = "my-code"
+    override fun whoseCode(code: String): CorePerson =
+        if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
+}
+
 /** A core that answers from fixed data and records what it was asked. */
 private class FakeNode : FirlNodeInterface {
     var listener: EventListener? = null
@@ -62,14 +70,11 @@ private class FakeNode : FirlNodeInterface {
         refuse?.let { throw it }
         return chat
     }
-    override fun localAddress(): String? = null
     override fun me() = ME
 
     var key = CoreKeyProtection(CoreKeyLevel.STRONG_BOX, true, "Google (RSA)", null, false)
 
     override fun keyProtection() = key
-    override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
-    override fun meetCode() = "my-code"
     var shown: CoreMeeting? = null
     override fun touchOffer(): ByteArray {
         refuse?.let { throw it }
@@ -89,8 +94,6 @@ private class FakeNode : FirlNodeInterface {
     override suspend fun cancelMeeting() {
         calls += "cancel"
     }
-    override fun whoseCode(code: String): CorePerson =
-        if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
         return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), CoreMessage("m2", ANA, 1_800_000_001uL, null, null, null))
@@ -103,7 +106,6 @@ private class FakeNode : FirlNodeInterface {
         if (contactId != ANA.id) throw FirlException.NotFound()
         removed += contactId
     }
-    override fun reachDirectly(address: String) = Unit
     override fun send(chatId: String, text: String) {
         sent += chatId to text
     }
@@ -228,7 +230,7 @@ class FirlMessengerTest {
 
     @Test
     fun codesAreTrimmedBeforeMeeting() = runTest {
-        val m = FirlMessenger(FakeNode())
+        val m = FirlMessenger(FakeNode(), FakeCodes()).byCode!!
         assertEquals("bb", m.meet("  their-code\n")?.id)
         assertEquals(null, m.meet("other"))
         assertEquals("my-code", m.meetCode())
@@ -267,11 +269,15 @@ class FirlMessengerTest {
 
     @Test
     fun aCodeSaysWhoseItIs() {
-        val m = FirlMessenger(FakeNode())
+        val m = FirlMessenger(FakeNode(), FakeCodes()).byCode!!
         assertEquals(Person("bb", "contact-bb", false), m.whoseCode(" their-code "))
         val p = assertFailsWith<FirlProblem> { m.whoseCode("other") }
         assertEquals(FirlProblem.Kind.MEETING_FAILED, p.kind)
     }
+
+    /** A release build has no meeting by code (ADR 0070, K61). */
+    @Test
+    fun withoutTheDevCallsThereIsNoMeetingByCode() = assertEquals(null, FirlMessenger(FakeNode()).byCode)
 
     @Test
     fun meetingAgainArrivesAsAChange() = assertEquals<Change>(
