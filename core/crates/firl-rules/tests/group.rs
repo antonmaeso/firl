@@ -520,3 +520,62 @@ fn a_backwards_range_is_empty() {
     assert!(group.range(a.pk, 2, 1).is_empty());
     assert!(group.range(a.pk, u64::MAX, 0).is_empty());
 }
+
+/// K7 (ADR 0053): racing removal votes whose cut-offs undo each other.
+/// a, p and y vote q out; y's vote completes it. a and z vote y out; z's
+/// vote, which hadn't seen y's, completes it only once q is gone. With y's
+/// vote applied, q is out and z's vote removes y, which cuts off y's vote;
+/// without it, q stays and z's vote removes nobody, so y's vote counts
+/// again: no set of cut-offs is stable. Returns the group, or `None` when
+/// the entry ids put z's vote first (then it simply removes nobody).
+fn racing_votes(z_at: u64) -> Option<(Group, [Key; 5])> {
+    let [a, y, z, q, p] = [1, 2, 3, 4, 5].map(Key::new);
+    let (g, create) = create(&a, &[&a, &y, &z, &q, &p], "Pizza");
+    let vote = |by: &Key, target: &Key, at: u64| {
+        Body::Vote(RemovalVote::sign(g, by.pk, target.pk, at, by.signer()).unwrap())
+    };
+    let msgs = vec![
+        create,
+        msg(&a, g, 2, &[], 10, vote(&a, &q, 10)),
+        msg(&a, g, 3, &[], 11, vote(&a, &y, 11)),
+        msg(&p, g, 1, &[(&a, 1)], 12, vote(&p, &q, 12)),
+        msg(&y, g, 1, &[(&a, 3), (&p, 1)], 13, vote(&y, &q, 13)),
+        msg(&z, g, 1, &[(&a, 3)], z_at, vote(&z, &y, z_at)),
+    ];
+    let mut group = Group::new(g);
+    for m in &msgs {
+        let _ = group.insert(m.clone());
+    }
+    let order = group.order();
+    let pos = |k| order.iter().position(|x| *x == k).unwrap();
+    (pos((y.pk, 1)) < pos((z.pk, 1))).then_some((group, [a, y, z, q, p]))
+}
+
+#[test]
+fn racing_removals_that_undo_each_other_stop_at_the_round_bound_k7() {
+    let (group, [a, y, z, q, p]) = (20..60)
+        .find_map(racing_votes)
+        .expect("some date puts y's vote first");
+    // There is no fixed point: the replay stops at the bound and keeps
+    // every cut-off it found (ADR 0022, ADR 0053). Deterministic, so every
+    // phone agrees; but y's vote is void although y stays a member: more
+    // was cut off than a fixed point would need (K7).
+    assert_eq!(group.most_replay_rounds(), firl_rules::REPLAY_ROUNDS + 1);
+    assert!(matches!(
+        group.outcome(y.pk, 1),
+        Some(Outcome::Void(Reject::Removed { .. }))
+    ));
+    for k in [&a, &y, &z, &q, &p] {
+        assert!(group.is_active(k.pk));
+    }
+    assert!(group.matches_full_replay());
+    // The same messages in the opposite order give the same outcomes.
+    let mut again = Group::new(group.id());
+    let mut all: Vec<_> = group.envelopes().cloned().collect();
+    all.reverse();
+    for m in all {
+        let _ = again.insert(m);
+    }
+    assert_eq!(again.outcomes_in_order(), group.outcomes_in_order());
+    assert_eq!(again.active_members(), group.active_members());
+}

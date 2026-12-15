@@ -157,10 +157,10 @@ impl State {
 
 /// Above this many rounds the replay stops looking for stable cut-offs and
 /// keeps every cut-off found so far. Part of the rules: every phone stops at
-/// the same round, so they agree either way (ADR 0022, K7, ADR 0053). No
-/// history seen so far needed more than a few; the property tests record the
-/// most any run used ([`Group::most_replay_rounds`]) and fail if it reaches
-/// this bound.
+/// the same round, so they agree either way (ADR 0022, K7, ADR 0053). Racing
+/// removals whose cut-offs undo each other never become stable and stop
+/// here; other histories need a few rounds. The simulator runs record the
+/// most any run used ([`Group::most_replay_rounds`]).
 pub const REPLAY_ROUNDS: usize = 8;
 const ROUNDS: usize = REPLAY_ROUNDS;
 
@@ -331,8 +331,7 @@ impl Group {
 
     /// The most rounds any full replay of this copy needed to find stable
     /// cut-offs (0 if it never replayed). [`REPLAY_ROUNDS`]` + 1` means one
-    /// stopped at the bound (K7, ADR 0053): the property tests require it
-    /// to stay below [`REPLAY_ROUNDS`].
+    /// stopped at the bound (K7, ADR 0053).
     pub fn most_replay_rounds(&self) -> usize {
         self.most_rounds
     }

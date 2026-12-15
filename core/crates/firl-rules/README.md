@@ -121,7 +121,7 @@ should check a message on a copy before sending, so it never sends one that
 would be void.
 
 ## Testing
-- `tests/group.rs` (26): storing, waiting, refusing, void cases, finality,
+- `tests/group.rs` (27; `racing_removals_that_undo_each_other_stop_at_the_round_bound_k7` shows cut-offs with no fixed point, K7): storing, waiting, refusing, void cases, finality,
   times (ADR 0027), malformed numbers (1.11).
 - `tests/incremental.rs` (6 + 1 ignored benchmark): in-order messages
   applied without a replay, late and concurrent messages, guardian links,
@@ -131,8 +131,8 @@ would be void.
 - `tests/convergence.rs` (1 property test, 256 random concurrent histories,
   each delivered in three orders; checks agreement, all-pairs, that no
   unfriended pair ends up together, the state against a full replay
-  after every insert, and that no replay comes near the 8-round bound (K7);
-  plus `replay_rounds_stay_below_the_bound`, a history that needs 2 rounds).
+  after every insert, and that no replay goes past the 8-round bound (K7);
+  plus `a_history_with_a_cut_off_records_its_replay_rounds`).
 - Scenarios with simulated phones: `firl-prototype/tests/rules.rs` (18).
 - Fuzzing (roadmap 1.11): `core/fuzz` feeds decoded messages to `insert`
   (targets `frame`, `sync`, `node_packet`); `docs/testing.md`, "Fuzzing".
