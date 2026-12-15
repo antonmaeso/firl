@@ -15,7 +15,7 @@ use firl_protocol::{encode, to_frame, ProtocolVersion};
 pub type Target = (&'static str, fn(&[u8]));
 
 /// Every target, by name (the names of the `fuzz_targets/` binaries).
-pub const TARGETS: [Target; 9] = [
+pub const TARGETS: [Target; 10] = [
     ("frame", targets::frame),
     ("packet", targets::packet),
     ("sync", targets::sync),
@@ -25,6 +25,7 @@ pub const TARGETS: [Target; 9] = [
     ("direct", targets::direct),
     ("node_packet", targets::node_packet),
     ("store_load", targets::store_load),
+    ("meeting", targets::meeting),
 ];
 
 fn with(prefix: &[u8], bytes: &[u8]) -> Vec<u8> {
@@ -61,6 +62,7 @@ pub fn seeds(name: &str) -> Vec<Vec<u8>> {
         "direct" => direct(w),
         "node_packet" => node_packet(w),
         "store_load" => store_load(w),
+        "meeting" => meeting(),
         _ => Vec::new(),
     }
 }
@@ -180,6 +182,24 @@ fn store_load(w: &World) -> Vec<Vec<u8>> {
             out.push(with(&[ti, ei, 0], v));
             out.push(with(&[ti, ei, 1], k));
         }
+    }
+    out
+}
+
+/// A real touch, and the Hello and Noise frames of a real handshake.
+fn meeting() -> Vec<Vec<u8>> {
+    use firl_meet::{to_frame, Initiator, Msg, Offer, Responder};
+    let a = Offer::new([1; 32], Some("https://relay.test".into()), crate::fixture::NOW, [1; 64]);
+    let b = Offer::new([2; 32], None, crate::fixture::NOW, [2; 64]);
+    let touch = a.touch().to_bytes();
+    let (mut init, hello) = Initiator::start(a, b.touch().clone(), crate::fixture::NOW).unwrap();
+    let mut resp = Responder::new(b, None);
+    let commit = resp.on_hello(&hello, &[1; 32], crate::fixture::NOW).unwrap();
+    let noise1 = init.on_commit(&commit, crate::fixture::NOW).unwrap();
+    let mut out = vec![with(&[0], &touch), with(&[3], &touch)];
+    for m in [&hello, &commit, &noise1, &Msg::Shown] {
+        out.push(with(&[1], &to_frame(m)));
+        out.push(with(&[2], &to_frame(m)));
     }
     out
 }

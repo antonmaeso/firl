@@ -10,7 +10,7 @@ phone to Kotlin as plain objects, `suspend` functions and events (fast track
 B.2, ADR 0035).
 
 ## Responsibilities
-- `FirlNode`: open, meet, contacts, chats, messages, send, events.
+- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events.
 - Runs the background work (catching up, receiving, retrying) on its own
   threads, and commands to the end even if the waiting coroutine is cancelled.
 - Turns keys and group ids into hex text, errors into `FirlException`s.
@@ -51,6 +51,11 @@ threads to the end, even if the coroutine is cancelled).
 | `start(listener)` | returns at once; starts background work | none | all |
 | `catchUp()` | N | `Failed` | all |
 | `stop()` | N | none | all |
+| `touchOffer()` → bytes for the NFC touch (ADR 0045) | C (in memory) | `MeetingFailed` | all |
+| `touched(theirs)` → `Meeting` to show, or none | N | `MeetingFailed`, `Failed` | all |
+| `meeting()` → the meeting by touch, if any | Q | none | all |
+| `confirmMeeting()` → new contact, or none while the other still has to | N | `MeetingFailed`, `Failed` | all |
+| `cancelMeeting()` ("Not them", leaving the screen) | N | none | all |
 | `meetCode()` | C (in memory) | `MeetingFailed` | **dev** |
 | `whoseCode(code)` (ADR 0037) | Q | `MeetingFailed` | **dev** |
 | `meet(code)` → new contact or none | N | `MeetingFailed`, `Failed` | **dev** |
@@ -63,6 +68,7 @@ threads to the end, even if the coroutine is cancelled).
 | Record `Delivery` (`reached` of `members`; `have`, `waiting`) | data | | all |
 | Enum `Unsent` (`Queued`, `Refused`) | data | | all |
 | Record `Note` (`id`, `by`, `at`, `what`, `place`), enum `What` (`Started`, `Added`, `Left`) | data | | all |
+| Record `Meeting` (`id`, `person`, `emoji`, `state`), record `Emoji` (`symbol`, `name`), enum `MeetingState` (`Comparing`, `WaitingForThem`, `Met`, `Cancelled`, `Expired`) | data; `Debug` leaves out the emoji | | all |
 | Enum `Event` (see below) | data | | all |
 | Error `FirlError` → `FirlException` | see Errors | | all |
 
@@ -72,7 +78,7 @@ Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files
 ## Commands / events
 Commands and queries are the methods above; the app reaches the core in no
 other way (no keys, records or sync). `EventListener::on_event` gets `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`,
-`ChatAdded`, `ChatChanged`, `MessageReceived` (once per message, never for
+`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MessageReceived` (once per message, never for
 messages already there when the phone was opened). Events say what to read
 again; they are not a log to rebuild state from.
 
@@ -80,12 +86,12 @@ again; they are not a log to rebuild state from.
 - **Uses:** everything through `firl-node` (`host`): software `DeviceSigner`, `Store` (SQLCipher), `Transport` (iroh).
 
 ## Depends on / used by
-- **Depends on:** `firl-node` (feature `host`), `firl-types`; external: `uniffi` 0.33 (bindings), `tokio`.
+- **Depends on:** `firl-node` (feature `host`; the meeting handshake through it, `firl-meet`), `firl-types`; external: `uniffi` 0.33 (bindings), `tokio`.
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
 - Without the `dev` feature there is no way to open a phone or use pasted codes, and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven). A hardware-key constructor comes in Phase 3.
-- 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. In Kotlin the records are data classes whose `toString()` shows the text (K60).
+- 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text (K60).
 - No `unwrap`/`expect` on a path Kotlin can reach. A panic below still doesn't cross into Kotlin: UniFFI catches it (as `InternalException`; this needs the default `panic = "unwind"`), and in this library's threads it becomes `FirlError::Failed`. If the system can't start threads, opening fails with `CannotStart`.
 - A chat the rules don't allow is an error, and no chat appears (`mistakes_are_errors_not_crashes`). Writing in a chat one has left is an error at once, and nothing is kept (`mistakes_are_errors_not_crashes`).
 - A message written while the other phone is off is sent in the background and lists them as waiting (`two_phones_meet_chat_and_restart`).
@@ -97,13 +103,13 @@ again; they are not a log to rebuild state from.
 
 ## Testing
 - `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`).
-- `tests/two_phones.rs` (feature `dev`): two phones meet, chat, restart; mistakes are errors (including leaving twice).
-- `kotlin-tests/`: the same from Kotlin on this computer, a listener that throws, and, with `FIRL_TEST_RELAY` set, through a real relay.
+- `tests/two_phones.rs` (feature `dev`): two phones meet (by code, and by touch with emoji: `two_phones_meet_by_touch_and_chat`), chat, restart; 🔒 "Not them" keeps nothing on either phone (`not_them_keeps_nothing`); mistakes are errors (including leaving twice).
+- `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, and, with `FIRL_TEST_RELAY` set, through a real relay.
 - Run: `cd core && cargo nextest run -p firl-ffi --features dev`, and `scripts/test-ffi.sh` (needs Gradle and Java 17+).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`.
-- ADRs: 0033, 0035, 0037, 0041.
+- ADRs: 0033, 0035, 0037, 0041, 0045.
 
 ## Review (1.12)
 Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`

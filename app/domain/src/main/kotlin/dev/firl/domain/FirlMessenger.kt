@@ -7,6 +7,8 @@ import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.Meeting as CoreMeeting
+import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.Person as CorePerson
@@ -15,8 +17,8 @@ import uniffi.firl_ffi.What as CoreWhat
 
 /**
  * [Messenger] over the real core. Built against the dev library: meeting by
- * pasted or scanned code is dev-only (ADR 0033), and a release library will
- * bring the real meeting (Phase 3).
+ * pasted or scanned code is dev-only (ADR 0033); meeting by touch (ADR 0045)
+ * is in every build.
  */
 class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
     private val events = CoreEvents(node).also { it.start() }
@@ -58,6 +60,16 @@ class FirlMessenger(private val node: FirlNodeInterface) : Messenger {
 
     override suspend fun catchUp() = translate { node.catchUp() }
 
+    override fun touchOffer(): ByteArray = translate { node.touchOffer() }
+
+    override suspend fun touched(theirs: ByteArray): Meeting? = translate { node.touched(theirs)?.toDomain() }
+
+    override fun meeting(): Meeting? = node.meeting()?.toDomain()
+
+    override suspend fun confirmMeeting(): Person? = translate { node.confirmMeeting()?.toDomain() }
+
+    override suspend fun cancelMeeting() = node.cancelMeeting()
+
     override fun meetCode(): String = translate { node.meetCode() }
 
     override fun whoseCode(code: String): Person = translate { node.whoseCode(code.trim()).toDomain() }
@@ -82,6 +94,19 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
 }
 
 internal fun CorePerson.toDomain() = Person(id = id, name = name, isMe = isMe)
+
+internal fun CoreMeeting.toDomain() = Meeting(
+    id = id.toLong(),
+    person = person.toDomain(),
+    emoji = emoji.map { Emoji(it.symbol, it.name) },
+    state = when (state) {
+        CoreMeetingState.COMPARING -> MeetingState.COMPARING
+        CoreMeetingState.WAITING_FOR_THEM -> MeetingState.WAITING_FOR_THEM
+        CoreMeetingState.MET -> MeetingState.MET
+        CoreMeetingState.CANCELLED -> MeetingState.CANCELLED
+        CoreMeetingState.EXPIRED -> MeetingState.EXPIRED
+    },
+)
 
 internal fun CoreChat.toDomain() = Chat(
     id = id,
@@ -129,4 +154,5 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.ChatAdded -> Change.ChatAdded(chat.toDomain())
     is Event.ChatChanged -> Change.ChatChanged(chatId)
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
+    is Event.MeetingChanged -> Change.MeetingChanged
 }

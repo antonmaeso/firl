@@ -365,5 +365,7 @@ pub(crate) fn load(
         ack_owed: BTreeMap::new(),
         #[cfg(feature = "dev")]
         meeting: None,
+        touch_meeting: None,
+        meetings: 0,
     })
 }

@@ -4,6 +4,7 @@
 //! so two phones asking each other at once can't deadlock. Every command
 //! saves before its packets leave (see [`crate::node`]).
 
+use crate::meeting::{MeetStep, MeetingView};
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
 use firl_ports::{Address, BoxFuture, Inbound, Transport};
@@ -586,6 +587,72 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// Meeting by touch (ADR 0045): the touch gave the other phone's touch.
+    /// If this phone dials, runs the handshake and returns the meeting to
+    /// show (emoji); otherwise `None`, and the other phone's handshake
+    /// brings it here ([`Node::meeting`]).
+    pub async fn touched(&self, theirs: &[u8]) -> Result<Option<MeetingView>, NodeError> {
+        let now = self.now();
+        let Some((to, mut frame)) = self.node().touched(theirs, now)? else {
+            return Ok(None);
+        };
+        loop {
+            let answer = self.meeting_request(&to, frame).await?;
+            let now = self.now();
+            match self.node().meeting_reply(&answer, now)? {
+                MeetStep::Send(next) => frame = next,
+                _ => break,
+            }
+        }
+        let now = self.now();
+        Ok(self.node().meeting(now))
+    }
+
+    async fn meeting_request(&self, to: &Address, frame: Vec<u8>) -> Result<Vec<u8>, NodeError> {
+        self.net
+            .request(to, firl_meet::CALLING.to_vec(), frame)
+            .await
+            .map_err(|_| NodeError::Meet("couldn't reach the other phone: touch again"))
+    }
+
+    /// The owner confirmed the meeting on the screen. Returns the new
+    /// contact once both confirmed; `None` while the other person still
+    /// has to (their confirmation completes it here too). Confirming again
+    /// after a network failure sends it again.
+    pub async fn confirm_meeting(&self) -> Result<Option<Contact>, NodeError> {
+        let now = self.now();
+        let (to, frame, done, out) = self.node().confirm_meeting(now)?;
+        // The meeting's own message first: it carries the Olm Hello, so the
+        // copy in the outbox is dropped once it is answered.
+        let answer = self.meeting_request(&to, frame).await;
+        let step = match answer {
+            Ok(answer) => {
+                let now = self.now();
+                self.node().meeting_reply(&answer, now)
+            }
+            Err(e) if done.is_none() => Err(e),
+            Err(_) => Ok(MeetStep::Waiting),
+        };
+        self.flush(out).await;
+        let met = match step? {
+            MeetStep::Met(contact) => Some(*contact),
+            MeetStep::Cancelled => return Err(NodeError::Meet("the other person cancelled")),
+            _ => done,
+        };
+        if let Some(peer) = met.as_ref().map(Contact::id) {
+            self.deliver_outbox(peer).await;
+        }
+        Ok(met)
+    }
+
+    /// The owner said it isn't them (or left): the other phone is told.
+    pub async fn cancel_meeting(&self) {
+        let cancel = self.node().cancel_meeting();
+        if let Some((to, frame)) = cancel {
+            let _ = self.meeting_request(&to, frame).await;
+        }
+    }
+
     /// Background work, every few seconds: syncs groups contacts poked
     /// about, tries the outbox, posts acknowledgements that came due. A
     /// poker who can't be reached is left to [`Driver::retry`] (K36).
@@ -684,6 +751,13 @@ impl<T: Transport> Driver<T> {
 
 impl<T: Transport> Inbound for Driver<T> {
     fn answer(&self, endpoint: [u8; 32], cert: &[u8], request: &[u8]) -> Option<Vec<u8>> {
+        // A meeting (ADR 0045): the caller is nobody's contact yet.
+        if firl_meet::is_meet_frame(cert) {
+            let now = self.now();
+            // Pairwise messages it queued wait in the outbox; `step` delivers.
+            let (answer, _) = self.node().answer_meeting(endpoint, request, now);
+            return Some(answer);
+        }
         let Some(Packet::Cert(cert)) = unframe(cert) else {
             return None;
         };

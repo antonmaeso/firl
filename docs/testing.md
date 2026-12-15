@@ -58,7 +58,7 @@ FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
 ### Fuzzing (roadmap 1.11)
 Every decoder has a fuzz target in `core/fuzz` (its README lists them):
 records and packets from other phones, sync requests and replies, pasted
-meeting codes, the recovery QR payload and words, keys and signatures, Olm
+meeting codes, NFC touches and meeting-handshake frames (`meeting`), the recovery QR payload and words, keys and signatures, Olm
 and Megolm messages, and a damaged store. No input may make one panic, hang
 (over 10 s) or use over 2 GB. cargo-fuzz needs nightly Rust, once:
 ```bash
@@ -91,6 +91,7 @@ cd core/fuzz && cargo test --release
 ```
 Speed (one CPU, with AddressSanitizer, 2026-12-14): `frame`, `packet`,
 `meet_code` and `recovery` run 500,000 to 1,000,000 inputs a minute;
+`meeting` about 900,000 in a minute (most inputs stop at the frame);
 `crypto`, `direct` and `sync` about 100,000 (signature checks, Olm);
 `store_load` and `node_packet`, which reopen a whole phone for every input,
 about 20,000 and 5,000.

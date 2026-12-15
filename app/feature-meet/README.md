@@ -1,6 +1,6 @@
 # :feature-meet
 
-> Meeting in person (dev: codes swapped by touch, ADR 0037, or shown as QR, scanned or pasted, ADR 0033).
+> Meeting in person: an NFC touch starts the handshake and both compare emoji (ADR 0037, 0045); dev builds can also meet by a code shown as QR, scanned or pasted (ADR 0033).
 
 **Consensus-critical:** no (an app module: every rule is in the Rust core)
 
@@ -12,8 +12,8 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 
 - `MeetScreen` opens on the touch screen; QR and paste are behind **Use a code instead**, and come first only on a phone without NFC.
 - Shows the three steps of meeting by touch (`MeetStep`), as in the mockups (`docs/design/`): touch, confirm, and finish, with who still has to confirm.
-- **Start touch** starts NFC listening again by hand (`touchAttempt`), with a fresh code unless a meeting is under way. NFC also listens without it, while the screen is shown.
-- By touch: gives a fresh code for every touch, asks "Is this …?" and takes their code only after **Confirm**.
+- **Start touch** starts NFC listening again by hand (`touchAttempt`), with a fresh touch unless a meeting is under way. NFC also listens without it, while the screen is shown.
+- By touch: gives a fresh touch (`Messenger.touchOffer`) for every touch, hands theirs to `Messenger.touched`, shows the four emoji with "Is this …?", and only **Confirm** on both phones makes them contacts (`confirmMeeting`); **Not them** cancels on both (`cancelMeeting`). Follows the core's meeting on `MeetingChanged` and every tick.
 
 **Not responsible for:**
 - NFC itself (`PhoneTouch`, `:platform-api`).
@@ -24,7 +24,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 `MeetScreen(model, scanner, phoneTouch, onDone)`, `MeetViewModel(messenger)`.
 
 ## Commands / events
-Command: meet. Listens to `ContactAdded` and `MetAgain`.
+Commands: touchOffer, touched, confirmMeeting, cancelMeeting; meet (dev, by code). Listens to `ContactAdded`, `MetAgain` and `MeetingChanged`.
 
 ## Ports
 - **Uses:** `Messenger` (`:domain`), `QrScanner`, `PhoneTouch` (`:platform-api`).
@@ -39,8 +39,8 @@ Command: meet. Listens to `ContactAdded` and `MetAgain`.
 - Once this phone took their code, its own isn't replaced until it expires: the core holds one meeting at a time, and a new code cancels it (`theCodeStaysWhileTheyStillHaveToTakeIt`). Then both are told to start again (`whenTimeRunsOutBothAreToldToStartAgain`).
 - A finished meeting uses the code up, so a new one is shown for the next person (`aMeetingUsesTheCodeUpSoTheNextPersonGetsANewOne`).
 - Both taking at the same moment still meets (`whenBothTakeAtOnceTheMeetingStillCounts`).
-- 🔒 A touch takes nothing until the person confirms (`aTouchAsksFirst`, `notThemDropsIt`, `askingEndsWithTheCode`).
-- **Start touch** clears the problem and gives a fresh code (`startTouchListensAgainWithAFreshCode`), but 🔒 keeps the code while a meeting is under way (`startTouchKeepsTheCodeWhileAMeetingIsUnderWay`).
+- 🔒 A touch shows the emoji and keeps nothing until both confirm (`aTouchShowsTheEmojiAndAsks`, `theOtherPhonesHandshakeShowsTheEmojiToo`, `confirmingSecondMeetsAtOnce`); **Not them** on either phone ends it (`notThemCancelsIt`, `theirNotThemEndsItHere`); time running out ends it (`aMeetingNotConfirmedInTimeEnds`); a failed confirm can be tried again (`aFailedConfirmCanBeTriedAgain`).
+- **Start touch** listens again (`startTouchListensAgain`), but 🔒 keeps the meeting while one is under way (`startTouchKeepsTheCodeWhileAMeetingIsUnderWay`); the next person can touch after a meeting (`theNextPersonCanTouch`).
 - 🔒 While one person is asked about or waited for, a touch by someone else is ignored (`anotherTouchCantSwapThePerson`).
 - A failed code stays in the field and the reason is shown (`aBadCodeIsShown`).
 - No Android imports, no other feature (`:architecture-tests`).
@@ -54,4 +54,4 @@ Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036, 0037.
+- ADRs: 0033, 0035, 0036, 0037, 0045.

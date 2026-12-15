@@ -18,7 +18,7 @@ App (Android / iPhone)
   feature modules → :domain → :core-bridge        platform adapters (keys, BLE, camera, push)
         │ commands ↓  events ↑  queries (UniFFI)
 Rust core
-  firl-ffi → firl-node (orchestrator)
+  firl-ffi → firl-node (orchestrator) → firl-meet (meeting handshake, ADR 0045)
   adapters:   firl-store-sqlcipher, firl-net-iroh
   engine:     firl-engine (sync, handshake, sessions, recovery)   ← sans-IO
   rules:      firl-rules (policy engine + policies, group state)
@@ -39,7 +39,8 @@ Rust core
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3) | no | `Transport` + `Discovery` adapters |
-| `firl-node` | existing (one phone's state, sync over a `Transport`, dev meeting; fast track A.2) | no | orchestrator, commands/events/queries |
+| `firl-meet` | existing (meeting handshake: NFC touch with key commitment, Noise XX, emoji; roadmap 2.3, ADR 0045) | no | sans-IO meeting state machines, `Card`, emoji |
+| `firl-node` | existing (one phone's state, sync over a `Transport`, meeting by touch and dev meeting by code; fast track A.2) | no | orchestrator, commands/events/queries |
 | `firl-ffi` | existing (prototype API, ADR 0035; fast track B.2) | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
 | `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4) | no | terminal client |

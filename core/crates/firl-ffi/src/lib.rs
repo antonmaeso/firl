@@ -42,6 +42,7 @@
 uniffi::setup_scaffolding!();
 
 use firl_node::driver::Driver;
+use firl_node::meeting::MeetingView;
 use firl_node::notes;
 use firl_node::replica::ComposeError;
 use firl_node::watch::{self, Watcher};
@@ -352,6 +353,86 @@ pub enum Event {
         /// The message.
         message: Message,
     },
+    /// The meeting by touch changed (emoji to show, or the other person
+    /// confirmed or cancelled): read [`FirlNode::meeting`] again.
+    MeetingChanged,
+}
+
+/// One emoji of a meeting, with its name (to say aloud, or for screen
+/// readers).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Emoji {
+    /// The emoji itself.
+    pub symbol: String,
+    /// Its English name.
+    pub name: String,
+}
+
+/// How far a meeting by touch is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MeetingState {
+    /// Both screens show the emoji: compare, then confirm or cancel.
+    Comparing,
+    /// Confirmed here; the other person hasn't yet.
+    WaitingForThem,
+    /// Both confirmed: a contact ([`Event::ContactAdded`] or
+    /// [`Event::MetAgain`] follows).
+    Met,
+    /// One of them said it isn't them.
+    Cancelled,
+    /// Nobody confirmed in time (5 minutes).
+    Expired,
+}
+
+/// A meeting by touch, after the handshake (ADR 0045): who, and the emoji
+/// both screens must show. The emoji are for the screen only: never log
+/// them.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Meeting {
+    /// Changes with every touch (to tell meetings apart).
+    pub id: u64,
+    /// The other person (their name on this phone, or one from their key).
+    pub person: Person,
+    /// The emoji to compare, in order (4).
+    pub emoji: Vec<Emoji>,
+    /// How far it is.
+    pub state: MeetingState,
+}
+
+impl std::fmt::Debug for Meeting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Meeting({}, {:?})", self.id, self.state)
+    }
+}
+
+fn meeting(node: &Node, v: MeetingView) -> Meeting {
+    use firl_node::meeting::MeetingState as S;
+    let mut person = person(node, &v.who);
+    if node.name_of(v.who).is_none() {
+        person.name = v.name;
+    }
+    Meeting {
+        id: v.id,
+        person,
+        emoji: firl_node::meeting::emoji::show(&v.emoji)
+            .iter()
+            .map(|(symbol, name)| Emoji {
+                symbol: symbol.to_string(),
+                name: name.to_string(),
+            })
+            .collect(),
+        state: match v.state {
+            S::Comparing => MeetingState::Comparing,
+            S::WaitingForThem => MeetingState::WaitingForThem,
+            S::Met => MeetingState::Met,
+            S::Cancelled => MeetingState::Cancelled,
+            S::Expired => MeetingState::Expired,
+        },
+    }
+}
+
+fn now() -> u64 {
+    (firl_node::driver::system_clock())()
 }
 
 /// Receives events (a callback the app implements; `start` takes it).
@@ -511,6 +592,7 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
             chat_name: chat_name(node, g, node.group(g)?.name()),
             message: message(node, &node.reached(g), line),
         },
+        watch::Event::MeetingChanged => Event::MeetingChanged,
     })
 }
 
@@ -729,6 +811,78 @@ impl FirlNode {
             true => Ok(()),
             false => Err(FirlError::NotFound),
         }
+    }
+
+    /// What this phone gives in a touch (ADR 0045): a commitment to a
+    /// one-time key, where to reach it, the time. Fresh each time; valid a
+    /// minute, once. Hand it to the touch as it is; don't log it.
+    ///
+    /// Local command (in memory), on the caller's thread: replaces a
+    /// meeting that hasn't reached the emoji. Errors: `MeetingFailed`
+    /// (emoji are being compared: a touch now is refused; or no network
+    /// yet).
+    pub fn touch_offer(&self) -> Result<Vec<u8>, FirlError> {
+        Ok(self.phone.node().touch_offer(now())?)
+    }
+
+    /// The touch gave the other phone's bytes. If this phone dials, runs
+    /// the handshake and returns the meeting to show; otherwise none, and
+    /// [`Event::MeetingChanged`] comes when the other phone's handshake
+    /// arrives.
+    ///
+    /// Network command (`suspend`), on this library's threads. Errors:
+    /// `MeetingFailed` (not a touch, expired, own, a meeting already shown,
+    /// the other phone unreachable, or the handshake was tampered with:
+    /// touch again), `Failed`.
+    pub async fn touched(&self, theirs: Vec<u8>) -> Result<Option<Meeting>, FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            let shown = phone.touched(&theirs).await?;
+            let node = phone.node();
+            Ok(shown.map(|v| meeting(&node, v)))
+        })
+        .await
+    }
+
+    /// The meeting by touch on the screen, if any.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn meeting(&self) -> Option<Meeting> {
+        let node = self.phone.node();
+        node.meeting(now()).map(|v| meeting(&node, v))
+    }
+
+    /// The owner compared the emoji and confirmed: signs and tells the
+    /// other phone. Returns the new contact once both confirmed; none while
+    /// the other still has to (their confirming completes it here too, with
+    /// [`Event::ContactAdded`]). After a network error it can be tapped
+    /// again.
+    ///
+    /// Network command (`suspend`), on this library's threads. Errors:
+    /// `MeetingFailed` (no meeting, cancelled, time ran out, unreachable),
+    /// `Failed`.
+    pub async fn confirm_meeting(&self) -> Result<Option<Person>, FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            let met = phone.confirm_meeting().await?;
+            let node = phone.node();
+            Ok(met.map(|c| person(&node, &c.id())))
+        })
+        .await
+    }
+
+    /// The owner said it isn't them, or left the screen: the other phone is
+    /// told, and nothing is kept.
+    ///
+    /// Network command (`suspend`), on this library's threads. Can't fail
+    /// (an unreachable phone isn't told; its meeting runs out).
+    pub async fn cancel_meeting(&self) {
+        let phone = self.phone.clone();
+        let _ = run(async move {
+            phone.cancel_meeting().await;
+            Ok(())
+        })
+        .await;
     }
 
     /// Starts the background work (catching up, receiving, retrying,

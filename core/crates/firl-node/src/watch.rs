@@ -24,6 +24,9 @@ pub enum Event {
     ChatChanged(GroupId),
     /// Someone else's message that can be read. Once per message.
     MessageReceived(GroupId, ChatLine),
+    /// The meeting by touch changed: emoji to show, the other confirmed or
+    /// cancelled ([`Node::meeting`]). Running out of time is not reported.
+    MeetingChanged,
 }
 
 #[derive(Default, PartialEq)]
@@ -46,6 +49,7 @@ pub struct Watcher {
     /// Everyone met, their last meeting and their name here.
     contacts: BTreeMap<PublicKey, (Meeting, String)>,
     chats: BTreeMap<GroupId, Seen>,
+    meeting: Option<(u64, crate::meeting::MeetingState)>,
 }
 
 impl Watcher {
@@ -55,6 +59,7 @@ impl Watcher {
         let mut w = Watcher {
             contacts: BTreeMap::new(),
             chats: BTreeMap::new(),
+            meeting: None,
         };
         w.changes(node);
         w
@@ -78,6 +83,11 @@ impl Watcher {
                     }
                 }
             }
+        }
+        let meeting = node.meeting_status();
+        if meeting != self.meeting {
+            self.meeting = meeting;
+            events.push(Event::MeetingChanged);
         }
         let gone = |id: &PublicKey| node.contact(*id).is_none();
         let removed: Vec<_> = self.contacts.keys().copied().filter(gone).collect();

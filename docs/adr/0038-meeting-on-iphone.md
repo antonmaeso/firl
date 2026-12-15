@@ -1,6 +1,6 @@
 # ADR 0038: Meeting on iPhone: the iPhone reads, Bluetooth and emoji where touch can't
 
-- **Status:** proposed (2026-12-13; changes ADR 0037 step 2 and PLAN.md §6 once accepted)
+- **Status:** partly accepted (point 4, 2026-12-14); the rest deferred to Phase 9. Point 4 (Noise XX with a key commitment first) is built in ADR 0045; the iPhone parts (the iPhone reads, Bluetooth LE + emoji, one-way QR in release, spike S7) wait for Phase 9 (iPhone)
 - **Date:** 2026-12-13
 - **Consensus-critical:** yes, through the handshake of ADR 0037 step 2 (roadmap 2.3). Nothing built changes; `MetCert` and the group rules don't change.
 

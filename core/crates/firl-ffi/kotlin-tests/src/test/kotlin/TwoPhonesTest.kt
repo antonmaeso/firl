@@ -7,6 +7,7 @@ import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNode
+import uniffi.firl_ffi.MeetingState
 import uniffi.firl_ffi.Person
 import java.nio.file.Files
 import java.nio.file.Path
@@ -74,6 +75,31 @@ class TwoPhonesTest {
 
         assertEquals(a.node.messages(chat.id).map { it.id }, b.node.messages(chat.id).map { it.id })
         return chat
+    }
+
+    /** Roadmap 2.3: meeting by touch from Kotlin, the touches handed over by hand (ADR 0045). */
+    @Test fun meetByTouch() = runBlocking {
+        val a = open()
+        val b = open()
+        connect(a, b)
+        val ta = a.node.touchOffer()
+        val tb = b.node.touchOffer()
+        val dialed = listOf(a.node.touched(tb), b.node.touched(ta))
+        assertEquals(1, dialed.count { it != null }, "exactly one dials")
+        (if (dialed[0] == null) a else b).next<Event.MeetingChanged>()
+        val ma = assertNotNull(a.node.meeting())
+        val mb = assertNotNull(b.node.meeting())
+        assertEquals(4, ma.emoji.size)
+        assertEquals(ma.emoji, mb.emoji, "both screens show the same emoji")
+        assertEquals(MeetingState.COMPARING, ma.state)
+        assertEquals(b.node.me().id, ma.person.id)
+        assertFailsWith<FirlException.MeetingFailed> { a.node.touchOffer() }
+        assertNull(a.node.confirmMeeting(), "b hasn't confirmed yet")
+        assertEquals(a.node.me().id, assertNotNull(b.node.confirmMeeting()).id)
+        assertEquals(b.node.me().id, a.next<Event.ContactAdded>().contact.id)
+        assertEquals(MeetingState.MET, a.node.meeting()?.state)
+        a.close()
+        b.close()
     }
 
     @Test fun meetChatAndReopen() = runBlocking {

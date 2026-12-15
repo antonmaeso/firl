@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.Avatar
-import dev.firl.designsystem.DevNote
 import dev.firl.designsystem.FirlIcons
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.NoteCard
@@ -56,6 +55,7 @@ import dev.firl.designsystem.Steps
 import dev.firl.designsystem.TouchPicture
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.domain.Emoji
 import dev.firl.domain.Person
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
@@ -114,8 +114,8 @@ internal fun Touch(
     },
     end = {
         NoteCard(
-            "The touch only swaps a short code. The rest goes over the internet, end-to-end encrypted, " +
-                "and nothing is saved until you both confirm.",
+            "The touch only swaps a short code. The rest goes over the internet, end-to-end encrypted: " +
+                "both phones then show the same emoji, and nothing is saved until you both confirm.",
             FirlIcons.Online,
         )
         // NFC already listens while this screen is shown: this starts it again
@@ -133,24 +133,52 @@ internal fun Touch(
 internal fun Confirm(asked: Person, ui: MeetState, onConfirm: () -> Unit, onNotThem: () -> Unit) = Step(
     ui.step,
     content = {
-        Box(
-            Modifier.padding(top = 48.dp).size(88.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            val tint = MaterialTheme.colorScheme.onPrimaryContainer
-            Icon(FirlIcons.Touch, contentDescription = null, Modifier.size(40.dp), tint = tint)
+        val emoji = ui.meeting?.emoji.orEmpty()
+        if (emoji.isEmpty()) {
+            Box(
+                Modifier.padding(top = 48.dp).size(88.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                val tint = MaterialTheme.colorScheme.onPrimaryContainer
+                Icon(FirlIcons.Touch, contentDescription = null, Modifier.size(40.dp), tint = tint)
+            }
+        } else {
+            EmojiRow(emoji)
         }
         Title("Is this ${asked.name}?")
+        if (emoji.isNotEmpty()) {
+            Explain(
+                "Both phones must show these ${emoji.size} emoji, in this order. If they differ, " +
+                    "tap Not them: someone may be in between.",
+            )
+        }
         // Always the name from their key: the other phone can only show that.
         Explain("Their phone must say it is ${asked.firstName}. On this one, you are ${ui.myName}.")
         ui.secondsLeft?.let { TimeLeft(it) }
+        ProblemText(ui.problem)
     },
     end = {
-        DevNote("Dev build: name only. Photo and emoji check come in step 2.")
         WideButton("Confirm", onConfirm, icon = FirlIcons.Check)
         WideOutlinedButton("Not them", onNotThem, color = MaterialTheme.colorScheme.error)
     },
 )
+
+/** The emoji to compare: big, with their names below (also read out by screen readers). */
+@Composable
+private fun EmojiRow(emoji: List<Emoji>) = Row(
+    Modifier.fillMaxWidth().padding(top = 24.dp),
+    horizontalArrangement = Arrangement.SpaceEvenly,
+) {
+    for (e in emoji) {
+        Column(
+            Modifier.semantics(mergeDescendants = true) { },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(e.symbol, style = MaterialTheme.typography.displayMedium)
+            Text(e.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 /** This side confirmed: what is done, and what the other person still has to do. */
 @Composable
@@ -178,7 +206,7 @@ internal fun Finish(name: String, ui: MeetState, onDone: () -> Unit) {
                 }
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                Stage(Progress.DONE, "Phones touched", "Codes swapped by NFC")
+                Stage(Progress.DONE, "Phones touched", "The same emoji on both phones")
                 Stage(Progress.DONE, "You confirmed", "Your phone signed: you met $name")
                 Stage(
                     if (met) Progress.DONE else Progress.NOW,

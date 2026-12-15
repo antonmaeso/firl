@@ -7,7 +7,7 @@ name = "firl-fuzz"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Fuzz targets for firl's decoders: records, packets, sync, meeting codes, recovery QR, Olm messages, the store"
+description = "Fuzz targets for firl's decoders: records, packets, sync, meeting codes, touches and meeting frames, recovery QR, Olm messages, the store"
 
 [package.metadata]
 cargo-fuzz = true
@@ -28,6 +28,8 @@ firl-engine = { path = "../crates/firl-engine" }
 firl-ports = { path = "../crates/firl-ports", features = ["dev"] }
 # `dev`: the pasted meeting codes and `Packet::Meet` (ADR 0033).
 firl-node = { path = "../crates/firl-node", features = ["dev"] }
+# The meeting handshake (ADR 0045): touches and meeting frames.
+firl-meet = { path = "../crates/firl-meet", features = ["dev"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde = "1"
 
@@ -116,6 +118,13 @@ bench = false
 [[bin]]
 name = "store_load"
 path = "fuzz_targets/store_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meeting"
+path = "fuzz_targets/meeting.rs"
 test = false
 doc = false
 bench = false

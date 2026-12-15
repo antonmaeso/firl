@@ -223,6 +223,10 @@ pub struct Node {
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
     #[cfg(feature = "dev")]
     pub(crate) meeting: Option<crate::meet::Pending>,
+    /// The meeting by touch under way (ADR 0045). Not saved.
+    pub(crate) touch_meeting: Option<crate::meeting::Meeting>,
+    /// Handshakes finished since the phone was opened (ids for screens).
+    pub(crate) meetings: u64,
 }
 
 impl Node {
@@ -259,6 +263,8 @@ impl Node {
             ack_owed: BTreeMap::new(),
             #[cfg(feature = "dev")]
             meeting: None,
+            touch_meeting: None,
+            meetings: 0,
         };
         let c = Changes {
             device: true,
@@ -433,13 +439,14 @@ impl Node {
 
     // ---------- pairwise messages ----------
 
-    /// Adds `d` to the outbox (saved by the caller's commit).
-    fn queue(&mut self, d: Direct, c: &mut Changes, out: &mut Outgoing) {
+    /// Adds `d` to the outbox (saved by the caller's commit). Returns its number.
+    fn queue(&mut self, d: Direct, c: &mut Changes, out: &mut Outgoing) -> u64 {
         let n = self.next_out;
         self.next_out += 1;
         out.directs_for.insert(d.to);
         c.outbox_put.push((d.to, n));
         self.outbox.entry(d.to).or_default().insert(n, d);
+        n
     }
 
     /// Outbox messages `numbers` reached `peer`: drop them.
@@ -456,18 +463,50 @@ impl Node {
     }
 
     /// Sets up a pairwise session with a new contact (the side with the
-    /// smaller key starts) and queues the Hello.
-    #[cfg_attr(not(feature = "dev"), allow(dead_code))]
-    pub(crate) fn pair(&mut self, peer: PublicKey, c: &mut Changes, out: &mut Outgoing) {
+    /// smaller key starts) and queues the Hello. Returns the Hello and its
+    /// outbox number, if this phone started one.
+    pub(crate) fn pair(
+        &mut self,
+        peer: PublicKey,
+        c: &mut Changes,
+        out: &mut Outgoing,
+    ) -> Option<(u64, Direct)> {
+        let mut started = None;
         if self.id() < peer && !self.crypto.has_session(peer) {
             if let Ok(hello) = self.crypto.start(peer) {
-                self.queue(hello, c, out);
+                let n = self.queue(hello.clone(), c, out);
+                started = Some((n, hello));
                 for share in self.crypto.reshare(peer) {
                     self.queue(share, c, out);
                 }
             }
             c.sessions = true;
         }
+        started
+    }
+
+    /// Takes a pairwise message from `from`: a Hello's reply and the keys
+    /// owed to them are queued (K22). Saved by the caller's commit.
+    pub(crate) fn take_direct(
+        &mut self,
+        from: PublicKey,
+        d: &Direct,
+        c: &mut Changes,
+        out: &mut Outgoing,
+    ) {
+        if d.from != from {
+            return;
+        }
+        if let Ok(Received::Hello { reply }) = self.crypto.receive(d) {
+            if let Some(r) = reply {
+                self.queue(r, c, out);
+            }
+            // A new session: keys owed to them go out now (K22).
+            for share in self.crypto.reshare(from) {
+                self.queue(share, c, out);
+            }
+        }
+        c.sessions = true;
     }
 
     // ---------- answering other phones ----------
@@ -504,20 +543,7 @@ impl Node {
         let answer = match packet {
             Packet::Direct(d) if d.from == from => {
                 let mut c = Changes::default();
-                match self.crypto.receive(&d) {
-                    Ok(Received::Hello { reply }) => {
-                        if let Some(r) = reply {
-                            self.queue(r, &mut c, &mut out);
-                        }
-                        // A new session: keys owed to them go out now (K22).
-                        for share in self.crypto.reshare(from) {
-                            self.queue(share, &mut c, &mut out);
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => {}
-                }
-                c.sessions = true;
+                self.take_direct(from, &d, &mut c, &mut out);
                 self.commit(c)?;
                 Packet::Ack
             }

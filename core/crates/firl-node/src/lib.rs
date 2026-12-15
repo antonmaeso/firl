@@ -24,6 +24,7 @@ pub mod host;
 mod identity;
 #[cfg(feature = "dev")]
 pub mod meet;
+pub mod meeting;
 mod names;
 mod node;
 pub mod notes;
