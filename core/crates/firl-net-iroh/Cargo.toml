@@ -13,9 +13,14 @@ dev = []
 [dependencies]
 firl-ports = { path = "../firl-ports" }
 iroh = "1.7"
+# The Mainline DHT, for the Directory port (ADR 0047).
+mainline = { version = "8", default-features = false, features = ["async"] }
+futures-lite = "2"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 
 [dev-dependencies]
+firl-ports = { path = "../firl-ports", features = ["contract"] }
+mainline = { version = "8", default-features = false, features = ["async"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 [[test]]

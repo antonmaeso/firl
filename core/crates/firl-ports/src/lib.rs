@@ -19,23 +19,32 @@
 //!   over it (roadmap 2.2, ADR 0044). Adapters: [`MemoryPipe`] and
 //!   [`MemoryPipeNet`] for tests; Bluetooth on the phones later.
 //!
-//! `Discovery`, `WakeSender`, `Clock` and `Rng` arrive with the Phase 1–2
-//! tasks that need them.
+//! - [`Directory`]: a public, company-free directory of small values, for
+//!   finding a contact's recovered phone (roadmap 2.5, ADR 0047). Adapters:
+//!   [`MemoryDirectory`] for tests; the Mainline DHT in `firl-net-iroh`.
+//!
+//! `WakeSender`, `Clock` and `Rng` arrive with the Phase 1–2 tasks that
+//! need them.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 pub use firl_types::{PublicKey, Signature};
 
+mod directory;
 mod pipe;
 mod store;
 mod transport;
+pub use directory::{Directory, DirectoryError, MemoryDirectory, Slot, MAX_DIRECTORY_VALUE};
 pub use pipe::{
     exchange, memory_pipe, serve_pipe, BytePipe, FrameError, MemoryDialer, MemoryPipe,
     MemoryPipeNet, PipeDialer, PipeError, PipeTransport, Served, PIPE_PREAMBLE,
 };
 pub use store::{Batch, Entries, MemoryStore, Op, Store, StoreError};
 pub use transport::{Address, BoxFuture, Inbound, Transport, TransportError, MAX_FRAME};
+/// Contract tests every `Directory` adapter runs.
+#[cfg(feature = "contract")]
+pub mod directory_contract;
 /// Contract tests every `BytePipe` adapter runs.
 #[cfg(feature = "contract")]
 pub mod pipe_contract;

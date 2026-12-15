@@ -19,7 +19,7 @@ use crate::names::first_name;
 pub use crate::names::short;
 use crate::node::{Contact, Node, NodeError, Outgoing};
 use crate::persist::Changes;
-use firl_protocol::records::{CertBody, DeviceKeys, EndpointCert, MetCert, Packet};
+use firl_protocol::records::{CertBody, DeviceKeys, EndpointCert, MetCert, Packet, RecoveryCert};
 use firl_protocol::{decode_canonical, encode, ProtocolVersion};
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,9 @@ pub struct MeetCode {
     pub device_keys: DeviceKeys,
     /// The shower's endpoint cert.
     pub cert: EndpointCert,
+    /// The shower's recovery cert, if set up: how to find them if they
+    /// lose their phone (ADR 0047).
+    pub recovery: Option<RecoveryCert>,
 }
 
 impl MeetCode {
@@ -77,6 +80,9 @@ impl MeetCode {
             && self.cert.identity == self.key
             && self.device_keys.verify().is_ok()
             && self.cert.verify().is_ok()
+            && self.recovery.as_ref().is_none_or(|r| {
+                r.body.key == self.key && r.body.recovery.is_some() && r.verify().is_ok()
+            })
     }
 }
 
@@ -158,6 +164,7 @@ impl Node {
             created_at: now,
             device_keys: self.device_keys.clone(),
             cert,
+            recovery: self.my_recovery.clone(),
         };
         let text = mine.to_text();
         self.meeting = Some(Pending {
@@ -306,8 +313,13 @@ impl Node {
             .map_err(|_| NodeError::Meet("their encryption keys don't check out"))?;
         self.contacts.insert(peer, contact);
         self.removed.remove(&peer);
-        self.meeting = None;
         let mut c = Changes::default();
+        // Their recovery key: how to find them if they lose their phone.
+        if let Some(r) = theirs.recovery.clone() {
+            self.contact_recovery.insert(peer, r);
+            c.contact_recovery.insert(peer);
+        }
+        self.meeting = None;
         c.contacts.insert(peer);
         c.sessions = true;
         self.pair(peer, &mut c, out);

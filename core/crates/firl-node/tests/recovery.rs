@@ -1,0 +1,582 @@
+//! Recovery with the 24 words and recovery discovery (roadmap 2.5, ADR
+//! 0047): phones over an in-memory transport and an in-memory directory.
+//! Every future here completes at once, so a tiny `block_on` is enough.
+
+use firl_crypto::recovery::RecoverySecret;
+use firl_node::directory::{self, Card, Kind};
+use firl_node::driver::{Clock, Driver};
+use firl_node::{GroupId, Identity, Node, NodeError, MOVED_CARD_SECS};
+use firl_ports::{
+    Address, BoxFuture, DeviceSigner, Inbound, MemoryDirectory, MemoryStore, SoftwareSigner,
+    Transport, TransportError,
+};
+use firl_protocol::records::{Packet, PacketFrame, ProofSet, RecoveryBody, RecoveryCert};
+use firl_protocol::{from_frame, to_frame, ProtocolVersion};
+use firl_rules::Status;
+use firl_types::PublicKey;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+#[derive(Default)]
+struct World {
+    phones: BTreeMap<[u8; 32], Arc<dyn Inbound>>,
+    offline: BTreeSet<[u8; 32]>,
+}
+
+#[derive(Clone, Default)]
+struct Net {
+    world: Arc<Mutex<World>>,
+    me: [u8; 32],
+}
+
+impl Transport for Net {
+    fn request<'a>(
+        &'a self,
+        to: &'a Address,
+        cert: Vec<u8>,
+        request: Vec<u8>,
+    ) -> BoxFuture<'a, Result<Vec<u8>, TransportError>> {
+        let target = {
+            let w = self.world.lock().unwrap();
+            if w.offline.contains(&to.endpoint) || w.offline.contains(&self.me) {
+                None
+            } else {
+                w.phones.get(&to.endpoint).cloned()
+            }
+        };
+        let me = self.me;
+        Box::pin(async move {
+            let target = target.ok_or(TransportError::Unreachable("offline".into()))?;
+            target
+                .answer(me, &cert, &request)
+                .ok_or(TransportError::Broken("closed".into()))
+        })
+    }
+}
+
+struct Phone {
+    driver: Arc<Driver<Net>>,
+    identity: Identity,
+    store: MemoryStore,
+    pickle: [u8; 32],
+    endpoint: [u8; 32],
+}
+
+struct Sim {
+    net: Net,
+    dir: MemoryDirectory,
+    clock: Arc<AtomicU64>,
+    phones: Vec<Phone>,
+}
+
+impl Sim {
+    fn new() -> Sim {
+        Sim {
+            net: Net::default(),
+            dir: MemoryDirectory::new(),
+            clock: Arc::new(AtomicU64::new(1_800_000_000)),
+            phones: Vec::new(),
+        }
+    }
+
+    /// A new phone; with recovery set up, its 24 words.
+    fn phone(&mut self, recovery: bool) -> (usize, Option<String>) {
+        let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
+        let store = MemoryStore::new();
+        let pickle = Node::new_pickle_key();
+        let now = self.now();
+        let mut node =
+            Node::create(identity.clone(), Box::new(store.clone()), pickle, now).unwrap();
+        let endpoint = [self.phones.len() as u8 + 1; 32];
+        node.set_endpoint(endpoint, Some("http://relay.test".into()), now)
+            .unwrap();
+        let words = recovery.then(|| node.set_up_recovery(now).unwrap().to_string());
+        let driver = self.attach(node, endpoint);
+        self.phones.push(Phone {
+            driver,
+            identity,
+            store,
+            pickle,
+            endpoint,
+        });
+        (self.phones.len() - 1, words)
+    }
+
+    fn attach(&self, node: Node, endpoint: [u8; 32]) -> Arc<Driver<Net>> {
+        let net = Net {
+            world: self.net.world.clone(),
+            me: endpoint,
+        };
+        let c = self.clock.clone();
+        let clock: Clock = Arc::new(move || c.load(Ordering::SeqCst));
+        let driver = Arc::new(Driver::new(node, net, clock));
+        driver.set_directory(Arc::new(self.dir.clone()));
+        self.net
+            .world
+            .lock()
+            .unwrap()
+            .phones
+            .insert(endpoint, driver.clone() as Arc<dyn Inbound>);
+        driver
+    }
+
+    fn restart(&mut self, i: usize) {
+        let p = &self.phones[i];
+        let node = Node::open(p.identity.clone(), Box::new(p.store.clone()), p.pickle).unwrap();
+        let driver = self.attach(node, p.endpoint);
+        self.phones[i].driver = driver;
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.load(Ordering::SeqCst)
+    }
+
+    fn later(&self, secs: u64) {
+        self.clock.fetch_add(secs, Ordering::SeqCst);
+    }
+
+    fn d(&self, i: usize) -> &Driver<Net> {
+        &self.phones[i].driver
+    }
+
+    fn id(&self, i: usize) -> PublicKey {
+        self.phones[i].identity.id()
+    }
+
+    fn lose(&self, i: usize) {
+        let mut w = self.net.world.lock().unwrap();
+        w.offline.insert(self.phones[i].endpoint);
+    }
+
+    fn meet(&self, i: usize, j: usize) {
+        let now = self.now();
+        let ci = self.d(i).node().meet_code(now).unwrap();
+        let cj = self.d(j).node().meet_code(now).unwrap();
+        assert!(block_on(self.d(j).meet(&ci)).unwrap().is_none());
+        block_on(self.d(i).meet(&cj)).unwrap().expect("met");
+        self.settle();
+    }
+
+    /// Background work everywhere, with time passing, until things settle.
+    fn settle(&self) {
+        for _ in 0..8 {
+            self.later(40);
+            for p in &self.phones {
+                block_on(p.driver.step());
+                block_on(p.driver.retry());
+            }
+        }
+    }
+
+    /// Every phone looks in the directory (all contacts), then settles.
+    fn look(&self) {
+        for p in &self.phones {
+            block_on(p.driver.directory_round(true));
+        }
+        self.settle();
+        for p in &self.phones {
+            block_on(p.driver.directory_round(true));
+        }
+        self.settle();
+    }
+
+    /// What `to` answers when `from` sends it `packet` by hand.
+    fn hand_over(&self, from: usize, to: usize, packet: Packet) -> Option<Packet> {
+        let cert = self.d(from).node().endpoint().cloned().unwrap();
+        let answer = self.d(to).answer(
+            self.phones[from].endpoint,
+            &to_frame(&PacketFrame::new(Packet::Cert(cert))),
+            &to_frame(&PacketFrame::new(packet)),
+        )?;
+        Some(from_frame::<PacketFrame>(&answer).unwrap().packet)
+    }
+
+    fn texts(&self, i: usize, g: GroupId) -> Vec<String> {
+        self.d(i)
+            .node()
+            .messages(g)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.text.unwrap_or_else(|| "<locked>".into()))
+            .collect()
+    }
+
+    fn status(&self, viewer: usize, g: GroupId, who: PublicKey) -> Option<Status> {
+        self.d(viewer).node().group(g).and_then(|g| g.status(who))
+    }
+}
+
+/// Alice (0), Bob (1) and Carol (2), all with recovery set up, met each
+/// other and chat in a group. Returns Alice's words.
+fn friends() -> (Sim, GroupId, String) {
+    let mut sim = Sim::new();
+    let (_, words) = sim.phone(true);
+    sim.phone(true);
+    sim.phone(true);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let g = block_on(sim.d(0).create_group("friends", &[sim.id(1), sim.id(2)])).unwrap();
+    sim.settle();
+    block_on(sim.d(1).send(g, "before")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), vec!["before"]);
+    (sim, g, words.unwrap())
+}
+
+/// Alice loses her phone and restores a new one from her words: returns
+/// the new phone's index.
+fn alice_recovers(sim: &mut Sim, words: &str) -> usize {
+    sim.lose(0);
+    let (n, _) = sim.phone(false);
+    block_on(sim.d(n).recover(words)).unwrap();
+    n
+}
+
+/// Roadmap 2.5, done when: a recovered phone is found by its contacts.
+#[test]
+fn a_phone_restored_from_the_words_is_found_and_chats_again() {
+    let (mut sim, g, words) = friends();
+    let (old, bob, carol) = (sim.id(0), sim.id(1), sim.id(2));
+    let n = alice_recovers(&mut sim, &words);
+    let new = sim.id(n);
+    sim.look();
+    // Her contacts know her by the new key, and their groups too.
+    for i in [1, 2] {
+        let node = sim.d(i).node();
+        assert!(node.contact(new).is_some(), "phone {i} found her");
+        assert!(node.contact(old).is_none(), "phone {i} dropped the old key");
+        assert!(
+            node.outbox_for(old).is_empty(),
+            "nothing waits for the old phone"
+        );
+        drop(node);
+        assert_eq!(sim.status(i, g, old), Some(Status::Moved));
+        assert_eq!(sim.status(i, g, new), Some(Status::Active));
+    }
+    // Her new phone has them back, and the group (fresh start: the old
+    // message stays locked).
+    let mut found: Vec<_> = sim.d(n).contacts().iter().map(|c| c.id()).collect();
+    found.sort();
+    let mut want = vec![bob, carol];
+    want.sort();
+    assert_eq!(found, want);
+    assert_eq!(sim.status(n, g, new), Some(Status::Active));
+    assert_eq!(sim.texts(n, g), vec!["<locked>"]);
+    // Chat resumes both ways.
+    block_on(sim.d(n).send(g, "I'm back")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["before", "I'm back"]);
+    assert_eq!(sim.texts(2, g), vec!["before", "I'm back"]);
+    block_on(sim.d(2).send(g, "welcome")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(n, g), vec!["<locked>", "I'm back", "welcome"]);
+    // A new group with the moved key needs no new meeting (ADR 0031).
+    let g2 = block_on(sim.d(1).create_group("again", &[new, carol])).unwrap();
+    sim.settle();
+    assert!(sim.d(n).node().group(g2).is_some());
+}
+
+/// K30: the recovered phone and a contact it never reached at recovery
+/// get a pairwise session, and survive restarts in between.
+#[test]
+fn hand_overs_and_moves_survive_restarts() {
+    let (mut sim, g, words) = friends();
+    let n = alice_recovers(&mut sim, &words);
+    // Bob hands over, but the new phone restarts before finding his card.
+    block_on(sim.d(1).directory_round(true));
+    assert_eq!(sim.d(n).node().waiting().len(), 1);
+    sim.restart(n);
+    sim.restart(1);
+    assert_eq!(sim.d(n).node().waiting().len(), 1, "hand-over kept");
+    assert_eq!(sim.d(n).node().moves().len(), 1, "move kept");
+    // The secret is gone after the restart, but Carol still gets the move
+    // already signed.
+    sim.look();
+    assert!(sim.d(2).node().contact(sim.id(n)).is_some());
+    assert_eq!(sim.d(n).contacts().len(), 2);
+    block_on(sim.d(n).send(g, "hi")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(1, g).last().unwrap(), "hi");
+    assert_eq!(sim.texts(2, g).last().unwrap(), "hi");
+}
+
+/// 🔒 The recovery secret is never saved: after a restart mid-recovery
+/// the phone can't sign a move any more.
+#[test]
+fn the_recovery_secret_is_never_saved() {
+    let (mut sim, _, words) = friends();
+    let n = alice_recovers(&mut sim, &words);
+    let secret = RecoverySecret::from_words(&words).unwrap();
+    let qr = secret.qr_payload();
+    let entropy = &qr[7..39];
+    let store = &sim.phones[n].store;
+    for table in [
+        "me",
+        "contact_recovery",
+        "contact_moves",
+        "waiting",
+        "contacts",
+    ] {
+        for (_, v) in firl_ports::Store::scan(store, table, b"").unwrap() {
+            assert!(!v.windows(32).any(|w| w == entropy), "{table}");
+            assert!(!v.windows(words.len()).any(|w| w == words.as_bytes()));
+        }
+    }
+    sim.restart(n);
+    block_on(sim.d(1).directory_round(true));
+    assert!(sim.d(n).node().moves().is_empty(), "nothing signed");
+    assert!(sim.d(1).node().contact(sim.id(0)).is_some());
+    // Typing the words again resumes the recovery.
+    block_on(sim.d(n).recover(&words)).unwrap();
+    sim.look();
+    assert!(sim.d(1).node().contact(sim.id(n)).is_some());
+    assert_eq!(sim.d(n).node().moves().len(), 1);
+}
+
+/// 🔒 A card in Alice's slot whose recovery cert wasn't signed by her
+/// recovery key (or is signed by another one) is refused.
+#[test]
+fn a_forged_moved_card_is_refused() {
+    let (sim, _, words) = friends();
+    let r = RecoverySecret::from_words(&words).unwrap().public_key();
+    let thief = SoftwareSigner::generate();
+    let other = RecoverySecret::from_entropy([9; 32]);
+    let now = sim.now();
+    let id = thief.public_key();
+    let keys = firl_engine::sessions::Sessions::new(id)
+        .device_keys(now, |b| thief.sign(b))
+        .unwrap();
+    let endpoint =
+        firl_protocol::records::EndpointCert::sign(id, [99; 32], None, now, |b| thief.sign(b))
+            .unwrap();
+    // Names Alice's recovery key but is signed by another.
+    let body = RecoveryBody {
+        version: ProtocolVersion::CURRENT,
+        key: id,
+        recovery: Some(r),
+        friends: Vec::new(),
+        created_at: now,
+    };
+    let mut forged = RecoveryCert::sign(
+        body,
+        |b| thief.sign(b),
+        |b| Ok::<_, firl_ports::SignError>(other.sign(b).expect("infallible")),
+    )
+    .unwrap();
+    for cert in [forged.clone(), {
+        // Honestly signed, by another recovery key.
+        forged.body.recovery = Some(other.public_key());
+        RecoveryCert::sign(
+            forged.body.clone(),
+            |b| thief.sign(b),
+            |b| Ok::<_, firl_ports::SignError>(other.sign(b).expect("infallible")),
+        )
+        .unwrap()
+    }] {
+        let card = Card {
+            version: ProtocolVersion::CURRENT,
+            endpoint: endpoint.clone(),
+            keys: keys.clone(),
+            recovery: Some(cert),
+        };
+        let (slot, value) = directory::seal(Kind::Moved, &r, &card).unwrap();
+        sim.dir.plant(slot, value);
+    }
+    sim.lose(0);
+    sim.look();
+    assert!(sim.d(1).node().contact(sim.id(0)).is_some(), "still Alice");
+    assert!(sim.d(1).node().contact(id).is_none());
+}
+
+/// 🔒 A card replayed from before (the old phone's own, or a move the
+/// contacts already followed) and a stale one are refused.
+#[test]
+fn stale_and_replayed_cards_are_refused() {
+    let (mut sim, g, words) = friends();
+    let r = RecoverySecret::from_words(&words).unwrap().public_key();
+    // The old phone's card in the moved slot: not a move.
+    let old_card = {
+        let alice = sim.d(0).node();
+        Card {
+            version: ProtocolVersion::CURRENT,
+            endpoint: alice.endpoint().cloned().unwrap(),
+            keys: alice.device_keys().clone(),
+            recovery: alice.recovery_cert().cloned(),
+        }
+    };
+    let (slot, value) = directory::seal(Kind::Moved, &r, &old_card).unwrap();
+    sim.dir.plant(slot, value);
+    sim.look();
+    assert!(sim.d(1).node().contact(sim.id(0)).is_some());
+    // A real move, found only after it went stale.
+    let n = alice_recovers(&mut sim, &words);
+    sim.later(MOVED_CARD_SECS + 3600);
+    sim.look();
+    assert!(sim.d(1).node().contact(sim.id(n)).is_none(), "stale card");
+    assert!(sim.d(1).node().contact(sim.id(0)).is_some());
+    assert_eq!(sim.status(1, g, sim.id(0)), Some(Status::Active));
+    // The stale phone stops publishing.
+    assert!(sim.d(n).node().moved_card(sim.now()).is_none());
+}
+
+/// 🔒 After a move was followed, its card in the directory is no news.
+#[test]
+fn a_followed_move_is_not_followed_again() {
+    let (mut sim, _, words) = friends();
+    let n = alice_recovers(&mut sim, &words);
+    sim.look();
+    let new = sim.id(n);
+    assert!(sim.d(1).node().contact(new).is_some());
+    // The card is still there; Bob's contact is now `new`, whose cert is
+    // the card's own: nothing to hand over.
+    let slots = sim.d(1).node().moved_slots();
+    let r = RecoverySecret::from_words(&words).unwrap().public_key();
+    let values = block_on(firl_ports::Directory::lookup(
+        &sim.dir,
+        directory::slot(Kind::Moved, &r),
+    ))
+    .unwrap();
+    assert!(!values.is_empty());
+    let now = sim.now();
+    assert!(sim.d(1).node().on_moved_lookup(new, &values, now).is_none());
+    assert!(slots.iter().any(|(k, _)| *k == new));
+}
+
+/// Looking up a recovery key nobody published under finds nothing, and
+/// changes nothing.
+#[test]
+fn nobody_moved_means_nothing_found() {
+    let (sim, _, _) = friends();
+    let before: Vec<_> = sim.d(1).contacts().iter().map(|c| c.id()).collect();
+    sim.look();
+    let after: Vec<_> = sim.d(1).contacts().iter().map(|c| c.id()).collect();
+    assert_eq!(before, after);
+    let slot = directory::slot(
+        Kind::Moved,
+        &RecoverySecret::from_entropy([3; 32]).public_key(),
+    );
+    assert!(block_on(firl_ports::Directory::lookup(&sim.dir, slot))
+        .unwrap()
+        .is_empty());
+    let now = sim.now();
+    assert!(sim
+        .d(1)
+        .node()
+        .on_moved_lookup(sim.id(0), &[], now)
+        .is_none());
+}
+
+/// 🔒 Only someone who met the old key gets the move, and only a phone in
+/// the middle of a recovery answers a stranger at all.
+#[test]
+fn a_handover_needs_a_meeting_with_the_old_key() {
+    let (mut sim, _, words) = friends();
+    let (eve, _) = sim.phone(true);
+    let n = alice_recovers(&mut sim, &words);
+    let old_cert = sim
+        .d(1)
+        .node()
+        .contact_recovery(sim.id(0))
+        .cloned()
+        .unwrap();
+    let bobs_met = sim.d(1).node().contact(sim.id(0)).unwrap().cert.clone();
+    // Eve has Alice's recovery cert and Bob's MetCert with her (both travel
+    // in group logs), but never met Alice herself.
+    let stolen = Packet::Proofs(ProofSet {
+        certs: vec![bobs_met],
+        recovery: vec![old_cert.clone()],
+        ..ProofSet::default()
+    });
+    assert!(matches!(
+        sim.hand_over(eve, n, stolen),
+        Some(Packet::Refused)
+    ));
+    assert!(sim.d(n).node().moves().is_empty());
+    assert!(sim.d(n).node().waiting().is_empty());
+    // A phone that isn't recovering answers no stranger.
+    let any = Packet::Proofs(ProofSet {
+        recovery: vec![old_cert],
+        ..ProofSet::default()
+    });
+    assert!(sim.hand_over(eve, 2, any).is_none());
+}
+
+/// 🔒 An answer whose move isn't signed by the contact's registered
+/// recovery key changes nothing.
+#[test]
+fn a_forged_move_in_the_answer_is_refused() {
+    let (mut sim, _, words) = friends();
+    let n = alice_recovers(&mut sim, &words);
+    let old = sim.id(0);
+    let r = RecoverySecret::from_words(&words).unwrap().public_key();
+    let values = block_on(firl_ports::Directory::lookup(
+        &sim.dir,
+        directory::slot(Kind::Moved, &r),
+    ))
+    .unwrap();
+    let now = sim.now();
+    let found = sim.d(1).node().on_moved_lookup(old, &values, now);
+    assert!(found.is_some());
+    // The new phone's answer, minus its move.
+    let empty = Packet::Proofs(ProofSet::default());
+    let r1 = sim.d(1).node().on_handover_answer(old, empty, now);
+    assert!(matches!(r1, Err(NodeError::Recovery(_))));
+    assert!(sim.d(1).node().contact(old).is_some());
+    assert!(sim.d(1).node().contact(sim.id(n)).is_none());
+}
+
+/// Recovering needs valid words and an empty phone.
+#[test]
+fn recovering_needs_valid_words_and_an_empty_phone() {
+    let (mut sim, _, words) = friends();
+    assert!(matches!(
+        block_on(sim.d(1).recover(&words)),
+        Err(NodeError::Recovery(_))
+    ));
+    let (n, _) = sim.phone(false);
+    assert!(matches!(
+        block_on(sim.d(n).recover("not the words")),
+        Err(NodeError::Recovery(_))
+    ));
+    let mut wrong: Vec<&str> = words.split(' ').collect();
+    wrong.swap(0, 1);
+    let wrong = wrong.join(" ");
+    if RecoverySecret::from_words(&wrong).is_err() {
+        assert!(block_on(sim.d(n).recover(&wrong)).is_err());
+    }
+    // Setting up recovery twice is refused (groups keep the first cert).
+    let now = sim.now();
+    assert!(sim.d(1).node().set_up_recovery(now).is_err());
+}
+
+/// Contacts learn each other's recovery keys at the meeting; a phone that
+/// set up recovery later hands its cert over with proofs.
+#[test]
+fn recovery_certs_travel_with_meetings_and_proofs() {
+    let mut sim = Sim::new();
+    sim.phone(true);
+    sim.phone(false);
+    sim.phone(false);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
+    assert!(sim.d(0).node().contact_recovery(sim.id(1)).is_none());
+    let now = sim.now();
+    let _ = sim.d(1).node().set_up_recovery(now).unwrap();
+    block_on(sim.d(0).create_group("g", &[sim.id(1), sim.id(2)])).unwrap();
+    assert!(sim.d(0).node().contact_recovery(sim.id(1)).is_some());
+}

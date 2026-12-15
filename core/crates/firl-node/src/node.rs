@@ -18,7 +18,8 @@ use firl_engine::sync::{
 };
 use firl_ports::Store;
 use firl_protocol::records::{
-    Body, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet, ProofSet,
+    Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet,
+    ProofSet, RecoveryCert,
 };
 use firl_protocol::{decode_canonical, encode};
 use firl_rules::Group;
@@ -82,6 +83,8 @@ pub enum NodeError {
     /// longer holds (lost data, an old backup): it must fetch them from
     /// the other members before posting again (K33).
     Behind,
+    /// A recovery step failed (see the message; ADR 0047).
+    Recovery(&'static str),
 }
 
 impl From<firl_ports::StoreError> for NodeError {
@@ -107,6 +110,7 @@ impl std::fmt::Display for NodeError {
             NodeError::NotAContact => f.write_str("not a contact"),
             NodeError::Meet(why) => write!(f, "meeting failed: {why}"),
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
+            NodeError::Recovery(why) => write!(f, "recovery: {why}"),
         }
     }
 }
@@ -221,6 +225,24 @@ pub struct Node {
     pub(crate) next_unsent: u64,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
+    /// This phone's recovery cert (ADR 0023), once set up or recovered.
+    pub(crate) my_recovery: Option<RecoveryCert>,
+    /// The moves this phone made from old keys (ADR 0031, ADR 0047).
+    pub(crate) my_moves: Vec<CarriedMove>,
+    /// When a recovery with the words began on this phone.
+    pub(crate) recovering_since: Option<u64>,
+    /// The recovery secret during a recovery: in memory only, never saved.
+    pub(crate) recovery_secret: Option<firl_crypto::recovery::RecoverySecret>,
+    /// Contacts' recovery certs (from meetings and proofs).
+    pub(crate) contact_recovery: BTreeMap<PublicKey, RecoveryCert>,
+    /// Contacts' moves from old keys, to carry into new groups.
+    pub(crate) contact_moves: BTreeMap<PublicKey, Vec<CarriedMove>>,
+    /// People who handed this recovered phone its old key, until their
+    /// card is found.
+    pub(crate) waiting: BTreeMap<PublicKey, crate::recovery::Waiting>,
+    /// Moved cards found for contacts, until the hand-over is answered.
+    /// Not saved.
+    pub(crate) found: BTreeMap<PublicKey, crate::directory::Card>,
     #[cfg(feature = "dev")]
     pub(crate) meeting: Option<crate::meet::Pending>,
 }
@@ -257,6 +279,14 @@ impl Node {
             unsent: BTreeMap::new(),
             next_unsent: 0,
             ack_owed: BTreeMap::new(),
+            my_recovery: None,
+            my_moves: Vec::new(),
+            recovering_since: None,
+            recovery_secret: None,
+            contact_recovery: BTreeMap::new(),
+            contact_moves: BTreeMap::new(),
+            waiting: BTreeMap::new(),
+            found: BTreeMap::new(),
             #[cfg(feature = "dev")]
             meeting: None,
         };
@@ -401,12 +431,20 @@ impl Node {
     /// Checks the first packet of an incoming connection from `endpoint`:
     /// a valid cert from a contact (or from someone mid-meeting, dev only)
     /// whose certified endpoint is the one calling. Returns who it is.
+    /// While a recovery is open, anyone may call, but only to hand over
+    /// the old key (ADR 0047).
     pub fn accept_cert(&mut self, endpoint: &[u8; 32], cert: &EndpointCert) -> Option<PublicKey> {
         if cert.verify().is_err() || &cert.endpoint != endpoint {
             return None;
         }
         #[cfg(feature = "dev")]
         if self.meeting_with(cert) {
+            return Some(cert.identity);
+        }
+        let known = self.knows(cert.identity);
+        if !known && self.welcomes_handovers() {
+            // Someone who may have met this phone's old key (ADR 0047):
+            // they may only hand it over (see `handle`).
             return Some(cert.identity);
         }
         let contact = match self.contacts.get_mut(&cert.identity) {
@@ -483,8 +521,11 @@ impl Node {
         to_sync: &mut Vec<(GroupId, PublicKey)>,
     ) -> Result<(Packet, Outgoing), NodeError> {
         let mut out = Outgoing::default();
-        #[cfg(not(feature = "dev"))]
-        let _ = now;
+        // A hand-over of this recovered phone's old key (ADR 0047), from
+        // anyone who can prove they met it.
+        if let Packet::Proofs(p) = &packet {
+            return Ok((self.on_handover(from, p, now)?, out));
+        }
         #[cfg(feature = "dev")]
         if let Packet::Meet {
             sig,
@@ -572,7 +613,9 @@ impl Node {
         Ok((answer, out))
     }
 
-    /// The MetCerts between this phone and `members` (only those).
+    /// The MetCerts between this phone and `members` (only those), this
+    /// phone's recovery cert and its moves from old keys (so MetCerts made
+    /// with an old key count, ADR 0031).
     pub fn proofs_for(&self, members: &[PublicKey]) -> ProofSet {
         ProofSet {
             certs: self
@@ -581,8 +624,22 @@ impl Node {
                 .filter(|c| members.contains(&c.id()))
                 .map(|c| c.cert.clone())
                 .collect(),
+            recovery: self.my_recovery.iter().cloned().collect(),
+            moves: self.my_moves.clone(),
             ..ProofSet::default()
         }
+    }
+
+    /// [`Node::proofs_for`], plus what this phone knows of `members` (their
+    /// recovery certs and moves), for a group it starts itself.
+    fn own_proofs(&self, members: &[PublicKey]) -> ProofSet {
+        let mut p = self.proofs_for(members);
+        for m in members {
+            p.recovery.extend(self.contact_recovery.get(m).cloned());
+            p.moves
+                .extend(self.contact_moves.get(m).into_iter().flatten().cloned());
+        }
+        p
     }
 
     // ---------- groups ----------
@@ -606,7 +663,7 @@ impl Node {
         if members.iter().any(|m| !self.contacts.contains_key(m)) {
             return Err(NodeError::NotAContact);
         }
-        proofs.push(self.proofs_for(members));
+        proofs.push(self.own_proofs(members));
         let all = merge(proofs);
         let (group, env) = replica::create(&self.identity, name, members.to_vec(), all, now)?;
         let id = group.id();

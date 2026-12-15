@@ -6,7 +6,7 @@
 
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
-use firl_ports::{Address, BoxFuture, Inbound, Transport};
+use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
@@ -40,6 +40,13 @@ const RETRY_ROUND_SECS: u64 = 30;
 /// many per contact, and for how long.
 const MAX_UNKNOWN_GROUPS: usize = 8;
 const UNKNOWN_GROUP_SECS: u64 = 24 * 60 * 60;
+/// A recovered phone publishes its moved card again this often while the
+/// recovery is open (DHT entries fade after a few hours; ADR 0047).
+pub const REPUBLISH_SECS: u64 = 60 * 60;
+/// A contact who can't be reached is looked up in the directory at most
+/// this often (each lookup tells the directory's nodes near the slot that
+/// someone is interested in it; ADR 0047).
+pub const LOOKUP_EVERY_SECS: u64 = 6 * 60 * 60;
 
 /// When to try a contact again: each failure doubles the wait.
 #[derive(Debug, Default, Clone, Copy)]
@@ -81,6 +88,12 @@ pub struct Driver<T: Transport> {
     sending: AtomicBool,
     /// When to try unsent messages again after an error.
     queue_backoff: Mutex<Backoff>,
+    /// Where recovered phones are found (ADR 0047), if any.
+    directory: Mutex<Option<Arc<dyn Directory>>>,
+    /// When each contact was last looked up there.
+    looked_up: Mutex<BTreeMap<PublicKey, u64>>,
+    /// When this phone's moved card was last published.
+    published: Mutex<Option<u64>>,
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -147,6 +160,100 @@ impl<T: Transport> Driver<T> {
             retries: Mutex::new(retries),
             sending: AtomicBool::new(false),
             queue_backoff: Mutex::new(Backoff::default()),
+            directory: Mutex::new(None),
+            looked_up: Mutex::new(BTreeMap::new()),
+            published: Mutex::new(None),
+        }
+    }
+
+    /// Uses `directory` to find recovered contacts and to be found after a
+    /// recovery (ADR 0047).
+    pub fn set_directory(&self, directory: Arc<dyn Directory>) {
+        *lock(&self.directory) = Some(directory);
+    }
+
+    fn dir(&self) -> Option<Arc<dyn Directory>> {
+        lock(&self.directory).clone()
+    }
+
+    /// Starts recovering this new phone from the 24 words
+    /// ([`Node::begin_recovery`]) and publishes its moved card, so contacts
+    /// of the old key can find it. A failed publish is tried again by
+    /// [`Driver::directory_round`].
+    pub async fn recover(&self, words: &str) -> Result<(), NodeError> {
+        let now = self.now();
+        self.node().begin_recovery(words, now)?;
+        self.publish_moved(true).await;
+        Ok(())
+    }
+
+    async fn publish_moved(&self, force: bool) {
+        let now = self.now();
+        let due = force || lock(&self.published).is_none_or(|t| now >= t + REPUBLISH_SECS);
+        let card = self.node().moved_card(now);
+        let (Some(dir), Some((slot, value)), true) = (self.dir(), card, due) else {
+            return;
+        };
+        if dir.publish(slot, value).await.is_ok() {
+            *lock(&self.published) = Some(now);
+        }
+    }
+
+    /// The directory's part of background work (ADR 0047); call it every
+    /// minute or so, apart from [`Driver::step`]:
+    /// - a recovered phone republishes its moved card while the recovery is
+    ///   open, and looks up the cards of those who handed it its old key;
+    /// - contacts out of reach are looked up (at most every
+    ///   [`LOOKUP_EVERY_SECS`]; every contact at once with `all`), and one
+    ///   found moved gets the hand-over: its rotation is posted into the
+    ///   shared groups and a session starts.
+    pub async fn directory_round(&self, all: bool) {
+        let Some(dir) = self.dir() else { return };
+        self.publish_moved(false).await;
+        let waiting = self.node().waiting();
+        for (who, slot) in waiting {
+            let Ok(values) = dir.lookup(slot).await else {
+                continue;
+            };
+            let done = self.node().on_card_lookup(who, &values);
+            if let Ok(out) = done {
+                self.flush(out).await;
+            }
+        }
+        let now = self.now();
+        let slots = self.node().moved_slots();
+        for (contact, slot) in slots {
+            let away = lock(&self.retries).contains_key(&contact);
+            let recent = lock(&self.looked_up)
+                .get(&contact)
+                .is_some_and(|t| now < t + LOOKUP_EVERY_SECS);
+            if !all && (!away || recent) {
+                continue;
+            }
+            lock(&self.looked_up).insert(contact, now);
+            let Ok(values) = dir.lookup(slot).await else {
+                continue;
+            };
+            let found = self.node().on_moved_lookup(contact, &values, now);
+            let Some((their_endpoint, handover)) = found else {
+                continue;
+            };
+            // Leave this phone's card for them first: their answer makes
+            // them look it up.
+            let own = self.node().own_card();
+            if let Some((slot, value)) = own {
+                let _ = dir.publish(slot, value).await;
+            }
+            let Some(answer) = self.exchange(&their_endpoint, handover).await else {
+                continue;
+            };
+            let now = self.now();
+            let done = self.node().on_handover_answer(contact, answer, now);
+            if let Ok(out) = done {
+                lock(&self.retries).remove(&contact);
+                lock(&self.looked_up).remove(&contact);
+                self.flush(out).await;
+            }
         }
     }
 
@@ -524,7 +631,10 @@ impl<T: Transport> Driver<T> {
                 members: everyone.clone(),
             };
             match self.ask(*m, ask).await {
-                Some(Packet::Proofs(p)) => proofs.push(p),
+                Some(Packet::Proofs(p)) => {
+                    self.node().learn_recovery(*m, &p.recovery);
+                    proofs.push(p)
+                }
                 _ => {
                     silent.insert(*m);
                 }

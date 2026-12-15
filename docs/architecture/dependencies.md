@@ -8,8 +8,8 @@
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
-| `firl-net-iroh` | no | firl-ports | iroh, tokio |
-| `firl-node` | no | firl-crypto, firl-engine, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types | getrandom, serde, tokio |
+| `firl-net-iroh` | no | firl-ports | futures-lite, iroh, mainline, tokio |
+| `firl-node` | no | firl-crypto, firl-engine, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types | chacha20poly1305, getrandom, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |

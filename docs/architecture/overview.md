@@ -23,7 +23,7 @@ Rust core
   engine:     firl-engine (sync, handshake, sessions, recovery)   ← sans-IO
   rules:      firl-rules (policy engine + policies, group state)
   foundation: firl-protocol, firl-crypto, firl-types
-  ports:      firl-ports (DeviceSigner, Store, Transport, BytePipe, Clock, Rng, Discovery, WakeSender)
+  ports:      firl-ports (DeviceSigner, Store, Transport, BytePipe, Directory, Clock, Rng, WakeSender)
 ```
 
 ## Module map
@@ -34,15 +34,15 @@ Rust core
 | `firl-types` | existing (keys, signatures) | yes | ids, public keys, time, errors |
 | `firl-crypto` | existing (P-256 verify, parsing) | yes | P-256 verify, hashing, Noise wrapper |
 | `firl-protocol` | existing (versions, frames, signing bytes, records) | yes | wire encoding, protocol versions, signed records |
-| `firl-ports` | existing (`DeviceSigner`, `Store`, `Transport`/`Inbound`, `BytePipe` with framing, ADR 0044) | no | port traits + in-memory adapters |
+| `firl-ports` | existing (`DeviceSigner`, `Store`, `Transport`/`Inbound`, `BytePipe` with framing, ADR 0044; `Directory`, ADR 0047) | no | port traits + in-memory adapters |
 | `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
-| `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3) | no | `Transport` + `Discovery` adapters |
-| `firl-node` | existing (one phone's state, sync over a `Transport`, dev meeting; fast track A.2) | no | orchestrator, commands/events/queries |
+| `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3; `Directory` over the Mainline DHT, roadmap 2.5) | no | `Transport` + `Directory` adapters |
+| `firl-node` | existing (one phone's state, sync over a `Transport`, dev meeting; fast track A.2; recovery with the words and recovery discovery, roadmap 2.5) | no | orchestrator, commands/events/queries |
 | `firl-ffi` | existing (prototype API, ADR 0035; fast track B.2) | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
-| `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4) | no | terminal client |
+| `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4; recovery set-up, restore, `find`, roadmap 2.5) | no | terminal client |
 | `firl-fuzz` (`core/fuzz`) | existing (roadmap 1.11; own workspace, never shipped) | no | fuzz targets for every decoder |
 | `firl-wake-server` | planned | no | stateless wake-up server |
 

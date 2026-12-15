@@ -1,6 +1,6 @@
 # Records
 
-**Status:** implemented in `firl-protocol::records` (roadmap 1.3; ADRs 0020, 0021, 0022, 0023, 0024). Applying them in a group is `firl-rules` (1.4, ADR 0022); `MovedNotice` comes with 1.5.
+**Status:** implemented in `firl-protocol::records` (roadmap 1.3; ADRs 0020, 0021, 0022, 0023, 0024). Applying them in a group is `firl-rules` (1.4, ADR 0022); the "I moved" card (roadmap 2.5, ADR 0047) is no record: see the last table.
 
 Every record carries a signed `version` and travels as a frame of its kind
 (`wire-format.md`). Each record's `verify` checks **only itself** (version
@@ -57,4 +57,4 @@ author's own `seq - 1` it fixes the message's place in causal order
 ## Still to come
 | Record | Signed by | Purpose | When |
 |---|---|---|---|
-| `MovedNotice` | recovery key | "how to reach me now" after recovery | 1.5 / 2.5 |
+| ~~`MovedNotice`~~ | — | replaced, without a new record, by the moved **card** in the directory (ADR 0047): existing `EndpointCert`, `DeviceKeys` and a `RecoveryCert` signed by the recovery key, sealed; read only by `firl-node` | done in 2.5 |
