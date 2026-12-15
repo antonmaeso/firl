@@ -35,7 +35,8 @@ class HardwareVariantTest {
     fun theReleasePolicyIsUsed() {
         val o = Opening(FirlException.CannotStart("the key's attestation doesn't pass"))
         assertFailsWith<FirlProblem> { runBlocking { o.opener.open("https://relay.example") } }
-        assertEquals(listOf(Triple("/data/firl", KeyPolicy.RELEASE, "https://relay.example")), o.asked)
+        val expected: List<Triple<String, KeyPolicy, String?>> = listOf(Triple("/data/firl", KeyPolicy.RELEASE, "https://relay.example"))
+        assertEquals(expected, o.asked.toList())
         assertEquals(false, o.asked.single().second.allowSoftware)
         assertEquals(true, o.asked.single().second.requireUserAuth)
     }
