@@ -1569,12 +1569,18 @@ fn notes_say_who_came_and_went() {
 
 /// An unfriending made while out of reach races the other being added
 /// again. However the rules order them, the notes end with the same people
-/// as the group.
+/// as the group. Which way the race goes depends on the order of concurrent
+/// messages (random ciphertexts, K19); since K31 (ADR 0049) the unfriend is
+/// applied itself more often, so runs go on (up to 200) until the race has
+/// come up, and every run is checked.
 #[test]
 fn notes_agree_with_who_is_in_the_group() {
     use firl_node::notes::What;
     let mut unnoticed = 0;
-    for _ in 0..24 {
+    for run in 0..200 {
+        if run >= 24 && unnoticed > 0 {
+            break;
+        }
         let (sim, g) = group_of_three();
         let (a, b, c) = (sim.id(0), sim.id(1), sim.id(2));
         sim.set_online(1, false);
