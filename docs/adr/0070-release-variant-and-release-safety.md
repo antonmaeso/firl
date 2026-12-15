@@ -33,7 +33,7 @@ Three things stood in the way:
    `core/target/kotlin-release` from `firl-ffi` without `dev`, and
    `core/target/kotlin` from the dev one (also the FFI tests'). `:core-bridge`
    and `:domain` are compiled against the release set only (a
-   `compileOnlyApi` jar), so a dev-only call there doesn't compile. Each
+   `compileOnly` jar, not passed on), so a dev-only call there doesn't compile. Each
    flavour of `:app` compiles and packages its own set (a source folder per
    flavour), next to its own `libfirl_ffi.so` (`src/<flavour>/jniLibs`).
 3. **Meeting by code moves behind the dev flavour** (K61): `:domain` has
