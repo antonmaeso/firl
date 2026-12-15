@@ -15,7 +15,8 @@ or the network, and each platform plugs in its own adapter
 - `SoftwareSigner`: an in-memory `DeviceSigner` for tests, simulators and emulators (feature `dev` only).
 - `Store` and `MemoryStore`; `Transport` / `Inbound` (ADR 0033).
 - Byte pipes (roadmap 2.2, ADR 0044): the `BytePipe` port (a Bluetooth-like ordered channel of small chunks), the framing that carries `Transport` exchanges over it (`PipeTransport`, `serve_pipe`), and an in-memory pipe for tests.
-- Later: `Discovery`, `WakeSender`, `Clock`, `Rng` and their in-memory adapters.
+- `WakeSender` (roadmap 2.4, ADR 0046): asking the wake-up server to wake a contact with their sealed token; `MemoryWakeSender` for tests.
+- Later: `Discovery`, `Clock`, `Rng` and their in-memory adapters.
 
 **Not responsible for:**
 - Real hardware adapters (Kotlin `:platform-android`, Swift on iPhone).
@@ -31,17 +32,18 @@ or the network, and each platform plugs in its own adapter
 - `trait Transport: Send + Sync { request(to: &Address, cert, request) -> BoxFuture<Result<Vec<u8>, TransportError>> }` and `trait Inbound { answer(endpoint, cert, request) -> Option<Vec<u8>> }` (fast track, ADR 0033): one request and one answer per exchange, the caller's cert frame first; `Address { endpoint, relay }`, `TransportError` (`Unreachable`, `Broken`), `BoxFuture`, `MAX_FRAME` (1 MiB). `Inbound` is implemented for `Arc<I>`.
 - Byte pipes (ADR 0044): `trait BytePipe: Send { mtu, send(chunk ≤ mtu), recv -> Option<chunk>, close }`, `PipeError` (`Closed`, `ChunkTooLarge`, `Link`); `trait PipeDialer { open(to) -> Box<dyn BytePipe> }`; `PipeTransport<D>` (the `Transport`, one pipe per exchange); `exchange(pipe, cert, request)` (caller side) and `serve_pipe(pipe, peer, inbound) -> Served` (answerer side; `FrameError`: `NotFirl`, `TooLarge`, `Ended`, `Pipe`); `PIPE_PREAMBLE` (`firl/1`). For tests: `memory_pipe(mtu)` (`MemoryPipe`), `MemoryPipeNet` (`new(mtu)`, `listen`, `leave`, `transport(me)`; `MemoryDialer`).
 - `pipe_contract::check_pipe` (feature `contract`): the contract every `BytePipe` adapter runs.
+- `trait WakeSender: Send + Sync { wake(sealed: &[u8]) -> BoxFuture<Result<(), WakeError>> }` (ADR 0046), implemented for `Arc<W>`; `WakeError` (`Gone`, `Refused`, `Limited`, `Unavailable`); `MemoryWakeSender` (`new`, `sent`, `answer`): remembers tokens, answers as told.
 
 ## Commands / events
 None.
 
 ## Ports
 - **Uses:** none.
-- **Implements:** `DeviceSigner` (`SoftwareSigner`, dev only), `Store` (`MemoryStore`), `Transport` over any `PipeDialer` (`PipeTransport`), `BytePipe` (`MemoryPipe`, tests), `PipeDialer` (`MemoryDialer`, tests).
+- **Implements:** `DeviceSigner` (`SoftwareSigner`, dev only), `Store` (`MemoryStore`), `Transport` over any `PipeDialer` (`PipeTransport`), `BytePipe` (`MemoryPipe`, tests), `PipeDialer` (`MemoryDialer`, tests), `WakeSender` (`MemoryWakeSender`, tests).
 
 ## Depends on / used by
 - **Depends on:** `firl-types`. External, only with `dev`: `p256` 0.14 (signing), `getrandom` 0.4 (OS randomness). Dev: `firl-crypto` (contract tests).
-- **Used by:** `firl-prototype` (with `dev`), `firl-store-sqlcipher` (`Store`; `contract` in its tests), `firl-net-iroh` (`Transport`, `Inbound`), `firl-node` (all ports; `MemoryPipeNet` in its tests).
+- **Used by:** `firl-prototype` (with `dev`), `firl-store-sqlcipher` (`Store`; `contract` in its tests), `firl-net-iroh` (`Transport`, `Inbound`), `firl-node` (all ports, `WakeSender` in its driver; `MemoryPipeNet` in its tests).
 
 ## Invariants & security guarantees
 - `SoftwareSigner` and its key code compile only with the `dev` feature; release builds must not enable it (CLAUDE.md, ADR 0019 consequences).

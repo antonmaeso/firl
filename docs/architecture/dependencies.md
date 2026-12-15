@@ -10,13 +10,15 @@
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
 | `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |
 | `firl-net-iroh` | no | firl-ports | iroh, tokio |
-| `firl-node` | no | firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types | getrandom, serde, tokio |
+| `firl-node` | no | firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | getrandom, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
 | `firl-rules` | yes | firl-crypto, firl-protocol, firl-types | — |
 | `firl-store-sqlcipher` | no | firl-ports | rusqlite, zeroize |
 | `firl-types` | yes | — | serde |
+| `firl-wake` | no | — | hpke |
+| `firl-wake-server` | no | firl-wake | base64, blake3, getrandom, http-body-util, hyper, hyper-util, reqwest, ring, rustls, serde, serde_json, tokio, url, webpki-roots |
 
 ```mermaid
 graph TD
@@ -33,6 +35,8 @@ graph TD
     firl_rules["firl-rules"]
     firl_store_sqlcipher["firl-store-sqlcipher"]
     firl_types["firl-types"]
+    firl_wake["firl-wake"]
+    firl_wake_server["firl-wake-server"]
     firl_cli --> firl_node
     firl_crypto --> firl_types
     firl_engine --> firl_crypto
@@ -54,6 +58,7 @@ graph TD
     firl_node --> firl_rules
     firl_node --> firl_store_sqlcipher
     firl_node --> firl_types
+    firl_node --> firl_wake
     firl_ports --> firl_types
     firl_protocol --> firl_crypto
     firl_protocol --> firl_types
@@ -67,6 +72,7 @@ graph TD
     firl_rules --> firl_protocol
     firl_rules --> firl_types
     firl_store_sqlcipher --> firl_ports
+    firl_wake_server --> firl_wake
 ```
 
 ## Android modules

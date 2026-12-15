@@ -46,12 +46,18 @@ impl Node {
         };
         let back = contact.clone();
         self.removed.insert(other, Removed { contact, unfriend });
+        // Someone removed is never woken by this phone again.
+        let token = self.wake_tokens.remove(&other);
         let mut c = Changes::default();
         c.contacts.insert(other);
+        c.wake_tokens.insert(other);
         if let Err(e) = self.commit(c) {
             // Not saved, so not removed: the caller is told.
             self.removed.remove(&other);
             self.contacts.insert(other, back);
+            if let Some(t) = token {
+                self.wake_tokens.insert(other, t);
+            }
             return Err(e);
         }
         Ok(())

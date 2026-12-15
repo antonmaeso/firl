@@ -101,6 +101,18 @@ asked, and a message numbered 0 panicked builds that check overflow; both
 fixed in `firl-rules` without changing which messages are accepted. A
 summary claiming huge message numbers still makes the planner slow (K47).
 
+### The wake-up server (roadmap 2.4, ADR 0046)
+`cargo test -p firl-wake -p firl-wake-server` (part of the workspace run):
+sealing and opening, forged and garbled tokens, the rate limit, UnifiedPush
+and FCM against fake services, a restarted server, and the real binary
+checked to write and print nothing. The load test runs 3 s at 100
+wake-ups a second there; the minute-long one is ignored by default:
+```bash
+cd core && cargo test --release -p firl-wake-server --test wake -- --ignored
+```
+`firl-node`'s `tests/node.rs` (feature `dev`) wakes phones through a fake
+server that opens tokens like the real one.
+
 ## Kotlin against the real core
 ```bash
 scripts/test-ffi.sh

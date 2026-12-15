@@ -12,6 +12,8 @@
 //! | `own_seq` | group | this phone's last number there (K33) |
 //! | `outbox` | peer ‖ number | an undelivered `Direct` (K28) |
 //! | `unsent` | group ‖ number | an [`Unsent`] chat message, not sent yet |
+//! | `me` | `push` | this phone's push address and the wake-up server's key (ADR 0046) |
+//! | `wake` | identity key | the sealed token a contact gave to wake them |
 //!
 //! Only what a command changed is written (K25), in one batch, before the
 //! command's output leaves the phone (K32).
@@ -28,6 +30,7 @@ use firl_protocol::records::{
 use firl_protocol::{decode_canonical, encode, from_frame, to_frame};
 use firl_rules::Group;
 use firl_types::PublicKey;
+use firl_wake::{PushAddress, ServerPublicKey};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +55,10 @@ pub(crate) struct Changes {
     /// Unsent messages added, changed or sent.
     pub unsent: BTreeSet<(GroupId, u64)>,
     pub next_unsent: bool,
+    /// This phone's push address changed.
+    pub push: bool,
+    /// Contacts whose wake-up token came, changed or went.
+    pub wake_tokens: BTreeSet<PublicKey>,
 }
 
 /// A contact as saved.
@@ -88,6 +95,38 @@ impl SavedContact {
 struct SavedRemoved {
     contact: SavedContact,
     unfriend: ContactRevocation,
+}
+
+/// This phone's push address and the wake-up server's key, as saved.
+#[derive(Serialize, Deserialize)]
+struct SavedPush {
+    /// 1: UnifiedPush, 2: FCM.
+    kind: u8,
+    address: String,
+    server: [u8; 32],
+}
+
+impl SavedPush {
+    fn of(address: &PushAddress, server: ServerPublicKey) -> Self {
+        let (kind, address) = match address {
+            PushAddress::UnifiedPush(a) => (1, a.clone()),
+            PushAddress::Fcm(a) => (2, a.clone()),
+        };
+        SavedPush {
+            kind,
+            address,
+            server: server.to_bytes(),
+        }
+    }
+
+    fn load(self) -> Option<(PushAddress, ServerPublicKey)> {
+        let address = match self.kind {
+            1 => PushAddress::UnifiedPush(self.address),
+            2 => PushAddress::Fcm(self.address),
+            _ => return None,
+        };
+        Some((address, ServerPublicKey::from_bytes(self.server).ok()?))
+    }
 }
 
 /// Why a saved phone couldn't be loaded.
@@ -217,6 +256,21 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
             None => b.delete("unsent", key),
         };
     }
+    if changes.push {
+        b = match &node.push {
+            Some((address, server)) => {
+                b.put("me", *b"push", encode(&SavedPush::of(address, *server)))
+            }
+            None => b.delete("me", *b"push"),
+        };
+    }
+    for id in &changes.wake_tokens {
+        let key = id.as_bytes().to_vec();
+        b = match node.wake_tokens.get(id) {
+            Some(t) => b.put("wake", key, t.clone()),
+            None => b.delete("wake", key),
+        };
+    }
     if changes.next_unsent {
         let n = node.next_unsent.to_be_bytes().to_vec();
         b = b.put("me", *b"next_unsent", n);
@@ -343,6 +397,19 @@ pub(crate) fn load(
         let u: Unsent = decode_canonical(&v).map_err(|_| LoadError::Damaged("unsent"))?;
         unsent.entry(GroupId(*g)).or_default().insert(u.n, u);
     }
+    let push = match store.get("me", b"push")? {
+        Some(v) => Some(
+            decode_canonical::<SavedPush>(&v)
+                .ok()
+                .and_then(SavedPush::load)
+                .ok_or(LoadError::Damaged("push address"))?,
+        ),
+        None => None,
+    };
+    let mut wake_tokens = BTreeMap::new();
+    for (k, v) in store.scan("wake", b"")? {
+        wake_tokens.insert(key_of(&k)?, v);
+    }
     Ok(Node {
         identity,
         store,
@@ -363,6 +430,8 @@ pub(crate) fn load(
         unsent,
         next_unsent,
         ack_owed: BTreeMap::new(),
+        push,
+        wake_tokens,
         #[cfg(feature = "dev")]
         meeting: None,
         touch_meeting: None,
