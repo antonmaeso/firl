@@ -189,12 +189,19 @@ fn store_load(w: &World) -> Vec<Vec<u8>> {
 /// A real touch, and the Hello and Noise frames of a real handshake.
 fn meeting() -> Vec<Vec<u8>> {
     use firl_meet::{to_frame, Initiator, Msg, Offer, Responder};
-    let a = Offer::new([1; 32], Some("https://relay.test".into()), crate::fixture::NOW, [1; 64]);
+    let a = Offer::new(
+        [1; 32],
+        Some("https://relay.test".into()),
+        crate::fixture::NOW,
+        [1; 64],
+    );
     let b = Offer::new([2; 32], None, crate::fixture::NOW, [2; 64]);
     let touch = a.touch().to_bytes();
     let (mut init, hello) = Initiator::start(a, b.touch().clone(), crate::fixture::NOW).unwrap();
     let mut resp = Responder::new(b, None);
-    let commit = resp.on_hello(&hello, &[1; 32], crate::fixture::NOW).unwrap();
+    let commit = resp
+        .on_hello(&hello, &[1; 32], crate::fixture::NOW)
+        .unwrap();
     let noise1 = init.on_commit(&commit, crate::fixture::NOW).unwrap();
     let mut out = vec![with(&[0], &touch), with(&[3], &touch)];
     for m in [&hello, &commit, &noise1, &Msg::Shown] {
