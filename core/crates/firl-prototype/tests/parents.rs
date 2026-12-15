@@ -175,12 +175,11 @@ fn two_supervised_children_need_both_parents_approval() {
 }
 
 #[test]
-#[ignore = "K72: fails today; a recovered child's new groups don't carry the guardian link"]
 fn a_child_who_recovered_with_the_words_is_still_supervised_k72() {
-    // K72 (Gate 1 review): the recovered phone gets contacts and group logs
-    // back, but not the guardian link, so a new group made with the child's
-    // new key doesn't know Kid is supervised and lets in someone Mum never
-    // approved. Run with `--ignored` to see it; un-ignore when K72 is fixed.
+    // K72 (Gate 1 review, ADR 0051): the recovered phone gets contacts,
+    // group logs, and the guardian link and approvals back from Mum's (and
+    // Sam's) phone, so a new group made with the child's new key knows Kid
+    // is supervised and refuses someone Mum never approved.
     let mut sim = Sim::new(&["Mum", "Kid", "Sam", "Eve"]);
     sim.make_guardian("Mum", "Kid");
     sim.all_meet(&["Mum", "Kid", "Sam", "Eve"]);
@@ -190,5 +189,10 @@ fn a_child_who_recovered_with_the_words_is_still_supervised_k72() {
     sim.now += 3600;
     sim.recover_from_words("Kid", &words).unwrap();
     let err = sim.create_group("Eve", "Park", &["Kid"]).unwrap_err();
+    assert!(not_approved(&err, sim.id("Kid"), sim.id("Eve")));
+    // Approved people still can, made with the old key.
+    sim.create_group("Sam", "Football", &["Kid"]).unwrap();
+    // And the recovered child, creating a group, carries the link itself.
+    let err = sim.create_group("Kid", "Secret", &["Eve"]).unwrap_err();
     assert!(not_approved(&err, sim.id("Kid"), sim.id("Eve")));
 }

@@ -54,3 +54,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0048](0048-trusted-time-for-future-dates.md) | A deterministic bound on future dates ("trusted time") (proposed: waits for the user, it slows time checks in quiet groups) | yes |
 | [0049](0049-excused-revocation-is-applied.md) | A revocation whose effect ran at a final action is applied itself, never void by that effect (K31) | yes |
 | [0050](0050-social-recovery-majority-of-chosen-friends.md) | Social recovery needs a majority of the chosen friends, at least 3 (K70) | yes |
+| [0051](0051-supervision-known-without-the-child.md) | Recovery hands back guardian links (done); supervision known without the child's help (proposed, K72 (b)) | yes (the proposal) |

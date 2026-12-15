@@ -972,6 +972,23 @@ impl Sim {
             self.post_held(&name);
             // Hand-over to the new phone.
             let their_recovery = self.phones[p].recovery_cert.clone();
+            // Guardian links and parent approvals that name the old key
+            // (the parent's phone holds the child's link and approvals; the
+            // child's holds a parent's), so a recovered child stays
+            // supervised in new groups (K72, ADR 0051). Made with the old
+            // key, they count for the new one through the carried move.
+            let links: Vec<GuardianCert> = self.phones[p]
+                .guardians
+                .iter()
+                .filter(|g| g.body.parent == old || g.body.child == old)
+                .cloned()
+                .collect();
+            let approvals: Vec<Approval> = self.phones[p]
+                .approvals
+                .iter()
+                .filter(|a| a.parent == old || a.child == old || a.contact == old)
+                .cloned()
+                .collect();
             let histories: Vec<(GroupId, Vec<Envelope>)> = self.phones[p]
                 .groups
                 .iter()
@@ -989,6 +1006,27 @@ impl Sim {
             let phone = &mut self.phones[wi];
             phone.contacts.push(cert);
             phone.contact_recovery.extend(their_recovery);
+            // Several contacts hold the same record: keep one copy.
+            for g in links {
+                let bytes = firl_protocol::encode(&g);
+                if !phone
+                    .guardians
+                    .iter()
+                    .any(|x| firl_protocol::encode(x) == bytes)
+                {
+                    phone.guardians.push(g);
+                }
+            }
+            for a in approvals {
+                let bytes = firl_protocol::encode(&a);
+                if !phone
+                    .approvals
+                    .iter()
+                    .any(|x| firl_protocol::encode(x) == bytes)
+                {
+                    phone.approvals.push(a);
+                }
+            }
             for (g, history) in histories {
                 let rep = phone.groups.entry(g).or_insert_with(|| Replica::new(g));
                 for env in history {
