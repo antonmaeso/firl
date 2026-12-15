@@ -1,8 +1,6 @@
 # ADR 0047: Recovery discovery: "I moved" cards in the Mainline DHT
 
-- **Status:** proposed (waiting for the user's approval). *Number chosen
-  while two other ADRs were being written in parallel (taking the two
-  numbers before this one); it may need renumbering when they land.*
+- **Status:** proposed (waiting for the user's approval).
 - **Date:** 2026-12-14
 - **Consensus-critical:** no (no record, rule, frame kind or protocol
   version changes; the card is a container of existing signed records that
