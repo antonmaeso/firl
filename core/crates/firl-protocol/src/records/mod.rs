@@ -21,8 +21,8 @@ mod revocations;
 pub use device::{DeviceKeys, Direct, DirectBody, DirectPlain};
 pub use guardian::{Approval, GuardianBody, GuardianCert};
 pub use keys::{
-    Authority, KeyRevocation, KeyRotation, RevocationBody, RotationBody, MIN_RECOVERY_FRIENDS,
-    SOCIAL_RECOVERY_DELAY_SECS,
+    recovery_friends_needed, Authority, KeyRevocation, KeyRotation, RevocationBody, RotationBody,
+    MIN_RECOVERY_FRIENDS, SOCIAL_RECOVERY_DELAY_SECS,
 };
 pub use message::{Body, CarriedMove, Envelope, GroupId, GroupRevocation, KeyChange, Sealed};
 pub use metcert::{CertBody, MetCert};

@@ -57,7 +57,8 @@ pub enum Reject {
     /// authority), or a moved/revoked key was to be added again.
     KeyChanged(PublicKey),
     /// The key change's authority has no power over that key in this group
-    /// (wrong recovery key, friends not chosen, not the parent).
+    /// (wrong recovery key, friends not chosen or too few of them, not the
+    /// parent).
     NoAuthority,
     /// A friends-signed change posted before its 48-hour wait ended.
     NotYetEffective,

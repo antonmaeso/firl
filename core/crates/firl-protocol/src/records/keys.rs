@@ -10,20 +10,36 @@ use serde::{Deserialize, Serialize};
 /// it was signed, so the old key can cancel it (48 hours).
 pub const SOCIAL_RECOVERY_DELAY_SECS: u64 = 48 * 60 * 60;
 
-/// The fewest recovery friends who must co-sign (3 of the 5 chosen).
+/// The fewest recovery friends a person can choose, and the fewest who must
+/// co-sign however many were chosen (see [`recovery_friends_needed`]).
 pub const MIN_RECOVERY_FRIENDS: usize = 3;
+
+/// How many of `chosen` recovery friends must co-sign a social recovery or
+/// revocation: more than half of them, and never fewer than
+/// [`MIN_RECOVERY_FRIENDS`] (K70, ADR 0050). 3 of 3, 4 or 5; 4 of 6 or 7;
+/// 5 of 8 or 9; and so on. The rules apply it with the friends list of the
+/// key's recovery cert, which the record itself doesn't carry.
+pub const fn recovery_friends_needed(chosen: usize) -> usize {
+    let majority = chosen / 2 + 1;
+    if majority > MIN_RECOVERY_FRIENDS {
+        majority
+    } else {
+        MIN_RECOVERY_FRIENDS
+    }
+}
 
 /// Who vouches for a key change. The record proves these keys signed; the
 /// rules check they have that power for this key (the recovery key is the
-/// one registered for it, the friends are among its chosen five, the parent
-/// has a guardian link to it).
+/// one registered for it, the friends are enough of its chosen friends, the
+/// parent has a guardian link to it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Authority {
     /// The key itself (its owner still has the phone).
     Device,
     /// The owner's recovery key (printed QR / 24 words).
     RecoveryKey(PublicKey),
-    /// At least [`MIN_RECOVERY_FRIENDS`] recovery friends, listed in
+    /// At least [`MIN_RECOVERY_FRIENDS`] recovery friends (the rules ask for
+    /// [`recovery_friends_needed`] of the chosen ones), listed in
     /// strictly increasing order (so each appears once, and the list has one
     /// encoding). Takes effect after [`SOCIAL_RECOVERY_DELAY_SECS`].
     Friends(Vec<PublicKey>),

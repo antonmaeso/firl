@@ -23,8 +23,13 @@ struct World {
 }
 
 fn world() -> World {
+    world_with_friends(5)
+}
+
+/// The same group, with `n` chosen friends (keys 11, 12, …).
+fn world_with_friends(n: u8) -> World {
     let (a, b, c, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(10));
-    let friends: Vec<Key> = (11..=15).map(Key::new).collect();
+    let friends: Vec<Key> = (11..11 + n).map(Key::new).collect();
     let fr: Vec<&Key> = friends.iter().collect();
     let cert = recovery_cert(&a, Some(&r), &fr);
     let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
@@ -261,6 +266,65 @@ fn friends_who_were_not_chosen_have_no_power() {
         post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], at, mv),
         Err(Reject::NoAuthority)
     );
+}
+
+/// Posts a friends-signed move of `a` by the friends at `signers`, after the
+/// wait.
+fn post_friends_move(n_chosen: u8, signers: &[usize]) -> (Result<(), Reject>, World, Key) {
+    let mut w = world_with_friends(n_chosen);
+    let (mv, a2) = friends_move(&w, 100, signers);
+    let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
+    let b = Key::new(2);
+    let r = post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], due, mv);
+    (r, w, a2)
+}
+
+#[test]
+fn social_recovery_needs_a_majority_of_the_chosen_friends_k70() {
+    // K70, ADR 0050: a majority of the chosen friends, at least 3.
+    for (chosen, signers, ok) in [
+        (3, vec![0, 1, 2], true),
+        (5, vec![0, 2, 4], true),
+        (6, vec![0, 1, 2], false),
+        (6, vec![0, 1, 2, 5], true),
+        (7, vec![0, 1, 2], false),
+        (7, vec![3, 4, 5, 6], true),
+        (9, vec![0, 1, 2, 3], false),
+        (9, vec![0, 1, 2, 3, 8], true),
+    ] {
+        let (r, w, a2) = post_friends_move(chosen, &signers);
+        if ok {
+            assert_eq!(r, Ok(()), "{} of {chosen}", signers.len());
+            assert!(w.group.is_active(a2.pk));
+        } else {
+            assert_eq!(r, Err(Reject::NoAuthority), "{} of {chosen}", signers.len());
+            assert!(w.group.is_active(w.a.pk));
+            assert!(!w.group.is_active(a2.pk));
+        }
+    }
+}
+
+#[test]
+fn three_of_seven_friends_cant_revoke_a_key_but_four_can_k70() {
+    // The same threshold holds for a friends-signed revocation (lost phone,
+    // no new key).
+    for (signers, ok) in [(vec![0usize, 3, 6], false), (vec![0, 3, 5, 6], true)] {
+        let mut w = world_with_friends(7);
+        let mut ks: Vec<&Key> = signers.iter().map(|i| &w.friends[*i]).collect();
+        ks.sort_by_key(|k| k.pk);
+        let auth = Authority::Friends(ks.iter().map(|k| k.pk).collect());
+        let rev = revocation(&w.a, 100, auth, &ks);
+        let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
+        let b = Key::new(2);
+        let r = post(&mut w.group, w.g, &b, 1, &[(&w.a, 1)], due, rev);
+        if ok {
+            assert_eq!(r, Ok(()));
+            assert_eq!(w.group.status(w.a.pk), Some(Status::Revoked));
+        } else {
+            assert_eq!(r, Err(Reject::NoAuthority));
+            assert!(w.group.is_active(w.a.pk));
+        }
+    }
 }
 
 #[test]

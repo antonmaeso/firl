@@ -37,9 +37,9 @@
 use crate::policy::{standard_policies, Context};
 use crate::reject::Reject;
 use firl_protocol::records::{
-    Approval, ApprovalRevocation, Authority, Body, CarriedMove, ContactRevocation, Envelope,
-    GroupId, GroupRevocation, GuardianCert, GuardianshipEnd, KeyChange, KeyChangeCancel, MetCert,
-    RecoveryCert, RemovalVote, Sealed,
+    recovery_friends_needed, Approval, ApprovalRevocation, Authority, Body, CarriedMove,
+    ContactRevocation, Envelope, GroupId, GroupRevocation, GuardianCert, GuardianshipEnd,
+    KeyChange, KeyChangeCancel, MetCert, RecoveryCert, RemovalVote, Sealed,
 };
 use firl_protocol::to_frame;
 use firl_types::PublicKey;
@@ -1361,6 +1361,11 @@ impl<'a> Replay<'a> {
             Authority::Friends(ks) => {
                 let chosen = cert.map(|c| &c.friends);
                 if !chosen.is_some_and(|f| ks.iter().all(|k| f.contains(k))) {
+                    return Err(Reject::NoAuthority);
+                }
+                // A majority of the chosen friends, at least 3 (K70,
+                // ADR 0050). `ks` is sorted and distinct (the record's shape).
+                if chosen.is_some_and(|f| ks.len() < recovery_friends_needed(f.len())) {
                     return Err(Reject::NoAuthority);
                 }
                 if sent_at < effective_at {

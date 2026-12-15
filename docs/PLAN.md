@@ -178,8 +178,9 @@ secure hardware **in the genuine app**:
 **Two ways to recover** (either is enough):
 1. **Recovery QR** (adults): created at setup, printed or written down (24
    words), never stored on the phone. Scanning it on a new phone signs the move.
-2. **Social recovery:** **3 of your 5 chosen friends** meet you in person with
-   your new phone and co-sign. For a **supervised child**, **one parent alone** is enough.
+2. **Social recovery:** **a majority of your chosen friends, at least 3**
+   (3 of 5, 4 of 7; ADR 0050) meet you in person with your new phone and
+   co-sign. For a **supervised child**, **one parent alone** is enough.
 
 Either produces a signed **KeyRotation** record: "old key → new key".
 
@@ -616,7 +617,7 @@ Android phones, through a Raspberry Pi relay) comes first: `ROADMAP.md` §1a.
 | 3 | Attestation required? | ✅ **Decided: required in release builds, off in dev builds** |
 | 4 | Olm/Megolm vs MLS | ✅ **Decided: vodozemac (Olm + Megolm)**; group sessions rotate every 100 messages or 7 days, and on every membership change |
 | 5 | One device per person, or several (phone + tablet)? | ✅ **Decided: one device per person.** A new phone = key rotation (3.5) |
-| 6 | Recovery method | ✅ **Decided: recovery QR/words, or 3-of-5 friends in person (48 h waiting period); one parent for a child.** Recovers identity, contacts and all groups (3.5) |
+| 6 | Recovery method | ✅ **Decided: recovery QR/words, or a majority of your chosen friends, at least 3 (3 of 5; ADR 0050), in person (48 h waiting period); one parent for a child.** Recovers identity, contacts and all groups (3.5) |
 | 7 | Store-and-forward mailbox server | ✅ **Decided: no mailbox.** Stateless wake-up server only; members relay for each other. *Proposed change (ADR 0043): friends' devices may hold sealed mail for each other; firl's servers still hold nothing* |
 | 8 | Who can remove group members | ✅ **Decided: majority vote** (more than half of the other members); anyone can leave |
 | 9 | Unfriending someone you share groups with | ✅ **Decided: one-sided unfriend is enough; the person who unfriended leaves the shared groups** |
