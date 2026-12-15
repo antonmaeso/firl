@@ -132,11 +132,6 @@ pub fn packet(data: &[u8]) {
     }
 }
 
-/// A summary claiming more than this many messages beyond what the phone
-/// holds is skipped by [`sync`]: planning it takes time and memory in
-/// proportion (K47, `docs/known-issues.md`).
-pub const PLAN_LIMIT: u64 = 100_000;
-
 /// Sync requests and replies (`firl_engine::sync`). First byte: 0, a
 /// `Request`, answered by Alice's copy of the group for Bob (a member) and
 /// for a stranger; 1, a `Response` (what an opened reply holds), applied to
@@ -178,24 +173,20 @@ pub fn sync(data: &[u8]) {
     }
 }
 
+/// Plans from any summary, however large its claims: planning is bounded
+/// per summary and per window since K47 (ADR 0052), so no limit is needed
+/// here.
 fn plan(group: &Group, peer: PublicKey, theirs: Summary) {
     let mine = VersionVector(group.version_vector());
-    let missing: u64 = theirs
-        .have
-        .0
-        .iter()
-        .map(|(a, n)| n.saturating_sub(mine.get(*a)))
-        .fold(0, u64::saturating_add);
-    if missing > PLAN_LIMIT {
-        return; // K47
-    }
     let mut planner = Planner::new(mine);
     let fetches = planner.on_summary(peer, theirs.clone());
     for f in fetches.iter().take(3) {
         planner.on_received(f.author, f.from);
     }
     let _ = planner.on_summary(PublicKey([2; 33]), theirs);
+    let _ = planner.next_window();
     let _ = planner.on_peer_failed(peer);
+    let _ = planner.next_window();
     let _ = planner.outstanding();
 }
 
@@ -232,19 +223,30 @@ pub fn meeting(data: &[u8]) {
     match mode % 4 {
         0 => {
             if let Ok(t) = firl_meet::Touch::from_bytes(rest) {
-                assert_eq!(t.to_bytes(), rest, "from_bytes accepted non-canonical bytes");
+                assert_eq!(
+                    t.to_bytes(),
+                    rest,
+                    "from_bytes accepted non-canonical bytes"
+                );
             }
         }
         1 => {
             if let Some(m) = firl_meet::from_frame(rest) {
-                assert_eq!(firl_meet::to_frame(&m), rest, "from_frame accepted non-canonical bytes");
+                assert_eq!(
+                    firl_meet::to_frame(&m),
+                    rest,
+                    "from_frame accepted non-canonical bytes"
+                );
             }
         }
         2 => {
             let mut node = alice_node().lock().unwrap_or_else(|e| e.into_inner());
             node.touch_offer(NOW).expect("alice has an endpoint");
             let (answer, _) = node.answer_meeting([9; 32], rest, NOW);
-            assert!(firl_meet::from_frame(&answer).is_some(), "always a meeting frame");
+            assert!(
+                firl_meet::from_frame(&answer).is_some(),
+                "always a meeting frame"
+            );
         }
         _ => {
             let mut node = alice_node().lock().unwrap_or_else(|e| e.into_inner());

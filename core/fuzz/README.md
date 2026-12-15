@@ -65,8 +65,9 @@ None.
 - No decoder panics on any input (every target, `tests/seeds.rs`).
 - Crashes found are kept as inputs in `regressions/<target>/` and replayed
   (`saved_crashes_stay_fixed`, `found_by_fuzzing_backwards_fetch_and_message_zero`).
-- Known slow input left alone, by documented limit: the sync planner on a
-  summary claiming over `PLAN_LIMIT` missing messages (K47).
+- Summaries claiming huge message numbers are planned like any other: the
+  planner is bounded per summary since K47 (ADR 0052), so the `sync` target
+  no longer skips them (`a_huge_summary_is_planned_quickly`).
 
 ## Errors
 None: targets return nothing; a panic is a finding.

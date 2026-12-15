@@ -38,7 +38,9 @@ shared only with the current readers and rotated when they change (PLAN.md
 - `sync::{VersionVector, Summary, Request, Response, respond, Planner, Fetch}`:
   `Summary { have, membership }` (`Summary::of(&Group)`; ADR 0028),
   `Planner::new(mine)`, `on_summary(peer, Summary) -> Vec<Fetch>` (membership
-  changes first),
+  changes first; at most `PLAN_AHEAD_PER_AUTHOR` per author and
+  `PLAN_PER_SUMMARY` in all, K47, ADR 0052), `next_window() -> Vec<Fetch>`
+  (what the summaries claimed beyond the last window),
   `on_received(author, seq)`, `on_peer_failed(peer) -> Vec<Fetch>`,
   `outstanding()`; `respond(&firl_rules::Group, requester, &Request)`
   (`Response::Denied { proof }`: the signed messages showing a former
@@ -90,7 +92,10 @@ None yet (the node will wrap these in commands/events).
   1.11): a backwards `Fetch` gets an empty answer
   (`a_backwards_fetch_gets_an_empty_answer`), a message numbered 0 waits
   (`a_message_numbered_zero_is_admitted_without_panicking`). A summary
-  claiming huge numbers still costs time and memory in proportion (K47).
+  claiming huge numbers is planned a bounded window at a time
+  (`a_summary_claiming_two_to_the_sixty_messages_is_planned_quickly_k47`,
+  `the_largest_number_is_planned_without_overflow_k47`,
+  `an_honest_long_catch_up_comes_a_window_at_a_time_k47`; K47, ADR 0052).
 - Sync answers only current members of the group (`only_members_are_answered`);
   a former member is refused with the messages that put them out, and an
   empty or unrelated proof never makes a phone think it's out
@@ -125,7 +130,7 @@ None yet (the node will wrap these in commands/events).
   sender, replay, missing sessions and re-sharing their keys once a session
   appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,
   nothing readable in the save, wrong key or identity refused).
-- `tests/sync.rs` (13): replies opened only by the asker, only from the phone asked, only for the group asked; no session, no reply; refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
+- `tests/sync.rs` (16): replies opened only by the asker, only from the phone asked, only for the group asked; no session, no reply; refusals carry a proof that only signed records can make, membership changes fetched before chat, first responder asked, dropped peer's part moved on,
   only members answered, waiting list limited per author and per group,
   far-future messages held back, malformed requests and numbers (1.11).
 - Fuzzing (roadmap 1.11): `core/fuzz` targets `sync` (requests, replies,
