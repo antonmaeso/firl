@@ -23,5 +23,5 @@ mod group;
 pub mod policy;
 mod reject;
 
-pub use group::{Clock, Group, Key, Outcome, Status};
+pub use group::{Clock, Group, Key, Outcome, Status, REPLAY_ROUNDS};
 pub use reject::Reject;

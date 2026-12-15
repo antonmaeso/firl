@@ -93,6 +93,8 @@ pub struct Group {
     state: State,
     /// How many times the whole log was replayed (for tests and audits).
     full_replays: u64,
+    /// The most rounds any of those replays took (K7).
+    most_rounds: usize,
 }
 
 /// What the replay reads from the whole log, independent of outcomes.
@@ -153,8 +155,14 @@ impl State {
     }
 }
 
-/// Above this many rounds the replay stops looking for stable cut-offs.
-const ROUNDS: usize = 8;
+/// Above this many rounds the replay stops looking for stable cut-offs and
+/// keeps every cut-off found so far. Part of the rules: every phone stops at
+/// the same round, so they agree either way (ADR 0022, K7, ADR 0053). No
+/// history seen so far needed more than a few; the property tests record the
+/// most any run used ([`Group::most_replay_rounds`]) and fail if it reaches
+/// this bound.
+pub const REPLAY_ROUNDS: usize = 8;
+const ROUNDS: usize = REPLAY_ROUNDS;
 
 impl Group {
     /// An empty copy of group `group`, filled by inserting its messages.
@@ -171,6 +179,7 @@ impl Group {
                 ..State::default()
             },
             full_replays: 0,
+            most_rounds: 0,
         }
     }
 
@@ -301,6 +310,8 @@ impl Group {
     pub fn replay_from_scratch(&mut self) {
         (self.derived, self.state) = replay(self.group, &self.log, &self.checked);
         self.full_replays += 1;
+        let rounds = self.state.rounds.unwrap_or(ROUNDS + 1);
+        self.most_rounds = self.most_rounds.max(rounds);
     }
 
     /// Does the current state equal a full replay of the log from scratch?
@@ -316,6 +327,14 @@ impl Group {
     /// benchmarks: in-order delivery should rarely need one).
     pub fn full_replays(&self) -> u64 {
         self.full_replays
+    }
+
+    /// The most rounds any full replay of this copy needed to find stable
+    /// cut-offs (0 if it never replayed). [`REPLAY_ROUNDS`]` + 1` means one
+    /// stopped at the bound (K7, ADR 0053): the property tests require it
+    /// to stay below [`REPLAY_ROUNDS`].
+    pub fn most_replay_rounds(&self) -> usize {
+        self.most_rounds
     }
 
     fn is_ready(&self, e: &Envelope) -> bool {

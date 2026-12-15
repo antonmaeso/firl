@@ -43,7 +43,9 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
 ## Public API
 - `Group::new(group_id)`, `insert(envelope) -> Result<(), Reject>`.
 - `replay_from_scratch`, `matches_full_replay` (does the incrementally built
-  state equal a full replay?), `full_replays` (count, for tests and
+  state equal a full replay?), `most_replay_rounds` (the most rounds a full
+  replay of this copy needed; `REPLAY_ROUNDS` = 8 is the rules' bound, K7,
+  ADR 0053), `full_replays` (count, for tests and
   benchmarks).
 - Queries: `name`, `is_active`, `status` (`Active` / `Left` / `Removed`),
   `active_members`, `outcome(author, seq)` (`Applied` / `Void(reason)`), `has`,
@@ -128,8 +130,9 @@ would be void.
 - `tests/keys.rs` (24, each key change checked against a full replay): recovery, friends' wait and cancel, parent, revocation, thief vs owner, first recovery cert wins, meetings carry over; moves carried in a `Create`/`Add` (K15): old MetCerts count, the move must prove itself, the old key can't join or be overruled afterwards, moves of someone not joining are ignored.
 - `tests/convergence.rs` (1 property test, 256 random concurrent histories,
   each delivered in three orders; checks agreement, all-pairs, that no
-  unfriended pair ends up together, and the state against a full replay
-  after every insert).
+  unfriended pair ends up together, the state against a full replay
+  after every insert, and that no replay comes near the 8-round bound (K7);
+  plus `replay_rounds_stay_below_the_bound`, a history that needs 2 rounds).
 - Scenarios with simulated phones: `firl-prototype/tests/rules.rs` (18).
 - Fuzzing (roadmap 1.11): `core/fuzz` feeds decoded messages to `insert`
   (targets `frame`, `sync`, `node_packet`); `docs/testing.md`, "Fuzzing".

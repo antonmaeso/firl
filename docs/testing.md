@@ -43,6 +43,11 @@ The full size, 10,000 seeds in the seeded release build (CI: the nightly
 ```bash
 scripts/property-runs.sh
 ```
+Each run also records the most rounds any phone's full replay needed to
+find stable cut-offs, and fails if one reaches the rules' bound of 8 (K7,
+ADR 0053); the summary line `most replay rounds: N (seed S), bound 8` shows
+how far below it the runs stayed.
+
 The test suite runs 16 seeds, spread over every CPU. Run more, start
 elsewhere (`FIRL_SIM_FIRST`), or replay a failure:
 ```bash

@@ -31,21 +31,27 @@ fn random_runs_keep_the_group_rules() {
             std::thread::spawn(move || {
                 let config = RunConfig::default();
                 let (mut failed, mut excused) = (Vec::new(), Vec::new());
+                let mut most = (0, 0);
                 for seed in (first + t..first + runs).step_by(threads as usize) {
                     match run(seed, &config) {
-                        Ok(s) => excused.extend(s.excused.into_iter().map(|e| (seed, e))),
+                        Ok(s) => {
+                            most = most.max((s.replay_rounds, seed));
+                            excused.extend(s.excused.into_iter().map(|e| (seed, e)));
+                        }
                         Err(f) => failed.push(f),
                     }
                 }
-                (failed, excused)
+                (failed, excused, most)
             })
         })
         .collect();
     let (mut failures, mut excused) = (Vec::new(), Vec::new());
+    let mut most = (0, 0);
     for w in workers {
-        let (f, e) = w.join().expect("worker threads catch panics");
+        let (f, e, m) = w.join().expect("worker threads catch panics");
         failures.extend(f);
         excused.extend(e);
+        most = most.max(m);
     }
     // Known issues the runs ran into, by K-number (see `--nocapture`).
     excused.sort();
@@ -55,6 +61,16 @@ fn random_runs_keep_the_group_rules() {
         by_issue.entry(k).or_default().push(*seed);
     }
     println!("{runs} random runs from seed {first}");
+    // K7 (ADR 0053): the cut-off replay's bound is part of the rules; each
+    // run fails if any replay reaches it, and this shows how far below it
+    // the runs stayed.
+    println!(
+        "  most replay rounds: {} (seed {}), bound {}",
+        most.0,
+        most.1,
+        firl_rules::REPLAY_ROUNDS
+    );
+    assert!(most.0 < firl_rules::REPLAY_ROUNDS);
     for (k, seeds) in &by_issue {
         let shown: Vec<_> = seeds.iter().take(10).collect();
         println!(
@@ -100,6 +116,8 @@ fn a_run_does_something() {
     assert!(s.trace.len() > RunConfig::default().steps);
     assert!(s.trace.iter().any(|t| t.contains("sends")));
     assert!(s.rounds >= 1);
+    // Replay rounds are recorded and stay below the bound (K7).
+    assert!(s.replay_rounds < firl_rules::REPLAY_ROUNDS);
 }
 
 #[test]
