@@ -147,17 +147,17 @@ impl Node {
         }
         let cert = self.my_recovery.clone()?;
         let r = cert.body.recovery?;
-        directory::seal(Kind::Moved, &r, &self.card(Some(cert))?)
+        directory::seal(Kind::Moved, &r, &self.directory_card(Some(cert))?)
     }
 
     /// This phone's own card, sealed for its identity key's slot: left for a
     /// recovered contact, so it can find this phone's keys and endpoint.
     pub fn own_card(&self) -> Option<(Slot, Vec<u8>)> {
-        let card = self.card(self.my_recovery.clone())?;
+        let card = self.directory_card(self.my_recovery.clone())?;
         directory::seal(Kind::Own, &self.id(), &card)
     }
 
-    fn card(&self, recovery: Option<RecoveryCert>) -> Option<Card> {
+    fn directory_card(&self, recovery: Option<RecoveryCert>) -> Option<Card> {
         Some(Card {
             version: ProtocolVersion::CURRENT,
             endpoint: self.endpoint.clone()?,

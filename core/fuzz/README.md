@@ -13,7 +13,7 @@ Test tooling only: its own Cargo workspace (cargo-fuzz needs nightly Rust),
 not part of the core's workspace, and nothing here ships.
 
 ## Responsibilities
-Nine targets (`src/targets.rs`; binaries in `fuzz_targets/`):
+Ten targets (`src/targets.rs`; binaries in `fuzz_targets/`):
 
 | Target | What it decodes | Through |
 |---|---|---|
@@ -26,6 +26,7 @@ Nine targets (`src/targets.rs`; binaries in `fuzz_targets/`):
 | `direct` | Olm and Megolm ciphertexts, saved sessions | `Sessions::receive`, `open`, `restore`, `open_reply` |
 | `node_packet` | any packet reaching a phone in a group, from a contact or a stranger | `Node::accept_cert`, `handle`, `on_sync_reply` |
 | `store_load` | a damaged or tampered store | `Node::open` (every saved record, sessions, keys and numbers) |
+| `meeting` | a touch, a meeting frame, a frame to a phone that just gave a touch (ADR 0045) | `Touch::from_bytes`, `firl_meet::from_frame`, `Node::answer_meeting`, `Node::touched` |
 
 Where a decoder promises more, the target checks it: accepted bytes are
 canonical (re-encoding gives the same bytes), and decoded keys, signatures,

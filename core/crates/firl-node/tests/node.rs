@@ -3,6 +3,7 @@
 //! `block_on` is enough.
 
 use firl_node::driver::{Clock, Driver};
+use firl_node::meeting::{MeetingState, MeetingView};
 use firl_node::{Identity, Node};
 use firl_ports::{
     Address, Batch, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport,
@@ -188,6 +189,31 @@ impl Sim {
         let c = block_on(self.d(i).meet(&cj)).unwrap().expect("met");
         assert_eq!(c.id(), self.id(j));
         assert!(self.d(j).node().contact(self.id(i)).is_some());
+    }
+
+    /// `i` and `j` touch phones (ADR 0045): both get the other's touch and
+    /// whoever dials runs the handshake. Returns what each screen shows.
+    fn touch(&self, i: usize, j: usize) -> (MeetingView, MeetingView) {
+        let now = self.now();
+        let ti = self.d(i).node().touch_offer(now).unwrap();
+        let tj = self.d(j).node().touch_offer(now).unwrap();
+        let vi = block_on(self.d(i).touched(&tj)).unwrap();
+        let vj = block_on(self.d(j).touched(&ti)).unwrap();
+        assert!(vi.is_some() != vj.is_some(), "exactly one dials");
+        let now = self.now();
+        (
+            self.d(i).node().meeting(now).expect("shown on i"),
+            self.d(j).node().meeting(now).expect("shown on j"),
+        )
+    }
+
+    /// `i` and `j` meet by touch; `i` confirms first.
+    fn touch_and_confirm(&self, i: usize, j: usize) {
+        let (vi, vj) = self.touch(i, j);
+        assert_eq!(vi.emoji, vj.emoji);
+        assert!(block_on(self.d(i).confirm_meeting()).unwrap().is_none());
+        let c = block_on(self.d(j).confirm_meeting()).unwrap().expect("met");
+        assert_eq!(c.id(), self.id(i));
     }
 
     /// Everyone does their background work until nothing changes.
@@ -1650,4 +1676,458 @@ fn catching_up_needs_no_poke() {
     assert!(sim.texts(1, g).is_empty());
     block_on(sim.d(1).catch_up());
     assert_eq!(sim.texts(1, g).len(), 1);
+}
+
+// ---------- meeting by touch (roadmap 2.3, ADR 0045) ----------
+
+#[test]
+fn two_phones_meet_by_touch_and_chat() {
+    let sim = Sim::new(2);
+    let (v0, v1) = sim.touch(0, 1);
+    assert_eq!(v0.emoji, v1.emoji, "both screens show the same emoji");
+    assert_eq!((v0.who, v1.who), (sim.id(1), sim.id(0)));
+    assert_eq!(v0.state, MeetingState::Comparing);
+    // Nothing is kept before both confirm.
+    assert!(sim.d(0).contacts().is_empty() && sim.d(1).contacts().is_empty());
+    assert!(block_on(sim.d(0).confirm_meeting()).unwrap().is_none());
+    let now = sim.now();
+    assert_eq!(
+        sim.d(0).node().meeting(now).unwrap().state,
+        MeetingState::WaitingForThem
+    );
+    assert!(sim.d(0).contacts().is_empty());
+    let c = block_on(sim.d(1).confirm_meeting()).unwrap().expect("met");
+    assert_eq!(c.id(), sim.id(0));
+    // The first to confirm completed when the second's confirmation came.
+    assert_eq!(sim.d(0).node().contact(sim.id(1)).unwrap().id(), sim.id(1));
+    assert_eq!(
+        sim.d(0).node().meeting(now).unwrap().state,
+        MeetingState::Met
+    );
+    let g = block_on(sim.d(0).create_group("touched", &[sim.id(1)])).unwrap();
+    block_on(sim.d(0).send(g, "hi")).unwrap();
+    sim.settle();
+    block_on(sim.d(1).send(g, "hello")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), vec!["hi", "hello"]);
+    assert_eq!(sim.texts(1, g), vec!["hi", "hello"]);
+}
+
+/// K40 fixed: the pairwise session is set up inside the meeting, so a
+/// message written right after meeting is readable, whoever says Hello and
+/// whoever confirms first.
+#[test]
+fn a_message_right_after_meeting_by_touch_is_never_locked() {
+    let mut seen = BTreeSet::new();
+    while seen.len() < 4 {
+        let sim = Sim::new(2);
+        let maker_says_hello = sim.id(0) < sim.id(1);
+        let maker_confirms_first = !seen.contains(&(maker_says_hello, true));
+        if !seen.insert((maker_says_hello, maker_confirms_first)) {
+            continue;
+        }
+        let (first, second) = if maker_confirms_first { (0, 1) } else { (1, 0) };
+        sim.touch_and_confirm(first, second);
+        // No background work: the maker writes at once.
+        let g = block_on(sim.d(0).create_group("now", &[sim.id(1)])).unwrap();
+        block_on(sim.d(0).send(g, "straight away")).unwrap();
+        sim.settle();
+        assert_eq!(
+            sim.texts(1, g),
+            vec!["straight away"],
+            "hello: {maker_says_hello}, first: {maker_confirms_first}"
+        );
+    }
+}
+
+/// 🔒 "Not them" on one phone: the other is told, nobody keeps anything,
+/// and confirming afterwards fails.
+#[test]
+fn not_them_ends_the_meeting_on_both_phones() {
+    let sim = Sim::new(2);
+    sim.touch(0, 1);
+    assert!(block_on(sim.d(1).confirm_meeting()).unwrap().is_none());
+    block_on(sim.d(0).cancel_meeting());
+    let now = sim.now();
+    assert_eq!(
+        sim.d(0).node().meeting(now).unwrap().state,
+        MeetingState::Cancelled
+    );
+    assert_eq!(
+        sim.d(1).node().meeting(now).unwrap().state,
+        MeetingState::Cancelled
+    );
+    assert!(block_on(sim.d(0).confirm_meeting()).is_err());
+    assert!(block_on(sim.d(1).confirm_meeting()).is_err());
+    sim.settle();
+    assert!(sim.d(0).contacts().is_empty() && sim.d(1).contacts().is_empty());
+    // A new touch works again.
+    sim.touch_and_confirm(0, 1);
+    assert_eq!(sim.d(0).contacts().len(), 1);
+}
+
+/// 🔒 A touch more than a minute old starts nothing.
+#[test]
+fn an_expired_touch_starts_nothing() {
+    let sim = Sim::new(2);
+    let now = sim.now();
+    let t0 = sim.d(0).node().touch_offer(now).unwrap();
+    let t1 = sim.d(1).node().touch_offer(now).unwrap();
+    sim.later(firl_meet::TOUCH_LIFETIME_SECS + 1);
+    let r0 = block_on(sim.d(0).touched(&t1));
+    let r1 = block_on(sim.d(1).touched(&t0));
+    // The one that dials finds its own touch too old; so would the other.
+    assert!(r0.is_err() || r1.is_err());
+    let now = sim.now();
+    assert!(sim.d(0).node().meeting(now).is_none() && sim.d(1).node().meeting(now).is_none());
+}
+
+/// 🔒 Emoji not confirmed within five minutes: the meeting can't be finished.
+#[test]
+fn a_meeting_not_confirmed_in_time_expires() {
+    let sim = Sim::new(2);
+    sim.touch(0, 1);
+    assert!(block_on(sim.d(0).confirm_meeting()).unwrap().is_none());
+    sim.later(firl_meet::CONFIRM_LIFETIME_SECS + 1);
+    let now = sim.now();
+    assert_eq!(
+        sim.d(1).node().meeting(now).unwrap().state,
+        MeetingState::Expired
+    );
+    assert!(block_on(sim.d(1).confirm_meeting()).is_err());
+    assert!(sim.d(0).contacts().is_empty() && sim.d(1).contacts().is_empty());
+    // ... and doesn't block the next touch.
+    sim.touch_and_confirm(0, 1);
+}
+
+/// 🔒 While emoji are compared, another touch is refused, and a third
+/// phone's handshake messages are refused.
+#[test]
+fn nobody_else_can_step_in_while_emoji_are_compared() {
+    let sim = Sim::new(3);
+    let (v0, _) = sim.touch(0, 1);
+    let now = sim.now();
+    assert!(sim.d(0).node().touch_offer(now).is_err());
+    // Phone 2 touches phone 0 anyway (it got an old touch of 0 somehow).
+    let t2 = sim.d(2).node().touch_offer(now).unwrap();
+    assert!(block_on(sim.d(0).touched(&t2)).is_err());
+    assert_eq!(sim.d(0).node().meeting(now).unwrap(), v0);
+    // A made-up sealed message from phone 2's endpoint is refused.
+    let fake = firl_meet::to_frame(&firl_meet::Msg::Sealed {
+        session: [0; 32],
+        nonce: 0,
+        bytes: vec![0; 40],
+    });
+    let answer = sim
+        .d(0)
+        .answer(sim.phones[2].endpoint, firl_meet::CALLING, &fake)
+        .unwrap();
+    assert_eq!(
+        firl_meet::from_frame(&answer),
+        Some(firl_meet::Msg::Refused)
+    );
+    sim.d(0).node().cancel_meeting();
+    sim.d(1).node().cancel_meeting();
+}
+
+/// 🔒 Someone who only knows a phone's endpoint (a contact, say) can't use
+/// its touch: a Hello without the touch's commitment is refused, and the
+/// touch still works for the person who was touched.
+#[test]
+fn a_hello_without_the_touch_is_refused() {
+    let sim = Sim::new(3);
+    let now = sim.now();
+    let t0 = sim.d(0).node().touch_offer(now).unwrap();
+    let stranger_touch = sim.d(2).node().touch_offer(now).unwrap();
+    let hello = firl_meet::to_frame(&firl_meet::Msg::Hello {
+        touch: firl_meet::Touch::from_bytes(&stranger_touch).unwrap(),
+        to: None,
+    });
+    let answer = sim
+        .d(0)
+        .answer(sim.phones[2].endpoint, firl_meet::CALLING, &hello)
+        .unwrap();
+    assert_eq!(
+        firl_meet::from_frame(&answer),
+        Some(firl_meet::Msg::Refused)
+    );
+    // Phone 1 touches phone 0 now: it still works.
+    let t1 = sim.d(1).node().touch_offer(now).unwrap();
+    let a = block_on(sim.d(0).touched(&t1)).unwrap();
+    let b = block_on(sim.d(1).touched(&t0)).unwrap();
+    assert!(a.is_some() || b.is_some());
+    assert!(sim.d(0).node().meeting(now).is_some());
+}
+
+/// Meeting someone again by touch makes a new MetCert; nothing else changes.
+#[test]
+fn meeting_again_by_touch() {
+    let sim = Sim::new(2);
+    sim.touch_and_confirm(0, 1);
+    let first = sim
+        .d(0)
+        .node()
+        .contact(sim.id(1))
+        .unwrap()
+        .cert
+        .body
+        .clone();
+    sim.later(10);
+    sim.touch_and_confirm(1, 0);
+    let again = sim
+        .d(0)
+        .node()
+        .contact(sim.id(1))
+        .unwrap()
+        .cert
+        .body
+        .clone();
+    assert_ne!(first.nonce_a, again.nonce_a);
+    assert_eq!(sim.d(0).contacts().len(), 1);
+}
+
+/// Meeting by touch survives a restart afterwards like any meeting.
+#[test]
+fn a_contact_met_by_touch_survives_a_restart() {
+    let mut sim = Sim::new(2);
+    sim.touch_and_confirm(0, 1);
+    sim.settle();
+    sim.restart(0);
+    sim.restart(1);
+    let g = block_on(sim.d(1).create_group("later", &[sim.id(0)])).unwrap();
+    block_on(sim.d(1).send(g, "still here")).unwrap();
+    sim.settle();
+    assert_eq!(sim.texts(0, g), vec!["still here"]);
+}
+
+/// The screen hears when emoji are to be shown, when the other confirmed
+/// (the meeting is done) and when the other cancelled; once each.
+#[test]
+fn the_watcher_reports_meetings_by_touch() {
+    use firl_node::watch::{Event, Watcher};
+    let sim = Sim::new(2);
+    let mut w = [0, 1].map(|i| Watcher::new(&mut sim.d(i).node()));
+    sim.touch(0, 1);
+    for (i, w) in w.iter_mut().enumerate() {
+        assert_eq!(w.changes(&mut sim.d(i).node()), vec![Event::MeetingChanged]);
+        assert!(w.changes(&mut sim.d(i).node()).is_empty(), "once");
+    }
+    block_on(sim.d(0).confirm_meeting()).unwrap();
+    assert!(
+        w[1].changes(&mut sim.d(1).node()).is_empty(),
+        "their confirming isn't news yet"
+    );
+    block_on(sim.d(1).confirm_meeting()).unwrap();
+    let news = w[0].changes(&mut sim.d(0).node());
+    assert!(
+        news.contains(&Event::MeetingChanged) && news.contains(&Event::ContactAdded(sim.id(1)))
+    );
+    sim.touch(0, 1);
+    let _ = w[1].changes(&mut sim.d(1).node());
+    block_on(sim.d(0).cancel_meeting());
+    assert_eq!(
+        w[1].changes(&mut sim.d(1).node()),
+        vec![Event::MeetingChanged]
+    );
+}
+// ---------- waking phones out of reach (roadmap 2.4, ADR 0046) ----------
+
+/// A wake-up server in the test: it opens tokens with its key, like the
+/// real one, and "pushes" by remembering the address.
+struct FakeWakeServer {
+    key: firl_wake::ServerSecretKey,
+    pushed: Mutex<Vec<firl_wake::PushAddress>>,
+    gone: std::sync::atomic::AtomicBool,
+}
+
+impl FakeWakeServer {
+    fn new() -> Arc<FakeWakeServer> {
+        Arc::new(FakeWakeServer {
+            key: firl_wake::ServerSecretKey::generate(),
+            pushed: Mutex::new(Vec::new()),
+            gone: false.into(),
+        })
+    }
+
+    fn pushed(&self) -> Vec<firl_wake::PushAddress> {
+        self.pushed.lock().unwrap().clone()
+    }
+}
+
+impl firl_ports::WakeSender for FakeWakeServer {
+    fn wake<'a>(&'a self, sealed: &'a [u8]) -> BoxFuture<'a, Result<(), firl_ports::WakeError>> {
+        let r = match firl_wake::open(sealed, std::slice::from_ref(&self.key)) {
+            Err(_) => Err(firl_ports::WakeError::Refused),
+            Ok(_) if self.gone.load(Ordering::SeqCst) => Err(firl_ports::WakeError::Gone),
+            Ok(address) => {
+                self.pushed.lock().unwrap().push(address);
+                Ok(())
+            }
+        };
+        Box::pin(async move { r })
+    }
+}
+
+fn push_of(i: usize) -> firl_wake::PushAddress {
+    firl_wake::PushAddress::UnifiedPush(format!("https://ntfy.test/up-phone-{i}?up=1"))
+}
+
+/// Phone `j` sets its push address and hands its sealed token to `i` (by
+/// hand until tokens travel over Olm, K100); `i` wakes through `server`.
+fn hand_token(sim: &Sim, server: &Arc<FakeWakeServer>, i: usize, j: usize) {
+    sim.d(j)
+        .node()
+        .set_push(push_of(j), server.key.public())
+        .unwrap();
+    let token = sim.d(j).node().wake_token_for(sim.id(i)).unwrap();
+    sim.d(i).node().accept_wake_token(sim.id(j), token).unwrap();
+    sim.d(i).set_waker(server.clone());
+}
+
+#[test]
+fn a_phone_out_of_reach_is_woken_and_fetches_the_message() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "wake up")).unwrap();
+    assert_eq!(
+        server.pushed(),
+        vec![push_of(1)],
+        "the server opened phone 1's address"
+    );
+    // The push wakes phone 1's app, which catches up; phone 0 hands over
+    // the message's key as for anyone back in reach.
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(
+        sim.texts(1, g).len(),
+        1,
+        "fetched without being poked again"
+    );
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["wake up"]);
+}
+
+#[test]
+fn a_phone_in_reach_is_not_woken() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    block_on(sim.d(0).send(g, "you're here")).unwrap();
+    assert!(server.pushed().is_empty());
+}
+
+#[test]
+fn a_phone_is_woken_at_most_once_a_minute_and_only_with_a_token() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    sim.d(0).set_waker(server.clone());
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "no token yet")).unwrap();
+    assert!(server.pushed().is_empty(), "no token, no wake-up");
+
+    hand_token(&sim, &server, 0, 1);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    block_on(sim.d(0).send(g, "two")).unwrap();
+    sim.later(30);
+    block_on(sim.d(0).send(g, "three")).unwrap();
+    assert_eq!(server.pushed().len(), 1, "one wake-up fetches them all");
+    sim.later(31);
+    block_on(sim.d(0).send(g, "four")).unwrap();
+    assert_eq!(server.pushed().len(), 2);
+}
+
+#[test]
+fn queued_messages_wake_too_but_retries_and_restarts_dont() {
+    let (mut sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    sim.set_online(1, false);
+    sim.d(0).queue(g, "written while you slept").unwrap();
+    block_on(sim.d(0).send_queued());
+    assert_eq!(server.pushed().len(), 1);
+    // Retrying the poke later, and a restart that pokes everyone, wake nobody.
+    sim.later(120);
+    sim.settle();
+    sim.restart(0);
+    sim.d(0).set_waker(server.clone());
+    sim.later(120);
+    sim.settle();
+    assert_eq!(server.pushed().len(), 1);
+}
+
+#[test]
+fn a_gone_address_drops_the_token() {
+    let (sim, g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    server.gone.store(true, Ordering::SeqCst);
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "anyone?")).unwrap();
+    assert!(sim.d(0).node().wake_token_of(sim.id(1)).is_none());
+}
+
+#[test]
+fn push_settings_and_contacts_tokens_survive_a_restart() {
+    let (mut sim, _g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    let held = sim.d(0).node().wake_token_of(sim.id(1)).unwrap().to_vec();
+    sim.restart(0);
+    sim.restart(1);
+    assert_eq!(sim.d(0).node().wake_token_of(sim.id(1)), Some(&held[..]));
+    let push = sim.d(1).node().push().cloned().unwrap();
+    assert_eq!(push, (push_of(1), server.key.public()));
+    sim.d(1).node().clear_push().unwrap();
+    sim.restart(1);
+    assert!(sim.d(1).node().push().is_none());
+    assert!(sim.d(1).node().wake_token_for(sim.id(0)).is_none());
+}
+
+/// 🔒 Each contact gets its own sealing, can't read it, and only contacts'
+/// tokens are kept.
+#[test]
+fn tokens_are_sealed_per_contact_and_only_contacts_tokens_are_kept() {
+    let (sim, _g) = group_of_three();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    let for_0 = sim.d(1).node().wake_token_for(sim.id(0)).unwrap();
+    let for_2 = sim.d(1).node().wake_token_for(sim.id(2)).unwrap();
+    assert_ne!(
+        for_0, for_2,
+        "two contacts can't tell they hold the same phone's token"
+    );
+    let address = b"up-phone-1";
+    assert!(!for_0.windows(address.len()).any(|w| w == address));
+    let stranger = Identity::new(Arc::new(SoftwareSigner::generate())).id();
+    assert!(sim.d(1).node().wake_token_for(stranger).is_none());
+    assert_eq!(
+        sim.d(0).node().accept_wake_token(stranger, for_0.clone()),
+        Err(firl_node::NodeError::NotAContact)
+    );
+    assert_eq!(
+        sim.d(0)
+            .node()
+            .accept_wake_token(sim.id(2), b"not a token".to_vec()),
+        Err(firl_node::NodeError::BadToken)
+    );
+    assert_eq!(
+        sim.d(1).node().set_push(
+            firl_wake::PushAddress::UnifiedPush("ftp://x".into()),
+            server.key.public()
+        ),
+        Err(firl_node::NodeError::BadToken)
+    );
+}
+
+#[test]
+fn a_removed_contact_is_never_woken() {
+    let (sim, _g) = quiet_pair();
+    let server = FakeWakeServer::new();
+    hand_token(&sim, &server, 0, 1);
+    sim.d(0).unfriend(sim.id(1)).unwrap();
+    assert!(sim.d(0).node().wake_token_of(sim.id(1)).is_none());
+    assert!(!block_on(sim.d(0).wake(sim.id(1))));
+    assert!(server.pushed().is_empty());
 }

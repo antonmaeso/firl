@@ -3,6 +3,8 @@ package dev.firl.feature.meet
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.Change
+import dev.firl.domain.Meeting
+import dev.firl.domain.MeetingState
 import dev.firl.domain.Messenger
 import dev.firl.domain.Person
 import dev.firl.domain.forPeople
@@ -27,8 +29,10 @@ data class MeetState(
     val theirCode: String = "",
     val busy: Boolean = false,
     val status: String? = null,
-    /** Touched this person: is it them? Nothing is taken until [MeetViewModel.confirm]. */
+    /** Touched this person: is it them? Nothing is kept until [MeetViewModel.confirm]. */
     val confirm: Person? = null,
+    /** The meeting by touch on the screen, with the emoji both phones must show (ADR 0045). */
+    val meeting: Meeting? = null,
     /** Confirmed this person, who may still have to confirm us. */
     val waitingFor: Person? = null,
     /** Met this person by touch, just now. */
@@ -50,13 +54,15 @@ data class MeetState(
 }
 
 /**
- * Meeting in person (dev build: codes swapped by touch, ADR 0037, or shown
- * as QR or pasted, ADR 0033).
- * Both phones take each other's code; whoever is second completes it, and
- * both then hear about the new contact.
+ * Meeting in person. By touch (ADR 0045): the touch swaps two short
+ * payloads, the core runs the handshake over the internet, both screens
+ * show the same emoji, and each person confirms; whoever confirms second
+ * completes it for both.
  *
- * The core holds one meeting at a time: a new code cancels a half-finished
- * one. So once this phone took theirs, its own code stays until it expires.
+ * Dev builds also meet by code, shown as QR or pasted (ADR 0033): both
+ * phones take each other's code; whoever is second completes it. The core
+ * holds one such meeting at a time: a new code cancels a half-finished one,
+ * so once this phone took theirs, its own code stays until it expires.
  */
 class MeetViewModel(
     private val messenger: Messenger,
@@ -73,9 +79,11 @@ class MeetViewModel(
     /** One new code at a time: a touch asks for one on its own thread. */
     private val making = Any()
 
-    /** The code the last touch gave, and whose it is. */
-    private var touchedCode: String? = null
+    /** Who the meeting by touch on the screen is with. */
     private var touchedBy: Person? = null
+
+    /** A meeting this phone's owner said "not them" to: its news is old. */
+    private var dismissed: Long? = null
 
     /** The meeting under way was finished from their side. */
     private var theyFinishedIt = false
@@ -90,6 +98,9 @@ class MeetViewModel(
                 codeAge += TICK_MS
                 refreshOrCountDown()
             }
+        }
+        viewModelScope.launch {
+            messenger.changes.collect { if (it == Change.MeetingChanged) refreshMeeting() }
         }
         viewModelScope.launch {
             messenger.changes.mapNotNull { it.metPerson() }.collect { person ->
@@ -107,6 +118,7 @@ class MeetViewModel(
 
     private suspend fun refreshOrCountDown() {
         val now = state.value
+        if (now.meeting != null) refreshMeeting() // it may have run out
         when {
             // Their code is on its way: a new one here would cancel that.
             now.busy -> {}
@@ -158,73 +170,96 @@ class MeetViewModel(
     }
 
     /**
-     * What a phone touching this one gets, on any thread: a fresh code, so
-     * both people have the full time to confirm. Once a meeting is under way
-     * it stays the same, as a new one would cancel it.
+     * What a phone touching this one gets, on any thread: a fresh touch
+     * each time. Null refuses the touch: while emoji are being compared,
+     * the person on the screen can't change (the core refuses too).
      */
-    fun codeForTouch(): ByteArray? = synchronized(making) {
-        val now = state.value
-        val code = if (now.busy || now.secondsLeft != null) now.myCode else makeCode()
-        code?.hexToByteArray()
+    fun codeForTouch(): ByteArray? = try {
+        if (state.value.meeting?.state == MeetingState.COMPARING) null else messenger.touchOffer()
+    } catch (e: Exception) {
+        null
     }
 
-    /** A touch gave this code: asks whether it's the right person. */
+    /** A touch gave the other phone's bytes: the core runs the handshake. */
     fun touched(theirs: ByteArray) {
-        val code = theirs.toHexString()
+        if (state.value.meeting?.state == MeetingState.COMPARING || state.value.busy) return
+        state.update { it.copy(status = "Touched: checking…", problem = null) }
         viewModelScope.launch {
-            val person = try {
-                withContext(io) { messenger.whoseCode(code) }
+            val shown = try {
+                messenger.touched(theirs)
             } catch (e: Exception) {
-                if (!underWay()) state.update { it.copy(problem = e.forPeople()) }
+                if (state.value.meeting == null) state.update { it.copy(status = null, problem = e.forPeople()) }
                 return@launch
             }
-            val known = touchedBy.takeIf { underWay() }
-            when {
-                state.value.busy -> {}
-                // Someone else, while this one is being asked about or waited
-                // for: the name must not change under the person's finger.
-                known != null && known.id != person.id -> {}
-                known != null && touchedCode == code -> {} // touched twice
-                else -> {
-                    touchedCode = code
-                    touchedBy = person
-                    state.update {
-                        it.copy(
-                            confirm = person,
-                            waitingFor = null,
-                            met = null,
-                            status = null,
-                            problem = null,
-                            secondsLeft = secondsLeft(),
-                        )
-                    }
+            // Null: the other phone runs the handshake; MeetingChanged follows.
+            if (shown != null) show(shown)
+        }
+    }
+
+    private suspend fun refreshMeeting() = show(withContext(io) { messenger.meeting() })
+
+    /** Shows the meeting by touch as the core has it. */
+    private fun show(m: Meeting?) {
+        if (m == null || m.id == dismissed) return
+        when (m.state) {
+            MeetingState.COMPARING -> {
+                touchedBy = m.person
+                state.update {
+                    it.copy(
+                        meeting = m,
+                        confirm = m.person,
+                        waitingFor = null,
+                        met = null,
+                        status = null,
+                        problem = null,
+                        secondsLeft = null,
+                    )
                 }
+            }
+            MeetingState.WAITING_FOR_THEM -> state.update { it.copy(meeting = m, confirm = null, waitingFor = m.person) }
+            MeetingState.MET -> {
+                touchedBy = m.person
+                state.update { it.copy(meeting = m) }
+                met(m.person)
+            }
+            MeetingState.CANCELLED, MeetingState.EXPIRED -> {
+                if (state.value.meeting?.id != m.id) return
+                dismissed = m.id
+                val why = if (m.state == MeetingState.CANCELLED) {
+                    "${m.person.name} said it isn't you, or the emoji differed. Nothing was kept."
+                } else {
+                    "Time ran out: touch again"
+                }
+                state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, problem = why) }
             }
         }
     }
 
-    private fun underWay() = state.value.run { busy || secondsLeft != null }
+    private fun underWay() = state.value.run {
+        busy || secondsLeft != null || meeting?.state.let { it == MeetingState.COMPARING || it == MeetingState.WAITING_FOR_THEM }
+    }
 
     /**
-     * The person tapped Start touch: NFC listens again from scratch, and a
-     * fresh code gives both people the full time. While a meeting is under
-     * way the code stays, as a new one would cancel it.
+     * The person tapped Start touch: NFC listens again from scratch. Each
+     * touch gets a fresh payload by itself. A finished meeting by touch is
+     * cleared off the screen.
      */
     fun startTouch() {
-        val fresh = !underWay()
+        val done = state.value.meeting?.state == MeetingState.MET
         state.update {
             it.copy(
                 touchAttempt = it.touchAttempt + 1,
                 status = "Ready: hold the phones back to back now",
                 problem = null,
+                meeting = if (done) null else it.meeting,
+                met = if (done) null else it.met,
             )
         }
-        if (fresh) viewModelScope.launch { newCode() }
     }
 
     /** A touch gave nothing. */
     fun touchFailed(why: TouchProblem) {
-        if (underWay()) return // they already have each other's code
+        if (underWay()) return // they already met by this touch, or by code
         val text = when (why) {
             TouchProblem.BROKEN -> "Too quick: touch again and hold still"
             TouchProblem.NOT_READY -> "Open “Meet someone” on the other phone too"
@@ -232,19 +267,35 @@ class MeetViewModel(
         state.update { it.copy(status = null, problem = text) }
     }
 
-    /** It's them: takes their code. The meeting is done when both did. */
+    /** The emoji match and it's them: confirms. The meeting is done when both did. */
     fun confirm() {
-        val person = state.value.confirm ?: return
-        val code = touchedCode ?: return
-        take(code, waitFor = person)
+        val m = state.value.meeting ?: return
+        if (state.value.busy || m.state != MeetingState.COMPARING) return
+        state.update { it.copy(busy = true, confirm = null, waitingFor = m.person, problem = null) }
+        viewModelScope.launch {
+            try {
+                val person = messenger.confirmMeeting()
+                state.update { it.copy(busy = false) }
+                if (person != null) {
+                    state.update { it.copy(meeting = m.copy(state = MeetingState.MET)) }
+                    met(person)
+                } else {
+                    refreshMeeting()
+                }
+            } catch (e: Exception) {
+                // Still on the screen: tapping Confirm again sends it again.
+                state.update { it.copy(busy = false, confirm = m.person, waitingFor = null, problem = e.forPeople()) }
+            }
+        }
     }
 
-    /** It isn't them. A new code makes the one they were given useless. */
+    /** It isn't them, or the emoji differ: the other phone is told, and nothing is kept. */
     fun notThem() {
-        touchedCode = null
+        val m = state.value.meeting
+        dismissed = m?.id
         touchedBy = null
-        state.update { it.copy(confirm = null, status = null, secondsLeft = null) }
-        viewModelScope.launch { newCode() }
+        state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, secondsLeft = null) }
+        if (m != null) viewModelScope.launch { messenger.cancelMeeting() }
     }
 
     /** The paste field changed. */
@@ -265,7 +316,7 @@ class MeetViewModel(
         take(code, waitFor = null)
     }
 
-    /** [waitFor]: who was touched; null when the code was scanned or pasted. */
+    /** Takes a scanned or pasted code (dev); [waitFor] is always null now. */
     private fun take(code: String, waitFor: Person?) {
         if (state.value.busy) return
         state.update {

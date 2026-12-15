@@ -12,6 +12,9 @@ import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.Emoji as CoreEmoji
+import uniffi.firl_ffi.Meeting as CoreMeeting
+import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Note as CoreNote
@@ -61,6 +64,25 @@ private class FakeNode : FirlNodeInterface {
     override fun me() = ME
     override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
     override fun meetCode() = "my-code"
+    var shown: CoreMeeting? = null
+    override fun touchOffer(): ByteArray {
+        refuse?.let { throw it }
+        return byteArrayOf(1, 2)
+    }
+    override suspend fun touched(theirs: ByteArray): CoreMeeting? {
+        refuse?.let { throw it }
+        calls += "touched ${theirs.size}"
+        return shown
+    }
+    override fun meeting(): CoreMeeting? = shown
+    override suspend fun confirmMeeting(): CorePerson? {
+        refuse?.let { throw it }
+        calls += "confirm"
+        return ANA
+    }
+    override suspend fun cancelMeeting() {
+        calls += "cancel"
+    }
     override fun whoseCode(code: String): CorePerson =
         if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
@@ -191,6 +213,32 @@ class FirlMessengerTest {
         assertEquals("bb", m.meet("  their-code\n")?.id)
         assertEquals(null, m.meet("other"))
         assertEquals("my-code", m.meetCode())
+    }
+
+    @Test
+    fun meetingsByTouchBecomePlainModels() = runTest {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        val emoji = listOf(CoreEmoji("🐶", "Dog"), CoreEmoji("🔑", "Key"), CoreEmoji("🌙", "Moon"), CoreEmoji("🚀", "Rocket"))
+        node.shown = CoreMeeting(7uL, ANA, emoji, CoreMeetingState.COMPARING)
+        val shown = m.touched(byteArrayOf(9, 9, 9))
+        val bb = Person("bb", "contact-bb", false)
+        assertEquals(Meeting(7, bb, listOf(Emoji("🐶", "Dog"), Emoji("🔑", "Key"), Emoji("🌙", "Moon"), Emoji("🚀", "Rocket")), MeetingState.COMPARING), shown)
+        assertEquals(shown, m.meeting())
+        assertEquals(listOf(1, 2), m.touchOffer().map { it.toInt() })
+        assertEquals(bb, m.confirmMeeting())
+        m.cancelMeeting()
+        assertEquals(listOf("touched 3", "confirm", "cancel"), node.calls)
+        // 🔒 The emoji stay out of logs.
+        assertEquals("Meeting(7, COMPARING)", shown.toString())
+        for ((core, domain) in CoreMeetingState.entries.zip(MeetingState.entries)) {
+            node.shown = CoreMeeting(1uL, ANA, emoji, core)
+            assertEquals(domain, m.meeting()?.state)
+        }
+        assertEquals(Change.MeetingChanged, Event.MeetingChanged.toChange())
+        node.refuse = FirlException.MeetingFailed("touch again")
+        assertEquals(FirlProblem.Kind.MEETING_FAILED, assertFailsWith<FirlProblem> { m.touchOffer() }.kind)
+        assertEquals(FirlProblem.Kind.MEETING_FAILED, assertFailsWith<FirlProblem> { m.touched(byteArrayOf()) }.kind)
     }
 
     /** As `firl-node` names a new contact (checked in firl-ffi's two_phones.rs). */

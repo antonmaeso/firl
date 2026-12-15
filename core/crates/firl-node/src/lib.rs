@@ -25,6 +25,7 @@ pub mod host;
 mod identity;
 #[cfg(feature = "dev")]
 pub mod meet;
+pub mod meeting;
 mod names;
 mod node;
 pub mod notes;
@@ -34,6 +35,7 @@ pub mod replica;
 mod unfriend;
 mod unread;
 mod unsent;
+mod wake;
 pub mod watch;
 
 pub use directory::MOVED_CARD_SECS;
@@ -43,6 +45,7 @@ pub use firl_net_iroh::public_test_relay;
 pub use firl_protocol::records::GroupId;
 pub use firl_rules::Reject;
 pub use firl_types::PublicKey;
+pub use firl_wake::{PushAddress, ServerPublicKey};
 pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};

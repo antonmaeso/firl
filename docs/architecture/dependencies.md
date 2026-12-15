@@ -8,14 +8,17 @@
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
+| `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |
 | `firl-net-iroh` | no | firl-ports | futures-lite, iroh, mainline, tokio |
-| `firl-node` | no | firl-crypto, firl-engine, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types | chacha20poly1305, getrandom, serde, tokio |
+| `firl-node` | no | firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
 | `firl-rules` | yes | firl-crypto, firl-protocol, firl-types | — |
 | `firl-store-sqlcipher` | no | firl-ports | rusqlite, zeroize |
 | `firl-types` | yes | — | serde |
+| `firl-wake` | no | — | hpke |
+| `firl-wake-server` | no | firl-wake | base64, blake3, getrandom, http-body-util, hyper, hyper-util, reqwest, ring, rustls, serde, serde_json, tokio, url, webpki-roots |
 
 ```mermaid
 graph TD
@@ -23,6 +26,7 @@ graph TD
     firl_crypto["firl-crypto"]
     firl_engine["firl-engine"]
     firl_ffi["firl-ffi"]
+    firl_meet["firl-meet"]
     firl_net_iroh["firl-net-iroh"]
     firl_node["firl-node"]
     firl_ports["firl-ports"]
@@ -31,6 +35,8 @@ graph TD
     firl_rules["firl-rules"]
     firl_store_sqlcipher["firl-store-sqlcipher"]
     firl_types["firl-types"]
+    firl_wake["firl-wake"]
+    firl_wake_server["firl-wake-server"]
     firl_cli --> firl_node
     firl_crypto --> firl_types
     firl_engine --> firl_crypto
@@ -39,15 +45,20 @@ graph TD
     firl_engine --> firl_types
     firl_ffi --> firl_node
     firl_ffi --> firl_types
+    firl_meet --> firl_crypto
+    firl_meet --> firl_protocol
+    firl_meet --> firl_types
     firl_net_iroh --> firl_ports
     firl_node --> firl_crypto
     firl_node --> firl_engine
+    firl_node --> firl_meet
     firl_node --> firl_net_iroh
     firl_node --> firl_ports
     firl_node --> firl_protocol
     firl_node --> firl_rules
     firl_node --> firl_store_sqlcipher
     firl_node --> firl_types
+    firl_node --> firl_wake
     firl_ports --> firl_types
     firl_protocol --> firl_crypto
     firl_protocol --> firl_types
@@ -61,6 +72,7 @@ graph TD
     firl_rules --> firl_protocol
     firl_rules --> firl_types
     firl_store_sqlcipher --> firl_ports
+    firl_wake_server --> firl_wake
 ```
 
 ## Android modules

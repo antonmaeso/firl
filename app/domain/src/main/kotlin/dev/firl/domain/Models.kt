@@ -70,6 +70,35 @@ data class Note(val id: String, val by: Person, val atSecs: Long, val what: What
     }
 }
 
+/** One emoji of a meeting by touch, with its name to say aloud. */
+data class Emoji(val symbol: String, val name: String)
+
+/** How far a meeting by touch is (ADR 0045). */
+enum class MeetingState {
+    /** Both screens show the emoji: compare, then confirm or say "not them". */
+    COMPARING,
+
+    /** Confirmed here; the other person hasn't yet. */
+    WAITING_FOR_THEM,
+
+    /** Both confirmed: a contact. */
+    MET,
+
+    /** One of them said it isn't them. */
+    CANCELLED,
+
+    /** Nobody confirmed in time. */
+    EXPIRED,
+}
+
+/**
+ * A meeting by touch after the handshake: who, and the [emoji] both screens
+ * must show. [id] changes with every touch. Never log the emoji.
+ */
+data class Meeting(val id: Long, val person: Person, val emoji: List<Emoji>, val state: MeetingState) {
+    override fun toString() = "Meeting($id, $state)"
+}
+
 /** Something changed in the core. */
 sealed interface Change {
     /** Met someone (also when they completed the meeting). */
@@ -92,6 +121,9 @@ sealed interface Change {
 
     /** Someone else's message arrived. */
     data class MessageReceived(val chatId: String, val message: Message, val chatName: String = "") : Change
+
+    /** The meeting by touch changed (emoji to show, or they confirmed or cancelled): read it again. */
+    data object MeetingChanged : Change
 }
 
 /** Why a command didn't work. [reason] is for developers, not users. */

@@ -4,9 +4,10 @@
 //! so two phones asking each other at once can't deadlock. Every command
 //! saves before its packets leave (see [`crate::node`]).
 
+use crate::meeting::{MeetStep, MeetingView};
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
-use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport};
+use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport, WakeError, WakeSender};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
@@ -40,6 +41,9 @@ const RETRY_ROUND_SECS: u64 = 30;
 /// many per contact, and for how long.
 const MAX_UNKNOWN_GROUPS: usize = 8;
 const UNKNOWN_GROUP_SECS: u64 = 24 * 60 * 60;
+/// The least time between two wake-ups of one contact (ADR 0046): one
+/// wake-up is enough for their phone to fetch everything waiting.
+pub const WAKE_GAP_SECS: u64 = 60;
 /// A recovered phone publishes its moved card again this often while the
 /// recovery is open (DHT entries fade after a few hours; ADR 0047).
 pub const REPUBLISH_SECS: u64 = 60 * 60;
@@ -88,6 +92,10 @@ pub struct Driver<T: Transport> {
     sending: AtomicBool,
     /// When to try unsent messages again after an error.
     queue_backoff: Mutex<Backoff>,
+    /// Asks the wake-up server to wake contacts out of reach (ADR 0046).
+    waker: Mutex<Option<Arc<dyn WakeSender>>>,
+    /// When each contact was last woken. Not saved.
+    woken: Mutex<BTreeMap<PublicKey, u64>>,
     /// Where recovered phones are found (ADR 0047), if any.
     directory: Mutex<Option<Arc<dyn Directory>>>,
     /// When each contact was last looked up there.
@@ -160,9 +168,49 @@ impl<T: Transport> Driver<T> {
             retries: Mutex::new(retries),
             sending: AtomicBool::new(false),
             queue_backoff: Mutex::new(Backoff::default()),
+            waker: Mutex::new(None),
+            woken: Mutex::new(BTreeMap::new()),
             directory: Mutex::new(None),
             looked_up: Mutex::new(BTreeMap::new()),
             published: Mutex::new(None),
+        }
+    }
+
+    /// From now on, contacts out of reach are woken through `waker` when
+    /// there is news for them (ADR 0046). Without one, nobody is woken.
+    pub fn set_waker(&self, waker: Arc<dyn WakeSender>) {
+        *lock(&self.waker) = Some(waker);
+    }
+
+    /// Asks the wake-up server to wake `peer`, who couldn't be reached and
+    /// has news waiting: only with a token from them, and at most once per
+    /// [`WAKE_GAP_SECS`]. True if the server sent the push. A token whose
+    /// address is gone is dropped.
+    pub async fn wake(&self, peer: PublicKey) -> bool {
+        let Some(waker) = lock(&self.waker).clone() else {
+            return false;
+        };
+        let Some(token) = self.node().wake_token_of(peer).map(<[u8]>::to_vec) else {
+            return false;
+        };
+        let now = self.now();
+        {
+            let mut woken = lock(&self.woken);
+            if woken
+                .get(&peer)
+                .is_some_and(|at| now < at.saturating_add(WAKE_GAP_SECS))
+            {
+                return false;
+            }
+            woken.insert(peer, now);
+        }
+        match waker.wake(&token).await {
+            Ok(()) => true,
+            Err(WakeError::Gone) => {
+                let _ = self.node().forget_wake_token(peer);
+                false
+            }
+            Err(_) => false,
         }
     }
 
@@ -310,10 +358,16 @@ impl<T: Transport> Driver<T> {
         for (peer, group) in out.pokes {
             if !self.poke(peer, group).await {
                 let now = self.now();
-                let mut retries = lock(&self.retries);
-                let retry = retries.entry(peer).or_default();
-                retry.pokes.insert(group);
-                retry.backoff.failed(now);
+                {
+                    let mut retries = lock(&self.retries);
+                    let retry = retries.entry(peer).or_default();
+                    retry.pokes.insert(group);
+                    retry.backoff.failed(now);
+                }
+                // News for someone out of reach: wake their phone, which
+                // then fetches it (ADR 0046). Retries never wake anyone, so
+                // a restart doesn't wake every contact.
+                self.wake(peer).await;
             }
         }
     }
@@ -696,6 +750,72 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// Meeting by touch (ADR 0045): the touch gave the other phone's touch.
+    /// If this phone dials, runs the handshake and returns the meeting to
+    /// show (emoji); otherwise `None`, and the other phone's handshake
+    /// brings it here ([`Node::meeting`]).
+    pub async fn touched(&self, theirs: &[u8]) -> Result<Option<MeetingView>, NodeError> {
+        let now = self.now();
+        let Some((to, mut frame)) = self.node().touched(theirs, now)? else {
+            return Ok(None);
+        };
+        loop {
+            let answer = self.meeting_request(&to, frame).await?;
+            let now = self.now();
+            match self.node().meeting_reply(&answer, now)? {
+                MeetStep::Send(next) => frame = next,
+                _ => break,
+            }
+        }
+        let now = self.now();
+        Ok(self.node().meeting(now))
+    }
+
+    async fn meeting_request(&self, to: &Address, frame: Vec<u8>) -> Result<Vec<u8>, NodeError> {
+        self.net
+            .request(to, firl_meet::CALLING.to_vec(), frame)
+            .await
+            .map_err(|_| NodeError::Meet("couldn't reach the other phone: touch again"))
+    }
+
+    /// The owner confirmed the meeting on the screen. Returns the new
+    /// contact once both confirmed; `None` while the other person still
+    /// has to (their confirmation completes it here too). Confirming again
+    /// after a network failure sends it again.
+    pub async fn confirm_meeting(&self) -> Result<Option<Contact>, NodeError> {
+        let now = self.now();
+        let (to, frame, done, out) = self.node().confirm_meeting(now)?;
+        // The meeting's own message first: it carries the Olm Hello, so the
+        // copy in the outbox is dropped once it is answered.
+        let answer = self.meeting_request(&to, frame).await;
+        let step = match answer {
+            Ok(answer) => {
+                let now = self.now();
+                self.node().meeting_reply(&answer, now)
+            }
+            Err(e) if done.is_none() => Err(e),
+            Err(_) => Ok(MeetStep::Waiting),
+        };
+        self.flush(out).await;
+        let met = match step? {
+            MeetStep::Met(contact) => Some(*contact),
+            MeetStep::Cancelled => return Err(NodeError::Meet("the other person cancelled")),
+            _ => done,
+        };
+        if let Some(peer) = met.as_ref().map(Contact::id) {
+            self.deliver_outbox(peer).await;
+        }
+        Ok(met)
+    }
+
+    /// The owner said it isn't them (or left): the other phone is told.
+    pub async fn cancel_meeting(&self) {
+        let cancel = self.node().cancel_meeting();
+        if let Some((to, frame)) = cancel {
+            let _ = self.meeting_request(&to, frame).await;
+        }
+    }
+
     /// Background work, every few seconds: syncs groups contacts poked
     /// about, tries the outbox, posts acknowledgements that came due. A
     /// poker who can't be reached is left to [`Driver::retry`] (K36).
@@ -794,6 +914,13 @@ impl<T: Transport> Driver<T> {
 
 impl<T: Transport> Inbound for Driver<T> {
     fn answer(&self, endpoint: [u8; 32], cert: &[u8], request: &[u8]) -> Option<Vec<u8>> {
+        // A meeting (ADR 0045): the caller is nobody's contact yet.
+        if firl_meet::is_meet_frame(cert) {
+            let now = self.now();
+            // Pairwise messages it queued wait in the outbox; `step` delivers.
+            let (answer, _) = self.node().answer_meeting(endpoint, request, now);
+            return Some(answer);
+        }
         let Some(Packet::Cert(cert)) = unframe(cert) else {
             return None;
         };

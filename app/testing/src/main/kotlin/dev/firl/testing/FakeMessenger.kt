@@ -3,6 +3,8 @@ package dev.firl.testing
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.Meeting
+import dev.firl.domain.MeetingState
 import dev.firl.domain.Message
 import dev.firl.domain.Messenger
 import dev.firl.domain.Note
@@ -107,6 +109,49 @@ class FakeMessenger : Messenger {
     }
 
     override suspend fun catchUp() = Unit
+
+    /** What [touchOffer] gives, by number. */
+    var touches = 0
+
+    /** What a touch makes this phone show; null: the other phone dials. */
+    var touchShows: Meeting? = null
+
+    /** The meeting on the screen. */
+    var shown: Meeting? = null
+
+    /** Who [confirmMeeting] completes the meeting with; null: they still have to. */
+    var confirmCompletes: Person? = null
+
+    /** What the touch and meeting calls were, in order. */
+    val meetingCalls = mutableListOf<String>()
+
+    override fun touchOffer(): ByteArray {
+        refuse?.let { throw it }
+        if (shown?.state == MeetingState.COMPARING) throw FirlProblem(FirlProblem.Kind.MEETING_FAILED, "a meeting is under way")
+        return byteArrayOf((++touches).toByte())
+    }
+
+    override suspend fun touched(theirs: ByteArray): Meeting? {
+        refuse?.let { throw it }
+        meetingCalls += "touched"
+        return touchShows?.also { shown = it }
+    }
+
+    override fun meeting(): Meeting? = shown
+
+    override suspend fun confirmMeeting(): Person? {
+        refuse?.let { throw it }
+        meetingCalls += "confirm"
+        val m = shown ?: throw FirlProblem(FirlProblem.Kind.MEETING_FAILED, "no meeting")
+        val done = confirmCompletes
+        shown = m.copy(state = if (done != null) MeetingState.MET else MeetingState.WAITING_FOR_THEM)
+        return done?.also { contacts += it }
+    }
+
+    override suspend fun cancelMeeting() {
+        meetingCalls += "cancel"
+        shown = shown?.copy(state = MeetingState.CANCELLED)
+    }
 
     override fun meetCode(): String = codeText(++codes)
 

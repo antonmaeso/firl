@@ -64,6 +64,50 @@ async fn two_phones_meet_and_chat_over_iroh() {
     assert_eq!(texts, vec!["hello over QUIC", "and back"]);
 }
 
+/// Roadmap 2.3: two phones meet by touch (the touches handed over by hand),
+/// run the handshake over real iroh connections, see the same emoji,
+/// confirm, and chat straight away (ADR 0045).
+#[tokio::test(flavor = "multi_thread")]
+async fn two_phones_meet_by_touch_over_iroh_and_chat() {
+    let (a, b) = (phone().await, phone().await);
+    for (x, y) in [(&a, &b), (&b, &a)] {
+        let id = y.node().endpoint().unwrap().endpoint;
+        x.net().add_direct(id, y.net().local_addrs()[0]);
+    }
+    let now = (system_clock())();
+    let ta = a.node().touch_offer(now).unwrap();
+    let tb = b.node().touch_offer(now).unwrap();
+    let va = a.touched(&tb).await.unwrap();
+    let vb = b.touched(&ta).await.unwrap();
+    assert!(va.is_some() != vb.is_some(), "exactly one dials");
+    let now = (system_clock())();
+    let (va, vb) = (
+        a.node().meeting(now).unwrap(),
+        b.node().meeting(now).unwrap(),
+    );
+    assert_eq!(va.emoji, vb.emoji);
+    assert!(b.confirm_meeting().await.unwrap().is_none());
+    let met = a.confirm_meeting().await.unwrap().expect("met");
+    assert_eq!(met.id(), b.node().id());
+    assert!(b.node().contact(a.node().id()).is_some());
+    // No background work in between: the session came with the meeting.
+    let a_id = a.node().id();
+    let g = b.create_group("touched", &[a_id]).await.unwrap();
+    b.send(g, "straight after the touch").await.unwrap();
+    for _ in 0..3 {
+        a.step().await;
+        b.step().await;
+    }
+    let texts: Vec<_> = a
+        .node()
+        .messages(g)
+        .unwrap()
+        .into_iter()
+        .filter_map(|l| l.text)
+        .collect();
+    assert_eq!(texts, vec!["straight after the touch"]);
+}
+
 /// Roadmap 2.5 over real connections: a phone restored from the words is
 /// found through the Mainline DHT (a local test network) and chats again.
 #[tokio::test(flavor = "multi_thread")]

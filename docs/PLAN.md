@@ -297,12 +297,17 @@ key, the time, and where to reach the phone. Steps 3 to 5 stay, over iroh.
 Both people confirm before anything is signed. Open: phones without NFC, and
 iPhone to iPhone.
 
-**Proposed (ADR 0038, 2026-12-13), not yet accepted:** an iPhone can read a
+✅ **Decided (ADR 0038 point 4, 2026-12-14; built in ADR 0045):** one
+handshake for every carrier: the touch carries a **commitment** to a one-time
+key, then **Noise XX** runs over iroh; both phones check the revealed key
+against the commitment, show 4 emoji derived from both one-time keys and the
+touch, and sign the MetCert only after both people confirm. Android first.
+
+**Deferred to Phase 9 (iPhone), rest of ADR 0038:** an iPhone can read a
 touch but can't answer as a card outside the EEA, so an iPhone always reads.
 Where touch can't work (iPhone to iPhone, phones without NFC), Bluetooth LE
 carries the payload and both people compare the emoji; a one-way QR scan is
-the fallback. One handshake for every carrier: Noise XX with a key commitment
-first, instead of KK.
+the fallback.
 
 The original design, for its reasoning and as a possible fallback:
 
@@ -371,6 +376,7 @@ phone carries it instead:
 - **Abuse limit:** per-token rate limiting, kept in memory only.
 - **What it can still see:** briefly, in memory, a push token and the sender's IP.
   Request logging is turned off. Apple/Google see that *some* push reached the phone.
+- Token format, hand-over, rate limit and keys: ADR 0046 (`firl-wake`, `firl-wake-server`).
 - Open source, so anyone can check it stores nothing. **You** must host it, because
   APNs/FCM only accept pushes signed with the app publisher's credentials.
 
@@ -570,7 +576,7 @@ tools and environments.
 | UI | SwiftUI, Jetpack Compose |
 | Identity / authority signatures | P-256 in Secure Enclave / StrongBox / TEE |
 | Pairwise + group encryption | vodozemac (Olm + Megolm) |
-| Meeting handshake | QR + Bluetooth LE + Noise (`snow`) + emoji check, optional UWB |
+| Meeting handshake | NFC touch (key commitment) + Noise XX (`snow`) over iroh + emoji check (ADR 0045); Bluetooth LE / one-way QR carriers in Phase 9; optional UWB |
 | Internet transport | iroh + self-hosted iroh-relay |
 | Storage | SQLite + SQLCipher, hardware-wrapped key |
 | Push | UnifiedPush/FCM (Android), APNs + Notification Service Extension (iPhone), tiny **stateless** open-source wake-up server with sealed tokens |

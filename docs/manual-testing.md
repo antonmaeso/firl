@@ -101,21 +101,26 @@ S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
 `spikes/s1-uniffi/README.md` → Findings and tick the S1 gate in
 `docs/ROADMAP.md`.
 
-## Meeting by touch (dev build, ADR 0037)
+## Meeting by touch (ADR 0037, handshake ADR 0045)
 
 Two phones A and B with NFC on, both on **Meet someone**.
 A touch can't be automated: these are always by hand. Cases on, if you use them.
 
 | # | Steps | Expected |
 |---|---|---|
-| T1 🔒 | Touch them back to back until both ask. Compare the names: each phone also shows its owner's | "Is this contact-…?" on both, names matching crosswise; 0 contacts until confirmed |
+| T1 🔒 | Touch them back to back until both ask. Compare the names and the emoji | "Is this contact-…?" on both, names matching crosswise; the **same 4 emoji in the same order** on both; 0 contacts until confirmed |
 | T2 | After T1, **Confirm** on A, then on B | A: "Waiting for contact-…", with "They confirm" still turning; then both "Met contact-…" with every step ticked, 1 contact each |
-| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | B is back to its code at once; A waits, then goes back to touching with "Time ran out: start again on both phones"; nobody is added |
+| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | B is back to touching at once; A says "… said it isn't you, or the emoji differed. Nothing was kept." within a few seconds; nobody is added on either phone |
 | T4 | Pull the phones apart at once | "Too quick: touch again and hold still", or nothing; the next touch works |
 | T5 🔒 | B on the chats screen, A on Meet someone; touch | A: "Open “Meet someone” on the other phone too", or nothing; B shows nothing |
 | T6 🔒 | Three phones: A asks about B; touch A with C before tapping | A still asks about B |
 | T7 | Switch NFC off on A, then on again, without closing firl | A says "NFC is off", then "Touch phones to meet"; a touch works |
 | T8 | Meet by touch 10 times (**Not them** each time) | Note how many touches worked at once |
+| T10 🔒 | Emoji differ (pretend they do): touch, then **Not them** on A before anyone confirms | Both phones go back to touching; neither lists the other; touching again shows **different** emoji than before |
+| T11 | Touch; **Confirm** on B first, then on A | Same as T2 with the roles swapped: both "Met contact-…", 1 contact each |
+| T12 🔒 | Touch, then wait 6 minutes without confirming; then **Confirm** | "Time ran out: start again on both phones"; nobody is added |
+| T13 | After T2, A at once makes a chat with B and writes "hi" | B sees "hi" readable (not locked) at once (K40) |
+| T14 🔒 | Touch with B's mobile data and Wi-Fi off | A says it couldn't reach the other phone ("touch again"); nothing is shown as met; with B back online the next touch works |
 | T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
 
 ## Android app on two phones (dev build, fast track B.3)
@@ -170,6 +175,21 @@ mobile data (B7), B11, and how it feels.
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
 
 ---
+
+## Wake-up server (roadmap 2.4, ADR 0046)
+
+On the Pi or any computer, from `core/`. W2 needs a ntfy (see
+`docs/running.md` §4); the others need nothing else.
+
+| # | Try | Expected |
+|---|---|---|
+| W1 | `cargo run -p firl-wake-server -- keygen /tmp/wk`, then run it with `FIRL_WAKE_KEY=/tmp/wk` and `curl localhost:8470/key` | The same public key that `keygen` printed; `/tmp/wk` is `-rw-------`; a second `keygen /tmp/wk` refuses to overwrite it |
+| W2 | With a ntfy at `http://<pi>:8080` and the server started with `FIRL_WAKE_ALLOW_LOCAL=1`: watch `curl -s http://<pi>:8080/upTest/json`, seal `http://<pi>:8080/upTest?up=1` with `cargo run -p firl-wake-server -- seal <public key> up 'http://<pi>:8080/upTest?up=1' > token` and `curl -i --data-binary @token localhost:8470/wake` | `204`; the ntfy watcher shows one message, with no text from firl |
+| W3 🔒 | Post the same token four times in a row | `204 204 204 429` |
+| W4 🔒 | Post a token with one byte changed, a 10-byte file, and a 5000-byte file | `400`, `400`, `413`; nothing reaches ntfy |
+| W5 🔒 | Run the server under `strace -f -e trace=openat,write` while doing W2 and W3 | No file opened for writing; nothing written to stdout or stderr |
+| W6 🔒 | Start it without `FIRL_WAKE_ALLOW_LOCAL` and repeat W2 | `422`: an endpoint in a private network is refused |
+| W7 | Stop the server (`Ctrl-C` or `kill -9`) and start it again; repeat W2 with the same token | `204` again: nothing was lost |
 
 ## Later phases (to be filled in when they land)
 

@@ -30,6 +30,14 @@ packets over the network (ADR 0033).
   first, and each leaves the `unsent` table in the batch that posts it.
 - `driver::Driver`: the async side over any `Transport`; implements
   `Inbound`. Never holds the node's lock across a network wait.
+- `meeting` (all builds, roadmap 2.3, ADR 0045): meeting by NFC touch. Holds
+  one meeting at a time (`touch_offer`, `touched`), runs the `firl-meet`
+  handshake over the `Transport` (frames starting `firl-meet/1`, routed by the
+  driver before packets), shows the emoji, and signs and keeps the MetCert
+  only once **both** people confirmed. The phone with the smaller key sends
+  its Olm `Hello` inside the confirmation, so the first message after meeting
+  is never locked (K40).
+- Wake-ups (`wake.rs`, roadmap 2.4, ADR 0046): this phone's push address and the server's key, sealed afresh for each contact; the sealed tokens contacts gave, dropped with the contact; the driver wakes a contact out of reach when it has news for them, at most once a minute.
 - Recovery (`recovery.rs`, `directory.rs`; roadmap 2.5, ADR 0047): setting
   up a recovery key (the 24 words are returned once, never kept), restoring
   a new phone from the words (the secret in memory only), the moved card in
@@ -38,21 +46,26 @@ packets over the network (ADR 0033).
   session with the new key (K30). Recovery certs travel in meeting codes and
   proofs; own and contacts' moves are carried into new groups (ADR 0031).
 - `meet` (feature `dev` only): meeting with pasted codes plus a `Meet`
-  packet over the network (ADR 0033); replaced by the Bluetooth/Noise
-  handshake at roadmap 2.3.
+  packet over the network (ADR 0033), for emulators and phone tests.
 
 **Not responsible for:**
 - The rules (`firl-rules`), encryption and sync logic (`firl-engine`),
   record formats (`firl-protocol`), the network itself (`firl-net-iroh`),
   hardware keys (the app's `DeviceSigner`).
+- Not yet (fast track): guardians, recovery, approval revocations, votes; the simulator still covers those (`firl-prototype`, K10).
+- Carrying wake-up tokens between phones (needs a `firl-protocol` change, K100) and the HTTP `WakeSender` for phones (K101).
+
+## Public API
+- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `unfriend(other, now)`, `leave(group, now)`, `rename(contact, name)` and `name_of` (removed people too; names never leave the phone), `company(group)`, `tick(now)` (unposted unfriends, due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `summary(group)` (last line, unread count) and `mark_read(group)`, `notes(group)` (who started it, came and left, and after how many messages), `reached(group)` (up to which of this phone's messages each member holds), `queue_send(group, text, now)`, `unsent(group)`, `groups_to_send`, `send_next(group, now)`, `discard_unsent(group, n)`, `Unsent`, `outbox_peers`, `outbox_for`, `proofs_for` (MetCerts with the members asked about, this phone's recovery cert and its moves); wake-ups (ADR 0046): `set_push(PushAddress, ServerPublicKey)`, `clear_push`, `push`, `wake_token_for(contact)` (a fresh sealing), `accept_wake_token(from, token)`, `wake_token_of`, `forget_wake_token`. Re-exports `PushAddress`, `ServerPublicKey`.
+- `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
+- `meeting`: `Node::touch_offer(now, random)` (the touch to give, `None` while emoji are compared), `Node::touched(touch, now)` (their touch; the dialer's `Hello` frame), `Node::answer_meeting(from, frame, now)`, `Node::meeting(now) -> Option<MeetingView>` (id, who, name, emoji, `MeetingState`), `Node::confirm_meeting`, `Node::cancel_meeting`, `MeetStep`, re-exports `emoji`, `TOUCH_LIFETIME_SECS`, `CONFIRM_LIFETIME_SECS`. Driver: `touched`, `confirm_meeting` (sends, then delivers the outbox), `cancel_meeting`.
+- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `queue` (no network) and `send_queued` (unsent messages, in order; also run by `retry`), `create_group`, `add_member`, `unfriend` and `leave` (no network; `retry` tells the others), `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`, `set_waker(Arc<dyn WakeSender>)` and `wake(contact)` (ADR 0046; `WAKE_GAP_SECS`); `set_directory`, `recover(words)`, `directory_round(all)` (republish the moved card hourly, complete hand-overs, look up contacts out of reach at most every 6 h, or all with `all`), `REPUBLISH_SECS`, `LOOKUP_EVERY_SECS`; `Clock`, `system_clock`.
 - Not yet (fast track): guardians, social recovery, revoking a lost key without a new phone, approval revocations, votes; the simulator still covers those (`firl-prototype`, K10, K71).
 
 ## Public API
-- `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `unfriend(other, now)`, `leave(group, now)`, `rename(contact, name)` and `name_of` (removed people too; names never leave the phone), `company(group)`, `tick(now)` (unposted unfriends, due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `summary(group)` (last line, unread count) and `mark_read(group)`, `notes(group)` (who started it, came and left, and after how many messages), `reached(group)` (up to which of this phone's messages each member holds), `queue_send(group, text, now)`, `unsent(group)`, `groups_to_send`, `send_next(group, now)`, `discard_unsent(group, n)`, `Unsent`, `outbox_peers`, `outbox_for`, `proofs_for` (MetCerts with the members asked about, this phone's recovery cert and its moves).
 - Recovery (ADR 0047): `set_up_recovery(now)` (the words, once; `NodeError::Recovery` if already set up), `recovery_cert`, `contact_recovery(id)`, `learn_recovery(from, certs)`, `begin_recovery(words, now)` (a new, empty phone; again with the same words resumes after a restart), `recovering(now)`, `forget_recovery_secret`, `moved_card(now)`, `own_card`, `moves`, `waiting` and `on_card_lookup(who, values)` (the recovered side), `moved_slots`, `on_moved_lookup(old, values, now)` and `on_handover_answer(old, answer, now)` (the contact side). Hand-overs arrive through `handle` (`Packet::Proofs`).
 - `directory`: `Card`, `Kind` (`Moved`, `Own`), `slot`, `seal`, `open`, `newest_move`, `newest_own`, `MOVED_CARD_SECS` (30 days), `FUTURE_SLACK_SECS`.
 - `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
-- `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `queue` (no network) and `send_queued` (unsent messages, in order; also run by `retry`), `create_group`, `add_member`, `unfriend` and `leave` (no network; `retry` tells the others), `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `set_directory`, `recover(words)`, `directory_round(all)` (republish the moved card hourly, complete hand-overs, look up contacts out of reach at most every 6 h, or all with `all`), `REPUBLISH_SECS`, `LOOKUP_EVERY_SECS`; `Clock`, `system_clock`.
 - `meet` (dev): `Node::meet_code`, `Node::whose_code` (who a code belongs to, to ask before taking it), `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 - `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, meetings with known ones, chats and messages since the last look).
@@ -63,11 +76,14 @@ Commands are the `Node` / `Driver` methods above; results are return values
 (events for the app arrive with the FFI, roadmap B.2).
 
 ## Ports
-- **Uses:** `DeviceSigner` (through `Identity`), `Store`, `Transport`, `Directory`; time passed in (`Clock`).
+- **Uses:** `DeviceSigner` (through `Identity`), `Store`, `Transport`, `WakeSender` (optional), `Directory`; time passed in (`Clock`).
 - **Implements:** `Inbound` (the `Driver`).
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`; external: `getrandom`, `serde`, `chacha20poly1305` 0.11 (sealing directory cards; already in the tree through vodozemac); with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`. Dev: `mainline` (a local DHT in `tests/iroh.rs`).
+- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`, `firl-meet` (the handshake), `firl-wake` (sealing its push address, ADR 0046); external: `getrandom`, `serde`, `chacha20poly1305` 0.11 (sealing directory cards; already in the tree through vodozemac); with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`. Dev: `mainline` (a local DHT in `tests/iroh.rs`).
+- **Implements:** `Inbound` (the `Driver`).
+
+## Depends on / used by
 - **Used by:** `firl-cli` (fast track A.4); `firl-ffi` (the Kotlin app).
 
 ## Invariants & security guarantees
@@ -81,6 +97,8 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - A contact can't keep the phone busy: at most 8 groups not shared with them are retried, for a day, and a contact gets about 30 s per round (`made_up_groups_cant_keep_a_phone_busy`, `a_slow_contact_cant_stretch_a_round`); real invitations still get through (`an_invitation_cut_short_is_retried`).
 - A phone that left a group pokes nobody about it (`a_phone_that_left_a_group_pokes_nobody_about_it`).
 - Asking whose code it is signs, sends and keeps nothing (`asking_whose_code_it_is_signs_and_starts_nothing`), and forged, expired or own codes are nobody's (`a_bad_code_is_nobodys`).
+- 🔒 Meeting by touch keeps nothing until both people confirmed the same emoji; "Not them" on either phone ends it on both (`two_phones_meet_by_touch_and_chat`, `not_them_ends_the_meeting_on_both_phones`). A touch expires after 60 s and an unconfirmed meeting after 5 min (`an_expired_touch_starts_nothing`, `a_meeting_not_confirmed_in_time_expires`). A `Hello` without this phone's touch is refused, and nobody else can step in while emoji are compared (`a_hello_without_the_touch_is_refused`, `nobody_else_can_step_in_while_emoji_are_compared`). MITM, ground keys, replayed touches, wrong identities and tampered transcripts are refused in `firl-meet`.
+- The first message after meeting by touch is never locked, whoever writes first and whoever confirmed first (K40; `a_message_right_after_meeting_by_touch_is_never_locked`); meeting again and restarts work (`meeting_again_by_touch`, `a_contact_met_by_touch_survives_a_restart`, `the_watcher_reports_meetings_by_touch`).
 - Meeting codes expire (`a_stale_meeting_code_is_refused`). Hour-long test codes don't compile in a release build (`scripts/check-test-codes.sh`), are refused by other builds (`a_normal_build_refuses_a_test_code`) and don't stretch normal codes (`a_relabelled_code_is_refused_by_its_owner`).
 
 - Removing a contact leaves the shared groups and no others, works offline and survives a restart (`removing_a_contact_leaves_the_shared_groups_only`, `someone_out_of_reach_hears_later_also_after_a_restart`, `someone_who_missed_it_hears_when_they_write`, `a_new_group_with_a_removed_person_is_left`).
@@ -89,6 +107,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - Unread counts survive a restart, skip one's own and locked messages, and are told to nobody (`unread_messages_are_counted_until_read`, `locked_messages_are_not_unread`).
 - A message is delivered to someone only once their phone said it has it (`a_message_is_delivered_once_their_phone_has_it`); asking ends by itself (`checking_deliveries_comes_to_an_end`). 🔒 A false claim counts only for messages that exist (`a_false_claim_counts_only_for_what_exists`).
 - A written message is sent once, in order, also after a restart, and a phone that is behind (K33) keeps it for later (`a_queued_message_is_sent_in_the_background`, `an_unsent_message_survives_a_restart`, `queued_messages_are_sent_in_order_and_once`, `one_that_cant_go_yet_is_kept_for_later`). A full disk doesn't send it twice (`a_full_disk_doesnt_send_it_twice`). One the rules refuse is kept, marked, and never retried (`a_chat_this_phone_left_refuses_at_once`, `one_the_rules_refuse_later_stays_marked_until_discarded`).
+- Wake-ups (ADR 0046): a contact out of reach is woken when there is news for them, then fetches it (`a_phone_out_of_reach_is_woken_and_fetches_the_message`); one in reach isn't (`a_phone_in_reach_is_not_woken`); at most once a minute and only with their token (`a_phone_is_woken_at_most_once_a_minute_and_only_with_a_token`); queued messages wake too, retries and restarts never (`queued_messages_wake_too_but_retries_and_restarts_dont`); a gone address drops the token (`a_gone_address_drops_the_token`); settings and tokens survive a restart (`push_settings_and_contacts_tokens_survive_a_restart`). 🔒 Each contact gets its own sealing, can't read it, and only contacts' well-formed tokens are kept (`tokens_are_sealed_per_contact_and_only_contacts_tokens_are_kept`); a removed contact is never woken (`a_removed_contact_is_never_woken`).
 - `catch_up` finds news nobody told this phone about (`catching_up_needs_no_poke`); a delivery check asks only who fetched, not who is away (`a_delivery_check_asks_only_who_fetched`).
 - Someone out of reach is reported as that (`NodeError::OutOfReach`), never as a stranger (`a_phone_out_of_reach_isnt_a_stranger`).
 - Notes end with the same people as the group, also where an unfriending raced an add (`notes_agree_with_who_is_in_the_group`).
@@ -99,18 +118,20 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - 🔒 A removed person gets no MetCerts and can't invite this phone (`a_removed_person_cant_start_a_chat_or_ask_for_proofs`). Only their signer's unfriend counts (`a_forged_unfriend_removes_nobody`), codes from before it don't undo it (`a_code_from_before_the_removal_doesnt_undo_it`), and it doesn't count against a later meeting (`meeting_again_makes_them_contacts_again`).
 
 ## Errors
-`NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again), `Recovery` (show why: bad words, not an empty phone, already set up, a move that doesn't check out). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
+`NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why; meeting by touch too), `Behind` (sync, then try again), `BadToken` (not a push address or wake-up token), `Recovery` (show why: bad words, not an empty phone, already set up, a move that doesn't check out). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
 
 ## Testing
-- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
+- `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs; waking a phone out of reach through a fake wake-up server that opens tokens like the real one.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
-- `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
-- Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
-- `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU (`firl_ports::MemoryPipeNet`).
+- `tests/iroh.rs` (feature `dev`): two phones meet (by code and by touch) and chat over real iroh connections on localhost.
+- `src/meeting.rs`: a release build requires a key attestation, a dev build goes without.
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `meeting` (touches and meeting frames, ADR 0045), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
+- `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU, and meet by touch over the pipe (`firl_ports::MemoryPipeNet`).
 - `tests/recovery.rs` (feature `dev`, roadmap 2.5): recovery with the words and discovery through a `MemoryDirectory`: found and chatting again, restarts, forged/replayed/stale cards, hand-overs from strangers, forged answers, unknown keys, recovery certs at meetings and in proofs. `src/directory.rs`: card sealing and choosing.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`.
+- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0037, 0039, 0041, 0044, 0045, 0046.
 - Flows: `docs/architecture/flows/recovery-qr.md`.
 - ADRs: 0005, 0018, 0023, 0024, 0028, 0030, 0031, 0033, 0039, 0041, 0044, 0047.

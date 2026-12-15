@@ -197,3 +197,28 @@ fn a_stranger_on_the_pipe_gets_no_answer() {
     ));
     assert!(matches!(got, Err(TransportError::Broken(_))), "{got:?}");
 }
+
+/// The meeting handshake (ADR 0045) needs only a byte pipe: it runs as well
+/// over a Bluetooth-like pipe with a 20-byte MTU as over iroh.
+#[test]
+fn two_phones_meet_by_touch_over_the_pipe() {
+    let air = Air::new(2);
+    let now = air.now();
+    let t0 = air.d(0).node().touch_offer(now).unwrap();
+    let t1 = air.d(1).node().touch_offer(now).unwrap();
+    let v0 = block_on(air.d(0).touched(&t1)).unwrap();
+    let v1 = block_on(air.d(1).touched(&t0)).unwrap();
+    assert!(v0.is_some() != v1.is_some());
+    let (v0, v1) = (
+        air.d(0).node().meeting(now).unwrap(),
+        air.d(1).node().meeting(now).unwrap(),
+    );
+    assert_eq!(v0.emoji, v1.emoji);
+    assert!(block_on(air.d(0).confirm_meeting()).unwrap().is_none());
+    assert!(block_on(air.d(1).confirm_meeting()).unwrap().is_some());
+    let b = air.d(1).node().id();
+    let g = block_on(air.d(0).create_group("touched", &[b])).unwrap();
+    block_on(air.d(0).send(g, "over the air")).unwrap();
+    air.settle();
+    assert_eq!(air.texts(1, g), vec!["over the air"]);
+}

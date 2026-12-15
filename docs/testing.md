@@ -58,7 +58,7 @@ FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
 ### Fuzzing (roadmap 1.11)
 Every decoder has a fuzz target in `core/fuzz` (its README lists them):
 records and packets from other phones, sync requests and replies, pasted
-meeting codes, the recovery QR payload and words, keys and signatures, Olm
+meeting codes, NFC touches and meeting-handshake frames (`meeting`), the recovery QR payload and words, keys and signatures, Olm
 and Megolm messages, and a damaged store. No input may make one panic, hang
 (over 10 s) or use over 2 GB. cargo-fuzz needs nightly Rust, once:
 ```bash
@@ -91,6 +91,7 @@ cd core/fuzz && cargo test --release
 ```
 Speed (one CPU, with AddressSanitizer, 2026-12-14): `frame`, `packet`,
 `meet_code` and `recovery` run 500,000 to 1,000,000 inputs a minute;
+`meeting` about 900,000 in a minute (most inputs stop at the frame);
 `crypto`, `direct` and `sync` about 100,000 (signature checks, Olm);
 `store_load` and `node_packet`, which reopen a whole phone for every input,
 about 20,000 and 5,000.
@@ -99,6 +100,18 @@ Found so far: a member's sync `Fetch` running backwards crashed the phone
 asked, and a message numbered 0 panicked builds that check overflow; both
 fixed in `firl-rules` without changing which messages are accepted. A
 summary claiming huge message numbers still makes the planner slow (K47).
+
+### The wake-up server (roadmap 2.4, ADR 0046)
+`cargo test -p firl-wake -p firl-wake-server` (part of the workspace run):
+sealing and opening, forged and garbled tokens, the rate limit, UnifiedPush
+and FCM against fake services, a restarted server, and the real binary
+checked to write and print nothing. The load test runs 3 s at 100
+wake-ups a second there; the minute-long one is ignored by default:
+```bash
+cd core && cargo test --release -p firl-wake-server --test wake -- --ignored
+```
+`firl-node`'s `tests/node.rs` (feature `dev`) wakes phones through a fake
+server that opens tokens like the real one.
 
 ## Kotlin against the real core
 ```bash
