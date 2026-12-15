@@ -20,8 +20,10 @@ fail=0
 bad() { echo "✗ $*"; fail=1; }
 
 # The same as scripts/check-test-codes.sh looks for in the desktop library:
-# the dev-only calls, and the test relays' addresses (ADR 0040).
-lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay|relay\.n0\.iroh'
+# the dev-only calls, and the call that gives the test relay (ADR 0040).
+# Not the relays' host names: iroh's own list of them is data in every
+# build's library, never used (see check-test-codes.sh).
+lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay'
 # Never in a release library; the dev one may not hold it either, once optimised.
 lib_never='SoftwareSigner'
 # Kotlin: the dev opener, the dev bindings' calls, the code screen's texts.
@@ -46,7 +48,7 @@ for so in $(libs "$release"); do
   unzip -p "$release" "$so" | grep -qa "create_chat" || bad "release $so: can't find its calls, so this check is blind"
 done
 for so in $(libs "$dev"); do
-  for marker in open_dev meet_code public_test_relay 'relay\.n0\.iroh'; do
+  for marker in open_dev meet_code public_test_relay; do
     unzip -p "$dev" "$so" | grep -qaE "$marker" || bad "dev $so lacks '$marker': update this check"
   done
 done
