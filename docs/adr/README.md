@@ -51,3 +51,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0045](0045-meeting-handshake-noise-xx.md) | Meeting handshake: Noise XX with a key commitment over iroh (Android) | no |
 | [0046](0046-wake-up-tokens-and-server.md) | Wake-up tokens sealed to the server's key, and the stateless wake-up server (proposed: handing tokens over needs approval) | no (handing over: a `DirectBody` variant) |
 | [0047](0047-recovery-discovery.md) | Recovery discovery: "I moved" cards in the Mainline DHT (proposed; number may change) | no |
+| [0048](0048-trusted-time-for-future-dates.md) | A deterministic bound on future dates ("trusted time") (proposed: waits for the user, it slows time checks in quiet groups) | yes |
