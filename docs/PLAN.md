@@ -254,10 +254,17 @@ being revoked) need one deterministic rule so every phone ends in the same state
   stands and the revocation still takes effect (the unfriender / the child
   leaves), so a member can't undo a settled add by claiming not to have seen
   it. Honest phones acknowledge membership changes with a content-free `Seen`.
-- For two adds at once that together break the all-pairs rule: keep the one with
-  the lower message hash, void the other. Every phone computes the same answer.
-  (Precisely: the one first in the deterministic order, which is causal order
-  with ties broken by the lower entry hash; ADR 0022.)
+  A revocation counts by its own signatures wherever it is posted, even
+  inside a message that is itself void (e.g. posted by someone no longer a
+  member): it only ever makes adds harder (decided by the user at the Gate 1
+  review, 2026-12-14; K8).
+- For two adds at once that together break the all-pairs rule: keep the one
+  **first in the deterministic order**, void the other. The order is causal
+  order; among messages whose dependencies are all placed, the one with the
+  lower entry hash goes first (`BLAKE3("firl/entry" ‖ frame)`; ADR 0022). In the simple
+  case of two concurrent adds that is "the lower hash wins". Every phone
+  computes the same answer. (This precise wording was confirmed by the user
+  at the Gate 1 review, 2026-12-14; K12.)
 
 ---
 
