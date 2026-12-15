@@ -130,6 +130,11 @@ struct State {
     pools: Pools,
     /// The cut-offs the state was computed with.
     cutoffs: BTreeSet<Cutoff>,
+    /// Revocations whose effect already ran right after an action that was
+    /// final for them (ADR 0022). When the revocation's own turn comes it
+    /// is applied without running again, never void by its own effect
+    /// (K31, ADR 0049).
+    excused: BTreeSet<Key>,
     /// The round at which the last full replay's cut-offs were stable, or
     /// `None` if it stopped at the bound (ADR 0022). Appending on top is
     /// exact only when a full replay would also have stabilised: within one
@@ -1196,7 +1201,9 @@ impl<'a> Replay<'a> {
         for rk in excused {
             if let Some((_, r)) = self.revs.iter().find(|(k, _)| k == rk) {
                 // Only effects; a non-guardian's record has none.
-                let _ = self.revoke(st, found, *rk, r);
+                if self.revoke(st, found, *rk, r).is_ok() {
+                    st.excused.insert(*rk);
+                }
             }
         }
     }
@@ -1264,6 +1271,12 @@ impl<'a> Replay<'a> {
         }
         if let Some(r) = self.record_error(k) {
             return Err(r.clone());
+        }
+        // Its effect already ran at the action it raced (K31, ADR 0049):
+        // its author may have left by that very effect, which mustn't make
+        // the revocation itself void.
+        if st.excused.contains(&k) {
+            return Ok(());
         }
         let own_move = matches!(
             &e.body,

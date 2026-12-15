@@ -94,7 +94,10 @@ None (library API; `firl-engine` will wrap it in commands and events).
 - An action is final once every other member acknowledged it before
   learning of a revocation; a revocation with stale `deps` then can't undo
   it, but still takes effect (`a_stale_unfriend_cannot_undo_an_add_everyone_acknowledged`,
-  `an_unacknowledged_add_still_loses_to_a_concurrent_unfriend`).
+  `an_unacknowledged_add_still_loses_to_a_concurrent_unfriend`). That
+  revocation is then applied itself, never void by its own effect, wherever
+  the entry ids put it (`an_excused_revocation_is_never_void_by_its_own_effect_k31`,
+  ADR 0049).
 - Two people separated by an unfriend are never both active (property test).
 - A message can't be dated before anything it had seen, and an expired vote
   can't be revived by backdating (`a_message_dated_before_what_it_had_seen_is_void`,
@@ -116,7 +119,7 @@ should check a message on a copy before sending, so it never sends one that
 would be void.
 
 ## Testing
-- `tests/group.rs` (25): storing, waiting, refusing, void cases, finality,
+- `tests/group.rs` (26): storing, waiting, refusing, void cases, finality,
   times (ADR 0027), malformed numbers (1.11).
 - `tests/incremental.rs` (6 + 1 ignored benchmark): in-order messages
   applied without a replay, late and concurrent messages, guardian links,

@@ -8,6 +8,7 @@ use firl_protocol::records::{
 };
 use firl_protocol::ProtocolVersion;
 use firl_rules::{Group, Outcome, Reject, Status};
+use std::collections::BTreeSet;
 
 fn keys() -> (Key, Key, Key, Key) {
     (Key::new(1), Key::new(2), Key::new(3), Key::new(4))
@@ -287,14 +288,10 @@ fn settled_add_then_stale_unfriend(with_b_ack: bool) -> (Group, [Key; 4]) {
         group
             .insert(msg(&b, g, 1, &[(&a, 1), (&c, 1)], 4, Body::Seen))
             .unwrap();
-        // Stored either way. Whether the stale message itself is applied
-        // or cut off depends on where the entry ids put it among the
-        // concurrent messages: its effect (a leaves at the add) is the same
-        // (K31).
-        match group.insert(stale) {
-            Ok(()) | Err(Reject::Removed { .. }) => {}
-            Err(e) => panic!("{e:?}"),
-        }
+        // Its effect (a leaves at the add) is applied right after the add,
+        // and the stale message itself is applied too, wherever the entry
+        // ids put it among the concurrent messages (K31, ADR 0049).
+        group.insert(stale).unwrap();
     } else {
         group.insert(stale).unwrap();
         // b's first message after the add has also seen the unfriend.
@@ -312,6 +309,61 @@ fn a_stale_unfriend_cannot_undo_an_add_everyone_acknowledged() {
     assert!(group.is_active(d.pk));
     // The unfriend still has its forward effect: the unfriender leaves.
     assert_eq!(group.status(a.pk), Some(Status::Left));
+}
+
+#[test]
+fn an_excused_revocation_is_never_void_by_its_own_effect_k31() {
+    // K31 (ADR 0049): whichever way the entry ids order the stale unfriend
+    // and the add, the unfriend is applied (its effect ran at the add), not
+    // void because its author had already left by that very effect.
+    let (a, b, c, d) = keys();
+    let mut orders = BTreeSet::new();
+    for at in 100..140 {
+        let (g, create) = create(&a, &[&a, &b, &c], "Pizza");
+        let add = Body::Add {
+            member: d.pk,
+            certs: vec![met(&d, &a, 1), met(&d, &b, 1), met(&d, &c, 1)],
+            guardians: vec![],
+            approvals: vec![],
+            recovery: vec![],
+            moves: Vec::new(),
+        };
+        let unfriend = ContactRevocation::sign(a.pk, d.pk, at, a.signer()).unwrap();
+        let stale = msg(
+            &a,
+            g,
+            2,
+            &[],
+            at,
+            Body::Revoke(GroupRevocation::Contact(unfriend)),
+        );
+        let mut group = Group::new(g);
+        group.insert(create).unwrap();
+        group.insert(msg(&c, g, 1, &[(&a, 1)], 2, add)).unwrap();
+        group
+            .insert(msg(&d, g, 1, &[(&a, 1), (&c, 1)], 3, Body::Seen))
+            .unwrap();
+        group
+            .insert(msg(&b, g, 1, &[(&a, 1), (&c, 1)], 4, Body::Seen))
+            .unwrap();
+        assert_eq!(group.insert(stale), Ok(()), "dated {at}");
+        assert_eq!(
+            group.outcome(a.pk, 2),
+            Some(&Outcome::Applied),
+            "dated {at}"
+        );
+        assert!(group.is_active(d.pk));
+        assert_eq!(group.status(a.pk), Some(Status::Left));
+        assert!(group.matches_full_replay());
+        let order = group.order();
+        let pos = |k| order.iter().position(|x| *x == k).unwrap();
+        // The add always comes first among the concurrent messages here;
+        // the stale unfriend lands either among the acknowledgements or last.
+        assert!(pos((c.pk, 1)) < pos((a.pk, 2)));
+        orders.insert(pos((a.pk, 2)) == order.len() - 1);
+    }
+    // Both places were tried.
+    assert_eq!(orders.len(), 2);
 }
 
 #[test]
