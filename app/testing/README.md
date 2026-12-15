@@ -8,7 +8,7 @@
 View-model tests need a phone that answers at once and a main dispatcher.
 
 ## Responsibilities
-- `FakeMessenger`: a phone in memory; set `refuse` to make commands fail. For meeting by touch: `touchShows` (what a touch returns), `shown` (the meeting the core holds), `confirmCompletes`, and the calls made (`touches`, `meetingCalls`).
+- `FakeMessenger`: a phone in memory; set `refuse` to make commands fail. It meets by code like a dev build (`byCode` is itself); `meetsByCode = false` makes it a release build's phone (ADR 0070). For meeting by touch: `touchShows` (what a touch returns), `shown` (the meeting the core holds), `confirmCompletes`, and the calls made (`touches`, `meetingCalls`).
 - `MainDispatcher`: a JUnit 5 extension that sets `Dispatchers.Main`.
 
 **Not responsible for:**
@@ -22,7 +22,7 @@ None.
 
 ## Ports
 - **Uses:** none.
-- **Implements:** `Messenger` (fake).
+- **Implements:** `Messenger` and `CodeMeeting` (fakes).
 
 ## Depends on / used by
 - **Depends on:** `:domain` (external: kotlinx-coroutines-test, JUnit 5).

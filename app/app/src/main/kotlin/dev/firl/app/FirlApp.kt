@@ -13,12 +13,14 @@ import kotlinx.coroutines.launch
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
-/** Starts dependency injection and notifications; the phone itself opens on the set-up screen, or in [CatchUp]. */
+/** Starts screen protection, dependency injection and notifications; the phone itself opens on the set-up screen, or in [CatchUp]. */
 class FirlApp : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
+        // Before any activity: release builds block screenshots on every screen.
+        SecureScreens.install(this)
         val koin = startKoin {
             androidContext(this@FirlApp)
             modules(appModule, variantModule)

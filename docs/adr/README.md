@@ -57,3 +57,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0051](0051-supervision-known-without-the-child.md) | Recovery hands back guardian links (done); supervision known without the child's help (proposed, K72 (b)) | yes (the proposal) |
 | [0052](0052-bounded-sync-planning.md) | The sync planner plans a bounded window per summary (K47) | yes (sync) |
 | [0053](0053-replay-round-bound-is-a-rule.md) | The 8-round bound on cut-off replay is part of the rules, and tests record the rounds used (K7) | yes (documents an existing rule) |
+| [0070](0070-release-variant-and-release-safety.md) | A release flavour built against the core without `dev`, checked in CI for dev parts; `FLAG_SECURE`, no backups, no logging (proposed; number may change) | no |

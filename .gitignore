@@ -8,3 +8,4 @@ local.properties
 __pycache__/
 spikes/s1-uniffi/generated-kotlin/
 app/app/src/dev/jniLibs/
+app/app/src/hardware/jniLibs/
