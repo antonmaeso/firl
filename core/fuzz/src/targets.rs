@@ -474,3 +474,14 @@ pub fn store_load(data: &[u8]) {
         let _ = node.contacts().count();
     }
 }
+
+/// A key attestation proof (ADR 0060): any bytes are read without panicking,
+/// under Google's roots; nothing made up is ever accepted.
+pub fn attestation(data: &[u8]) {
+    let key = firl_types::PublicKey([2; 33]);
+    let policy = firl_attest::Policy::google();
+    assert!(
+        firl_attest::verify(&policy, &key, data).is_err(),
+        "a made-up key passed attestation"
+    );
+}

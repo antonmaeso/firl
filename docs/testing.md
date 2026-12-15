@@ -64,7 +64,7 @@ FIRL_SIM_SEED=260 scripts/sim-seeded.sh --test random_runs replay -- --nocapture
 ### Fuzzing (roadmap 1.11)
 Every decoder has a fuzz target in `core/fuzz` (its README lists them):
 records and packets from other phones, sync requests and replies, pasted
-meeting codes, NFC touches and meeting-handshake frames (`meeting`), the recovery QR payload and words, keys and signatures, Olm
+meeting codes, NFC touches and meeting-handshake frames (`meeting`), key attestation chains (`attestation`), the recovery QR payload and words, keys and signatures, Olm
 and Megolm messages, and a damaged store. No input may make one panic, hang
 (over 10 s) or use over 2 GB. cargo-fuzz needs nightly Rust, once:
 ```bash
@@ -129,11 +129,19 @@ Two phones driven from Kotlin meet, chat and reopen, on this computer.
 ## Android app (fast track B.3)
 ```bash
 scripts/build-android.sh          # once, and after core changes
-cd app && ./gradlew test konsistTest assembleDevDebug
+cd app && ./gradlew test konsistTest assembleDevDebug assembleHardwareRelease
+cd .. && scripts/check-release-apk.sh app/app/build/outputs/apk/hardware/release/*.apk \
+  app/app/build/outputs/apk/dev/debug/*.apk     # needs aapt2 (ANDROID_HOME)
 ```
 View models against a fake phone (`:testing`), the model mapping against a
 fake core, the Flow of events against the real core on this computer
-(`:core-bridge`), and the module rules (Konsist). Instrumented and Maestro
+(`:core-bridge`), and the module rules (Konsist, including "the app logs
+nothing"). `test` runs every flavour's unit tests, `testHardware` included
+(secure screens, no default relay), and `BackupIsOffTest`. The release check
+(roadmap 3.3, ADR 0070) fails if the release APK holds a dev-only call, the
+test relay, the dev opener or bindings, or the code screen, or if its merged
+manifest allows backups; it also fails if the dev APK lacks any of these,
+which would mean the check went blind. Instrumented and Maestro
 tests come with Phase 3; until then the B cases in `docs/manual-testing.md`.
 
 ## End-to-end

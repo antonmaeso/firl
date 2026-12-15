@@ -8,7 +8,7 @@
 The You tab (roadmap 3.2, screen 8). Notifications and deleting the identity come later in Phase 3.
 
 ## Responsibilities
-- `YouScreen` + `YouViewModel`: the name given at the welcome (kept on this phone only, can be changed; the name others see is shown with it), how many people were met, and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts.
+- `YouScreen` + `YouViewModel`: the name given at the welcome (kept on this phone only, can be changed; the name others see is shown with it), how many people were met, **Security → Your key** (where the identity key lives and whether its attestation passes the release check, or why not; ADR 0060), and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts.
 - **Recovery** (ADR 0062): set up the words if not yet; once set up, that they can't be shown again (firl doesn't keep them), and **Make new words** while nobody has met this phone; while recovering, since when and how many friends found it, and **Type your words again** if needed; **Lost phone? Recover** on a phone nobody knows (else it says to use a new phone); a warning when there is no directory.
 
 **Not responsible for:**
@@ -32,6 +32,7 @@ Query: `Messenger.recovery()`. Commands: none in the core (the name and relay ar
 ## Invariants & security guarantees
 - Says that the dev build's keys are test keys.
 - Never shows recovery words: they aren't kept (`recoveryIsShownAsItIs`).
+- Says where the key lives and whether it would pass the release check, so testers see it on real phones (`showsWhereTheKeyLivesAndWhyItIsNotChecked`).
 - Never shows a key, only the short name made from its first bytes.
 - No Android imports, no other feature (`:architecture-tests`).
 
@@ -44,4 +45,4 @@ Errors are shown with `forPeople()`; what was read before stays.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `onboarding.md`, `recovery-qr.md`.
-- ADRs: 0033, 0036, 0040, 0062.
+- ADRs: 0033, 0036, 0040, 0060, 0062.

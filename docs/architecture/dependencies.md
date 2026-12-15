@@ -4,13 +4,14 @@
 
 | Crate | Consensus-critical | firl dependencies | External dependencies |
 |---|---|---|---|
+| `firl-attest` | no | firl-crypto, firl-types | p256, p384, rsa, sha2 |
 | `firl-cli` | no | firl-node | tokio |
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
 | `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |
 | `firl-net-iroh` | no | firl-ports | futures-lite, iroh, mainline, tokio |
-| `firl-node` | no | firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, serde, tokio |
+| `firl-node` | no | firl-attest, firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
@@ -22,6 +23,7 @@
 
 ```mermaid
 graph TD
+    firl_attest["firl-attest"]
     firl_cli["firl-cli"]
     firl_crypto["firl-crypto"]
     firl_engine["firl-engine"]
@@ -37,6 +39,8 @@ graph TD
     firl_types["firl-types"]
     firl_wake["firl-wake"]
     firl_wake_server["firl-wake-server"]
+    firl_attest --> firl_crypto
+    firl_attest --> firl_types
     firl_cli --> firl_node
     firl_crypto --> firl_types
     firl_engine --> firl_crypto
@@ -49,6 +53,7 @@ graph TD
     firl_meet --> firl_protocol
     firl_meet --> firl_types
     firl_net_iroh --> firl_ports
+    firl_node --> firl_attest
     firl_node --> firl_crypto
     firl_node --> firl_engine
     firl_node --> firl_meet

@@ -13,6 +13,8 @@ import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
+import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
 import uniffi.firl_ffi.Emoji as CoreEmoji
 import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
@@ -28,6 +30,14 @@ import uniffi.firl_ffi.What as CoreWhat
 
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
+
+/** The dev library's meeting by code, as the dev variant passes it in. */
+private class FakeCodes : DevCodeCalls {
+    override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
+    override fun meetCode() = "my-code"
+    override fun whoseCode(code: String): CorePerson =
+        if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
+}
 
 /** A core that answers from fixed data and records what it was asked. */
 private class FakeNode : FirlNodeInterface {
@@ -64,10 +74,11 @@ private class FakeNode : FirlNodeInterface {
         refuse?.let { throw it }
         return chat
     }
-    override fun localAddress(): String? = null
     override fun me() = ME
-    override suspend fun meet(code: String): CorePerson? = if (code == "their-code") ANA else null
-    override fun meetCode() = "my-code"
+
+    var key = CoreKeyProtection(CoreKeyLevel.STRONG_BOX, true, "Google (RSA)", null, false)
+
+    override fun keyProtection() = key
     var shown: CoreMeeting? = null
     override fun touchOffer(): ByteArray {
         refuse?.let { throw it }
@@ -87,8 +98,6 @@ private class FakeNode : FirlNodeInterface {
     override suspend fun cancelMeeting() {
         calls += "cancel"
     }
-    override fun whoseCode(code: String): CorePerson =
-        if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
     override fun messages(chatId: String): List<CoreMessage> {
         if (chatId != "c1") throw FirlException.NotFound()
         return listOf(CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), CoreMessage("m2", ANA, 1_800_000_001uL, null, null, null))
@@ -101,7 +110,6 @@ private class FakeNode : FirlNodeInterface {
         if (contactId != ANA.id) throw FirlException.NotFound()
         removed += contactId
     }
-    override fun reachDirectly(address: String) = Unit
     override fun send(chatId: String, text: String) {
         sent += chatId to text
     }
@@ -148,6 +156,19 @@ class FirlMessengerTest {
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
             m.messages("c1"),
         )
+    }
+
+    @Test
+    fun theKeyReportBecomesWhereItLives() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        assertEquals(KeyProtection(KeyPlace.STRONGBOX, true), m.keyProtection())
+        node.key = CoreKeyProtection(CoreKeyLevel.TRUSTED_ENVIRONMENT, true, "Google Key Attestation CA1", null, false)
+        assertEquals(KeyPlace.SECURE_AREA, m.keyProtection().place)
+        node.key = CoreKeyProtection(CoreKeyLevel.UNPROVEN, false, null, "the key isn't in secure hardware", false)
+        assertEquals(KeyProtection(KeyPlace.UNPROVEN, false, "the key isn't in secure hardware"), m.keyProtection())
+        node.key = CoreKeyProtection(CoreKeyLevel.UNPROVEN, false, null, "a dev phone with a software key", true)
+        assertEquals("Software key (dev build)", m.keyProtection().forPeople())
     }
 
     @Test
@@ -231,7 +252,7 @@ class FirlMessengerTest {
 
     @Test
     fun codesAreTrimmedBeforeMeeting() = runTest {
-        val m = FirlMessenger(FakeNode())
+        val m = FirlMessenger(FakeNode(), FakeCodes()).byCode!!
         assertEquals("bb", m.meet("  their-code\n")?.id)
         assertEquals(null, m.meet("other"))
         assertEquals("my-code", m.meetCode())
@@ -270,11 +291,15 @@ class FirlMessengerTest {
 
     @Test
     fun aCodeSaysWhoseItIs() {
-        val m = FirlMessenger(FakeNode())
+        val m = FirlMessenger(FakeNode(), FakeCodes()).byCode!!
         assertEquals(Person("bb", "contact-bb", false), m.whoseCode(" their-code "))
         val p = assertFailsWith<FirlProblem> { m.whoseCode("other") }
         assertEquals(FirlProblem.Kind.MEETING_FAILED, p.kind)
     }
+
+    /** A release build has no meeting by code (ADR 0070, K61). */
+    @Test
+    fun withoutTheDevCallsThereIsNoMeetingByCode() = assertEquals(null, FirlMessenger(FakeNode()).byCode)
 
     @Test
     fun recoveryReachesTheCore() = runTest {

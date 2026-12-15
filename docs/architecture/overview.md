@@ -19,6 +19,7 @@ App (Android / iPhone)
         │ commands ↓  events ↑  queries (UniFFI)
 Rust core
   firl-ffi → firl-node (orchestrator) → firl-meet (meeting handshake, ADR 0045)
+                                      → firl-attest (key attestation check, ADR 0060)
   adapters:   firl-store-sqlcipher, firl-net-iroh
   engine:     firl-engine (sync, handshake, sessions, recovery)   ← sans-IO
   rules:      firl-rules (policy engine + policies, group state)
@@ -43,10 +44,8 @@ Servers (no phone runs them)
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3; `Directory` over the Mainline DHT, roadmap 2.5) | no | `Transport` + `Directory` adapters |
 | `firl-meet` | existing (meeting handshake: NFC touch with key commitment, Noise XX, emoji; roadmap 2.3, ADR 0045) | no | sans-IO meeting state machines, `Card`, emoji |
+| `firl-attest` | existing (Android Key Attestation chains, Google roots by default; roadmap 3.1, ADR 0060) | no | sans-IO check that a key lives in secure hardware, made by the same app |
 | `firl-node` | existing (one phone's state, sync over a `Transport`, meeting by touch and dev meeting by code; fast track A.2; recovery with the words and recovery discovery, roadmap 2.5) | no | orchestrator, commands/events/queries |
-| `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
-| `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
-| `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-ffi` | existing (prototype API, ADR 0035; fast track B.2) | no | UniFFI facade |
 | `firl-sim` | planned | no | simulator for tests |
 | `firl-cli` | existing (dev-only `firl` binary: meet by pasted code, groups, chat; fast track A.4; recovery set-up, restore, `find`, roadmap 2.5) | no | terminal client |
@@ -54,19 +53,19 @@ Servers (no phone runs them)
 | `firl-wake` | existing (roadmap 2.4, ADR 0046) | no | sealed wake-up tokens: a push address sealed to the server's key (HPKE) |
 | `firl-wake-server` | existing (roadmap 2.4, ADR 0046; binary) | no | stateless wake-up server: opens tokens in memory, UnifiedPush and FCM senders, in-memory rate limit, no logs, no storage |
 
-Android modules (`app/`, `docs/PLAN.md` 17.5; dev-only prototype, ADR 0036):
+Android modules (`app/`, `docs/PLAN.md` 17.5; a dev and a release flavour, ADR 0036, 0070):
 
 | Module | Status | Job |
 |---|---|---|
-| `:core-bridge` | existing | generated UniFFI bindings; the core's events as a Flow |
+| `:core-bridge` | existing | compiles against the release core's UniFFI bindings (ADR 0070); the core's events as a Flow |
 | `:domain` | existing | plain models, `Messenger`, `PhoneSession` |
-| `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`) | interfaces to the phone |
-| `:platform-android` | existing | their Android implementations |
+| `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`, `PhoneTouch`, `Notifier`; `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`, ADR 0060) | interfaces to the phone |
+| `:platform-android` | existing (Keystore identity key and storage key, unlock prompt, ADR 0060) | their Android implementations |
 | `:designsystem` | existing | theme, QR code, error line |
 | `:feature-onboarding`, `:feature-meet`, `:feature-chat`, `:feature-groups`, `:feature-contacts`, `:feature-settings` | existing (B.3; welcome and recovery settings: roadmap 3.2) | screens + view models |
 | `:feature-recovery` | existing (roadmap 3.2, ADR 0062) | recovery words (shown once, checked back) and the Recover screen |
 | `:feature-guardian` | planned | |
-| `:app` | existing (`dev` flavor only) | Koin wiring, navigation, the core for phones |
+| `:app` | existing (flavours `dev` and `hardware`, the release one: ADR 0070) | Koin wiring, navigation, the core for phones |
 | `:testing`, `:architecture-tests` | existing | test helpers; Konsist module rules |
 
 ## Consensus-critical vs local

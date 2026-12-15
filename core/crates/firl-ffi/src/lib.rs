@@ -29,9 +29,10 @@
 //! Everything that opens a phone with software keys or meets by pasted codes
 //! is behind the `dev` feature (ADR 0033): [`public_test_relay`],
 //! `FirlNode::open_dev`, `meet_code`, `whose_code`, `meet`, `local_address`
-//! and `reach_directly`. Without it the library has no constructor yet (the
-//! hardware-key one comes in Phase 3); `scripts/check-test-codes.sh` checks
-//! that a release library holds none of them.
+//! and `reach_directly`. Without it the only constructor is
+//! [`FirlNode::open`], with a hardware key whose attestation must pass (ADR
+//! 0060); `scripts/check-test-codes.sh` checks that a release library holds
+//! none of the dev ones.
 //!
 //! ## Logs
 //! Nothing here logs. [`Message`]'s `Debug` leaves out the text; no type here
@@ -45,6 +46,7 @@
 uniffi::setup_scaffolding!();
 
 use firl_node::driver::Driver;
+use firl_node::host::{HardwareKeys, HardwareSigner, KeyCheck, Level, SignError};
 use firl_node::meeting::MeetingView;
 use firl_node::notes;
 use firl_node::replica::ComposeError;
@@ -687,13 +689,139 @@ type Phone = Arc<Driver<IrohNetHandle>>;
 ///
 /// Thread-safe: any method may be called from any thread, also at the same
 /// time. Open one per folder; [`FirlNode::stop`] it before opening the same
-/// folder again. In a release build (no `dev`) it has no constructor yet.
+/// folder again. Opened with [`FirlNode::open`] (hardware key, every build)
+/// or `FirlNode::open_dev` (software key, dev builds).
 #[derive(uniffi::Object)]
 pub struct FirlNode {
     phone: Phone,
     runtime: &'static Runtime,
     watcher: Arc<Mutex<Watcher>>,
     background: Mutex<Vec<JoinHandle<()>>>,
+    /// How the identity key fared under the release check (ADR 0060);
+    /// none for dev phones with software keys.
+    key_check: Option<KeyCheck>,
+}
+
+/// The phone's identity key in secure hardware, which the app holds
+/// (Android Keystore, `:platform-android`; ADR 0060). The core asks it for
+/// the public key and the attestation once, when the phone opens, and for
+/// signatures whenever it signs (a meeting's confirmation, a message, a new
+/// address).
+///
+/// Threads: `sign` is called on one of this library's threads, with the
+/// phone's lock held: answer without waiting for the person. If the key
+/// needs them to unlock first, throw `KeyException.NeedsAuth` (and show
+/// the prompt elsewhere); the core tries again later.
+#[uniffi::export(with_foreign)]
+pub trait HardwareKey: Send + Sync {
+    /// The P-256 public key, SEC1 (65 bytes uncompressed, or 33 compressed).
+    fn public_key(&self) -> Vec<u8>;
+    /// The key's attestation certificate chain, leaf first, DER each;
+    /// empty if there is none (a dev build on an emulator).
+    fn attestation_chain(&self) -> Vec<Vec<u8>>;
+    /// ECDSA over SHA-256 of `message` (`SHA256withECDSA`), DER encoded.
+    fn sign(&self, message: Vec<u8>) -> Result<Vec<u8>, KeyError>;
+}
+
+/// Why the [`HardwareKey`] didn't sign (`KeyException` in Kotlin).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
+pub enum KeyError {
+    /// The person must unlock first (the reuse window ran out).
+    NeedsAuth,
+    /// The person dismissed the prompt.
+    Cancelled,
+    /// The key no longer works; the identity must be recovered.
+    KeyInvalidated,
+    /// The keystore failed for another reason.
+    Unavailable,
+}
+
+impl std::fmt::Display for KeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            KeyError::NeedsAuth => "unlock needed",
+            KeyError::Cancelled => "cancelled",
+            KeyError::KeyInvalidated => "key invalidated",
+            KeyError::Unavailable => "keystore unavailable",
+        })
+    }
+}
+
+impl std::error::Error for KeyError {}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for KeyError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        KeyError::Unavailable
+    }
+}
+
+impl From<KeyError> for SignError {
+    fn from(e: KeyError) -> Self {
+        match e {
+            KeyError::NeedsAuth => SignError::NeedsAuth,
+            KeyError::Cancelled => SignError::Cancelled,
+            KeyError::KeyInvalidated => SignError::KeyInvalidated,
+            KeyError::Unavailable => SignError::Unavailable,
+        }
+    }
+}
+
+/// Where the identity key lives, as its attestation shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyLevel {
+    /// A separate secure chip.
+    StrongBox,
+    /// The phone's Trusted Execution Environment.
+    TrustedEnvironment,
+    /// Not shown by a passing attestation (software, or unknown).
+    Unproven,
+}
+
+/// How well this phone's identity key is protected: what the release
+/// check (ADR 0060) says about it. A query result for the settings screen.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeyProtection {
+    /// Where the key lives (as attested).
+    pub level: KeyLevel,
+    /// Did the attestation pass the check other phones make at a meeting?
+    /// (Always true on a release phone: it doesn't open otherwise.)
+    pub attested: bool,
+    /// The root the chain ends in, if it passed.
+    pub root: Option<String>,
+    /// Why it didn't pass, in English, if it didn't.
+    pub problem: Option<String>,
+    /// The software key of a dev phone (`openDev`).
+    pub software: bool,
+}
+
+fn protection(check: Option<&KeyCheck>) -> KeyProtection {
+    match check {
+        None => KeyProtection {
+            level: KeyLevel::Unproven,
+            attested: false,
+            root: None,
+            problem: Some("a dev phone with a software key".into()),
+            software: true,
+        },
+        Some(Ok(v)) => KeyProtection {
+            level: match v.level {
+                Level::StrongBox => KeyLevel::StrongBox,
+                Level::TrustedEnvironment => KeyLevel::TrustedEnvironment,
+                Level::Software => KeyLevel::Unproven,
+            },
+            attested: true,
+            root: Some(v.root.clone()),
+            problem: None,
+            software: false,
+        },
+        Some(Err(why)) => KeyProtection {
+            level: KeyLevel::Unproven,
+            attested: false,
+            root: None,
+            problem: Some(why.reason().into()),
+            software: false,
+        },
+    }
 }
 
 impl FirlNode {
@@ -715,6 +843,73 @@ impl FirlNode {
 
 #[uniffi::export]
 impl FirlNode {
+    /// Opens (or creates) the phone kept in `folder`, with its identity
+    /// key in secure hardware (ADR 0060). `storage_key`: 32 random bytes
+    /// the app keeps wrapped by a hardware key (`DbKeyProvider`); the
+    /// database, pickle and endpoint keys are made from them. `relay`: a
+    /// relay URL, or none for iroh's default; `relay_only` (dev builds
+    /// only) never connects directly.
+    ///
+    /// A release library refuses a key whose attestation doesn't pass
+    /// (software, unlocked bootloader, another app, …) with `CannotStart`,
+    /// and then asks every phone met for the same; a dev library opens with
+    /// any key and meets without ([`FirlNode::key_protection`] says how the
+    /// key would fare).
+    ///
+    /// Constructor (`suspend`), on this library's threads: asks `key` for
+    /// its public key and chain, opens the database and the network.
+    /// Doesn't start the background work: call [`FirlNode::start`].
+    /// Errors: `CannotStart` (key, storage key, folder, database, network,
+    /// threads).
+    #[uniffi::constructor]
+    pub async fn open(
+        folder: String,
+        key: Arc<dyn HardwareKey>,
+        storage_key: Vec<u8>,
+        relay: Option<String>,
+        relay_only: bool,
+    ) -> Result<Arc<Self>, FirlError> {
+        let cannot = |reason: String| FirlError::CannotStart { reason };
+        let storage_key: [u8; 32] = storage_key
+            .try_into()
+            .map_err(|_| cannot("the storage key must be 32 bytes".into()))?;
+        run(async move {
+            let chain = key.attestation_chain();
+            let public = key.public_key();
+            let signer = HardwareSigner::new(&public, move |m| {
+                key.sign(m.to_vec()).map_err(SignError::from)
+            })
+            .map_err(|e| cannot(e.to_string()))?;
+            let keys = HardwareKeys {
+                signer: Arc::new(signer),
+                chain,
+                storage_key,
+            };
+            let folder = std::path::PathBuf::from(folder);
+            let (phone, check) =
+                firl_node::host::open_phone(&folder, keys, relay.as_deref(), relay_only)
+                    .await
+                    .map_err(|e| cannot(e.to_string()))?;
+            let watcher = Watcher::new(&mut phone.node());
+            Ok(Arc::new(FirlNode {
+                phone,
+                runtime: runtime()?,
+                watcher: Arc::new(Mutex::new(watcher)),
+                background: Mutex::default(),
+                key_check: Some(check),
+            }))
+        })
+        .await
+    }
+
+    /// How well this phone's identity key is protected (ADR 0060), for the
+    /// settings screen.
+    ///
+    /// Query, no I/O (the check ran when the phone opened). Can't fail.
+    pub fn key_protection(&self) -> KeyProtection {
+        protection(self.key_check.as_ref())
+    }
+
     /// This phone's owner.
     ///
     /// Query: reads the database, on the caller's thread (not the UI one).
@@ -1227,6 +1422,7 @@ impl FirlNode {
                 runtime: runtime()?,
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
+                key_check: None,
             }))
         })
         .await
@@ -1307,6 +1503,42 @@ impl FirlNode {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    /// What the settings screen shows about the key (ADR 0060).
+    #[test]
+    fn key_protection_says_where_the_key_lives_or_why_not() {
+        use firl_node::host::{Refusal, Verified};
+        let passed: KeyCheck = Ok(Verified {
+            level: Level::StrongBox,
+            root: "Google".into(),
+            stock_os: true,
+            app: Default::default(),
+        });
+        let p = protection(Some(&passed));
+        assert!(p.attested && !p.software && p.problem.is_none());
+        assert_eq!(
+            (p.level, p.root.as_deref()),
+            (KeyLevel::StrongBox, Some("Google"))
+        );
+        let refused: KeyCheck = Err(Refusal::Software);
+        let p = protection(Some(&refused));
+        assert!(!p.attested && p.level == KeyLevel::Unproven);
+        assert_eq!(
+            p.problem.as_deref(),
+            Some("the key isn't in secure hardware")
+        );
+        assert!(protection(None).software);
+        assert_eq!(SignError::from(KeyError::NeedsAuth), SignError::NeedsAuth);
+        assert_eq!(SignError::from(KeyError::Cancelled), SignError::Cancelled);
+        assert_eq!(
+            SignError::from(KeyError::KeyInvalidated),
+            SignError::KeyInvalidated
+        );
+        assert_eq!(
+            SignError::from(KeyError::Unavailable),
+            SignError::Unavailable
+        );
+    }
 
     /// Screens use the ids as keys, and stop working if two are the same.
     #[test]

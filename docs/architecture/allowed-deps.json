@@ -90,6 +90,14 @@
         "firl-ports"
       ]
     },
+    "firl-attest": {
+      "status": "existing",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-crypto"
+      ]
+    },
     "firl-node": {
       "status": "existing",
       "consensus": false,
@@ -103,7 +111,8 @@
         "firl-store-sqlcipher",
         "firl-net-iroh",
         "firl-meet",
-        "firl-wake"
+        "firl-wake",
+        "firl-attest"
       ]
     },
     "firl-ffi": {

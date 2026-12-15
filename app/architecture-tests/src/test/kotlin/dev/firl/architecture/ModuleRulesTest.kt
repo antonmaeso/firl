@@ -16,6 +16,10 @@ class ModuleRulesTest {
         .map { file -> moduleOf(file.path) to file }
         .filter { (module, _) -> module != null }
 
+    /** Printing and Android's log, as calls (K60). */
+    private val loggingCalls =
+        Regex("""(^|[^\w.])(println|print)\(|System\.(out|err)|printStackTrace\(|\bLog\.(v|d|i|w|e|wtf|println)\(""")
+
     private fun moduleOf(path: String): String? {
         val rel = File(path).relativeTo(root).invariantSeparatorsPath
         return rel.substringBefore('/').takeIf { rel.contains('/') && File(root, "${rel.substringBefore('/')}/build.gradle.kts").exists() }
@@ -106,5 +110,35 @@ class ModuleRulesTest {
                 .map { "${dir.name}: $it" }
         }.filterNot { it.startsWith("testing:") }
         assertEquals(emptyList(), wrong)
+    }
+
+    /**
+     * 🔒 K60: the app's code logs nothing. A log is readable by anyone with a
+     * cable and ends up in bug reports, and the core's records print message
+     * text (UniFFI's data classes). Tests may print.
+     */
+    @Test
+    fun appCodeLogsNothing() {
+        val loggers = listOf("android.util.Log", "java.util.logging", "org.slf4j", "timber.log", "android.util.Printer")
+        val shipped = files.filter { (module, f) -> module != "architecture-tests" && !f.path.contains("/src/test") }
+        assertTrue(shipped.size >= 40, "found the app's code")
+        val wrong = shipped.flatMap { (module, f) ->
+            val imports = f.imports.filter { i -> loggers.any { i.name.startsWith(it) } }.map { "$module: ${f.name} imports ${it.name}" }
+            val lines = f.text.lines().withIndex().filter { (_, line) -> loggingCalls.containsMatchIn(line) }
+                .map { (n, line) -> "$module: ${f.name}:${n + 1}: ${line.trim()}" }
+            imports + lines
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    /** The rule above finds what it looks for. */
+    @Test
+    fun theLoggingRuleSeesLogging() {
+        for (line in listOf("println(m)", "  print(x)", "Log.d(TAG, m.toString())", "e.printStackTrace()", "System.err.write(b)")) {
+            assertTrue(loggingCalls.containsMatchIn(line), line)
+        }
+        for (line in listOf("fun blueprint(x)", "model.print(x)", "catalog.d(x)")) {
+            assertTrue(!loggingCalls.containsMatchIn(line), line)
+        }
     }
 }

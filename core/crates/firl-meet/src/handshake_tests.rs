@@ -376,6 +376,16 @@ fn a_wrong_identity_is_refused() {
         Some(MeetError::Attestation)
     );
     assert_eq!(attempt(&b.card, off()), None);
+    // A handed-in check sees the card's own key and attestation bytes.
+    let mut attested = b.card.clone();
+    attested.attestation = vec![1, 2, 3];
+    let key = b.card.cert.identity;
+    let only = move |k: &firl_types::PublicKey, p: &[u8]| *k == key && p == [1, 2, 3];
+    assert_eq!(attempt(&attested, Attestation::with(only)), None);
+    assert_eq!(
+        attempt(&b.card, Attestation::with(only)),
+        Some(MeetError::Attestation)
+    );
 }
 
 /// 🔒 Any changed byte in the handshake ends it.

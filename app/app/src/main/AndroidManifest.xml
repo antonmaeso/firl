@@ -4,7 +4,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- No backups: the phone's keys must never leave it (K26). -->
+    <!-- No backups and no device transfer: the phone's keys and messages must
+         never leave it (K26, ADR 0070). Checked by BackupIsOffTest and, in the
+         built APK, by scripts/check-release-apk.sh. -->
     <application
         android:name=".FirlApp"
         android:allowBackup="false"
@@ -12,7 +14,7 @@
         android:dataExtractionRules="@xml/no_backup"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="firl dev"
+        android:label="${appLabel}"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity

@@ -20,7 +20,7 @@ compile_error!(
 mod delivery;
 pub mod directory;
 pub mod driver;
-#[cfg(all(feature = "dev", feature = "host"))]
+#[cfg(feature = "host")]
 pub mod host;
 mod identity;
 #[cfg(feature = "dev")]

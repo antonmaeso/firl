@@ -8,6 +8,8 @@ import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.checkRecoveryWords
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
+import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
 import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Message as CoreMessage
@@ -20,9 +22,11 @@ import uniffi.firl_ffi.What as CoreWhat
 import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 
 /**
- * [Messenger] over the real core. Built against the dev library: meeting by
- * pasted or scanned code is dev-only (ADR 0033); meeting by touch (ADR 0045)
- * is in every build.
+ * [Messenger] over the real core. Built against the release library's
+ * bindings (ADR 0070), so it can only call what every build has: meeting by
+ * touch (ADR 0045), contacts, chats, recovery. The dev variant passes in
+ * [devCodes], the dev library's meeting by code (ADR 0033); without them
+ * [byCode] is null.
  *
  * [directory]: DHT nodes (`host:port`) to join the directory through (ADR
  * 0047), empty for the usual ones, null for none (then recovery can't
@@ -32,6 +36,7 @@ import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
  */
 class FirlMessenger(
     private val node: FirlNodeInterface,
+    devCodes: DevCodeCalls? = null,
     directory: List<String>? = emptyList(),
     private val checkWords: (String) -> CoreWordsCheck = ::checkRecoveryWords,
 ) : Messenger {
@@ -45,6 +50,8 @@ class FirlMessenger(
     override val changes: Flow<Change> = events.events.map { it.toChange() }
 
     override fun me(): Person = node.me().toDomain()
+
+    override fun keyProtection(): KeyProtection = node.keyProtection().toDomain()
 
     override fun contacts(): List<Person> = node.contacts().map { it.toDomain() }
 
@@ -99,11 +106,32 @@ class FirlMessenger(
 
     override suspend fun recover(words: String) = translate { node.recover(words) }
 
-    override fun meetCode(): String = translate { node.meetCode() }
+    override val byCode: CodeMeeting? = devCodes?.let(::FirlCodeMeeting)
+}
 
-    override fun whoseCode(code: String): Person = translate { node.whoseCode(code.trim()).toDomain() }
+/**
+ * The dev library's three calls for meeting by code, which the release
+ * library doesn't have (ADR 0033, 0070). Only the dev variant of `:app`
+ * implements it, by calling its `FirlNode`; they may throw `FirlException`.
+ */
+interface DevCodeCalls {
+    /** `FirlNode.meetCode()`. */
+    fun meetCode(): String
 
-    override suspend fun meet(code: String): Person? = translate { node.meet(code.trim())?.toDomain() }
+    /** `FirlNode.whoseCode(code)`. */
+    fun whoseCode(code: String): CorePerson
+
+    /** `FirlNode.meet(code)`. */
+    suspend fun meet(code: String): CorePerson?
+}
+
+/** [CodeMeeting] over the dev library: trims what was pasted, and turns errors into [FirlProblem]s. */
+private class FirlCodeMeeting(private val calls: DevCodeCalls) : CodeMeeting {
+    override fun meetCode(): String = translate { calls.meetCode() }
+
+    override fun whoseCode(code: String): Person = translate { calls.whoseCode(code.trim()).toDomain() }
+
+    override suspend fun meet(code: String): Person? = translate { calls.meet(code.trim())?.toDomain() }
 }
 
 internal inline fun <T> translate(f: () -> T): T = try {
@@ -196,3 +224,15 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
     is Event.MeetingChanged -> Change.MeetingChanged
 }
+
+/** The core's report on the key, as the screens show it. */
+internal fun CoreKeyProtection.toDomain(): KeyProtection = KeyProtection(
+    place = when {
+        software -> KeyPlace.SOFTWARE
+        level == CoreKeyLevel.STRONG_BOX -> KeyPlace.STRONGBOX
+        level == CoreKeyLevel.TRUSTED_ENVIRONMENT -> KeyPlace.SECURE_AREA
+        else -> KeyPlace.UNPROVEN
+    },
+    attested = attested,
+    problem = problem,
+)

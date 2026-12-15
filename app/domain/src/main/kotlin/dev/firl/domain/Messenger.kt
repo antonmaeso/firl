@@ -13,6 +13,9 @@ interface Messenger {
     /** This phone's owner. */
     fun me(): Person
 
+    /** How well this phone's identity key is protected (ADR 0060). No I/O. */
+    fun keyProtection(): KeyProtection
+
     /** Everyone met. */
     fun contacts(): List<Person>
 
@@ -116,6 +119,19 @@ interface Messenger {
      */
     suspend fun recover(words: String)
 
+    /**
+     * Meeting by a code shown as QR or pasted, or null: only dev builds have
+     * it (ADR 0033, 0070). Release builds meet by touch only.
+     */
+    val byCode: CodeMeeting? get() = null
+}
+
+/**
+ * Meeting by code (ADR 0033): both phones take each other's code; whoever is
+ * second completes it. **Dev builds only:** the release library has none of
+ * it (ADR 0070), so a release app's [Messenger.byCode] is null.
+ */
+interface CodeMeeting {
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
 

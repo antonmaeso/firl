@@ -14,7 +14,8 @@ dev = ["firl-ports/dev", "firl-net-iroh?/dev", "firl-meet/dev"]
 # default: scripts/check-deps.py checks.
 test-codes = ["dev"]
 # A phone on a computer (the CLI, fast track A.4): SQLCipher store and iroh.
-host = ["dep:firl-store-sqlcipher", "dep:firl-net-iroh", "dep:tokio"]
+# Also the hardware-key phone (ADR 0060), whose own attestation it checks.
+host = ["dep:firl-store-sqlcipher", "dep:firl-net-iroh", "dep:tokio", "dep:firl-attest"]
 
 [dependencies]
 firl-types = { path = "../firl-types" }
@@ -31,6 +32,7 @@ chacha20poly1305 = "0.11"
 serde = { version = "1", features = ["derive"] }
 firl-store-sqlcipher = { path = "../firl-store-sqlcipher", optional = true }
 firl-net-iroh = { path = "../firl-net-iroh", optional = true }
+firl-attest = { path = "../firl-attest", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
 [dev-dependencies]

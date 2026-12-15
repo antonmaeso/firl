@@ -13,19 +13,23 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 - `PrefsSettings`: private shared preferences (never recovery words: they aren't kept anywhere); the appearance is also Compose state, so the theme changes at once; `welcomed` is written at once.
 - `AndroidNotifier`: one notification per chat; tapping it starts the app with the chat's id.
 - `FilesFolder`: the app's private `files/phone` folder.
+- `KeystoreSigner` (`DeviceSigner`, ADR 0060): the identity key `firl.identity.1`, P-256 in StrongBox if the phone has it, else the TEE, made with the attestation challenge `firl/identity/1`; usable for `KeyPolicy.unlockWindowSeconds` (300) after the person unlocks (strong biometrics or the screen lock); a software-backed key is deleted and refused unless the policy allows it (dev). `UserNotAuthenticatedException` → `NEEDS_AUTH` (and asks `UnlockState`), `KeyPermanentlyInvalidatedException` → `KEY_INVALIDATED`.
+- `KeystoreDbKey` (`DbKeyProvider`, K26): 32 random bytes in `noBackupFilesDir/storage.key`, wrapped by the AES-256-GCM key `firl.storage.1` (StrongBox, else TEE; no unlock needed, so catching up works in the background); format in `WrappedKey`.
+- `UnlockState` (`KeyUnlock`) and `UnlockPrompt`: the phone's BiometricPrompt (strong biometrics or the device credential; on Android 9 biometrics only), not shown again for a minute after it was dismissed.
+- `KeyPolicy`: `RELEASE` (hardware only, screen lock required) or `dev(phoneHasScreenLock)` (software allowed; unlock only with a screen lock). `KeyRules.kt` holds what needs no Android (policy, SEC1 encoding, the wrapped-key format, the unlock state).
 
 **Not responsible for:**
-- Keys and the database key: in the dev variant the core keeps software keys in its folder (K26); Keystore wrapping comes in Phase 3.
+- Checking attestations (the core's `firl-attest`); deciding which `KeyPolicy` a build uses (`:app`'s variant).
 
 ## Public API
-`ZxingQrScanner()`, `NfcTouch()`, `PrefsSettings(context)`, `AndroidNotifier(context)`, `FilesFolder(context)`.
+`ZxingQrScanner()`, `NfcTouch()`, `PrefsSettings(context)`, `AndroidNotifier(context)`, `FilesFolder(context)`, `KeystoreSigner.open(context, policy, unlock)`, `KeystoreDbKey(context, policy)`, `UnlockState()`, `UnlockPrompt.show(activity, unlock)`, `KeyPolicy`, `hasScreenLock(context)`, `ATTESTATION_CHALLENGE`, `sec1Uncompressed`, `WrappedKey`.
 
 ## Commands / events
 None.
 
 ## Ports
 - **Uses:** none.
-- **Implements:** `QrScanner`, `PhoneTouch`, `Settings`, `Notifier`, `AppFolder`.
+- **Implements:** `QrScanner`, `PhoneTouch`, `Settings`, `Notifier`, `AppFolder`, `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`.
 
 ## Depends on / used by
 - **Depends on:** `:platform-api` (external: activity-compose, zxing-android-embedded).
@@ -37,14 +41,16 @@ None.
 - Reader mode is never switched on and off: that hung a phone's NFC service (spike S6).
 - 🔒 Where private content is hidden on the lock screen, a notification only says "New message" (case B29).
 - Data stays in app-private storage; the app turns backups off (`:app` manifest).
+- 🔒 Release policy refuses software keys and phones without a screen lock; dev allows both (`releaseRefusesSoftwareKeysAndDevAllowsThem`). The challenge is the core's (`theChallengeIsTheCoresOwn`). The private keys never leave the keystore; nothing here logs a key or the storage key.
+- The wrapped storage key is read back only in its own format (`aWrappedKeyIsReadBackAndNothingElseIs`); public keys are always 65 bytes (`pointsBecomeSixtyFiveBytes`); a dismissed prompt isn't shown again at once (`aDismissedPromptIsNotShownAgainAtOnce`).
 
 ## Errors
-A scan the person cancels gives `null`. A touch that didn't work gives a `TouchProblem`.
+A scan the person cancels gives `null`. A touch that didn't work gives a `TouchProblem`. Keys: `UnsupportedPhoneException` (no secure hardware or no screen lock, as the policy asks; the set-up screen shows it), `SignerException`.
 
 ## Testing
-- `src/test`: `TouchSwapTest` (the exchange, damaged, cut short, hostile).
-- The rest are thin wrappers over Android, checked by hand (`docs/manual-testing.md`, B1–B2 and the T cases). Instrumented tests come with Phase 3.
+- `src/test`: `TouchSwapTest` (the exchange, damaged, cut short, hostile), `KeyRulesTest` (key policy, encodings, unlock state).
+- The rest are thin wrappers over Android, checked by hand (`docs/manual-testing.md`, B1–B2, the T cases and the H cases for the Keystore). Instrumented tests come with Phase 3.
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`.
-- ADRs: 0033, 0035, 0036, 0037, 0041.
+- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `app-restart.md`.
+- ADRs: 0033, 0035, 0036, 0037, 0041, 0060.

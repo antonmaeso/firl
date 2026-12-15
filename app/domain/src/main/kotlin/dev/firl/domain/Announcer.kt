@@ -11,7 +11,10 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
 /** A message to tell the person about while they look elsewhere. */
-data class News(val chatId: String, val title: String, val text: String)
+data class News(val chatId: String, val title: String, val text: String) {
+    /** 🔒 Leaves out [title] and [text]: names and what people write never go into a log (K60). */
+    override fun toString() = "News($chatId)"
+}
 
 /** Decides which messages are worth a notification: all but those in the chat on the screen. */
 class Announcer(private val session: PhoneSession) {

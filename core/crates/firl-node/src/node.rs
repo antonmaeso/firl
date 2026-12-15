@@ -261,6 +261,9 @@ pub struct Node {
     pub(crate) touch_meeting: Option<crate::meeting::Meeting>,
     /// Handshakes finished since the phone was opened (ids for screens).
     pub(crate) meetings: u64,
+    /// How the other phone's key attestation is checked at a meeting
+    /// (ADR 0060). Not saved: set each time the phone opens.
+    pub(crate) attestation: firl_meet::Attestation,
 }
 
 impl Node {
@@ -309,6 +312,7 @@ impl Node {
             meeting: None,
             touch_meeting: None,
             meetings: 0,
+            attestation: crate::meeting::default_attestation(),
         };
         let c = Changes {
             device: true,

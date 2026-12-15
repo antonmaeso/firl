@@ -39,6 +39,8 @@ data class YouState(
     /** The name field while it's being changed. */
     val editingName: String? = null,
     val problem: String? = null,
+    /** Where this phone's key lives and whether its attestation passes (ADR 0060). */
+    val key: String? = null,
 )
 
 /**
@@ -75,6 +77,7 @@ class YouViewModel(
             }
             val recovery = withContext(io) { messenger.recovery() }
             state.value.copy(
+                key = messenger.keyProtection().forPeople(),
                 name = name,
                 met = met,
                 relay = chosen ?: session.defaultRelay,

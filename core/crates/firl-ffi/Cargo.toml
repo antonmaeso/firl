@@ -31,6 +31,8 @@ uniffi = "0.33"
 tempfile = "3"
 # A local Mainline DHT for the recovery test (`mainline::Testnet`).
 mainline = { version = "8", default-features = false, features = ["async"] }
+# A software stand-in for the app's hardware key in tests (DER signatures).
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 [[test]]

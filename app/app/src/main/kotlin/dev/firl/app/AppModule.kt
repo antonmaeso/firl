@@ -16,6 +16,7 @@ import dev.firl.feature.recovery.RecoverViewModel
 import dev.firl.feature.recovery.WordsViewModel
 import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
+import dev.firl.platform.KeyUnlock
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
@@ -24,6 +25,7 @@ import dev.firl.platform.android.AndroidNotifier
 import dev.firl.platform.android.FilesFolder
 import dev.firl.platform.android.NfcTouch
 import dev.firl.platform.android.PrefsSettings
+import dev.firl.platform.android.UnlockState
 import dev.firl.platform.android.ZxingQrScanner
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
@@ -36,6 +38,9 @@ val appModule = module {
     single<QrScanner> { ZxingQrScanner() }
     single<PhoneTouch> { NfcTouch() }
     single<Notifier> { AndroidNotifier(androidContext()) }
+    // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.
+    single { UnlockState() }
+    single<KeyUnlock> { get<UnlockState>() }
     single { PhoneSession(get()) }
     single { Announcer(get()) }
     // Screens after set-up only: the phone is open by then.

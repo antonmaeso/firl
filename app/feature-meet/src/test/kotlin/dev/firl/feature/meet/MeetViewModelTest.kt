@@ -394,4 +394,31 @@ class MeetViewModelTest {
         runCurrent()
         assertEquals(emptyList(), phone.taken)
     }
+
+    /** ADR 0070: a release build meets by touch only; codes neither show nor work. */
+    @Test
+    fun aReleaseBuildHasNoCodes() = meetTest {
+        val phone = touchPhone().apply { meetsByCode = false; codesOf["their"] = ana }
+        val model = model(phone)
+        runCurrent()
+        assertEquals(false, model.ui.value.byCode)
+        assertEquals(null, model.ui.value.myCode)
+        assertEquals(0, phone.codes)
+        model.scanned("their")
+        model.theirCodeChanged("their")
+        model.take()
+        runCurrent()
+        assertEquals(emptyList(), phone.taken)
+        assertEquals(emptyList(), phone.contacts)
+        model.touched(theirs)
+        runCurrent()
+        assertEquals(ana, model.ui.value.confirm, "touch still works")
+    }
+
+    @Test
+    fun aDevBuildMeetsByCode() = meetTest {
+        val model = model(FakeMessenger())
+        runCurrent()
+        assertEquals(true, model.ui.value.byCode)
+    }
 }
