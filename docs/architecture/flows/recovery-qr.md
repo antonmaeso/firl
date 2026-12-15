@@ -11,7 +11,7 @@ sequenceDiagram
     participant C as Bob's phone (contact of old key K)
     participant G as Group members (firl-rules)
     U->>N: restore(24 words)
-    N->>N: RecoverySecret::from_words → R; sign RecoveryCert(N, R) with N and R; secret in memory only
+    N->>N: RecoverySecret::from_words → R · sign RecoveryCert(N, R) with N and R · secret in memory only
     N->>D: publish moved card {EndpointCert N, DeviceKeys N, RecoveryCert(N, R)} sealed, at slot(R)
     Note over C: K out of reach → directory_round
     C->>D: lookup slot(R) (R from K's RecoveryCert, got at the meeting)
@@ -19,14 +19,14 @@ sequenceDiagram
     C->>C: open, verify: cert signed by registered R, not older than K's, ≤ 30 days
     C->>D: publish own card at slot(C)
     C->>N: Proofs{MetCert(K, C), RecoveryCert(K, R), RecoveryCert(C, Rc)} (hand-over)
-    N->>N: check MetCert pairs K with the caller; sign KeyRotation(K → N, RecoveryKey R)
+    N->>N: check MetCert pairs K with the caller · sign KeyRotation(K → N, RecoveryKey R)
     N-->>C: Proofs{RecoveryCert(N, R), moves: [CarriedMove]}
-    C->>C: verify rotation; contact K → N; Olm Hello to N
-    C->>G: post KeyChange::Rotation into every group where K is active; poke
+    C->>C: verify rotation · contact K → N · Olm Hello to N
+    C->>G: post KeyChange::Rotation into every group where K is active · poke
     G->>G: replay: R is K's registered recovery key → K Moved, N active
     N->>D: lookup slot(C)
-    D-->>N: C's card → C is a contact; Olm session completes
-    C-->>N: pokes; N syncs its groups (sealed replies), reads only new messages
+    D-->>N: C's card → C is a contact · Olm session completes
+    C-->>N: pokes · N syncs its groups (sealed replies), reads only new messages
     N-->>U: contacts and groups back, no old history
 ```
 
