@@ -8,7 +8,7 @@
 The core is Rust; UniFFI writes the Kotlin that calls it (ADR 0035). This module compiles against those bindings (generated, not committed) and turns the core's listener into a `SharedFlow`, so the rest of the app never sees callbacks or threads of the core.
 
 ## Responsibilities
-- Builds the release core's bindings (`core/target/kotlin-release`, written by `scripts/build-android.sh`) into a jar that it and `:domain` compile against (`compileOnlyApi`) and `:domain`'s tests run with (`releaseBindingsElements`). Not in its own jar: each flavour of `:app` packages the set of its core (ADR 0070).
+- Builds the release core's bindings (`core/target/kotlin-release`, written by `scripts/build-android.sh`) into a jar that it and `:domain` compile against (`compileOnly`, not passed on) and `:domain`'s tests run with (`releaseBindingsElements`). Not in its own jar: each flavour of `:app` packages the set of its core (ADR 0070).
 - `CoreEvents`: starts the core's background work and buffers its events.
 
 **Not responsible for:**

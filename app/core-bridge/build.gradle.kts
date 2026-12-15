@@ -4,8 +4,10 @@
 //
 // Two sets of bindings (ADR 0070): core/target/kotlin-release, from the core
 // without `dev`, and core/target/kotlin, from the dev one. This module and
-// :domain are built against the release set only (compileOnlyApi), so they
-// can't call a dev-only part; each app flavour packages its own set.
+// :domain are built against the release set only (compileOnly, each of
+// them), so they can't call a dev-only part. It isn't passed on: each app
+// flavour compiles and packages its own set, and a jar of the release set on
+// :app's classpath would hide the dev set's extra calls.
 plugins {
     `java-library`
     alias(libs.plugins.kotlin.jvm)
@@ -35,7 +37,7 @@ configurations.consumable("releaseBindingsElements") { outgoing.artifact(release
 
 dependencies {
     api(libs.coroutines.core)
-    compileOnlyApi(files(releaseBindingsJar))
+    compileOnly(files(releaseBindingsJar))
     add(releaseBindings.implementationConfigurationName, libs.coroutines.core)
     add(releaseBindings.compileOnlyConfigurationName, libs.jna)
     // The app packages JNA's Android build (jna@aar); tests use the desktop one.

@@ -14,7 +14,8 @@ dependencies {
     api(libs.coroutines.core)
     // The release core's bindings come from :core-bridge for compiling only
     // (ADR 0070); the tests run against them too (no native code is called).
-    testRuntimeOnly(project(":core-bridge", "releaseBindingsElements"))
+    compileOnly(project(":core-bridge", "releaseBindingsElements"))
+    testImplementation(project(":core-bridge", "releaseBindingsElements"))
     testRuntimeOnly(libs.jna)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.coroutines.test)
