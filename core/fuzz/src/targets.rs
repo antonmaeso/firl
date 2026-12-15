@@ -232,19 +232,30 @@ pub fn meeting(data: &[u8]) {
     match mode % 4 {
         0 => {
             if let Ok(t) = firl_meet::Touch::from_bytes(rest) {
-                assert_eq!(t.to_bytes(), rest, "from_bytes accepted non-canonical bytes");
+                assert_eq!(
+                    t.to_bytes(),
+                    rest,
+                    "from_bytes accepted non-canonical bytes"
+                );
             }
         }
         1 => {
             if let Some(m) = firl_meet::from_frame(rest) {
-                assert_eq!(firl_meet::to_frame(&m), rest, "from_frame accepted non-canonical bytes");
+                assert_eq!(
+                    firl_meet::to_frame(&m),
+                    rest,
+                    "from_frame accepted non-canonical bytes"
+                );
             }
         }
         2 => {
             let mut node = alice_node().lock().unwrap_or_else(|e| e.into_inner());
             node.touch_offer(NOW).expect("alice has an endpoint");
             let (answer, _) = node.answer_meeting([9; 32], rest, NOW);
-            assert!(firl_meet::from_frame(&answer).is_some(), "always a meeting frame");
+            assert!(
+                firl_meet::from_frame(&answer).is_some(),
+                "always a meeting frame"
+            );
         }
         _ => {
             let mut node = alice_node().lock().unwrap_or_else(|e| e.into_inner());
