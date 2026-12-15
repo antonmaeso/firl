@@ -27,6 +27,7 @@ Ten targets (`src/targets.rs`; binaries in `fuzz_targets/`):
 | `node_packet` | any packet reaching a phone in a group, from a contact or a stranger | `Node::accept_cert`, `handle`, `on_sync_reply` |
 | `store_load` | a damaged or tampered store | `Node::open` (every saved record, sessions, keys and numbers) |
 | `meeting` | a touch, a meeting frame, a frame to a phone that just gave a touch (ADR 0045) | `Touch::from_bytes`, `firl_meet::from_frame`, `Node::answer_meeting`, `Node::touched` |
+| `attestation` | a meeting card's key attestation proof (ADR 0060); seeds: Google's real roots as chains | `firl_attest::verify` (certificates, DER reader, the attestation extension); nothing made up may pass |
 
 Where a decoder promises more, the target checks it: accepted bytes are
 canonical (re-encoding gives the same bytes), and decoded keys, signatures,
@@ -80,4 +81,4 @@ None: targets return nothing; a panic is a finding.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`
-- ADRs: 0020 (wire format), 0030 (sealed sync replies), 0033 (endpoint certs, packets), 0034 (meeting codes)
+- ADRs: 0020 (wire format), 0030 (sealed sync replies), 0033 (endpoint certs, packets), 0034 (meeting codes), 0060 (key attestation)

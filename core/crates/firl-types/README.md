@@ -32,7 +32,7 @@ None.
 
 ## Depends on / used by
 - **Depends on:** no firl crates. External: serde. Dev: postcard.
-- **Used by:** `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-prototype`.
+- **Used by:** `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-prototype`, `firl-attest` (and every crate above them).
 
 ## Invariants & security guarantees
 - Decoding refuses any byte string that isn't exactly 33 / 64 bytes (`wrong_length_is_refused`).

@@ -18,7 +18,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - Any rule: the core decides.
 
 ## Public API
-- `Messenger`: `me`, `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send` (returns at once; the core keeps and sends it, ADR 0042), `discardUnsent`, `catchUp`, `touchOffer`, `touched`, `meeting`, `confirmMeeting`, `cancelMeeting` (meeting by touch, ADR 0045), `meetCode`, `whoseCode`, `meet` (dev, by code), `changes`.
+- `Messenger`: `me`, `keyProtection` (where the identity key lives and whether its attestation passes: `KeyProtection`, `KeyPlace`, `forPeople()`; ADR 0060), `contacts`, `renameContact`, `removeContact`, `chats`, `chat`, `messages`, `notes`, `createChat`, `addMember`, `leaveChat`, `markRead`, `send` (returns at once; the core keeps and sends it, ADR 0042), `discardUnsent`, `catchUp`, `touchOffer`, `touched`, `meeting`, `confirmMeeting`, `cancelMeeting` (meeting by touch, ADR 0045), `meetCode`, `whoseCode`, `meet` (dev, by code), `changes`.
 - `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
 
@@ -39,13 +39,13 @@ Commands: create chat, send, meet by touch (confirm, cancel), meet by code (dev)
 - No Android imports (`:architecture-tests`).
 - Every core error becomes a `FirlProblem`; nothing else escapes a command (`coreErrorsBecomeProblems`).
 - The phone is opened once per run (`thePhoneIsOpenedOnce`).
-- Meeting by touch uses calls present in every build; meeting by code uses the dev library's calls (K61). A release build can't finish a meeting until key attestation arrives (Phase 3).
+- Meeting by touch uses calls present in every build; meeting by code uses the dev library's calls (K61). A release build meets only phones whose key attestation passes (ADR 0060).
 
 ## Errors
 `FirlProblem.Kind`: `CANNOT_START`, `NOT_FOUND`, `NOT_ALLOWED` (group rules), `MEETING_FAILED`, `CATCHING_UP` (try again soon), `FAILED`. `reason` is for developers; show `forPeople()`.
 
 ## Testing
-- `src/test`: `FirlMessengerTest` (mapping incl. delivery by name and unsent states, meetings by touch, errors, events, against a fake core), `PhoneSessionTest`.
+- `src/test`: `FirlMessengerTest` (mapping incl. delivery by name and unsent states, meetings by touch, the key report `theKeyReportBecomesWhereItLives`, errors, events, against a fake core), `PhoneSessionTest`.
 - Run: `cd app && ./gradlew :domain:test`.
 
 ## Related flows & ADRs

@@ -1,6 +1,8 @@
 package dev.firl.feature.settings
 
 import dev.firl.domain.Change
+import dev.firl.domain.KeyPlace
+import dev.firl.domain.KeyProtection
 import dev.firl.domain.Messenger
 import dev.firl.domain.Person
 import dev.firl.domain.PhoneOpener
@@ -42,12 +44,28 @@ class YouViewModelTest {
         val phone = FakeMessenger()
         val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
         runCurrent()
-        assertEquals(YouState(phone.me.firstName, 0, "http://192.168.1.50:3340"), model.ui.value)
+        assertEquals(
+            YouState(phone.me.firstName, 0, "http://192.168.1.50:3340", key = "Software key (dev build)"),
+            model.ui.value,
+        )
         val ana = Person("bb", "contact-bb", false)
         phone.contacts += ana
         phone.emit(Change.ContactAdded(ana))
         runCurrent()
         assertEquals(1, model.ui.value.met)
+    }
+
+    @Test
+    fun showsWhereTheKeyLivesAndWhyItIsNotChecked() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        phone.key = KeyProtection(KeyPlace.STRONGBOX, attested = true)
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals("In a separate security chip (StrongBox), checked", model.ui.value.key)
+        phone.key = KeyProtection(KeyPlace.UNPROVEN, attested = false, problem = "the bootloader is unlocked or the OS isn't verified")
+        model.refresh()
+        runCurrent()
+        assertEquals("Not checked: the bootloader is unlocked or the OS isn't verified", model.ui.value.key)
     }
 
     @Test

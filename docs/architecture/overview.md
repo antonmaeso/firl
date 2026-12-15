@@ -19,6 +19,7 @@ App (Android / iPhone)
         │ commands ↓  events ↑  queries (UniFFI)
 Rust core
   firl-ffi → firl-node (orchestrator) → firl-meet (meeting handshake, ADR 0045)
+                                      → firl-attest (key attestation check, ADR 0060)
   adapters:   firl-store-sqlcipher, firl-net-iroh
   engine:     firl-engine (sync, handshake, sessions, recovery)   ← sans-IO
   rules:      firl-rules (policy engine + policies, group state)
@@ -43,6 +44,7 @@ Servers (no phone runs them)
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3; `Directory` over the Mainline DHT, roadmap 2.5) | no | `Transport` + `Directory` adapters |
 | `firl-meet` | existing (meeting handshake: NFC touch with key commitment, Noise XX, emoji; roadmap 2.3, ADR 0045) | no | sans-IO meeting state machines, `Card`, emoji |
+| `firl-attest` | existing (Android Key Attestation chains, Google roots by default; roadmap 3.1, ADR 0060) | no | sans-IO check that a key lives in secure hardware, made by the same app |
 | `firl-node` | existing (one phone's state, sync over a `Transport`, meeting by touch and dev meeting by code; fast track A.2; recovery with the words and recovery discovery, roadmap 2.5) | no | orchestrator, commands/events/queries |
 | `firl-rules` | existing (group log, deterministic order and replay, meet and guardian policies) | yes | policy engine, policies, group state |
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
@@ -60,8 +62,8 @@ Android modules (`app/`, `docs/PLAN.md` 17.5; dev-only prototype, ADR 0036):
 |---|---|---|
 | `:core-bridge` | existing | generated UniFFI bindings; the core's events as a Flow |
 | `:domain` | existing | plain models, `Messenger`, `PhoneSession` |
-| `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`) | interfaces to the phone |
-| `:platform-android` | existing | their Android implementations |
+| `:platform-api` | existing (`QrScanner`, `Settings`, `AppFolder`, `PhoneTouch`, `Notifier`; `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`, ADR 0060) | interfaces to the phone |
+| `:platform-android` | existing (Keystore identity key and storage key, unlock prompt, ADR 0060) | their Android implementations |
 | `:designsystem` | existing | theme, QR code, error line |
 | `:feature-onboarding`, `:feature-meet`, `:feature-chat`, `:feature-groups`, `:feature-contacts`, `:feature-settings` | existing (B.3) | screens + view models |
 | `:feature-guardian`, `:feature-recovery` | planned | |

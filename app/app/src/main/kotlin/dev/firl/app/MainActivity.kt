@@ -42,6 +42,8 @@ import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import dev.firl.platform.android.UnlockPrompt
+import dev.firl.platform.android.UnlockState
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
@@ -69,6 +71,10 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent {
+            // The identity key asked for an unlock (ADR 0060): the phone's own prompt.
+            val unlock = koinInject<UnlockState>()
+            val needsUnlock by unlock.needed.collectAsStateWithLifecycle()
+            LaunchedEffect(needsUnlock) { if (needsUnlock) UnlockPrompt.show(this@MainActivity, unlock) }
             // The person's choice on the You tab: System (default), Light or Dark.
             val appearance = koinInject<Settings>().appearance
             FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {

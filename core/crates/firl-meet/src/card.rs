@@ -4,6 +4,7 @@ use crate::MeetError;
 use firl_protocol::records::{DeviceKeys, EndpointCert};
 use firl_types::PublicKey;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Longest attestation read, in bytes.
 const MAX_ATTESTATION: usize = 16 * 1024;
@@ -15,8 +16,9 @@ pub struct Card {
     pub cert: EndpointCert,
     /// The identity key's Olm keys (ADR 0024).
     pub device_keys: DeviceKeys,
-    /// Proof that the identity key is in secure hardware (PLAN.md 3.4).
-    /// Empty until Phase 3 fills it in.
+    /// Proof that the identity key is in secure hardware (PLAN.md 3.4):
+    /// an Android Key Attestation chain in `firl-attest`'s format (ADR
+    /// 0060); empty from dev phones with software keys.
     pub attestation: Vec<u8>,
 }
 
@@ -54,22 +56,32 @@ impl Card {
 }
 
 /// How a phone checks the other's key attestation (PLAN.md 3.4, decided:
-/// required in release builds, off in dev builds).
-#[derive(Clone, Copy)]
-pub struct Attestation(fn(&PublicKey, &[u8]) -> bool);
+/// required in release builds, off in dev builds). The check itself is
+/// handed in (ADR 0060: `firl-attest` in `firl-node`), so this crate needs
+/// no certificate code.
+#[derive(Clone)]
+pub struct Attestation(Arc<Check>);
+
+/// A check of a card's identity key and attestation bytes.
+type Check = dyn Fn(&PublicKey, &[u8]) -> bool + Send + Sync;
 
 impl Attestation {
-    /// Release builds: the key must be attested by secure hardware. The
-    /// check itself comes with hardware keys (Phase 3); until then this
-    /// refuses every card, so a release build can't meet anyone.
+    /// Refuses every card: what a release build asks before it knows how
+    /// to check (a phone that couldn't check its own key never meets).
     pub fn required() -> Attestation {
-        Attestation(|_, _| false)
+        Attestation(Arc::new(|_, _| false))
+    }
+
+    /// The card's attestation must pass `check` (given the card's
+    /// identity key and its attestation bytes).
+    pub fn with(check: impl Fn(&PublicKey, &[u8]) -> bool + Send + Sync + 'static) -> Attestation {
+        Attestation(Arc::new(check))
     }
 
     /// **Dev only:** no attestation needed (emulators, software keys).
     #[cfg(any(test, feature = "dev"))]
     pub fn off() -> Attestation {
-        Attestation(|_, _| true)
+        Attestation(Arc::new(|_, _| true))
     }
 
     /// Does `proof` attest `key`?

@@ -27,8 +27,10 @@ pub use firl_meet::{CONFIRM_LIFETIME_SECS, TOUCH_LIFETIME_SECS};
 use firl_protocol::records::{Direct, MetCert};
 use firl_types::{PublicKey, Signature};
 
-/// The attestation this build asks of the other phone (PLAN.md 3.4).
-fn attestation() -> Attestation {
+/// The attestation a phone asks of the other phone until it is told how to
+/// check one ([`Node::set_attestation`]): none in dev builds, and in other
+/// builds one nothing passes (PLAN.md 3.4).
+pub(crate) fn default_attestation() -> Attestation {
     #[cfg(feature = "dev")]
     {
         Attestation::off()
@@ -155,8 +157,15 @@ impl Node {
                 .clone()
                 .ok_or(NodeError::Meet("no endpoint yet"))?,
             device_keys: self.device_keys.clone(),
-            attestation: Vec::new(),
+            attestation: self.identity.attestation().to_vec(),
         })
+    }
+
+    /// How the other phone's key attestation is checked from now on
+    /// (ADR 0060): `firl_attest` under this phone's policy in release
+    /// builds. Dev builds may keep the default, which accepts any card.
+    pub fn set_attestation(&mut self, check: Attestation) {
+        self.attestation = check;
     }
 
     fn shown(&self) -> Option<&Shown> {
@@ -294,7 +303,7 @@ impl Node {
                         .map(|m| MeetStep::Send(to_frame(&m))),
                     _ => {
                         let card = self.card()?;
-                        match init.on_noise2(&msg, &card, attestation()) {
+                        match init.on_noise2(&msg, &card, self.attestation.clone()) {
                             Ok((m3, met)) => {
                                 self.show(met, now);
                                 return Ok(MeetStep::Send(to_frame(&m3)));
@@ -372,13 +381,15 @@ impl Node {
                 let answer = match &msg {
                     Msg::Noise { .. } if r.caller() == Some(caller) => match self.card() {
                         Ok(card) => match r.on_noise1(&msg, &card, now) {
-                            Err(MeetError::OutOfTurn) => match r.on_noise3(&msg, attestation()) {
-                                Ok((shown, met)) => {
-                                    self.show(met, now);
-                                    return (to_frame(&shown), Outgoing::default());
+                            Err(MeetError::OutOfTurn) => {
+                                match r.on_noise3(&msg, self.attestation.clone()) {
+                                    Ok((shown, met)) => {
+                                        self.show(met, now);
+                                        return (to_frame(&shown), Outgoing::default());
+                                    }
+                                    Err(e) => Err(e),
                                 }
-                                Err(e) => Err(e),
-                            },
+                            }
                             other => other,
                         },
                         Err(_) => Err(MeetError::Broken),
@@ -568,10 +579,14 @@ impl Node {
         }
         if s.mine.is_none() {
             let body = s.met.cert_body(me);
-            let sig = self
-                .identity
-                .sign(&body.signing_bytes())
-                .map_err(|_| NodeError::Meet("the device key didn't sign"))?;
+            let sig = self.identity.sign(&body.signing_bytes()).map_err(|e| {
+                NodeError::Meet(match e {
+                    // The hardware key's unlock window ran out (ADR
+                    // 0060): unlock, then confirm again.
+                    firl_ports::SignError::NeedsAuth => "unlock the phone, then confirm again",
+                    _ => "the device key didn't sign",
+                })
+            })?;
             let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() else {
                 return Err(NodeError::Meet("no meeting to confirm"));
             };
@@ -622,13 +637,13 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
-    /// 🔒 A build without `dev` asks for a key attestation, which nothing
-    /// can give before Phase 3: such a build can't meet anyone yet.
+    /// 🔒 A build without `dev` refuses every card until it is told how to
+    /// check attestations (the hardware-key phone does, ADR 0060).
     #[cfg(not(feature = "dev"))]
     #[test]
     fn a_release_build_requires_attestation() {
         let key = firl_types::PublicKey([2; 33]);
-        assert!(!super::attestation().check(&key, &[]));
+        assert!(!super::default_attestation().check(&key, &[]));
     }
 
     /// Dev builds go without (emulators, software keys).
@@ -636,6 +651,6 @@ mod tests {
     #[test]
     fn a_dev_build_goes_without_attestation() {
         let key = firl_types::PublicKey([2; 33]);
-        assert!(super::attestation().check(&key, &[]));
+        assert!(super::default_attestation().check(&key, &[]));
     }
 }

@@ -64,7 +64,16 @@ R → I  Shown
   `attestation: Vec<u8>` (≤ 16 KiB). Checked: both records verify, both
   name the same identity key, `cert.endpoint` is the endpoint of the
   sender's touch (which the connection authenticated), and the attestation
-  (none needed in dev builds; required otherwise, Phase 3).
+  (none needed in dev builds; required otherwise, ADR 0060).
+- `attestation` bytes (ADR 0060, `firl_attest::encode_android`): `0x01`
+  (Android Key Attestation), the number of certificates (1–8), then each
+  certificate as a 2-byte big-endian length and its DER, leaf first. Empty
+  from a dev phone with a software key. Checked by `firl_attest::verify`:
+  the chain to a trusted root (Google's by default), the leaf's key = the
+  card's identity key, only the leaf attests, challenge `firl/identity/1`,
+  TEE or StrongBox, generated EC P-256 signing key with user
+  authentication, locked bootloader and verified OS, and the same app as
+  the checking phone's own.
 
 ## Emoji
 `h = H("firl/meet/emoji/1" ‖ T ‖ e_I ‖ e_R)`; the first 24 bits, 6 at a time

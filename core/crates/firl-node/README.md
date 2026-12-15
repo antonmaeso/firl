@@ -71,7 +71,8 @@ packets over the network (ADR 0033).
 - `meet` (dev): `Node::meet_code`, `Node::whose_code` (who a code belongs to, to ask before taking it), `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 - `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, meetings with known ones, chats and messages since the last look).
-- `host` (features `dev` + `host`): `open_dev_phone(dir, relay, bind, relay_only)`: a phone in a folder (software key and keys in a 0600 file, SQLCipher database, iroh endpoint), for `firl-cli`; `dht_directory(bootstrap)` (the Mainline DHT directory); `HostError`. Re-exports `GroupId`, `PublicKey`, `IrohNetHandle`.
+- `host` (feature `host`, ADR 0060): `open_phone(dir, HardwareKeys { signer, chain, storage_key }, relay, relay_only)` → the driver and the `KeyCheck` (a phone whose identity key is the app's hardware key; database, pickle and endpoint keys made from the storage key; builds without `dev` refuse a key whose own attestation fails and then ask the same app of everyone met); `check_own_key`; `HardwareSigner::new(sec1, sign_der)` (DER from the app → raw low-S, checked before use); re-exports `DeviceSigner`, `SignError`, `Level`, `Refusal`, `Verified`. With `dev` too: `open_dev_phone(dir, relay, bind, relay_only)`: a phone in a folder (software key and keys in a 0600 file), for `firl-cli` and `openDev`. Both: `dht_directory(bootstrap)` (the Mainline DHT directory); `HostError`. Re-exports `GroupId`, `PublicKey`, `IrohNetHandle`.
+- Attestation (ADR 0060): `Identity::attested(signer, proof)` and `Identity::attestation` (the proof this phone's card carries); `Node::set_attestation(firl_meet::Attestation)` (how the other's card is checked; default: none needed in dev builds, every card refused otherwise).
 
 ## Commands / events
 Commands are the `Node` / `Driver` methods above; results are return values
@@ -82,7 +83,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - **Implements:** `Inbound` (the `Driver`).
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`, `firl-meet` (the handshake), `firl-wake` (sealing its push address, ADR 0046); external: `getrandom`, `serde`, `chacha20poly1305` 0.11 (sealing directory cards; already in the tree through vodozemac); with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`. Dev: `mainline` (a local DHT in `tests/iroh.rs`).
+- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`, `firl-meet` (the handshake), `firl-wake` (sealing its push address, ADR 0046); external: `getrandom`, `serde`, `chacha20poly1305` 0.11 (sealing directory cards; already in the tree through vodozemac); with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh`, `firl-attest` (the own key's attestation and the meeting check, ADR 0060) and `tokio`. Dev: `mainline` (a local DHT in `tests/iroh.rs`).
 - **Implements:** `Inbound` (the `Driver`).
 
 ## Depends on / used by
@@ -99,6 +100,8 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - A contact can't keep the phone busy: at most 8 groups not shared with them are retried, for a day, and a contact gets about 30 s per round (`made_up_groups_cant_keep_a_phone_busy`, `a_slow_contact_cant_stretch_a_round`); real invitations still get through (`an_invitation_cut_short_is_retried`).
 - A phone that left a group pokes nobody about it (`a_phone_that_left_a_group_pokes_nobody_about_it`).
 - Asking whose code it is signs, sends and keeps nothing (`asking_whose_code_it_is_signs_and_starts_nothing`), and forged, expired or own codes are nobody's (`a_bad_code_is_nobodys`).
+- 🔒 Each phone checks the other's card with the attestation check it was given, and its own card carries its identity's proof (`a_meeting_asks_for_the_attestation_each_phone_was_given`). A build without `dev` refuses to open with a key whose attestation fails (`a_release_build_refuses_a_key_without_attestation`) and refuses every card until told how to check (`a_release_build_requires_attestation`). The app's DER signatures are normalised and checked before use (`a_hardware_signer_takes_der_and_checks_it`); one storage key opens the same phone again, another doesn't (`a_dev_build_opens_a_phone_with_a_key_without_attestation`, `the_storage_key_makes_three_different_keys`).
+- A key that needs the owner to unlock fails fast: a meeting's Confirm says to unlock and works after, and a message written meanwhile waits and is sent after the unlock (`a_locked_key_delays_signing_and_loses_nothing`).
 - 🔒 Meeting by touch keeps nothing until both people confirmed the same emoji; "Not them" on either phone ends it on both (`two_phones_meet_by_touch_and_chat`, `not_them_ends_the_meeting_on_both_phones`). A touch expires after 60 s and an unconfirmed meeting after 5 min (`an_expired_touch_starts_nothing`, `a_meeting_not_confirmed_in_time_expires`). A `Hello` without this phone's touch is refused, and nobody else can step in while emoji are compared (`a_hello_without_the_touch_is_refused`, `nobody_else_can_step_in_while_emoji_are_compared`). MITM, ground keys, replayed touches, wrong identities and tampered transcripts are refused in `firl-meet`.
 - The first message after meeting by touch is never locked, whoever writes first and whoever confirmed first (K40; `a_message_right_after_meeting_by_touch_is_never_locked`); meeting again and restarts work (`meeting_again_by_touch`, `a_contact_met_by_touch_survives_a_restart`, `the_watcher_reports_meetings_by_touch`).
 - Meeting codes expire (`a_stale_meeting_code_is_refused`). Hour-long test codes don't compile in a release build (`scripts/check-test-codes.sh`), are refused by other builds (`a_normal_build_refuses_a_test_code`) and don't stretch normal codes (`a_relabelled_code_is_refused_by_its_owner`).
@@ -126,14 +129,14 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs; waking a phone out of reach through a fake wake-up server that opens tokens like the real one.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
 - `tests/iroh.rs` (feature `dev`): two phones meet (by code and by touch) and chat over real iroh connections on localhost.
-- `src/meeting.rs`: a release build requires a key attestation, a dev build goes without.
+- `src/meeting.rs`: a release build requires a key attestation, a dev build goes without. `src/host.rs` (feature `host`): opening with a hardware key and a storage key; run `cargo test -p firl-node --features host --lib` for the release-build test (no `dev`).
 - Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `meeting` (touches and meeting frames, ADR 0045), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
 - `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU, and meet by touch over the pipe (`firl_ports::MemoryPipeNet`).
 - `tests/recovery.rs` (feature `dev`, roadmap 2.5): recovery with the words and discovery through a `MemoryDirectory`: found and chatting again, restarts, forged/replayed/stale cards, hand-overs from strangers, forged answers, unknown keys, recovery certs at meetings and in proofs. `src/directory.rs`: card sealing and choosing.
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`.
-- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0037, 0039, 0041, 0044, 0045, 0046.
+- Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`, `app-restart.md`.
+- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0037, 0039, 0041, 0044, 0045, 0046, 0060.
 - Flows: `docs/architecture/flows/recovery-qr.md`.
 - ADRs: 0005, 0018, 0023, 0024, 0028, 0030, 0031, 0033, 0039, 0041, 0044, 0047.

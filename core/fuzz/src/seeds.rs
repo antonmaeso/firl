@@ -15,7 +15,7 @@ use firl_protocol::{encode, to_frame, ProtocolVersion};
 pub type Target = (&'static str, fn(&[u8]));
 
 /// Every target, by name (the names of the `fuzz_targets/` binaries).
-pub const TARGETS: [Target; 10] = [
+pub const TARGETS: [Target; 11] = [
     ("frame", targets::frame),
     ("packet", targets::packet),
     ("sync", targets::sync),
@@ -26,6 +26,7 @@ pub const TARGETS: [Target; 10] = [
     ("node_packet", targets::node_packet),
     ("store_load", targets::store_load),
     ("meeting", targets::meeting),
+    ("attestation", targets::attestation),
 ];
 
 fn with(prefix: &[u8], bytes: &[u8]) -> Vec<u8> {
@@ -63,6 +64,7 @@ pub fn seeds(name: &str) -> Vec<Vec<u8>> {
         "node_packet" => node_packet(w),
         "store_load" => store_load(w),
         "meeting" => meeting(),
+        "attestation" => attestation(),
         _ => Vec::new(),
     }
 }
@@ -209,4 +211,16 @@ fn meeting() -> Vec<Vec<u8>> {
         out.push(with(&[2], &to_frame(m)));
     }
     out
+}
+
+/// Google's two roots as one-certificate chains (RSA and P-384): read,
+/// signature-checked and anchored, then refused for having no attestation.
+fn attestation() -> Vec<Vec<u8>> {
+    let rsa = include_bytes!("../../crates/firl-attest/src/roots/google-rsa-f92009e853b6b045.der");
+    let ec = include_bytes!("../../crates/firl-attest/src/roots/google-key-attestation-ca1.der");
+    vec![
+        firl_attest::encode_android(&[rsa.to_vec()]).unwrap(),
+        firl_attest::encode_android(&[ec.to_vec()]).unwrap(),
+        firl_attest::encode_android(&[ec.to_vec(), rsa.to_vec()]).unwrap(),
+    ]
 }

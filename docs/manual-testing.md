@@ -123,6 +123,26 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T14 🔒 | Touch with B's mobile data and Wi-Fi off | A says it couldn't reach the other phone ("touch again"); nothing is shown as met; with B back online the next touch works |
 | T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
 
+## Hardware keys (roadmap 3.1, ADR 0060)
+Only a real phone can show these: StrongBox or not, the unlock prompt, a
+real attestation chain. Use a **fresh dev install** (clear the app's data
+first if it was installed before hardware keys, H5). Note each phone's
+model, Android version, and what **You → Security → Your key** says.
+
+| # | Steps | Expected |
+|---|---|---|
+| H1 🔒 | Phone **with** StrongBox (e.g. Pixel 3 or later), screen lock set: fresh install, set up, open **You** | "Your key: In a separate security chip (StrongBox), checked" |
+| H2 🔒 | Phone **without** StrongBox, screen lock set: same as H1 | "In the phone's secure area (TEE), checked" (StrongBox tried first, TEE used) |
+| H3 🔒 | Any phone where H1/H2 showed "Not checked: …" | Write down the reason exactly (it's the release check's refusal: e.g. "the chain doesn't end in a trusted root", "the bootloader is unlocked or the OS isn't verified"); a release build would refuse this phone. Report it with the phone model (K131) |
+| H4 🔒 | Emulator (no screen lock): fresh dev install | Opens; "Not checked: the key isn't in secure hardware" or "… can be used without unlocking the phone" (software key allowed in dev only) |
+| H5 | Phone with a dev install **from before** hardware keys: update the app | It opens as before (same contacts, chats); You says "Software key (dev build)". Clear the app's data and set up again: now H1/H2 apply |
+| H6 🔒 | After H1/H2: Settings → Security → Screen lock → None, then open firl | The key stops working: signing fails ("unlock the phone…" never succeeds or "Couldn't start"); clearing data and setting up again is the way back (recovery, ADR 0008). Then set the lock again |
+| H7 🔒 | Phone with a screen lock: unlock, open firl, wait 6 minutes without unlocking the phone (screen on), then touch and **Confirm** a meeting | "Meeting failed: unlock the phone, then confirm again" and the phone's unlock prompt (fingerprint/face/PIN); after unlocking, **Confirm** works |
+| H8 🔒 | As H7 but write a message instead: wait 6 minutes, write "after the window" | The prompt shows; the message shows as queued until you unlock, then is sent (within a minute) |
+| H9 | At the prompt in H7, tap away / cancel | The prompt doesn't come back by itself for a minute; the next Confirm (after a minute) asks again |
+| H10 🔒 | Two phones where H1/H2 said "checked": meet by touch (T1, T2) | Works as before (dev builds meet without checking; the check itself is the H1–H3 verdict) |
+| H11 🔒 | `adb backup` / device transfer of the app (Android 12+: `adb shell bmgr backupnow dev.firl.dev`) | Nothing of firl is backed up (`no_backup`); the storage key file is in the no-backup files and useless without this phone's keystore |
+
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.
@@ -196,8 +216,9 @@ On the Pi or any computer, from `core/`. W2 needs a ntfy (see
 Each phase adds its own section here with the same table format. Planned
 areas, so nothing is forgotten:
 
-- **S2 hardware keys:** sign on the phone, verify in Rust; key survives app
-  restart; key cannot be exported; phone without StrongBox/TEE is refused 🔒.
+- **Hardware keys:** now "Hardware keys" above (H cases). Still to add with
+  the release flavor (K132): a phone without StrongBox/TEE or without a
+  screen lock is refused 🔒; a modified (re-signed) app can't meet 🔒.
 - **S3 iroh:** two phones chat over the devnet relay; Wi-Fi ↔ mobile data
   switch; airplane mode and back.
 - **S4 Bluetooth:** two phones connect over BLE; out of range is refused 🔒.

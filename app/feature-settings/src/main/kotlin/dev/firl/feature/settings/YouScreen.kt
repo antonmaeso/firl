@@ -67,13 +67,15 @@ fun YouScreen(model: YouViewModel, onMeet: () -> Unit, onPeople: () -> Unit, onR
                 Entry("Meet someone", "Touch phones with a friend", onMeet)
                 Entry("Everyone met", if (ui.met == 1) "1 person" else "${ui.met} people", onPeople)
             }
+            Group("Security") {
+                Entry("Your key", ui.key ?: "…")
+            }
             Group("Look") {
                 AppearancePicker(ui.appearance, model::chooseAppearance)
             }
             Group("Dev build") {
                 val kind = if (ui.relayIsDefault) "public test relay" else "your own"
                 Entry("Relay", "${ui.relay ?: "none"} · $kind", model::editRelay)
-                Entry("Test keys", "Not for real use: they aren't in the phone's secure chip yet")
             }
         }
     }

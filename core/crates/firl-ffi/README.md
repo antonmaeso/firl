@@ -34,7 +34,10 @@ threads to the end, even if the coroutine is cancelled).
 | Item | Kind | Errors (`FirlException.*`) | Build |
 |---|---|---|---|
 | `FirlNode` (object) | thread-safe; one per folder | | all |
+| `FirlNode.open(folder, key, storageKey, relay, relayOnly)` (constructor, ADR 0060): `key` the app's `HardwareKey`, `storageKey` 32 bytes; a release library refuses a key whose attestation fails; `relayOnly` works in dev builds only | N | `CannotStart` | all |
 | `FirlNode.openDev(folder, relay, relayOnly)` (constructor) | N | `CannotStart` | **dev** |
+| `keyProtection()` → `KeyProtection` (`level`: `KeyLevel` `StrongBox`/`TrustedEnvironment`/`Unproven`, `attested`, `root`, `problem`, `software`) | Q (no I/O) | none | all |
+| `HardwareKey` (callback the app implements: `publicKey()` SEC1, `attestationChain()` DER list, `sign(message)` DER `SHA256withECDSA`) | `sign` is called on this library's threads with the phone's lock held: answer at once, never wait for the person | `sign` throws `KeyException` (`NeedsAuth`, `Cancelled`, `KeyInvalidated`, `Unavailable`); anything else counts as `Unavailable` | all |
 | `me()` | Q | none | all |
 | `contacts()` | Q | none | all |
 | `renameContact(contactId, name)` → kept name | C | `NotFound`, `Failed` | all |
@@ -83,14 +86,15 @@ messages already there when the phone was opened). Events say what to read
 again; they are not a log to rebuild state from.
 
 ## Ports
-- **Uses:** everything through `firl-node` (`host`): software `DeviceSigner`, `Store` (SQLCipher), `Transport` (iroh).
+- **Uses:** everything through `firl-node` (`host`): `DeviceSigner` (the app's `HardwareKey` through `firl_node::host::HardwareSigner`; a software one in dev builds' `openDev`), `Store` (SQLCipher), `Transport` (iroh).
 
 ## Depends on / used by
-- **Depends on:** `firl-node` (feature `host`; the meeting handshake through it, `firl-meet`), `firl-types`; external: `uniffi` 0.33 (bindings), `tokio`.
+- **Depends on:** `firl-node` (feature `host`; the meeting handshake through it, `firl-meet`; the attestation check, `firl-attest`), `firl-types`; external: `uniffi` 0.33 (bindings), `tokio`. Dev: `p256` (a software stand-in for the app's key in tests).
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
-- Without the `dev` feature there is no way to open a phone or use pasted codes, and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven). A hardware-key constructor comes in Phase 3.
+- Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven).
+- 🔒 Every signature from the app's `HardwareKey` is turned into the core's form and checked against its public key before use; a wrong one is `Unavailable`, a locked key `NeedsAuth` (the core tries again later) (`a_phone_with_the_apps_key_meets_chats_and_reopens`, `aKotlinKeyMeetsAndALockedOneWaits`). A key that isn't P-256, or a storage key that isn't 32 bytes, is `CannotStart` (`a_bad_key_or_storage_key_cannot_start`, `aShortStorageKeyCannotStart`).
 - 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text (K60).
 - No `unwrap`/`expect` on a path Kotlin can reach. A panic below still doesn't cross into Kotlin: UniFFI catches it (as `InternalException`; this needs the default `panic = "unwind"`), and in this library's threads it becomes `FirlError::Failed`. If the system can't start threads, opening fails with `CannotStart`.
 - A chat the rules don't allow is an error, and no chat appears (`mistakes_are_errors_not_crashes`). Writing in a chat one has left is an error at once, and nothing is kept (`mistakes_are_errors_not_crashes`).
@@ -102,14 +106,15 @@ again; they are not a log to rebuild state from.
 `FirlError` (`FirlException` in Kotlin): `CannotStart`, `NotFound` (also: an id this library didn't give out), `NotAllowed` (the group rules), `MeetingFailed`, `OutOfReach` (`who`: a phone whose answer is needed is off), `CatchingUp` (try again soon), `Failed`. `reason` is for developers, not for users. Which command gives which error: the table above.
 
 ## Testing
-- `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`).
+- `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`); what `keyProtection` says, and `KeyError` → `SignError` (`key_protection_says_where_the_key_lives_or_why_not`).
 - `tests/two_phones.rs` (feature `dev`): two phones meet (by code, and by touch with emoji: `two_phones_meet_by_touch_and_chat`), chat, restart; 🔒 "Not them" keeps nothing on either phone (`not_them_keeps_nothing`); mistakes are errors (including leaving twice).
-- `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, and, with `FIRL_TEST_RELAY` set, through a real relay.
+- `tests/two_phones.rs`: a phone opened with the app's key (DER signatures, no attestation in dev) meets, chats and reopens (`a_phone_with_the_apps_key_meets_chats_and_reopens`).
+- `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, a key held in Kotlin (`HardwareKeyTest`: a JVM P-256 key with DER signatures, a locked key at Confirm), and, with `FIRL_TEST_RELAY` set, through a real relay.
 - Run: `cd core && cargo nextest run -p firl-ffi --features dev`, and `scripts/test-ffi.sh` (needs Gradle and Java 17+).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`.
-- ADRs: 0033, 0035, 0037, 0041, 0045.
+- ADRs: 0033, 0035, 0037, 0041, 0045, 0060.
 
 ## Review (1.12)
 Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`

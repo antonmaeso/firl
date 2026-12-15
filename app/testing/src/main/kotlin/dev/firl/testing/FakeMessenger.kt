@@ -3,6 +3,8 @@ package dev.firl.testing
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.KeyPlace
+import dev.firl.domain.KeyProtection
 import dev.firl.domain.Meeting
 import dev.firl.domain.MeetingState
 import dev.firl.domain.Message
@@ -41,6 +43,11 @@ class FakeMessenger : Messenger {
     suspend fun emit(change: Change) = flow.emit(change)
 
     override fun me() = me
+
+    /** What [keyProtection] says. */
+    var key = KeyProtection(KeyPlace.SOFTWARE, attested = false, problem = "a dev phone with a software key")
+
+    override fun keyProtection() = key
     override fun contacts() = contacts.toList()
     override fun renameContact(id: String, name: String): String {
         refuse?.let { throw it }

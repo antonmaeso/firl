@@ -512,5 +512,6 @@ pub(crate) fn load(
         meeting: None,
         touch_meeting: None,
         meetings: 0,
+        attestation: crate::meeting::default_attestation(),
     })
 }
