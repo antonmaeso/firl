@@ -47,9 +47,9 @@ fun ChatsScreen(
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                 item {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ui.me?.let {
+                        ui.name?.let {
                             Text(
-                                "You are ${it.name} · ${ui.contacts} contacts",
+                                "You are $it · ${ui.contacts} contacts",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

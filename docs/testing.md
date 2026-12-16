@@ -188,7 +188,7 @@ throwaway test identity; `recover` types BIP 39's public test phrase.
 
 | Flow | Checks |
 |---|---|
-| `welcome` | a name, words later, the chats; the name stays after a restart, the welcome isn't shown again |
+| `welcome` | a name, words later, the chats ("You are <name>"); the name stays after a restart, the welcome isn't shown again |
 | `recovery-words` | the 24 words shown, a wrong word refused, three asked back |
 | `recover` | an unknown word stays in the field, 24 that don't add up are refused, ones that do start a recovery; the keyboard closes with the 24th word |
 

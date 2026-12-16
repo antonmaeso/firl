@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; contact count, buttons to meet and start a chat, what to do before meeting anyone; reads again on every change.
+- `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; "You are …" with the welcome's name (`Settings.ownName`, else the core's) and the contact count, buttons to meet and start a chat, what to do before meeting anyone; reads again on every change.
 - `ChatScreen` + `ChatViewModel`: messages oldest first with their times and, for one's own, whose phones have them, under a heading per day, with notes of who started the chat, came and left (locked ones say so), sending; one's own bubbles coloured by how far they got (gold until another phone has it, gold edge while only some have, red edge if not sent, ADR 0042); tapping one's own lists who has it and who not yet, and takes back one not sent; marks them read while the chat is on the screen; reads again when this chat changes.
 
 **Not responsible for:**
@@ -16,7 +16,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - Any rule: the core decides.
 
 ## Public API
-`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model, onBack, onDetails)`, `ChatsViewModel(messenger)`, `ChatViewModel(messenger, chatId)`.
+`ChatsScreen(model, onOpen, onMeet, onNewGroup)`, `ChatScreen(model, onBack, onDetails)`, `ChatsViewModel(messenger, ownName)`, `ChatViewModel(messenger, chatId)`.
 
 ## Commands / events
 Commands: send, mark read, discard unsent. Listens to every `Change`.

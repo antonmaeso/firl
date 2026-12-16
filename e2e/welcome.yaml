@@ -13,7 +13,7 @@ name: welcome
 - assertVisible: "Recovery words"
 - tapOn: "Later"
 - extendedWaitUntil:
-    visible: "You are .* · 0 contacts"
+    visible: "You are Maestro · 0 contacts"
     timeout: 30000
 - tapOn: "You"
 - assertVisible: "Maestro"
@@ -21,7 +21,7 @@ name: welcome
 - stopApp
 - launchApp
 - extendedWaitUntil:
-    visible: "You are .* · 0 contacts"
+    visible: "You are Maestro · 0 contacts"
     timeout: 60000
 - assertNotVisible: "Welcome"
 - tapOn: "You"
