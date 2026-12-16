@@ -322,18 +322,11 @@ async fn open_with(
 }
 
 /// The directory a dev phone uses to find recovered contacts and to be
-/// found after a recovery (ADR 0047): the public Mainline DHT, joined
-/// through `bootstrap` nodes if given (e.g. one on the user's own relay
-/// machine), else through Mainline's usual ones.
+/// found after a recovery (ADR 0047): [`crate::directory::mainline`].
 pub fn dht_directory(
     bootstrap: Option<&[String]>,
 ) -> Result<Arc<dyn firl_ports::Directory>, HostError> {
-    let d = match bootstrap {
-        Some(b) => firl_net_iroh::MainlineDirectory::with_bootstrap(b),
-        None => firl_net_iroh::MainlineDirectory::public(),
-    }
-    .map_err(err)?;
-    Ok(Arc::new(d))
+    crate::directory::mainline(bootstrap).map_err(err)
 }
 
 #[cfg(test)]

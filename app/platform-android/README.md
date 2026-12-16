@@ -10,7 +10,7 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 ## Responsibilities
 - `ZxingQrScanner`: the ZXing camera screen (asks for the camera itself).
 - `NfcTouch`: `PhoneTouch` over NFC. Whichever phone sees the other first reads, the other answers as a card (`TouchCardService`). `TouchSwap.kt` is the exchange, without Android.
-- `PrefsSettings`: private shared preferences; the appearance is also Compose state, so the theme changes at once.
+- `PrefsSettings`: private shared preferences (never recovery words: they aren't kept anywhere); the appearance is also Compose state, so the theme changes at once; `welcomed` is written at once.
 - `AndroidNotifier`: one notification per chat; tapping it starts the app with the chat's id.
 - `FilesFolder`: the app's private `files/phone` folder.
 - `KeystoreSigner` (`DeviceSigner`, ADR 0060): the identity key `firl.identity.1`, P-256 in StrongBox if the phone has it, else the TEE, made with the attestation challenge `firl/identity/1`; usable for `KeyPolicy.unlockWindowSeconds` (300) after the person unlocks (strong biometrics or the screen lock); a software-backed key is deleted and refused unless the policy allows it (dev). `UserNotAuthenticatedException` → `NEEDS_AUTH` (and asks `UnlockState`), `KeyPermanentlyInvalidatedException` → `KEY_INVALIDATED`.

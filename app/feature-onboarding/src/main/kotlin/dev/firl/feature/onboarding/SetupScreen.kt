@@ -20,12 +20,12 @@ import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 import kotlinx.coroutines.Dispatchers
 
-/** First screen: which relay to use. Calls [onReady] once the phone is open. */
+/** First screen: which relay to use. Calls [onReady] once the phone is open, with where to go. */
 @Composable
-fun SetupScreen(model: SetupViewModel, onReady: () -> Unit) {
+fun SetupScreen(model: SetupViewModel, onReady: (AfterSetup) -> Unit) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
-    LaunchedEffect(ui.ready) { if (ui.ready) onReady() }
+    LaunchedEffect(ui.ready) { if (ui.ready) onReady(ui.next) }
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("firl", subtitle = "Dev build", large = true)
         Column(

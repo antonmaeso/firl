@@ -7,6 +7,8 @@ import dev.firl.domain.Messenger
 import dev.firl.domain.Person
 import dev.firl.domain.PhoneOpener
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.RecoveryState
+import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
@@ -37,6 +39,8 @@ class YouViewModelTest {
     private val settings = object : Settings {
         override var relayUrl: String? = "http://192.168.1.50:3340"
         override var appearance = Appearance.SYSTEM
+        override var ownName: String? = null
+        override var welcomed = true
     }
 
     @Test
@@ -45,7 +49,13 @@ class YouViewModelTest {
         val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
         runCurrent()
         assertEquals(
-            YouState(phone.me.firstName, 0, "http://192.168.1.50:3340", key = "Software key (dev build)"),
+            YouState(
+                phone.me.firstName,
+                0,
+                "http://192.168.1.50:3340",
+                key = "Software key (dev build)",
+                recovery = phone.recovery,
+            ),
             model.ui.value,
         )
         val ana = Person("bb", "contact-bb", false)
@@ -111,5 +121,42 @@ class YouViewModelTest {
         assertEquals(Appearance.SYSTEM, Appearance.fromName(null), "nothing saved yet")
         assertEquals(Appearance.SYSTEM, Appearance.fromName("SEPIA"), "unknown")
         assertEquals(Appearance.DARK, Appearance.fromName("DARK"))
+    }
+
+    /** Roadmap 3.2, screen 8: whether recovery is set up, read again as it changes. */
+    @Test
+    fun recoveryIsShownAsItIs() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(RecoveryStatus(RecoveryState.NotSetUp, canRecover = true), model.ui.value.recovery)
+        phone.setUpRecovery()
+        phone.recovery = phone.recovery.copy(canRecover = false)
+        phone.emit(Change.ContactAdded(Person("bb", "contact-bb", false)))
+        runCurrent()
+        assertEquals(RecoveryStatus(RecoveryState.SetUp(1_800_000_000), canRecover = false), model.ui.value.recovery)
+    }
+
+    @Test
+    fun theOwnNameCanBeChanged() = runTest(main.dispatcher) {
+        settings.ownName = "Sam"
+        val model = YouViewModel(FakeMessenger(), PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals("Sam", model.ui.value.ownName)
+        model.editName()
+        assertEquals("Sam", model.ui.value.editingName)
+        model.nameChanged("  Samantha ")
+        model.saveName()
+        assertEquals("Samantha", settings.ownName)
+        assertEquals("Samantha" to null, model.ui.value.ownName to model.ui.value.editingName)
+        model.editName()
+        model.nameChanged(" ")
+        model.saveName()
+        assertNull(settings.ownName)
+        assertNull(model.ui.value.ownName)
+        model.editName()
+        model.nameChanged("x")
+        model.keepName()
+        assertNull(settings.ownName)
     }
 }

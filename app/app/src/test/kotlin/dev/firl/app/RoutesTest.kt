@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import dev.firl.designsystem.FirlTab
+import dev.firl.feature.onboarding.AfterSetup
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
@@ -17,5 +18,20 @@ class RoutesTest {
     fun everyTabHasItsOwnScreen() {
         assertEquals(FirlTab.entries.toSet(), Routes.tabs.keys)
         assertEquals(setOf(Routes.CHATS, Routes.PEOPLE, Routes.YOU), Routes.tabs.values.toSet())
+    }
+
+    /** A new phone goes to the welcome, a recovery that forgot its words to the recover screen. */
+    @Test
+    fun aPhoneJustOpenedGoesWhereItShould() {
+        assertEquals(Routes.CHATS, Routes.after(AfterSetup.CHATS))
+        assertEquals(Routes.WELCOME, Routes.after(AfterSetup.WELCOME))
+        assertEquals(Routes.RECOVER, Routes.after(AfterSetup.RECOVER))
+    }
+
+    /** 🔒 Recovery words are never on a screen a screenshot can take. */
+    @Test
+    fun screensWithRecoveryWordsAreSecure() {
+        assertEquals(setOf(Routes.WORDS, Routes.RECOVER), Routes.secure)
+        assertEquals(emptySet(), Routes.secure intersect Routes.tabs.values.toSet())
     }
 }

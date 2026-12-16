@@ -36,6 +36,22 @@ pub const FUTURE_SLACK_SECS: u64 = 5 * 60;
 
 const NONCE_LEN: usize = 12;
 
+/// The directory a phone uses (in every build, not only dev): the public
+/// Mainline DHT, joined through `bootstrap` nodes (`host:port`, e.g. one on
+/// the user's own relay machine) if given, else through Mainline's usual
+/// ones. Starts a DHT client (its own thread, a UDP socket); fails only if
+/// that can't start.
+#[cfg(feature = "host")]
+pub fn mainline(
+    bootstrap: Option<&[String]>,
+) -> std::io::Result<std::sync::Arc<dyn firl_ports::Directory>> {
+    let d = match bootstrap {
+        Some(b) => firl_net_iroh::MainlineDirectory::with_bootstrap(b),
+        None => firl_net_iroh::MainlineDirectory::public(),
+    }?;
+    Ok(std::sync::Arc::new(d))
+}
+
 /// A phone's card: how to reach it and talk to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {

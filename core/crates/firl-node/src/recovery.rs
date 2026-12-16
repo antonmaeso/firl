@@ -48,6 +48,48 @@ pub(crate) struct Waiting {
     pub recovery: Option<RecoveryCert>,
 }
 
+/// How far typed recovery words are, for a screen to say so while they're
+/// typed ([`check_recovery_words`]). Holds no word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WordsCheck {
+    /// How many words there are.
+    pub count: usize,
+    /// Which of them (from 1) aren't recovery words at all (a typo).
+    pub unknown: Vec<usize>,
+    /// Exactly 24 known words that add up (their checksum matches): words
+    /// a recovery accepts.
+    pub valid: bool,
+}
+
+/// Checks typed recovery words word by word: which aren't in the list, and
+/// whether all 24 add up. Case and extra spaces are ignored. Keeps nothing.
+pub fn check_recovery_words(words: &str) -> WordsCheck {
+    let list: Vec<&str> = words.split_whitespace().collect();
+    // A word is known if 24 of it fail only on the checksum (or pass):
+    // `firl-crypto` keeps the list to itself.
+    let known = |w: &str| {
+        let same = vec![w; firl_crypto::recovery::WORD_COUNT].join(" ");
+        !matches!(
+            RecoverySecret::from_words(&same),
+            Err(firl_crypto::recovery::RecoveryError::UnknownWord(_))
+        )
+    };
+    let unknown: Vec<usize> = list
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| !known(w))
+        .map(|(i, _)| i + 1)
+        .collect();
+    let valid = unknown.is_empty()
+        && list.len() == firl_crypto::recovery::WORD_COUNT
+        && RecoverySecret::from_words(words).is_ok();
+    WordsCheck {
+        count: list.len(),
+        unknown,
+        valid,
+    }
+}
+
 fn signing_failed<E>(_: E) -> NodeError {
     NodeError::Compose(crate::replica::ComposeError::Signing)
 }
@@ -60,10 +102,15 @@ impl Node {
 
     /// Sets up recovery: a new recovery key, its cert (signed by the device
     /// key and the recovery key), and the 24 words to write down. The words
-    /// are returned once and never kept; show them, then drop them. Refused
-    /// if this phone already has a recovery cert (groups keep the first one).
+    /// are returned once and never kept; show them, then drop them.
+    ///
+    /// Refused once someone may have this phone's recovery cert (groups
+    /// keep the first one): after meeting anyone, and on a phone that began
+    /// a recovery (it keeps the old words). Until then new words replace
+    /// the old ones, e.g. when the first ones weren't written down.
     pub fn set_up_recovery(&mut self, now: u64) -> Result<impl Deref<Target = String>, NodeError> {
-        if self.my_recovery.is_some() {
+        let replaceable = self.can_recover() && self.recovering_since.is_none();
+        if self.my_recovery.is_some() && !replaceable {
             return Err(NodeError::Recovery("recovery is already set up"));
         }
         let secret = RecoverySecret::from_entropy(random_bytes());
@@ -95,10 +142,40 @@ impl Node {
         )
     }
 
-    /// Starts recovering on this new, empty phone from the 24 words: signs
-    /// this key's recovery cert with the recovery key and keeps the secret
-    /// in memory (never saved) to sign the move once a contact names the
-    /// old key. Publish [`Node::moved_card`] next.
+    /// Can this phone still recover an old identity ([`Node::begin_recovery`])?
+    /// Only while nobody knows it: no contacts (also removed ones), no
+    /// groups, nobody handed it a key and it made no move. A recovery cert
+    /// of its own (set up at the start) doesn't count: nobody has it yet.
+    pub fn can_recover(&self) -> bool {
+        self.contacts.is_empty()
+            && self.removed.is_empty()
+            && self.groups.is_empty()
+            && self.waiting.is_empty()
+            && self.my_moves.is_empty()
+    }
+
+    /// When the recovery with the words began on this phone, if one did
+    /// (it stays open for [`directory::MOVED_CARD_SECS`], see
+    /// [`Node::recovering`]).
+    pub fn recovering_since(&self) -> Option<u64> {
+        self.recovering_since
+    }
+
+    /// Does the open recovery need the words typed again? The secret is
+    /// never saved, so after a restart it is gone; until a first contact
+    /// has handed over the old key (the move is signed once, then kept),
+    /// contacts who find this phone can't be answered without it.
+    pub fn recovery_needs_words(&self, now: u64) -> bool {
+        self.recovering(now) && self.recovery_secret.is_none() && self.my_moves.is_empty()
+    }
+
+    /// Starts recovering on this new, empty phone ([`Node::can_recover`])
+    /// from the 24 words: signs this key's recovery cert with the recovery
+    /// key and keeps the secret in memory (never saved) to sign the move
+    /// once a contact names the old key. Publish [`Node::moved_card`] next.
+    /// A recovery cert set up on this phone before is replaced (nobody has
+    /// it yet); so is a recovery begun with other words that nobody has
+    /// answered yet.
     ///
     /// On a phone already recovering with these words (the app restarted
     /// and forgot the secret), typing them again only takes the secret back.
@@ -113,7 +190,7 @@ impl Node {
             self.recovery_secret = Some(secret);
             return Ok(());
         }
-        if self.my_recovery.is_some() || !self.contacts.is_empty() || !self.groups.is_empty() {
+        if !self.can_recover() {
             return Err(NodeError::Recovery("recover on a new, empty phone"));
         }
         self.my_recovery = Some(self.sign_recovery_cert(&secret, now)?);

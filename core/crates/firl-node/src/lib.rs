@@ -50,6 +50,7 @@ pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
 pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};
 pub use persist::LoadError;
+pub use recovery::{check_recovery_words, WordsCheck};
 pub use unread::Summary;
 pub use unsent::Unsent;
 /// The transport a host phone uses.

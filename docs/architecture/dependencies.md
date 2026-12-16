@@ -84,7 +84,7 @@ graph TD
 
 | Module | Depends on |
 |---|---|
-| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-contacts`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:feature-settings`, `:platform-android`, `:platform-api` |
+| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-contacts`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:feature-recovery`, `:feature-settings`, `:platform-android`, `:platform-api` |
 | `:architecture-tests` | — |
 | `:core-bridge` | — |
 | `:designsystem` | — |
@@ -94,6 +94,7 @@ graph TD
 | `:feature-groups` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:feature-meet` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:feature-onboarding` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
+| `:feature-recovery` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:feature-settings` | `:designsystem`, `:domain`, `:platform-api`, `:testing` |
 | `:platform-android` | `:platform-api` |
 | `:platform-api` | — |
@@ -111,6 +112,7 @@ graph TD
     a_feature_groups[":feature-groups"]
     a_feature_meet[":feature-meet"]
     a_feature_onboarding[":feature-onboarding"]
+    a_feature_recovery[":feature-recovery"]
     a_feature_settings[":feature-settings"]
     a_platform_android[":platform-android"]
     a_platform_api[":platform-api"]
@@ -123,6 +125,7 @@ graph TD
     a_app --> a_feature_groups
     a_app --> a_feature_meet
     a_app --> a_feature_onboarding
+    a_app --> a_feature_recovery
     a_app --> a_feature_settings
     a_app --> a_platform_android
     a_app --> a_platform_api
@@ -147,6 +150,10 @@ graph TD
     a_feature_onboarding --> a_domain
     a_feature_onboarding --> a_platform_api
     a_feature_onboarding --> a_testing
+    a_feature_recovery --> a_designsystem
+    a_feature_recovery --> a_domain
+    a_feature_recovery --> a_platform_api
+    a_feature_recovery --> a_testing
     a_feature_settings --> a_designsystem
     a_feature_settings --> a_domain
     a_feature_settings --> a_platform_api

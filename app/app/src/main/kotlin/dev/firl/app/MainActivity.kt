@@ -36,7 +36,11 @@ import dev.firl.feature.contacts.PersonScreen
 import dev.firl.feature.groups.ChatDetailsScreen
 import dev.firl.feature.groups.NewGroupScreen
 import dev.firl.feature.meet.MeetScreen
+import dev.firl.feature.onboarding.AfterSetup
 import dev.firl.feature.onboarding.SetupScreen
+import dev.firl.feature.onboarding.WelcomeScreen
+import dev.firl.feature.recovery.RecoverScreen
+import dev.firl.feature.recovery.WordsScreen
 import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
@@ -100,6 +104,19 @@ object Routes {
     const val CHAT = "chat/{id}"
     const val DETAILS = "chat/{id}/details"
     const val PERSON = "person/{id}"
+    const val WELCOME = "welcome"
+    const val WORDS = "recovery/words"
+    const val RECOVER = "recovery/recover"
+
+    /** Screens that show recovery words: no screenshots, not in the recent apps' pictures (FLAG_SECURE). */
+    val secure = setOf(WORDS, RECOVER)
+
+    /** Where a phone opened on the set-up screen goes. */
+    fun after(next: AfterSetup) = when (next) {
+        AfterSetup.CHATS -> CHATS
+        AfterSetup.WELCOME -> WELCOME
+        AfterSetup.RECOVER -> RECOVER
+    }
 
     /** The screens with the tab bar under them. */
     val tabs = mapOf(FirlTab.CHATS to CHATS, FirlTab.PEOPLE to PEOPLE, FirlTab.YOU to YOU)
@@ -128,6 +145,7 @@ private fun Screens(wanted: MutableStateFlow<String?>) {
         wanted.value = null
         nav.navigate(Routes.chat(id)) { popUpTo(Routes.CHATS) }
     }
+    if (route != null && route in Routes.secure) SecureWindow()
     Column(Modifier.fillMaxSize()) {
         Destinations(nav, Modifier.weight(1f))
         if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
@@ -141,6 +159,25 @@ private fun Context.restartApp() {
     Runtime.getRuntime().exit(0)
 }
 
+/** Back where the person came from; to the chats if there is nothing before. */
+private fun NavController.backOrChats() {
+    if (previousBackStackEntry != null) popBackStack() else navigate(Routes.CHATS) { popUpTo(graph.id) { inclusive = true } }
+}
+
+/**
+ * The welcome, the recovery words or a recovery is done: back to You if it
+ * was opened from there, else the chats, with nothing before them.
+ */
+private fun NavController.finished(settings: Settings) {
+    settings.welcomed = true
+    val fromYou = runCatching { getBackStackEntry(Routes.YOU) }.isSuccess
+    if (fromYou) {
+        popBackStack(Routes.YOU, inclusive = false)
+    } else {
+        navigate(Routes.CHATS) { popUpTo(graph.id) { inclusive = true } }
+    }
+}
+
 /** Chats stays at the bottom, so Back from the other tabs leads there. */
 private fun NavController.openTab(route: String) = navigate(route) {
     popUpTo(Routes.CHATS) { saveState = true }
@@ -152,9 +189,26 @@ private fun NavController.openTab(route: String) = navigate(route) {
 private fun Destinations(nav: NavHostController, modifier: Modifier) {
     NavHost(nav, startDestination = Routes.SETUP, modifier = modifier) {
         composable(Routes.SETUP) {
-            SetupScreen(koinViewModel()) {
-                nav.navigate(Routes.CHATS) { popUpTo(Routes.SETUP) { inclusive = true } }
+            SetupScreen(koinViewModel()) { next ->
+                nav.navigate(Routes.after(next)) { popUpTo(Routes.SETUP) { inclusive = true } }
             }
+        }
+        composable(Routes.WELCOME) {
+            val settings = koinInject<Settings>()
+            WelcomeScreen(
+                koinViewModel(),
+                onWords = { nav.navigate(Routes.WORDS) },
+                onRecover = { nav.navigate(Routes.RECOVER) },
+                onDone = { nav.finished(settings) },
+            )
+        }
+        composable(Routes.WORDS) {
+            val settings = koinInject<Settings>()
+            WordsScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
+        }
+        composable(Routes.RECOVER) {
+            val settings = koinInject<Settings>()
+            RecoverScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
         }
         composable(Routes.CHATS) {
             ChatsScreen(
@@ -186,6 +240,8 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 onMeet = { nav.navigate(Routes.MEET) },
                 onPeople = { nav.openTab(Routes.PEOPLE) },
                 onRestart = context::restartApp,
+                onRecoveryWords = { nav.navigate(Routes.WORDS) },
+                onRecover = { nav.navigate(Routes.RECOVER) },
             )
         }
         composable(Routes.MEET) {

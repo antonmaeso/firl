@@ -10,6 +10,12 @@ interface Settings {
      * changes: a composable that reads it is drawn again when it changes.
      */
     var appearance: Appearance
+
+    /** The name the owner gave at the welcome; null if none. Kept on this phone only, never sent. */
+    var ownName: String?
+
+    /** Was the welcome done or skipped? Then it isn't shown again. */
+    var welcomed: Boolean
 }
 
 /** How the app looks: as the phone is set ([SYSTEM], the default), or always [LIGHT] or [DARK]. */

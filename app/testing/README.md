@@ -8,7 +8,7 @@
 View-model tests need a phone that answers at once and a main dispatcher.
 
 ## Responsibilities
-- `FakeMessenger`: a phone in memory; set `refuse` to make commands fail, `key` for what `keyProtection` says. It meets by code like a dev build (`byCode` is itself); `meetsByCode = false` makes it a release build's phone (ADR 0070). For meeting by touch: `touchShows` (what a touch returns), `shown` (the meeting the core holds), `confirmCompletes`, and the calls made (`touches`, `meetingCalls`).
+- `FakeMessenger`: a phone in memory; set `refuse` to make commands fail, `key` for what `keyProtection` says. It meets by code like a dev build (`byCode` is itself); `meetsByCode = false` makes it a release build's phone (ADR 0070). For meeting by touch: `touchShows` (what a touch returns), `shown` (the meeting the core holds), `confirmCompletes`, and the calls made (`touches`, `meetingCalls`). For recovery: `recovery` (the status), `recoveryWords` (what `setUpRecovery` makes, and the only words `checkRecoveryWords` knows), `made`, `recovered` (the words `recover` got), `recoverWaits`; like the core, words are replaced only while nobody knows the phone.
 - `MainDispatcher`: a JUnit 5 extension that sets `Dispatchers.Main`.
 
 **Not responsible for:**

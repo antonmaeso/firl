@@ -12,7 +12,11 @@ import dev.firl.domain.Message
 import dev.firl.domain.Messenger
 import dev.firl.domain.Note
 import dev.firl.domain.Person
+import dev.firl.domain.RecoveryState
+import dev.firl.domain.RecoveryStatus
+import dev.firl.domain.RecoveryWords
 import dev.firl.domain.Unsent
+import dev.firl.domain.WordsCheck
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -165,6 +169,51 @@ class FakeMessenger : Messenger, CodeMeeting {
     override suspend fun cancelMeeting() {
         meetingCalls += "cancel"
         shown = shown?.copy(state = MeetingState.CANCELLED)
+    }
+
+    /** Recovery on this phone; [setUpRecovery] and [recover] change it. */
+    var recovery = RecoveryStatus(RecoveryState.NotSetUp, canRecover = true)
+
+    /** How many times [setUpRecovery] made words. */
+    var made = 0
+
+    /** The words [setUpRecovery] makes: 24 known words. */
+    val recoveryWords = List(24) { "word${it + 1}" }
+
+    /** The words [recover] was given, each time. */
+    val recovered = mutableListOf<String>()
+
+    /** If set, [recover] waits for it, like a slow network. */
+    var recoverWaits: CompletableDeferred<Unit>? = null
+
+    override fun recovery() = recovery
+
+    override fun setUpRecovery(): RecoveryWords {
+        refuse?.let { throw it }
+        // Like the core: new words replace old ones only while nobody can have them.
+        val replaceable = recovery.canRecover && recovery.state !is RecoveryState.Recovering
+        if (recovery.state != RecoveryState.NotSetUp && !replaceable) {
+            throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "recovery is already set up")
+        }
+        made++
+        recovery = recovery.copy(state = RecoveryState.SetUp(1_800_000_000))
+        return RecoveryWords(recoveryWords)
+    }
+
+    /** Like the core: words are known if they're in [recoveryWords]; valid if they're exactly those. */
+    override fun checkRecoveryWords(words: String): WordsCheck {
+        val list = words.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.lowercase() }
+        val unknown = list.withIndex().filter { it.value !in recoveryWords }.map { it.index + 1 }
+        return WordsCheck(list.size, unknown, list == recoveryWords)
+    }
+
+    override suspend fun recover(words: String) {
+        refuse?.let { throw it }
+        recoverWaits?.await()
+        if (!checkRecoveryWords(words).valid) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "those aren't valid recovery words")
+        if (!recovery.canRecover) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "recover on a new, empty phone")
+        recovered += words
+        recovery = recovery.copy(state = RecoveryState.Recovering(1_800_000_000, needsWords = false))
     }
 
     override fun meetCode(): String = codeText(++codes)

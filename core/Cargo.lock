@@ -1052,6 +1052,7 @@ version = "0.1.0"
 dependencies = [
  "firl-node",
  "firl-types",
+ "mainline",
  "p256",
  "tempfile",
  "tokio",

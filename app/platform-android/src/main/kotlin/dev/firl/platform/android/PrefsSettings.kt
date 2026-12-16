@@ -18,6 +18,19 @@ class PrefsSettings(context: Context) : Settings {
             prefs.edit().putString("relay_url", value).commit()
         }
 
+    override var ownName: String?
+        get() = prefs.getString("own_name", null)
+        set(value) {
+            prefs.edit().putString("own_name", value).apply()
+        }
+
+    override var welcomed: Boolean
+        get() = prefs.getBoolean("welcomed", false)
+        set(value) {
+            // At once: the app may be closed right after the welcome.
+            prefs.edit().putBoolean("welcomed", value).commit()
+        }
+
     // Compose state, so the theme changes as soon as the person picks.
     private var shown by mutableStateOf(Appearance.fromName(prefs.getString("appearance", null)))
 

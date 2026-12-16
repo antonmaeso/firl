@@ -31,6 +31,7 @@ include(
     ":feature-groups",
     ":feature-contacts",
     ":feature-settings",
+    ":feature-recovery",
     ":testing",
     ":architecture-tests",
 )
