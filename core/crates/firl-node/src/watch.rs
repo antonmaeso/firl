@@ -27,6 +27,8 @@ pub enum Event {
     /// The meeting by touch changed: emoji to show, the other confirmed or
     /// cancelled ([`Node::meeting`]). Running out of time is not reported.
     MeetingChanged,
+    /// A waiting chat (ADR 0064) came, was made, failed or was cancelled.
+    WaitingChatChanged(u64),
 }
 
 #[derive(Default, PartialEq)]
@@ -50,6 +52,8 @@ pub struct Watcher {
     contacts: BTreeMap<PublicKey, (Meeting, String)>,
     chats: BTreeMap<GroupId, Seen>,
     meeting: Option<(u64, crate::meeting::MeetingState)>,
+    /// Waiting chats and whether each has a problem.
+    waiting: BTreeMap<u64, bool>,
 }
 
 impl Watcher {
@@ -60,6 +64,7 @@ impl Watcher {
             contacts: BTreeMap::new(),
             chats: BTreeMap::new(),
             meeting: None,
+            waiting: BTreeMap::new(),
         };
         w.changes(node);
         w
@@ -158,6 +163,21 @@ impl Watcher {
             events.append(&mut received);
             self.chats.insert(group, now);
         }
+        let waiting: BTreeMap<u64, bool> = node
+            .waiting_chats()
+            .map(|w| (w.n, w.problem.is_some()))
+            .collect();
+        for n in self
+            .waiting
+            .keys()
+            .chain(waiting.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            if self.waiting.get(n) != waiting.get(n) {
+                events.push(Event::WaitingChatChanged(*n));
+            }
+        }
+        self.waiting = waiting;
         events
     }
 }

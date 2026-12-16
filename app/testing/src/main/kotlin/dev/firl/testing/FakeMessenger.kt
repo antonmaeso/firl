@@ -78,6 +78,21 @@ class FakeMessenger : Messenger, CodeMeeting {
 
     override fun chats() = chats.sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
     override fun chat(chatId: String) = chats.firstOrNull { it.id == chatId }
+
+    /** Waiting chats (ADR 0064) made, and their chats. */
+    val madeChats = mutableMapOf<String, String>()
+    override fun madeChat(chatId: String) = madeChats[chatId]
+
+    /** A waiting chat is made as a new one with the same people. */
+    fun makeWaiting(waitingId: String): Chat {
+        val w = chats.first { it.id == waitingId }
+        val chat = w.copy(id = "c${chats.size + 1}", waiting = null)
+        chats.remove(w)
+        chats += chat
+        messages[chat.id] = mutableListOf()
+        madeChats[waitingId] = chat.id
+        return chat
+    }
     override fun messages(chatId: String): List<Message> =
         messages[chatId]?.toList() ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
 
@@ -99,6 +114,7 @@ class FakeMessenger : Messenger, CodeMeeting {
 
     override fun leaveChat(chatId: String) {
         refuse?.let { throw it }
+        if (chats.removeAll { it.id == chatId && it.waiting != null }) return
         chats.replaceAll { if (it.id == chatId) it.copy(members = it.members - me, active = false) else it }
     }
 

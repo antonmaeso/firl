@@ -13,6 +13,7 @@ import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.ChatWaiting as CoreChatWaiting
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
 import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
 import uniffi.firl_ffi.Emoji as CoreEmoji
@@ -45,7 +46,7 @@ private class FakeNode : FirlNodeInterface {
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
     var refuse: FirlException? = null
-    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), 1u, 1_800_000_000uL)
+    val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), 1u, 1_800_000_000uL, null)
 
     val calls = mutableListOf<String>()
     override suspend fun addMember(chatId: String, contactId: String) {
@@ -61,12 +62,13 @@ private class FakeNode : FirlNodeInterface {
         CoreNote("n2", ME, 6uL, CoreWhat.Added(ANA), 1u),
         CoreNote("n3", ANA, 7uL, CoreWhat.Left(ANA), 2u),
     )
+    override fun madeChat(chatId: String): String? = if (chatId == "waiting-1") "c9" else null
     override fun markRead(chatId: String) {
         calls += "read $chatId"
     }
     override fun chats() = listOf(
-        CoreChat("c2", "Allotment", listOf(ME, ANA), true, null, 0u, 5uL),
-        CoreChat("c3", "Zoo", listOf(ME, ANA), true, null, 0u, 6uL),
+        CoreChat("c2", "Allotment", listOf(ME, ANA), true, null, 0u, 5uL, null),
+        CoreChat("waiting-1", "Zoo", listOf(ANA), true, null, 0u, 6uL, CoreChatWaiting(6uL, null)),
         chat,
     )
     override fun contacts() = listOf(ANA)
@@ -151,6 +153,9 @@ class FirlMessengerTest {
         assertEquals(Person("aa", "me", true), m.me())
         assertEquals(listOf("pals", "Zoo", "Allotment"), m.chats().map { it.name }, "the latest first")
         val pals = m.chats().first()
+        assertEquals(ChatWaiting(6), m.chat("waiting-1")?.waiting, "a waiting chat (ADR 0064)")
+        assertEquals(null, pals.waiting)
+        assertEquals("c9", m.madeChat("waiting-1"))
         assertEquals(Triple("hi", 1, 1_800_000_000L), Triple(pals.last?.text, pals.unread, pals.lastAtSecs))
         assertEquals(
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
