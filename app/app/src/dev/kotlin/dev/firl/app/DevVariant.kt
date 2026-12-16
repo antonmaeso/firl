@@ -24,6 +24,12 @@ import uniffi.firl_ffi.publicTestRelay
 internal const val SECURE_SCREENS = false
 
 /**
+ * Dev only: Compose test tags show as view ids, so the Maestro flows
+ * (`e2e/`) can find e.g. recovery word 5 (`word-5`). Release builds don't.
+ */
+internal const val TEST_TAGS_AS_IDS = true
+
+/**
  * Dev builds (ADR 0033, 0060): a new install keeps its keys in the Android
  * Keystore like a release build, but may fall back to software keys
  * (emulators) and asks for an unlock only on a phone with a screen lock; an

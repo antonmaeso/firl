@@ -1,0 +1,28 @@
+# Meet and chat (roadmap 3.2, screens 2-4): meet Carol (a terminal phone) by
+# code, start a chat, each writes, each reads the other's message.
+appId: dev.firl.dev
+name: meet-and-chat
+tags: [two-people]
+---
+- runFlow: common/start.yaml
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Carol
+- extendedWaitUntil:
+    visible: "You are me · 1 contacts"
+    timeout: 30000
+- tapOn: "New chat"
+- tapOn: ${output.Carol}
+- tapOn: "Name (optional)"
+- inputText: "e2e"
+- tapOn: "Start chat"
+- tapOn: "Message"
+- inputText: "hello from maestro"
+- tapOn: "Send"
+- evalScript: ${output.got = http.get(PEER + '/wait?name=Carol&group=e2e&text=' + encodeURIComponent('hello from maestro')).status}
+- assertTrue: ${output.got == 200}
+- evalScript: ${http.get(PEER + '/say?name=Carol&group=e2e&text=' + encodeURIComponent('hi back from Carol'))}
+- extendedWaitUntil:
+    visible: "hi back from Carol"
+    timeout: 60000

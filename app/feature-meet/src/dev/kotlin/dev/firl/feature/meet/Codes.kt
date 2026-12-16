@@ -19,6 +19,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,7 +62,9 @@ internal fun Codes(
         ui.myCode?.let { code ->
             // Hex reads the same in capitals, and QR codes pack those tighter:
             // fewer, bigger squares, easier to scan.
-            QrCode(code.uppercase(), Modifier.fillMaxWidth())
+            // Its label is the code itself, so the Maestro flows (e2e/) read
+            // it as a camera would, on any computer. Dev only, as this screen.
+            QrCode(code.uppercase(), Modifier.fillMaxWidth().semantics { contentDescription = code }.testTag("my-code"))
             TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Copy my code") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

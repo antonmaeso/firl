@@ -49,7 +49,7 @@ val appModule = module {
     viewModel { WelcomeViewModel(get()) }
     viewModel { WordsViewModel(get()) }
     viewModel { RecoverViewModel(get()) }
-    viewModel { ChatsViewModel(get()) }
+    viewModel { ChatsViewModel(get(), { get<Settings>().ownName }) }
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }
     viewModel { YouViewModel(get(), get(), get()) }

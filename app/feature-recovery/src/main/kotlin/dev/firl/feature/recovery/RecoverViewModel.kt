@@ -41,6 +41,13 @@ data class RecoverState(
     /** The number (from 1) of the word the field is for. */
     val wordNumber: Int get() = (editing ?: words.size) + 1
 
+    /**
+     * Is the field shown? Not once all 24 are typed (unless one is being
+     * changed): then the screen also closes the keyboard, which would
+     * otherwise stay up over Undo and Start, and whose Back would leave.
+     */
+    val asksForWord: Boolean get() = words.size < WordsViewModel.WORDS || editing != null
+
     /** Can the recovery start? */
     val canRecover: Boolean get() = allowed && addsUp == true && !recovering && !started
 

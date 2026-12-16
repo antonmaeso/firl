@@ -19,6 +19,7 @@ Install only what the section you want needs.
 | Faster test runner (optional; CI uses it) | `cargo install cargo-nextest --locked` |
 | Spike S1 on the desktop | A JDK 17+ and Gradle: `brew install gradle` (Mac) or `sdk install gradle` (Linux, via SDKMAN). The spike builds with Java 21: Gradle downloads it if it is missing (or `brew install --cask temurin@21`) |
 | The Android app (`app/`) | Android Studio + NDK, Rust's Android targets, `cargo-ndk`, `adb` and Java on `PATH` (§5, One-time setup) |
+| Maestro flows (`e2e/`, roadmap 3.4) | Java, and Maestro: `brew tap mobile-dev-inc/tap && brew install mobile-dev-inc/tap/maestro` (not the `maestro` cask, which is another product), or the release zip as CI does. Set `MAESTRO_CLI_NO_ANALYTICS=1` (`scripts/maestro-tests.sh` does) |
 | Spike S1 on a phone | Android Studio + NDK, `rustup target add aarch64-linux-android`, `cargo install cargo-ndk` (see `spikes/s1-uniffi/README.md`) |
 
 ## 1. Automated checks (run before every change is "done")
@@ -457,7 +458,14 @@ scripts/deploy-phones.sh --no-build --phones <serial>
 ```
 It keeps firl's data and says per phone what happened. It never uninstalls:
 a phone whose copy is signed with another key (a CI build, K42) is left as
-it is, with a note.
+it is, with a note. It runs no tests (CI does), so it takes about a minute
+and a half.
+
+**One click, starting over:** double-click `scripts/reinstall-phones.command`
+in Finder (or run it). It **deletes firl dev and its data** from every
+connected phone and installs the latest code: on `main` with nothing
+uncommitted it pulls `main` first; on another branch it builds that branch.
+`scripts/deploy-phones.sh --fresh` does the same without the pull.
 
 Then open the `app/` folder in Android Studio, pick the `devDebug` variant
 (**Build → Select Build Variant**), plug in a phone and press **Run ▶**. Or

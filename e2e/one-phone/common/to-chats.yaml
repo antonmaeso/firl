@@ -1,0 +1,10 @@
+# Back to the chats list from wherever the flow is (sub-screens have no tabs).
+appId: dev.firl.dev
+---
+- repeat:
+    while:
+      notVisible: "People"
+    times: 4
+    commands:
+      - back
+- tapOn: "Chats"

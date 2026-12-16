@@ -30,10 +30,23 @@ class ChatViewModelsTest {
         messages["c1"] = mutableListOf()
     }
 
+    /** The chats screen said "You are me" after the welcome's name (Maestro `welcome`, 2026-12-16). */
+    @Test
+    fun theNameFromTheWelcomeIsShown() = runTest(main.dispatcher) {
+        var ownName: String? = "Maestro"
+        val model = ChatsViewModel(FakeMessenger(), { ownName }, main.dispatcher)
+        runCurrent()
+        assertEquals("Maestro", model.ui.value.name)
+        ownName = null
+        model.refresh()
+        runCurrent()
+        assertEquals(FakeMessenger().me.name, model.ui.value.name, "no name given: the core's")
+    }
+
     @Test
     fun theListFollowsChanges() = runTest(main.dispatcher) {
         val phone = FakeMessenger()
-        val model = ChatsViewModel(phone, main.dispatcher)
+        val model = ChatsViewModel(phone, io = main.dispatcher)
         runCurrent()
         assertEquals(0, model.ui.value.contacts)
         phone.contacts += ana

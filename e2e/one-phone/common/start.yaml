@@ -1,0 +1,12 @@
+# A new phone: past the welcome, on the chats.
+appId: dev.firl.dev
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Welcome"
+    timeout: 60000
+- tapOn: "Skip"
+- tapOn: "Later"
+- extendedWaitUntil:
+    visible: "You are me · 0 contacts"
+    timeout: 30000

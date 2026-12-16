@@ -1,0 +1,24 @@
+# 🔒 No chat with two people who haven't met each other (the all-pairs
+# rule): this phone met Carol and Dave, who never met.
+appId: dev.firl.dev
+name: strangers
+tags: [two-people]
+---
+- runFlow: common/start.yaml
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Carol
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Dave
+- tapOn: "New chat"
+- tapOn: ${output.Carol}
+- tapOn: ${output.Dave}
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "Not allowed: .*"
+    timeout: 60000
+- runFlow: common/to-chats.yaml
+- assertNotVisible: ".*${output.Carol}.*${output.Dave}.*"

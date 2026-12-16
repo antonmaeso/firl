@@ -9,6 +9,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 
 ## Responsibilities
 - `FirlApp`: turns on `SecureScreens` and starts Koin (`appModule` + the variant's `variantModule`).
+- `TEST_TAGS_AS_IDS` (per flavour): dev shows Compose test tags as view ids for the Maestro flows (`e2e/`); release doesn't (`HardwareVariantTest`).
 - `SecureScreens`: `FLAG_SECURE` on every activity's window (the scanner's too; Compose dialogs inherit it), when the flavour's `SECURE_SCREENS` says so: always in `hardware`, never in `dev`, whose screenshots the phone tests read.
 - `FirlApp` also shows the `Announcer`'s news with the `Notifier`, and schedules `CatchUp` once a phone is open.
 - `CatchUp`: opens the phone every 15 minutes and asks everyone for news (WorkManager, ADR 0041); the core's background work also looks in the directory then (10 s after opening, ADR 0047, ADR 0062).

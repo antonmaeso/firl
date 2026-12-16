@@ -1,0 +1,39 @@
+# Recover (roadmap 3.2, screen 9; ADR 0062): words checked as typed; 24 that
+# don't add up are refused; ones that do start a recovery. The words are
+# BIP 39's public test phrase: a throwaway identity, never a person's.
+appId: dev.firl.dev
+name: recover
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Welcome"
+    timeout: 60000
+- tapOn: "Had firl on a phone you lost? Recover"
+- assertVisible: "Type your 24 recovery words in order.*"
+# An unknown word stays in the field.
+- tapOn:
+    text: "Word 1"
+- inputText: "notaword "
+- assertVisible: "0 of 24 words"
+- eraseText: 20
+# 24 words that don't add up.
+- inputText: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon "
+- assertVisible: "The words don't add up.*"
+- assertNotVisible: "Start recovering"
+# The field goes with the 24th word, and so does the keyboard: Undo can be
+# tapped (it was under the keyboard, whose Back left the screen).
+- tapOn: "Undo"
+- tapOn:
+    text: "Word 24"
+- inputText: "art "
+- extendedWaitUntil:
+    visible: "All 24 words add up"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "Start recovering"
+    direction: DOWN
+- tapOn: "Start recovering"
+- extendedWaitUntil:
+    visible: "Recovering"
+    timeout: 60000
+- tapOn: "Done"
