@@ -449,6 +449,16 @@ It builds two cores: the dev one and the release one (`hardware` flavour,
 ADR 0070). `FIRL_ANDROID_FLAVOURS=dev scripts/build-android.sh` builds only
 the dev one for phones (faster).
 
+The quickest way to put this checkout on every connected phone:
+```bash
+scripts/deploy-phones.sh             # builds the core and the dev app, installs on each phone
+scripts/deploy-phones.sh --release   # the release build instead (--both: both)
+scripts/deploy-phones.sh --no-build --phones <serial>
+```
+It keeps firl's data and says per phone what happened. It never uninstalls:
+a phone whose copy is signed with another key (a CI build, K42) is left as
+it is, with a note.
+
 Then open the `app/` folder in Android Studio, pick the `devDebug` variant
 (**Build → Select Build Variant**), plug in a phone and press **Run ▶**. Or
 from a terminal:
