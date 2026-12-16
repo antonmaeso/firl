@@ -376,6 +376,7 @@ phone carries it instead:
 - **Abuse limit:** per-token rate limiting, kept in memory only.
 - **What it can still see:** briefly, in memory, a push token and the sender's IP.
   Request logging is turned off. Apple/Google see that *some* push reached the phone.
+- Token format, hand-over, rate limit and keys: ADR 0046 (`firl-wake`, `firl-wake-server`).
 - Open source, so anyone can check it stores nothing. **You** must host it, because
   APNs/FCM only accept pushes signed with the app publisher's credentials.
 

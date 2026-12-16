@@ -295,6 +295,65 @@ home address, ports 80 and 443 forwarded to the Pi, and a TLS config
 instead of `--dev` (`[tls] cert_mode = "LetsEncrypt"` with your hostname,
 see `iroh-relay --help`). Then use `--relay https://<your-domain>`.
 
+### On the Pi: the wake-up server (roadmap 2.4, ADR 0046)
+Next to the relay. It stores nothing and prints nothing while it runs;
+the only file is its key, which it only reads.
+```bash
+cd core && cargo build --release -p firl-wake-server   # on the Pi, or cross-build
+sudo install -m 755 target/release/firl-wake-server /usr/local/bin/
+sudo mkdir -m 700 /etc/firl-wake
+sudo firl-wake-server keygen /etc/firl-wake/key   # prints the public key: phones need it
+FIRL_WAKE_KEY=/etc/firl-wake/key FIRL_WAKE_LISTEN=0.0.0.0:8470 firl-wake-server
+```
+Check it: `curl http://192.168.1.50:8470/key` shows the public key again.
+Phones post a contact's sealed token to `POST /wake`; the answer is only a
+status (204 sent, 400 not a token, 410 gone, 422 not supported, 429
+limited, 502 the push service failed).
+
+Settings (environment, read once at start):
+
+| Variable | Meaning |
+|---|---|
+| `FIRL_WAKE_KEY` | the key file (required) |
+| `FIRL_WAKE_OLD_KEYS` | key files being retired, comma-separated: their tokens still open |
+| `FIRL_WAKE_LISTEN` | address and port, default `127.0.0.1:8470` |
+| `FIRL_WAKE_FCM_CREDENTIALS` | a Firebase service-account JSON file; without it FCM tokens get 422 |
+| `FIRL_WAKE_UP_HOSTS` | only these UnifiedPush hosts, e.g. `ntfy.sh,ntfy.example.org` |
+| `FIRL_WAKE_ALLOW_LOCAL=1` | test networks only: allow `http://` endpoints and private addresses (a ntfy on the Pi) |
+| `FIRL_WAKE_TRUST_PROXY=1` | behind a reverse proxy: the sender is the last `X-Forwarded-For` entry |
+| `FIRL_WAKE_SENDER_BURST`, `FIRL_WAKE_SENDER_PER_SEC` | per sender network: default 60 at once, then 10 a second |
+| `FIRL_WAKE_RECIPIENT_BURST`, `FIRL_WAKE_RECIPIENT_EVERY_SECS` | per phone woken: default 3 at once, then one every 20 s |
+
+**With ntfy** (UnifiedPush without Google): run ntfy on the Pi too
+(`docker run -p 8080:80 binwiederhier/ntfy serve`, or its Debian package),
+install the ntfy app on the phone as its UnifiedPush distributor and point
+it at `http://192.168.1.50:8080`. Endpoints are then `http://192.168.1.50:8080/up…`,
+on the local network, so start the wake-up server with
+`FIRL_WAKE_ALLOW_LOCAL=1`. Try it without a phone:
+```bash
+curl -s http://192.168.1.50:8080/upTest/json &      # watch the topic
+firl-wake-server seal "$(firl-wake-server public-key /etc/firl-wake/key)" \
+  up 'http://192.168.1.50:8080/upTest?up=1' > /tmp/token
+curl -i --data-binary @/tmp/token http://192.168.1.50:8470/wake   # 204; the watcher shows a message
+```
+A ntfy reached from the internet (`ntfy.sh` or your own with TLS) needs no
+`FIRL_WAKE_ALLOW_LOCAL`.
+
+To keep it running, a systemd service with `Environment=` lines for the
+settings and nothing that captures output to a file. From the internet,
+put it behind a TLS proxy (e.g. Caddy: `reverse_proxy 127.0.0.1:8470`) with
+**its access log off**, and set `FIRL_WAKE_TRUST_PROXY=1` (K103).
+
+**A new key:** make one, start with `FIRL_WAKE_KEY=<new>` and
+`FIRL_WAKE_OLD_KEYS=<old>`, ship the new public key with an app update, and
+drop the old file after the grace period (ADR 0046).
+
+**Load test** (roadmap 2.4: 100 wake-ups a second, in-process, fake push
+service), on the Pi itself:
+```bash
+cd core && cargo test --release -p firl-wake-server --test wake -- --ignored a_hundred_wake_ups_a_second_for_a_minute
+```
+
 ## 5. The Android app on two phones (fast track B.3)
 
 The dev build: software keys, meeting by QR or pasted code, chats through

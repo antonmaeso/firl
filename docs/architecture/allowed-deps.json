@@ -102,7 +102,8 @@
         "firl-engine",
         "firl-store-sqlcipher",
         "firl-net-iroh",
-        "firl-meet"
+        "firl-meet",
+        "firl-wake"
       ]
     },
     "firl-ffi": {
@@ -134,13 +135,16 @@
         "firl-types"
       ]
     },
+    "firl-wake": {
+      "status": "existing",
+      "consensus": false,
+      "deps": []
+    },
     "firl-wake-server": {
-      "status": "planned",
+      "status": "existing",
       "consensus": false,
       "deps": [
-        "firl-types",
-        "firl-crypto",
-        "firl-protocol"
+        "firl-wake"
       ]
     }
   },
