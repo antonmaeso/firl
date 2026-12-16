@@ -68,4 +68,7 @@ pub enum Reject {
     /// `sent_at` is earlier than the `sent_at` of a message in its causal
     /// past, or it carries a vote dated after the message itself.
     Backdated,
+    /// A recovery cert no newer than one the group already has for the key
+    /// (ADR 0063).
+    StaleRecoveryCert,
 }

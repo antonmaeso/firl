@@ -40,6 +40,7 @@ use firl_protocol::records::{
     recovery_friends_needed, Approval, ApprovalRevocation, Authority, Body, CarriedMove,
     ContactRevocation, Envelope, GroupId, GroupRevocation, GuardianCert, GuardianshipEnd,
     KeyChange, KeyChangeCancel, MetCert, RecoveryCert, RemovalVote, Sealed,
+    SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_protocol::to_frame;
 use firl_types::PublicKey;
@@ -128,6 +129,9 @@ struct State {
     change_rank: BTreeMap<PublicKey, u8>,
     /// Each key's recovery cert: the first one the group saw (ADR 0023).
     registry: BTreeMap<PublicKey, RecoveryCert>,
+    /// Newer certs each key posted, in order, with when each counts from
+    /// (ADR 0063): 48 h after its message, unless the key cancels.
+    cert_updates: BTreeMap<PublicKey, Vec<(RecoveryCert, u64)>>,
     /// What the pass had accumulated at the end of the order.
     pools: Pools,
     /// The cut-offs the state was computed with.
@@ -404,9 +408,17 @@ impl Group {
         canon(&self.state.succ, id)
     }
 
-    /// `id`'s recovery cert as registered in this group, if any.
+    /// `id`'s recovery cert as registered in this group, if any: the first
+    /// one it saw. See [`Group::recovery_cert_at`] for later ones.
     pub fn recovery_cert(&self, id: PublicKey) -> Option<&RecoveryCert> {
         self.state.registry.get(&id)
+    }
+
+    /// `id`'s recovery cert that counts at `t` (ADR 0063): a newer one the
+    /// key posted counts 48 h after it was posted, unless the key cancelled
+    /// in between.
+    pub fn recovery_cert_at(&self, id: PublicKey, t: u64) -> Option<&RecoveryCert> {
+        cert_at(&self.derived.cancels, &self.state, id, t)
     }
 
     /// Active members, sorted.
@@ -698,6 +710,7 @@ fn concerns(e: &Envelope, member: PublicKey) -> bool {
             rotation.body.old == member || rotation.body.new == member
         }
         Body::KeyChange(KeyChange::Revocation(r)) => r.body.key == member,
+        Body::KeyChange(KeyChange::RecoveryUpdate(c)) => c.body.key == member,
         Body::KeyChange(KeyChange::Cancel(_)) | Body::Chat(_) | Body::Seen | Body::Leave => false,
     }
 }
@@ -882,6 +895,7 @@ fn check_embedded(e: &Envelope) -> Checked {
                     .and_then(|()| recovery.as_ref().map_or(Ok(()), RecoveryCert::verify)),
                 KeyChange::Revocation(r) => r.verify(),
                 KeyChange::Cancel(c) => c.verify(),
+                KeyChange::RecoveryUpdate(c) => c.verify(),
             };
             match result {
                 Ok(()) => Checked::Ok,
@@ -1373,7 +1387,8 @@ impl<'a> Replay<'a> {
         created_at: u64,
         effective_at: u64,
     ) -> Result<u8, Reject> {
-        let cert = st.registry.get(&key).map(|c| &c.body);
+        // The cert that counted when the change was signed (ADR 0063).
+        let cert = cert_at(self.cancels, st, key, created_at).map(|c| &c.body);
         match authority {
             Authority::Device => Ok(0),
             Authority::Friends(ks) => {
@@ -1496,6 +1511,31 @@ impl<'a> Replay<'a> {
             }
             // Counted wherever it is in the log (see `authority_rank`).
             KeyChange::Cancel(_) => Ok(()),
+            KeyChange::RecoveryUpdate(c) => {
+                let b = &c.body;
+                if b.key != e.author {
+                    return Err(Reject::WrongRecord);
+                }
+                // Dated after its message, it would start its wait late.
+                if b.created_at > e.sent_at {
+                    return Err(Reject::Backdated);
+                }
+                let newest = st
+                    .cert_updates
+                    .get(&b.key)
+                    .and_then(|u| u.last())
+                    .map(|(c, _)| c)
+                    .or_else(|| st.registry.get(&b.key));
+                if newest.is_some_and(|n| n.body.created_at >= b.created_at) {
+                    return Err(Reject::StaleRecoveryCert);
+                }
+                let from = e.sent_at.saturating_add(SOCIAL_RECOVERY_DELAY_SECS);
+                st.cert_updates
+                    .entry(b.key)
+                    .or_default()
+                    .push((c.clone(), from));
+                Ok(())
+            }
         }
     }
 
@@ -1608,6 +1648,29 @@ fn canon(succ: &BTreeMap<PublicKey, PublicKey>, mut k: PublicKey) -> PublicKey {
         }
     }
     k
+}
+
+/// `key`'s recovery cert that counts at `t` (ADR 0063): the newest posted
+/// cert whose 48 hours had passed by `t` and that the key didn't cancel
+/// during them, else the first cert the group saw. `cancels` come from
+/// anywhere in the log, so the answer doesn't depend on delivery order.
+fn cert_at<'s>(
+    cancels: &[KeyChangeCancel],
+    st: &'s State,
+    key: PublicKey,
+    t: u64,
+) -> Option<&'s RecoveryCert> {
+    let updates = st.cert_updates.get(&key).into_iter().flatten();
+    let counting = updates.filter(|(c, from)| {
+        *from <= t
+            && !cancels
+                .iter()
+                .any(|x| x.cancels(key, c.body.created_at, *from))
+    });
+    counting
+        .map(|(c, _)| c)
+        .last()
+        .or_else(|| st.registry.get(&key))
 }
 
 /// Registers the first recovery cert of each of `who` the group sees.
