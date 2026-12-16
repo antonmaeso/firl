@@ -44,7 +44,7 @@ val appModule = module {
     single { PhoneSession(get()) }
     single { Announcer(get()) }
     // Screens after set-up only: the phone is open by then.
-    factory<Messenger> { get<PhoneSession>().require() }
+    factory<Messenger> { UnlockingMessenger(get<PhoneSession>().require(), get()) }
     viewModel { SetupViewModel(get(), get()) }
     viewModel { WelcomeViewModel(get()) }
     viewModel { WordsViewModel(get()) }

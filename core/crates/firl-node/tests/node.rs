@@ -1676,6 +1676,19 @@ fn a_phone_out_of_reach_isnt_a_stranger() {
     assert_eq!(add(c), Ok(()));
 }
 
+/// K134: a message written while the key was locked waited for the next
+/// retry after the unlock. The app catches up after an unlock, and that
+/// sends what waits, at once.
+#[test]
+fn catching_up_sends_what_waits_k134() {
+    let (sim, g) = group_of_three();
+    sim.d(0).queue(g, "after the unlock").unwrap();
+    block_on(sim.d(0).catch_up());
+    assert!(sim.d(0).node().unsent(g).is_empty(), "sent");
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), vec!["after the unlock"]);
+}
+
 /// A phone that slept and wakes up asks everyone by itself: whoever told
 /// the news may be gone, and nobody pokes about it again.
 #[test]

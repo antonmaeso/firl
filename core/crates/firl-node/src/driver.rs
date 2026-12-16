@@ -605,10 +605,14 @@ impl<T: Transport> Driver<T> {
         }
     }
 
-    /// Syncs every group with every member in reach, members side by side:
+    /// Sends the messages that wait (K134), then syncs every group with
+    /// every member in reach, members side by side:
     /// one out of reach costs the others nothing. Two members may both send
     /// the same missing messages; that's the price.
     pub async fn catch_up(&self) {
+        // What waited (for the network, or for an unlock: K134) goes first.
+        *lock(&self.queue_backoff) = Backoff::default();
+        self.send_queued().await;
         let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
         {
             let node = self.node();

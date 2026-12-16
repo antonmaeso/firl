@@ -229,6 +229,54 @@ class MeetViewModelTest {
         assertEquals(null, model.ui.value.problem)
     }
 
+    /** K91: leaving the screen with the emoji shown tells the other phone. */
+    @Test
+    fun leavingBeforeConfirmingCancelsIt() = meetTest {
+        val phone = touchPhone()
+        val model = model(phone)
+        model.touched(theirs)
+        runCurrent()
+        store.clear()
+        runCurrent()
+        assertEquals(listOf("touched", "cancel"), phone.meetingCalls)
+    }
+
+    /** Leaving after confirming keeps it: the other's confirm completes it. */
+    @Test
+    fun leavingAfterConfirmingKeepsIt() = meetTest {
+        val phone = touchPhone()
+        val model = model(phone)
+        model.touched(theirs)
+        runCurrent()
+        model.confirm()
+        runCurrent()
+        store.clear()
+        runCurrent()
+        assertEquals(listOf("touched", "confirm"), phone.meetingCalls)
+    }
+
+    /** K91: a confirm that didn't get through offers Confirm again, even once the core waits. */
+    @Test
+    fun aConfirmLostOnTheNetworkCanBeSentAgain() = meetTest {
+        val phone = touchPhone()
+        val model = model(phone)
+        model.touched(theirs)
+        runCurrent()
+        phone.refuse = FirlProblem(FirlProblem.Kind.MEETING_FAILED, "unreachable")
+        model.confirm()
+        runCurrent()
+        phone.shown = phone.shown!!.copy(state = MeetingState.WAITING_FOR_THEM)
+        phone.emit(Change.MeetingChanged)
+        runCurrent()
+        assertEquals(ana, model.ui.value.confirm, "Confirm again")
+        assertEquals(MeetStep.CONFIRM, model.ui.value.step)
+        phone.refuse = null
+        model.confirm()
+        runCurrent()
+        assertEquals(ana, model.ui.value.waitingFor)
+        assertEquals(listOf("touched", "confirm"), phone.meetingCalls, "the refused one isn't counted")
+    }
+
     /** 🔒 The other person said "not them" (or saw other emoji): this screen says so. */
     @Test
     fun theirNotThemEndsItHere() = meetTest {

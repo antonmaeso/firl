@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting. While it waits, the code stays and the time left is shown.
+- `MeetScreen` + `MeetViewModel`: shows this phone's code (a fresh one every 90 s, codes last 2 min), scans or takes a pasted code, reports "Met …" or waits for the other side, which completes the meeting. While it waits, the code stays and the time left is shown. Leaving the screen while the emoji are shown and not confirmed here (or the confirm didn't get through) tells the other phone (K91); a confirm lost on the network offers **Confirm** again.
 
 - `MeetScreen` opens on the touch screen; QR and paste are behind **Use a code instead**, and come first only on a phone without NFC. Only in dev builds: they come when the `Messenger` has `byCode` (ADR 0070).
 - Two flavours, as `:app`'s (ADR 0070): `src/dev` holds the code screen (`Codes`); `src/hardware`, the release one, an empty `Codes`, so a release APK holds none of it. A release phone without NFC says it can't meet.
@@ -22,7 +22,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - Any rule: the core decides.
 
 ## Public API
-`MeetScreen(model, scanner, phoneTouch, onDone)`, `MeetViewModel(messenger)`.
+`MeetScreen(model, scanner, phoneTouch, onDone)`, `MeetViewModel(messenger, io, outlive)` (`outlive`: the scope that tells the other phone after the screen is gone).
 
 ## Commands / events
 Commands: touchOffer, touched, confirmMeeting, cancelMeeting; `byCode.meetCode`/`meet` (dev only). Listens to `ContactAdded`, `MetAgain` and `MeetingChanged`.

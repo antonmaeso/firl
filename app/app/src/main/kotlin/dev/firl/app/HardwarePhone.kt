@@ -69,8 +69,9 @@ internal const val UNLOCK_FIRST = "unlock the phone, then tap Start"
  * Runs [open]; if it failed because a signature needed an unlock
  * ([UnlockState.asks] grew), waits up to [waitMillis] for the person's answer
  * and runs it again once they unlocked, at most [attempts] times in all.
- * If they dismissed the prompt or didn't answer, throws a [FirlProblem] of
- * kind `CANNOT_START` saying to unlock first. Other failures pass through.
+ * If they dismissed the prompt or didn't answer, throws [stillLocked] (by
+ * default a [FirlProblem] of kind `CANNOT_START` saying to unlock first).
+ * Other failures pass through.
  * Opening is the person's own step (or a rare background one), so a recent
  * dismissal doesn't keep the prompt away.
  */
@@ -78,6 +79,7 @@ internal suspend fun <T> withUnlock(
     unlock: UnlockState,
     attempts: Int = 3,
     waitMillis: Long = 120_000,
+    stillLocked: () -> Exception = { FirlProblem(FirlProblem.Kind.CANNOT_START, UNLOCK_FIRST) },
     open: suspend () -> T,
 ): T {
     require(attempts >= 1)
@@ -91,7 +93,7 @@ internal suspend fun <T> withUnlock(
             throw e
         } catch (e: Exception) {
             if (unlock.asks == asks) throw e
-            if (!unlock.answer(unlocks, waitMillis)) throw FirlProblem(FirlProblem.Kind.CANNOT_START, UNLOCK_FIRST)
+            if (!unlock.answer(unlocks, waitMillis)) throw stillLocked()
         }
     }
     return open()

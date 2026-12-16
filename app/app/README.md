@@ -12,6 +12,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 - `SecureScreens`: `FLAG_SECURE` on every activity's window (the scanner's too; Compose dialogs inherit it), when the flavour's `SECURE_SCREENS` says so: always in `hardware`, never in `dev`, whose screenshots the phone tests read.
 - `FirlApp` also shows the `Announcer`'s news with the `Notifier`, and schedules `CatchUp` once a phone is open.
 - `CatchUp`: opens the phone every 15 minutes and asks everyone for news (WorkManager, ADR 0041); the core's background work also looks in the directory then (10 s after opening, ADR 0047, ADR 0062).
+- `UnlockingMessenger`: the `Messenger` the screens get. **Confirm** of a meeting waits for the unlock prompt and goes on by itself once unlocked (K134, with `withUnlock`). After an unlock, `MainActivity` catches up, which sends messages that waited for the key at once.
 - `Notices.kt`: asks to show notifications; which chat a tapped one opens.
 - `MainActivity`: one activity, routes `setup` → `welcome` (a new phone nobody knows, until done or skipped) / `recovery/recover` (a recovery that needs its words again) / `chats` (`Routes.after`); `welcome` → `recovery/words`, `recovery/recover`; `chats` → `meet`, `new-chat`, `chat/{id}` → `chat/{id}/details`; `people` → `person/{id}`; `you` → `recovery/words`, `recovery/recover`. `chats`, `people` and `you` have the tab bar under them; Back from the other two leads to `chats`. When the words or a recovery are done it goes back to `you` if they came from there, else to `chats` alone, and sets `Settings.welcomed`.
 - `SecureWindow` (`Secure.kt`): `FLAG_SECURE` while a screen with recovery words is shown (`Routes.secure`: the words and Recover screens), put back as it was afterwards.
@@ -55,7 +56,7 @@ None of its own.
 Opening fails with `CANNOT_START` and is shown on the set-up screen.
 
 ## Testing
-- `src/test`: `RoutesTest` (also where a phone just opened goes, and which screens are secure), `NoticesTest`, `SignerKeyTest`, `BackupIsOffTest`. `src/testHardware`: `HardwareVariantTest` (secure screens, no default relay, the release key policy).
+- `src/test`: `RoutesTest` (also where a phone just opened goes, and which screens are secure), `NoticesTest`, `SignerKeyTest`, `BackupIsOffTest`, `WithUnlockTest`, `UnlockingMessengerTest`. `src/testHardware`: `HardwareVariantTest` (secure screens, no default relay, the release key policy).
 - Whole app: `cd app && ./gradlew assembleDevDebug assembleHardwareRelease`, then `scripts/check-release-apk.sh`; on two real phones: `scripts/phone-tests.py` (`docs/testing.md`) and the B and H cases and O1–O14 in `docs/manual-testing.md`; the release build: the R cases.
 
 ## Related flows & ADRs
