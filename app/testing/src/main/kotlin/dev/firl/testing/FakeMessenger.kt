@@ -93,6 +93,9 @@ class FakeMessenger : Messenger, CodeMeeting {
         madeChats[waitingId] = chat.id
         return chat
     }
+    /** How far the clock is behind, in seconds (K120). */
+    var clockBehind: Long? = null
+    override fun clockBehindSecs() = clockBehind
     override fun messages(chatId: String): List<Message> =
         messages[chatId]?.toList() ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
 
