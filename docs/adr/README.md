@@ -40,11 +40,12 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0034](0034-hour-long-test-codes.md) | Meeting codes that last an hour, in test builds only | no |
 | [0035](0035-uniffi-facade.md) | The Kotlin app calls the core through one small UniFFI object | no |
 | [0036](0036-android-dev-shell.md) | The Android prototype is a dev-only shell over the UniFFI object | no |
-| [0037](0037-meet-by-touch.md) | People meet by touching phones (NFC), not by scanning | step 2 |
-| [0038](0038-meeting-on-iphone.md) | Meeting on iPhone: the iPhone reads, Bluetooth and emoji where touch can't (proposed) | yes (2.3 handshake) |
+| [0037](0037-meet-by-touch.md) | People meet by touching phones (NFC), not by scanning | step 2 built non-consensus (ADR 0045) |
+| [0038](0038-meeting-on-iphone.md) | Meeting on iPhone: the iPhone reads, Bluetooth and emoji where touch can't (partly accepted: point 4; the rest Phase 9) | no (point 4 built as ADR 0045) |
 | [0039](0039-removing-a-contact-on-real-phones.md) | How a phone removes a contact: who is told, and what the other phone does | no |
 | [0040](0040-public-test-relay-in-dev-builds.md) | Dev builds use a public test relay unless told otherwise | no |
 | [0041](0041-notifications-and-catching-up.md) | Notifications, and catching up every 15 minutes | no |
 | [0042](0042-writing-a-message-queues-it.md) | Writing a message keeps it on the phone; it's sent in the background | no |
 | [0043](0043-friend-relays.md) | Friends relay and hold mail for each other, by request and opt-in (proposed) | no |
 | [0044](0044-byte-pipe-framing.md) | Exchanges over a byte pipe (Bluetooth), framed in `firl-ports` | no |
+| [0045](0045-meeting-handshake-noise-xx.md) | Meeting handshake: Noise XX with a key commitment over iroh (Android) | no |

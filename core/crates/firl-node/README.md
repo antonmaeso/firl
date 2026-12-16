@@ -30,9 +30,15 @@ packets over the network (ADR 0033).
   first, and each leaves the `unsent` table in the batch that posts it.
 - `driver::Driver`: the async side over any `Transport`; implements
   `Inbound`. Never holds the node's lock across a network wait.
+- `meeting` (all builds, roadmap 2.3, ADR 0045): meeting by NFC touch. Holds
+  one meeting at a time (`touch_offer`, `touched`), runs the `firl-meet`
+  handshake over the `Transport` (frames starting `firl-meet/1`, routed by the
+  driver before packets), shows the emoji, and signs and keeps the MetCert
+  only once **both** people confirmed. The phone with the smaller key sends
+  its Olm `Hello` inside the confirmation, so the first message after meeting
+  is never locked (K40).
 - `meet` (feature `dev` only): meeting with pasted codes plus a `Meet`
-  packet over the network (ADR 0033); replaced by the Bluetooth/Noise
-  handshake at roadmap 2.3.
+  packet over the network (ADR 0033), for emulators and phone tests.
 
 **Not responsible for:**
 - The rules (`firl-rules`), encryption and sync logic (`firl-engine`),
@@ -44,6 +50,7 @@ packets over the network (ADR 0033).
 - `Node`: `create(identity, store, pickle_key, now)`, `open(...)` (reload; `LoadError`), `new_pickle_key`, `set_endpoint`, `accept_cert`, `handle(from, packet, now, &mut to_sync)`, `create_group(name, members, proofs, now)`, `add_proofs_ask`, `add_member`, `send(group, text, now)` (`NodeError::Behind` when its own earlier messages must be fetched first, K33), `unfriend(other, now)`, `leave(group, now)`, `rename(contact, name)` and `name_of` (removed people too; names never leave the phone), `company(group)`, `tick(now)` (unposted unfriends, due `Seen`s, `ACK_DELAY_SECS`), `begin_sync` / `on_sync_reply` / `finish_sync`, `begin_sync_from` (one contact only), `delivered`, queries `id`, `device_keys`, `endpoint`, `contacts`, `contact`, `contact_by_endpoint`, `groups`, `group`, `messages(group) -> Vec<ChatLine>` (causal order), `summary(group)` (last line, unread count) and `mark_read(group)`, `notes(group)` (who started it, came and left, and after how many messages), `reached(group)` (up to which of this phone's messages each member holds), `queue_send(group, text, now)`, `unsent(group)`, `groups_to_send`, `send_next(group, now)`, `discard_unsent(group, n)`, `Unsent`, `outbox_peers`, `outbox_for`, `proofs_for`.
 - `SyncRun` (`next_request`, `group`, `report`), `SyncReport`, `Outgoing`, `Contact`, `ChatLine`, `NodeError`, `Identity`.
 - `driver`: `Driver::new(node, transport, clock)`, `node()`, `net()`, `sync`, `sync_all`, `send`, `queue` (no network) and `send_queued` (unsent messages, in order; also run by `retry`), `create_group`, `add_member`, `unfriend` and `leave` (no network; `retry` tells the others), `meet` (dev), `step` (background: poked syncs, outbox, acks), `retry` (background, in its own loop: pokes and syncs that did not get through), `deliver_outbox`, `flush`, `contacts`; `Clock`, `system_clock`.
+- `meeting`: `Node::touch_offer(now, random)` (the touch to give, `None` while emoji are compared), `Node::touched(touch, now)` (their touch; the dialer's `Hello` frame), `Node::answer_meeting(from, frame, now)`, `Node::meeting(now) -> Option<MeetingView>` (id, who, name, emoji, `MeetingState`), `Node::confirm_meeting`, `Node::cancel_meeting`, `MeetStep`, re-exports `emoji`, `TOUCH_LIFETIME_SECS`, `CONFIRM_LIFETIME_SECS`. Driver: `touched`, `confirm_meeting` (sends, then delivers the outbox), `cancel_meeting`.
 - `meet` (dev): `Node::meet_code`, `Node::whose_code` (who a code belongs to, to ask before taking it), `Node::scan`, `Node::meet_answer`, `MeetCode`, `QR_LIFETIME_SECS`, `short`. With the feature `test-codes` (ADR 0034, never in release builds): `Node::test_meet_code`, `TEST_CODE_LIFETIME_SECS`.
 - `replica`: `create`, `compose`, `add_body`, `ComposeError` (ported from `firl-prototype`).
 - `watch`: `Watcher::new`, `changes` -> `Event`s (new contacts, meetings with known ones, chats and messages since the last look).
@@ -58,7 +65,7 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - **Implements:** `Inbound` (the `Driver`).
 
 ## Depends on / used by
-- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`; with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`.
+- **Depends on:** `firl-types`, `firl-crypto`, `firl-protocol`, `firl-ports`, `firl-rules`, `firl-engine`, `firl-meet` (the handshake); with feature `host`, `firl-store-sqlcipher`, `firl-net-iroh` and `tokio`.
 - **Used by:** `firl-cli` (fast track A.4); `firl-ffi` (the Kotlin app).
 
 ## Invariants & security guarantees
@@ -72,6 +79,8 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - A contact can't keep the phone busy: at most 8 groups not shared with them are retried, for a day, and a contact gets about 30 s per round (`made_up_groups_cant_keep_a_phone_busy`, `a_slow_contact_cant_stretch_a_round`); real invitations still get through (`an_invitation_cut_short_is_retried`).
 - A phone that left a group pokes nobody about it (`a_phone_that_left_a_group_pokes_nobody_about_it`).
 - Asking whose code it is signs, sends and keeps nothing (`asking_whose_code_it_is_signs_and_starts_nothing`), and forged, expired or own codes are nobody's (`a_bad_code_is_nobodys`).
+- 🔒 Meeting by touch keeps nothing until both people confirmed the same emoji; "Not them" on either phone ends it on both (`two_phones_meet_by_touch_and_chat`, `not_them_ends_the_meeting_on_both_phones`). A touch expires after 60 s and an unconfirmed meeting after 5 min (`an_expired_touch_starts_nothing`, `a_meeting_not_confirmed_in_time_expires`). A `Hello` without this phone's touch is refused, and nobody else can step in while emoji are compared (`a_hello_without_the_touch_is_refused`, `nobody_else_can_step_in_while_emoji_are_compared`). MITM, ground keys, replayed touches, wrong identities and tampered transcripts are refused in `firl-meet`.
+- The first message after meeting by touch is never locked, whoever writes first and whoever confirmed first (K40; `a_message_right_after_meeting_by_touch_is_never_locked`); meeting again and restarts work (`meeting_again_by_touch`, `a_contact_met_by_touch_survives_a_restart`, `the_watcher_reports_meetings_by_touch`).
 - Meeting codes expire (`a_stale_meeting_code_is_refused`). Hour-long test codes don't compile in a release build (`scripts/check-test-codes.sh`), are refused by other builds (`a_normal_build_refuses_a_test_code`) and don't stretch normal codes (`a_relabelled_code_is_refused_by_its_owner`).
 
 - Removing a contact leaves the shared groups and no others, works offline and survives a restart (`removing_a_contact_leaves_the_shared_groups_only`, `someone_out_of_reach_hears_later_also_after_a_restart`, `someone_who_missed_it_hears_when_they_write`, `a_new_group_with_a_removed_person_is_left`).
@@ -88,16 +97,17 @@ Commands are the `Node` / `Driver` methods above; results are return values
 - 🔒 A removed person gets no MetCerts and can't invite this phone (`a_removed_person_cant_start_a_chat_or_ask_for_proofs`). Only their signer's unfriend counts (`a_forged_unfriend_removes_nobody`), codes from before it don't undo it (`a_code_from_before_the_removal_doesnt_undo_it`), and it doesn't count against a later meeting (`meeting_again_makes_them_contacts_again`).
 
 ## Errors
-`NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
+`NodeError`: `Store` (nothing was sent; retry), `Compose` (the rules refuse it or the key didn't sign), `UnknownGroup`, `NotAContact`, `Meet` (show why; meeting by touch too), `Behind` (sync, then try again). `LoadError` on reload: `Store`, `Damaged`, `Empty`.
 
 ## Testing
 - `tests/node.rs` (feature `dev`): phones over an in-memory transport: meeting, groups, chat, offline catch-up, restarts, K28/K32/K33, retries after a lost connection, a group made right after meeting, strangers and replayed certs.
 - `src/node.rs` (feature `dev`), `src/driver.rs`: who gets poked, retry waits. `src/unsent.rs`: the queue of unsent messages.
-- `tests/iroh.rs` (feature `dev`): two phones meet and chat over real iroh connections on localhost.
-- Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
-- `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU (`firl_ports::MemoryPipeNet`).
+- `tests/iroh.rs` (feature `dev`): two phones meet (by code and by touch) and chat over real iroh connections on localhost.
+- `src/meeting.rs`: a release build requires a key attestation, a dev build goes without.
+- Fuzzing (roadmap 1.11): `core/fuzz` targets `meet_code` (pasted codes, `whose_code`), `meeting` (touches and meeting frames, ADR 0045), `node_packet` (any packet to `handle`, `accept_cert` and `on_sync_reply` of a phone in a group) and `store_load` (a damaged store to `Node::open`); `docs/testing.md`, "Fuzzing".
+- `tests/pipe.rs` (feature `dev`, roadmap 2.2, ADR 0044): phones meet, sync a group, catch up after being out of range, and refuse a stranger, over in-memory byte pipes with a 20-byte MTU, and meet by touch over the pipe (`firl_ports::MemoryPipeNet`).
 - Run: `cd core && cargo nextest run -p firl-node --features dev` (or `cargo test`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`, `group-membership-change.md`, `send-message.md`, `meeting.md`.
-- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0039, 0041, 0044.
+- ADRs: 0005, 0018, 0024, 0028, 0030, 0033, 0037, 0039, 0041, 0044, 0045.

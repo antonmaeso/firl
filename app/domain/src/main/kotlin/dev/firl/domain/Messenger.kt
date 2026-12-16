@@ -68,6 +68,33 @@ interface Messenger {
     /** Asks everyone in reach for news, for a phone that slept. Returns when that's done. */
     suspend fun catchUp()
 
+    /**
+     * What this phone gives in a touch (ADR 0045): fresh each time, valid a
+     * minute, once. Throws [FirlProblem] while emoji are being compared: a
+     * touch then is refused.
+     */
+    fun touchOffer(): ByteArray
+
+    /**
+     * The touch gave the other phone's bytes. Returns the meeting to show if
+     * this phone ran the handshake; null when the other phone runs it, and a
+     * [Change.MeetingChanged] follows.
+     */
+    suspend fun touched(theirs: ByteArray): Meeting?
+
+    /** The meeting by touch on the screen, if any. */
+    fun meeting(): Meeting?
+
+    /**
+     * The emoji matched and it's them: signs and tells the other phone.
+     * Returns them once both confirmed; null while they still have to (then
+     * a [Change.ContactAdded] follows, or [Change.MetAgain]).
+     */
+    suspend fun confirmMeeting(): Person?
+
+    /** It isn't them (or the emoji differ): the other phone is told, nothing is kept. */
+    suspend fun cancelMeeting()
+
     /** A code for someone else to take (valid 2 minutes, once). */
     fun meetCode(): String
 

@@ -195,13 +195,13 @@ Each experiment ("spike") is small, throwaway code, with a clear pass/fail check
 
 ### 0.7 Spike S6: meeting by touching phones (NFC)
 - Replaces the QR scan (and Bluetooth) of `PLAN.md` §6: decided in ADR 0037.
-  Step 1 (the touch swaps the dev build's codes) is built; step 2 is 2.3.
+  Step 1 (the touch swaps the dev build's codes) is built; step 2 is built (2.3, ADR 0045).
 - One touch: the phones settle who reads, then swap 400 bytes and 4 KB each way.
 - **Pass:** 19 of 20 touches finish on both phones, typically under 1.5 s
   (`spikes/s6-nfc/README.md`).
 
-### 0.8 Spike S7: an iPhone reads the touch (ADR 0038, proposed)
-- Before 2.3. An iPhone app with Core NFC (`NFCTagReaderSession`, AID
+### 0.8 Spike S7: an iPhone reads the touch (ADR 0038; moved to Phase 9)
+- Moved to Phase 9 by the user (2026-12-14): Android first; 2.3 didn't wait for it. An iPhone app with Core NFC (`NFCTagReaderSession`, AID
   `F04649524C01` in Info.plist) touches an Android phone running the dev
   build and runs the reader side of `TouchSwap.kt`.
 - **Pass:** 19 of 20 touches swap both codes, as S6; Core NFC passes the
@@ -261,7 +261,7 @@ review (boxes left for the user to tick).
 |---|---|---|
 | 2.1 | iroh transport: drives the sync planner; the iroh endpoint key is certified by the device key | Two CLI phones sync through the local relay |
 | 2.2 | `Transport` trait for Bluetooth (byte pipe), with an in-memory implementation for tests | Sync works over the in-memory pipe |
-| 2.3 | **Meeting handshake** (ADR 0037 step 2): touch payload (one-time key, where to reach the phone over iroh, timestamp) + Noise (`snow`) over iroh + emoji code + identity, attestation and Olm key exchange. If ADR 0038 is accepted: XX with a key commitment first, and the same payload over Bluetooth LE or a one-way QR | Handshake tests pass, including a MITM attempt and an expired touch (and, with ADR 0038, a ground key) |
+| 2.3 | **Meeting handshake** (ADR 0037 step 2): touch payload (a commitment to a one-time key, where to reach the phone over iroh, timestamp) + Noise XX with a key commitment first (ADR 0038 point 4) over iroh + emoji code + identity, attestation and Olm key exchange (built: `firl-meet`, ADR 0045; Android NFC only; Bluetooth LE and one-way QR carriers wait for Phase 9) | Handshake tests pass, including a MITM attempt and an expired touch (and, with ADR 0038, a ground key) |
 | 2.4 | **Wake-up server**: sealed tokens (encrypted to the server key), FCM + UnifiedPush senders, in-memory rate limit, no logging, no storage | Server restart loses nothing; a load test of 100 wake-ups/s on a small machine passes |
 | 2.5 | Recovery discovery: publish/lookup the "I moved" record keyed by the recovery public key | Recovered CLI phone is found by its contacts |
 | 2.6 | `firl-cli`: a full client in the terminal (meet via pasted QR, chat, groups, recover) | You can chat between Mac and Linux |
@@ -409,8 +409,8 @@ Either way, new iPhone-specific parts:
 | Part | Notes |
 |---|---|
 | Secure Enclave `DeviceSigner`, App Attest | P-256 only (already the protocol's choice) |
-| Core NFC reader | The iPhone always reads the touch; it can't act as a card outside the EEA (ADR 0038, proposed; spike S7) |
-| CoreBluetooth transport | Background Bluetooth is limited on iPhone; meeting happens with the app open. Carries the meeting payload iPhone to iPhone, with emoji (ADR 0038, proposed) |
+| Core NFC reader | The iPhone always reads the touch; it can't act as a card outside the EEA (ADR 0038, deferred to this phase; spike S7 first). Same handshake as Android (ADR 0045) |
+| CoreBluetooth transport | Background Bluetooth is limited on iPhone; meeting happens with the app open. Carries the meeting payload iPhone to iPhone, with emoji (ADR 0038, deferred to this phase; one-way QR in release decided here too) |
 | Camera/QR | AVFoundation |
 | APNs + **Notification Service Extension** | Runs the core briefly to fetch + decrypt. Tight memory limit, so test early |
 | Keychain-wrapped database key | `ThisDeviceOnly` |

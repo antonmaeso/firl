@@ -1,80 +1,98 @@
 # Flow: meeting in person
 
-**Status:** design. Implemented in Phase 2 (`firl-engine` handshake) and Phase 3 (Android).
-**Modules:** `:feature-meet`, `:platform-android` (QR, BLE, DeviceSigner), `firl-ffi`, `firl-node`, `firl-engine` (handshake, sessions), `firl-protocol` (MetCert), `firl-rules`, `firl-ports` (Store).
+**Status:** implemented (roadmap 2.3, ADR 0045): touch, handshake over the network, emoji, confirm. Attestation is a hook until Phase 3; names and photos later.
+**Modules:** `:feature-meet`, `:platform-android` (NFC touch), `:domain`, `firl-ffi`, `firl-node` (meeting, driver), `firl-meet` (handshake, emoji), `firl-net-iroh` (Transport), `firl-engine` (Olm sessions), `firl-protocol` (MetCert), `firl-ports` (Store, Transport).
 
 ```mermaid
 sequenceDiagram
     participant UA as Alice app (:feature-meet)
-    participant CA as Alice core (firl-node/firl-engine)
+    participant CA as Alice core (firl-node + firl-meet)
     participant CB as Bob core
     participant UB as Bob app
-    UA->>CA: StartMeeting
-    CA-->>UA: QrPayload (one-time key, BLE id, time)
-    UB->>CB: StartMeeting
-    CB-->>UB: QrPayload
-    UA->>CA: ScannedQr(Bob's payload)
-    UB->>CB: ScannedQr(Alice's payload)
-    CA->>CB: Noise handshake over Bluetooth (Transport)
-    CA->>CB: identity key, attestation, Olm keys (encrypted)
-    CB->>CA: identity key, attestation, Olm keys (encrypted)
-    CA-->>UA: ConfirmPerson(name, photo, emoji code)
-    CB-->>UB: ConfirmPerson(name, photo, emoji code)
-    UA->>CA: Confirm
-    UB->>CB: Confirm
-    CA->>CB: signature over MetCert body (DeviceSigner)
-    CB->>CA: signature over MetCert body (DeviceSigner)
+    Note over UA,UB: both open Meet someone and touch phones (NFC)
+    UA->>CA: touchOffer()
+    UB->>CB: touchOffer()
+    Note over UA,UB: the touch swaps the two touches (commitment, endpoint, time)
+    UA->>CA: touched(Bob's touch)
+    UB->>CB: touched(Alice's touch)
+    Note over CA,CB: the smaller commitment dials (here Alice)
+    CA->>CB: Hello (Alice's touch, Bob's commitment)
+    CB-->>CA: Commit (Bob's commitment)
+    CA->>CB: Noise XX 1: e (checked against Alice's commitment)
+    CB-->>CA: Noise XX 2: e, ee, s, es, Bob's card (e checked against Bob's commitment)
+    CA->>CB: Noise XX 3: s, se, Alice's card
+    CB-->>CA: Shown
+    CA-->>UA: Meeting(Bob, 4 emoji)
+    CB-->>UB: MeetingChanged, Meeting(Alice, 4 emoji)
+    UB->>CB: confirmMeeting()
+    CB->>CA: Confirm(Bob's MetCert signature)
+    CA-->>CB: Waiting
+    UA->>CA: confirmMeeting()
+    CA->>CB: Confirm(Alice's signature, Olm Hello)
+    CB-->>CA: Confirm(Bob's signature)
     CA-->>UA: ContactAdded(Bob)
-    CB-->>UB: ContactAdded(Alice)
+    CB-->>UB: ContactAdded(Alice), MeetingChanged
 ```
 
 ## Steps
-1. Each app sends `StartMeeting`; the core returns a `QrPayload` (expires after 30 s, single use).
-2. Each scans the other's code (`ScannedQr`). The core rejects expired or reused payloads.
-3. The cores open a Bluetooth `Transport` and run a Noise KK handshake using the one-time keys from the QR codes. A relay attacker can't complete it. (ADR 0037 moved this over iroh; ADR 0038, proposed, would make it Noise XX with a key commitment first, the same for a touch, Bluetooth LE or a one-way QR, with the iPhone always the one that reads a touch.)
-4. Inside the encrypted channel they exchange identity public keys, **attestation** (verified; required in release builds, ADR 0003) and Olm keys: signed `DeviceKeys` (Curve25519 identity key + fallback key, signed by the identity key; ADR 0024).
-5. Both apps show the other person's name, photo and the same **emoji code**; both users confirm.
-6. Each core asks `DeviceSigner` to sign the MetCert body; signatures are exchanged; each stores the MetCert. The cores start a pairwise Olm session (`firl-engine` `Sessions::start`: a `Hello` pre-key message, confirmed by a `Hello` back) and store it (`Store`). (Implemented in `firl-engine` and simulated in `firl-prototype` since 1.6.)
-7. Event `ContactAdded` (`MetAgain` if they already were contacts). If either party is supervised, the contact is pending until a parent approval arrives (`guardian-approve-revoke.md`).
+1. While **Meet someone** is open, `:platform-android` (`NfcTouch`, port
+   `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
+   (`Messenger.touchOffer` → `Node::touch_offer`: fresh one-time keys; refused
+   while emoji are being compared) and hands over the other's.
+2. `Messenger.touched` → `Driver::touched` → `Node::touched`: the phone with
+   the smaller commitment dials the other's endpoint over the `Transport`
+   (iroh) and runs `firl_meet::Initiator`; the other answers in its
+   `Inbound` (`Node::answer_meeting`, `firl_meet::Responder`). Each checks
+   the other's one-time key against its commitment (no ground keys), the
+   touches (in the prologue), freshness (60 s), single use, and the other's
+   card (endpoint cert naming the endpoint talking, device keys, attestation:
+   none in dev, required otherwise, Phase 3).
+3. Both screens show the other person and the same **4 emoji**
+   (`Meeting`; the responder's app hears `MeetingChanged`). Nothing is signed
+   or stored yet.
+4. Each person compares and taps **Confirm** (`confirmMeeting`): the phone
+   signs the MetCert body (`DeviceSigner`; nonces from the handshake hash)
+   and sends it over the meeting's encrypted channel. The first gets
+   `Waiting`; whoever confirms second completes it on both phones: each
+   verifies the MetCert, stores the contact (`Store`), and the phone with the
+   smaller key puts its Olm Hello (`firl-engine`) into the meeting message,
+   so both have a pairwise session at once (K40).
+5. Events `ContactAdded` (`MetAgain` if they already were contacts) and
+   `MeetingChanged`. Within 5 minutes, or not at all.
 
-## Today (dev build, ADR 0033 and 0037 step 1)
+## Failure cases
+Expired or reused touch · a key that isn't the committed one (ground key) ·
+tampered handshake · wrong card (another endpoint, mixed identities, bad
+signature, no attestation in release) · different emoji → **Not them**
+(`cancelMeeting`, the other phone is told) · nobody confirms within 5
+minutes · signing cancelled. Each ends the meeting with a reason
+(`MeetingFailed`) and stores nothing; people touch again.
+
+## Dev builds: meeting by code (ADR 0033)
+Dev builds keep the older way to meet without NFC, for the emulator and the
+phone tests. It has no handshake and no emoji, so it never ships in release
+builds.
 ```mermaid
 sequenceDiagram
     participant A as Alice: feature-meet
-    participant NA as Alice: NfcTouch
-    participant NB as Bob: NfcTouch
+    participant CA as Alice: core
+    participant CB as Bob: core
     participant B as Bob: feature-meet
-    Note over NA,NB: the phones touch, and whoever sees the other first reads
-    NA->>A: mine()
-    A-->>NA: fresh meeting code
-    NB->>B: mine()
-    B-->>NB: fresh meeting code
-    NA->>NB: START, SWAP pieces, END with hashes
-    NB-->>NA: its own pieces and hash
-    NA->>A: onTheirs(Bob's code)
-    NB->>B: onTheirs(Alice's code)
-    A->>A: whoseCode: Is this Bob?
-    B->>B: whoseCode: Is this Alice?
-    Note over A,B: each taps Confirm: meet(code), finished over iroh
+    A->>CA: meetCode()
+    CA-->>A: meeting code (shown as QR / text)
+    B->>B: scans or pastes Alice's code
+    B->>CB: meet(Alice's code)
+    CB->>CA: MetCert half, over iroh
+    CA-->>CB: the other half
+    Note over A,B: both phones now list each other
 ```
-1. `:feature-meet` shows the Meet screen; only then does `NfcTouch`
-   (`:platform-android`, port `PhoneTouch`) offer or accept anything.
-   **Start touch** makes it listen again from scratch, as if the screen had
-   just opened.
-2. One touch swaps both codes (`TouchSwap.kt`). Either both hashes match, or
-   the touch counts as broken and is repeated.
-3. `Messenger.whoseCode` asks the core who the code belongs to. The core
-   checks it, but signs, sends and keeps nothing (`Node::whose_code`).
-4. The person confirms, and `Messenger.meet` takes the code. Whoever confirms
-   second completes it on both phones. "Not them" makes a new code, so the
-   one given away is useless.
+1. `:feature-meet` shows the phone's own code as a QR and as text.
+2. The other phone scans or pastes it, and `Messenger.meet` takes the code;
+   whoever takes the second code completes the meeting on both phones.
+3. The NFC touch no longer swaps codes: it starts the handshake above.
 
-Without NFC, each phone takes the other's QR or pasted code instead, with no
-question asked; there is no Bluetooth. The core holds **one** meeting at a time, so a new code
-cancels a half-finished one. `:feature-meet` therefore keeps its code once it
-took the other's, until it expires. If the *other* phone replaced its code in
-between, taking the new one completes the meeting
+The core holds **one** meeting by code at a time, so a new code cancels a
+half-finished one. `:feature-meet` therefore keeps its code once it took the
+other's, until it expires. If the *other* phone replaced its code in between,
+taking the new one completes the meeting
 (`a_code_replaced_between_the_scans_only_needs_another_scan`).
-
-## Failure cases
-Expired/reused QR · handshake failure (possible attack) · attestation invalid · user rejects emoji/person · signing cancelled. Each produces `MeetingFailed(reason)` and stores nothing.

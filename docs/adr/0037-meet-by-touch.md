@@ -1,6 +1,6 @@
 # ADR 0037: People meet by touching phones (NFC), not by scanning
 
-- **Status:** accepted (approved by the user 2026-12-13; changes PLAN.md §6). Step 1 is built; step 2 is roadmap 2.3
+- **Status:** accepted (approved by the user 2026-12-13; changes PLAN.md §6). Step 1 is built; step 2 is built (roadmap 2.3, 2026-12-14) as decided in ADR 0045: Noise XX with a key commitment instead of KK (ADR 0038 point 4), in the non-consensus crate `firl-meet`
 - **Date:** 2026-12-13
 - **Consensus-critical:** step 1 no; step 2 yes (a new handshake in `firl-engine`). `MetCert` and the group rules don't change in either.
 

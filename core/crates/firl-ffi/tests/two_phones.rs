@@ -1,7 +1,7 @@
 //! Two phones on this computer, used the way the app will (real network
 //! connections, no relay).
 
-use firl_ffi::{Event, EventListener, FirlError, FirlNode, Person, What};
+use firl_ffi::{Event, EventListener, FirlError, FirlNode, MeetingState, Person, What};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -373,4 +373,104 @@ async fn names_for_people_stay_on_the_phone() {
     assert_eq!(away.await, Err(FirlError::OutOfReach { who }));
     let nobody = a.node.rename_contact("00".into(), "x".into());
     assert_eq!(nobody, Err(FirlError::NotFound));
+}
+
+/// Roadmap 2.3: the app's meeting by touch, the touches handed over by
+/// hand. Both screens get the same 4 emoji, the first to confirm waits, the
+/// second completes it on both phones, and a message straight away arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_phones_meet_by_touch_and_chat() {
+    let (a, b) = (phone().await, phone().await);
+    connect(&a.node, &b.node);
+    let (ta, tb) = (a.node.touch_offer().unwrap(), b.node.touch_offer().unwrap());
+    let (ma, mb) = (
+        a.node.touched(tb).await.unwrap(),
+        b.node.touched(ta).await.unwrap(),
+    );
+    assert!(ma.is_some() != mb.is_some(), "exactly one dials");
+    let waiter = if ma.is_none() { &a } else { &b };
+    waiter
+        .log
+        .wait("the meeting", |e| {
+            matches!(e, Event::MeetingChanged).then_some(())
+        })
+        .await;
+    let (ma, mb) = (a.node.meeting().unwrap(), b.node.meeting().unwrap());
+    assert_eq!(ma.emoji.len(), 4);
+    assert_eq!(ma.emoji, mb.emoji);
+    assert_eq!(
+        (ma.person.id.clone(), mb.person.id.clone()),
+        (b.node.me().id, a.node.me().id)
+    );
+    assert_eq!(ma.state, MeetingState::Comparing);
+    assert!(
+        !format!("{ma:?}").contains(&ma.emoji[0].name),
+        "no emoji in logs"
+    );
+    // A touch while comparing is refused.
+    assert!(matches!(
+        a.node.touch_offer(),
+        Err(FirlError::MeetingFailed { .. })
+    ));
+    assert_eq!(a.node.confirm_meeting().await.unwrap(), None);
+    assert_eq!(
+        a.node.meeting().unwrap().state,
+        MeetingState::WaitingForThem
+    );
+    let alice = b.node.confirm_meeting().await.unwrap().expect("met");
+    assert_eq!(alice.id, a.node.me().id);
+    let bob = a
+        .log
+        .wait("contact", |e| match e {
+            Event::ContactAdded { contact } => Some(contact.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(bob.id, b.node.me().id);
+    assert_eq!(a.node.meeting().unwrap().state, MeetingState::Met);
+    let chat = b
+        .node
+        .create_chat("touched".into(), vec![alice.id])
+        .await
+        .unwrap();
+    b.node
+        .send(chat.id, "right after the touch".into())
+        .unwrap();
+    let got = a
+        .log
+        .wait("message", |e| match e {
+            Event::MessageReceived { message, .. } => message.text.clone(),
+            _ => None,
+        })
+        .await;
+    assert_eq!(got, "right after the touch");
+}
+
+/// 🔒 "Not them": the other phone hears it and nobody keeps anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn not_them_keeps_nothing() {
+    let (a, b) = (phone().await, phone().await);
+    connect(&a.node, &b.node);
+    let (ta, tb) = (a.node.touch_offer().unwrap(), b.node.touch_offer().unwrap());
+    a.node.touched(tb).await.unwrap();
+    b.node.touched(ta).await.unwrap();
+    for p in [&a, &b] {
+        p.log
+            .wait("the meeting", |e| {
+                matches!(e, Event::MeetingChanged).then_some(())
+            })
+            .await;
+    }
+    b.node.cancel_meeting().await;
+    assert_eq!(b.node.meeting().unwrap().state, MeetingState::Cancelled);
+    assert_eq!(a.node.meeting().unwrap().state, MeetingState::Cancelled);
+    assert!(matches!(
+        a.node.confirm_meeting().await,
+        Err(FirlError::MeetingFailed { .. })
+    ));
+    assert!(a.node.contacts().is_empty() && b.node.contacts().is_empty());
+    assert!(matches!(
+        a.node.touched(vec![1, 2, 3]).await,
+        Err(FirlError::MeetingFailed { .. })
+    ));
 }

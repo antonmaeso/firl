@@ -80,6 +80,16 @@
         "firl-ports"
       ]
     },
+    "firl-meet": {
+      "status": "existing",
+      "consensus": false,
+      "deps": [
+        "firl-types",
+        "firl-crypto",
+        "firl-protocol",
+        "firl-ports"
+      ]
+    },
     "firl-node": {
       "status": "existing",
       "consensus": false,
@@ -91,7 +101,8 @@
         "firl-rules",
         "firl-engine",
         "firl-store-sqlcipher",
-        "firl-net-iroh"
+        "firl-net-iroh",
+        "firl-meet"
       ]
     },
     "firl-ffi": {
