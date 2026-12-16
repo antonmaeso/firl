@@ -1400,6 +1400,32 @@ fn unread_messages_are_counted_until_read() {
     assert_eq!(sum(&sim, 1).unread, 1);
 }
 
+/// K45: the chats list showed the last *sent* message; one written while
+/// offline didn't show until it went out.
+#[test]
+fn the_summary_shows_a_message_not_sent_yet_k45() {
+    let (sim, g) = group_of_three();
+    sim.later(5);
+    block_on(sim.d(1).send(g, "sent")).unwrap();
+    sim.settle();
+    sim.later(60);
+    let n = sim.d(0).node().queue_send(g, "not yet", sim.now()).unwrap();
+    let sum = sim.d(0).node().summary(g).unwrap();
+    let unsent = sum.unsent.expect("the message not sent yet");
+    assert_eq!((unsent.n, unsent.text.as_str()), (n, "not yet"));
+    assert_eq!(sum.at, unsent.at, "its time, the latest");
+    assert_eq!(sum.last.unwrap().text.as_deref(), Some("sent"));
+    assert_eq!(
+        sim.d(1).node().summary(g).unwrap().unsent,
+        None,
+        "only on the writer's phone"
+    );
+    sim.settle();
+    let sum = sim.d(0).node().summary(g).unwrap();
+    assert_eq!(sum.unsent, None, "gone once sent");
+    assert_eq!(sum.last.unwrap().text.as_deref(), Some("not yet"));
+}
+
 /// What was written before someone joined stays locked for them, and isn't
 /// "unread".
 #[test]

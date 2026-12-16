@@ -16,8 +16,12 @@ pub struct Summary {
     /// count: there is nothing to read yet.
     pub unread: u32,
     /// When the last chat line says it was written; without one, when
-    /// something last happened in the group.
+    /// something last happened in the group. This phone's newest message
+    /// not sent yet, if later.
     pub at: u64,
+    /// This phone's newest message not sent yet, if any (K45): the list
+    /// shows it rather than the last sent one.
+    pub unsent: Option<crate::unsent::Unsent>,
 }
 
 impl Node {
@@ -50,7 +54,18 @@ impl Node {
                 unread += 1;
             }
         }
-        Ok(Summary { last, unread, at })
+        let unsent = self
+            .unsent
+            .get(&group)
+            .and_then(|q| q.values().next_back())
+            .cloned();
+        let at = unsent.as_ref().map_or(at, |u| at.max(u.at));
+        Ok(Summary {
+            last,
+            unread,
+            at,
+            unsent,
+        })
     }
 
     /// The owner saw everything in `group` that can be read now.
