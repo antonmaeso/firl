@@ -197,6 +197,8 @@ class ChatViewModelsTest {
     fun aWaitingChatThatCantBeMadeSaysWhy() {
         val chat = Chat("waiting-1", "pals", listOf(ana), true, waiting = ChatWaiting(5, "Ana and Bo haven't met"))
         assertEquals("Can't be made: Ana and Bo haven't met", preview(chat))
+    }
+
     /** K63: the field stops where the core would refuse. */
     @Test
     fun theDraftStopsAtTheLongestMessage() = runTest(main.dispatcher) {

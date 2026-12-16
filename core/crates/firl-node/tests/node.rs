@@ -2409,6 +2409,8 @@ fn a_chat_with_everyone_in_reach_is_made_at_once() {
     let made = block_on(sim.d(0).create_chat("trio", &[sim.id(1), sim.id(2)])).unwrap();
     assert!(matches!(made, firl_node::driver::Created::Made(_)));
     assert!(waiting(&sim, 0).is_empty());
+}
+
 // ---------- K63: how long a message or a chat name can be ----------
 
 /// K63: any length was kept, but a frame holds at most 1 MiB: a huge
