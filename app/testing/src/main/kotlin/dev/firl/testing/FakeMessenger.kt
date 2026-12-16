@@ -2,6 +2,7 @@ package dev.firl.testing
 
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
+import dev.firl.domain.CodeMeeting
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Meeting
 import dev.firl.domain.MeetingState
@@ -14,13 +15,19 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
-/** A phone in memory for view-model tests. Set [refuse] to make commands fail. */
-class FakeMessenger : Messenger {
+/**
+ * A phone in memory for view-model tests. Set [refuse] to make commands fail,
+ * and [meetsByCode] to false for a release build's phone (ADR 0070).
+ */
+class FakeMessenger : Messenger, CodeMeeting {
     val me = Person("aa", "me", true)
     val contacts = mutableListOf<Person>()
     val chats = mutableListOf<Chat>()
     val messages = mutableMapOf<String, MutableList<Message>>()
     var refuse: FirlProblem? = null
+    /** Whether this phone meets by code, as dev builds do. */
+    var meetsByCode = true
+    override val byCode: CodeMeeting? get() = if (meetsByCode) this else null
     var codes = 0
     /** What the codes look like. */
     var codeText: (Int) -> String = { "code-$it" }
