@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.PhoneSession
 import dev.firl.platform.UnsupportedPhoneException
 import dev.firl.platform.android.KeyPolicy
 import java.security.KeyStoreException
@@ -34,6 +35,22 @@ class HardwareVariantTest {
     /** 🔒 No test relay (dev only, ADR 0040): the person types theirs. */
     @Test
     fun thereIsNoDefaultRelay() = assertNull(Opening(IllegalStateException()).opener.defaultRelay)
+
+    /** A build for friends starts new phones on its relay (the Pi); the person can still change it. */
+    @Test
+    fun aBuildsRelayIsTheDefault() {
+        val session = PhoneSession(HardwarePhoneOpener({ "/data/firl" }, "https://firl.example.org") { _, _, _ -> error("not opened") })
+        assertEquals("https://firl.example.org", session.relayFor(null))
+        assertEquals("https://firl.example.org", session.relayFor("  "))
+        assertEquals("https://other.example.org", session.relayFor("https://other.example.org"))
+    }
+
+    /** 🔒 The build's relay, if any, is an https address (checked by the build too): never a test relay. */
+    @Test
+    fun theBuildsRelayIsHttpsOrNone() {
+        val relay = BuildConfig.DEFAULT_RELAY
+        assertTrue(relay == null || Regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?$").matches(relay), "$relay")
+    }
 
     /** 🔒 The phone is opened with the strict policy: hardware only, a screen lock required (ADR 0060). */
     @Test

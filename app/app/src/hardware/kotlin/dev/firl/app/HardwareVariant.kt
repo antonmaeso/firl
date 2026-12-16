@@ -23,12 +23,15 @@ internal const val TEST_TAGS_AS_IDS = false
  * that can't keep them so, or whose key's attestation the core refuses, isn't
  * opened, and the set-up screen says why.
  *
- * It has no default relay (the public test relay is dev only, ADR 0040): the
- * person types theirs; left empty, the phone connects only directly.
+ * Its default relay is the build's ([BuildConfig.DEFAULT_RELAY]): none in an
+ * ordinary release build (the public test relay is dev only, ADR 0040), so
+ * the person types theirs, or left empty the phone connects only directly;
+ * the Pi's in a build for friends (`FIRL_DEFAULT_RELAY`, docs/running.md §5).
  * [openPhone] is `openHardwarePhone` with the app's context and unlock state.
  */
 class HardwarePhoneOpener(
     private val folder: AppFolder,
+    override val defaultRelay: String? = null,
     private val openPhone: suspend (folder: String, policy: KeyPolicy, relayUrl: String?) -> FirlNode,
 ) : PhoneOpener {
     override suspend fun open(relayUrl: String?): Messenger {
@@ -42,6 +45,6 @@ val variantModule = module {
     single<PhoneOpener> {
         val context = androidContext()
         val unlock = get<UnlockState>()
-        HardwarePhoneOpener(get()) { folder, policy, relay -> openHardwarePhone(context, folder, policy, unlock, relay) }
+        HardwarePhoneOpener(get(), BuildConfig.DEFAULT_RELAY) { folder, policy, relay -> openHardwarePhone(context, folder, policy, unlock, relay) }
     }
 }

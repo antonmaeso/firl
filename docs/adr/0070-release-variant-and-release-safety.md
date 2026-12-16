@@ -60,6 +60,8 @@ Three things stood in the way:
    which the rule makes harmless.
 8. Until there is a release key, `hardwareRelease` is signed with the debug
    key so it installs on test phones (K151). It isn't shrunk yet (K152).
+   Since ADR 0080: the release key signs the friends build, and R8 shrinks
+   every release build.
 
 ## Alternatives considered
 - **Dev bindings everywhere, release library underneath:** fails at load

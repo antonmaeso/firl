@@ -62,3 +62,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0063](0063-three-amigos-recovery.md) | Three Amigos recovery: friends vouch in person and publish the move in the DHT; words optional; contacts look the middle way; a later recovery cert counts after 48 h (proposed; number may change) | yes |
 | [0064](0064-waiting-chats.md) | A chat whose members' phones don't answer waits and is made later (`waiting_chats`) | no |
 | [0070](0070-release-variant-and-release-safety.md) | A release flavour built against the core without `dev`, checked in CI for dev parts; `FLAG_SECURE`, no backups, no logging (proposed; number may change) | no |
+| [0080](0080-a-build-for-friends.md) | A build for friends: the release key only in a hand-run CI environment, R8 without renaming, the Pi as the build's default relay (proposed; number may change) | no |
