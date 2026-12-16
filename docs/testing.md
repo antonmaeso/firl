@@ -174,26 +174,42 @@ structure of both screens. Leave the phones alone while it runs. It meets by cod
 the phones together: meeting by touch is tested by hand (T cases in
 `docs/manual-testing.md`). `--help` lists the scenarios.
 
+### Split by phones needed
+`scripts/e2e.sh --phones 1|2` (no option: both, one after the other):
+
+| Phones | What | Runs on |
+|---|---|---|
+| 1 | Maestro flows, `e2e/one-phone/` (`scripts/maestro-tests.sh`); other people are `firl` terminal phones on this computer | the **main test phone**: `--device`, else `$FIRL_MAIN_PHONE`, else the only phone, else the Samsung (`scripts/main-phone.sh`); in CI an Android 14 emulator |
+| 2 | `scripts/phone-tests.py` (above) | two phones; with three connected, the two that aren't the main one |
+
 ### Maestro flows (roadmap 3.4)
-`e2e/*.yaml`, one phone or emulator with the dev build, run by
-`scripts/maestro-tests.sh [--device SERIAL] [flow…]`. Before each flow it
-clears firl dev's data and sets software keys (as the phone tests do), so
-**it deletes firl dev's data on that phone**. CI runs every flow on an
-Android 14 emulator after the Android job (`maestro` in `ci.yml`), with
-Maestro's analytics off; on a failure it keeps Maestro's screenshots and
-screen trees (`maestro-debug`). The flows find recovery words by their
-test tags (`word-5`), which the dev build shows as view ids
-(`TEST_TAGS_AS_IDS`; never in release). The words they read belong to a
-throwaway test identity; `recover` types BIP 39's public test phrase.
+`scripts/maestro-tests.sh [--device SERIAL] [flow…]` clears firl dev's data
+and sets software keys before each flow (as the phone tests do), so **it
+deletes firl dev's data on that phone**. Flows tagged `two-people` meet
+`firl` terminal phones (Carol, Dave) through `scripts/maestro-peer.py`, a
+small HTTP server on 127.0.0.1 that Maestro's scripts call (they run on the
+computer); it also types meeting codes with adb, as Maestro types 800 letters
+about as slowly as a code lasts. Without `core/target/release/firl` those
+flows are skipped. Each flow gets new terminal phones.
+
+CI runs every flow on an Android 14 emulator after the Android job
+(`maestro` in `ci.yml`), with Maestro pinned and its analytics off; on a
+failure it keeps Maestro's screenshots and screen trees (`maestro-debug`).
+The dev build shows Compose test tags as view ids (`TEST_TAGS_AS_IDS`,
+never in release) and labels its own QR code with the code (the code screen
+is dev only), so flows read recovery words (`word-5`) and the code. The
+words belong to throwaway test identities; `recover` types BIP 39's public
+test phrase.
 
 | Flow | Checks |
 |---|---|
 | `welcome` | a name, words later, the chats ("You are <name>"); the name stays after a restart, the welcome isn't shown again |
 | `recovery-words` | the 24 words shown, a wrong word refused, three asked back |
 | `recover` | an unknown word stays in the field, 24 that don't add up are refused, ones that do start a recovery; the keyboard closes with the 24th word |
-
-Flows with a second person (meet, chat, groups, unfriend) come next, with
-the `firl` terminal client as the other phone.
+| `meet-and-chat` | meet Carol by code, a chat, each reads the other's message |
+| `group` | Carol and Dave met each other; a chat with both, both read it, Dave's answer arrives |
+| `strangers` 🔒 | no chat with Carol and Dave, who never met ("Not allowed") |
+| `remove` 🔒 | Keep changes nothing; Remove takes Carol off the list |
 
 ## Manual
 Hands-on cases on real phones, a bug template and a results log: `docs/manual-testing.md`.

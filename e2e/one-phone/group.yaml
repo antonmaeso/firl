@@ -1,0 +1,35 @@
+# A group of three who have all met (roadmap 3.2, screen 5): Carol and Dave
+# met each other; this phone meets both, starts a chat with both, and both
+# read it; Dave's answer arrives.
+appId: dev.firl.dev
+name: group
+tags: [two-people]
+---
+- runFlow: common/start.yaml
+- evalScript: ${http.get(PEER + '/start?name=Carol'); http.get(PEER + '/start?name=Dave')}
+- evalScript: ${output.met = http.get(PEER + '/meet_each_other?a=Carol&b=Dave').status}
+- assertTrue: ${output.met == 200}
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Carol
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Dave
+- tapOn: "New chat"
+- tapOn: ${output.Carol}
+- tapOn: ${output.Dave}
+- tapOn: "Name (optional)"
+- inputText: "trio"
+- tapOn: "Start chat"
+- tapOn: "Message"
+- inputText: "hello both"
+- tapOn: "Send"
+- evalScript: ${output.carol = http.get(PEER + '/wait?name=Carol&group=trio&text=' + encodeURIComponent('hello both')).status}
+- evalScript: ${output.dave = http.get(PEER + '/wait?name=Dave&group=trio&text=' + encodeURIComponent('hello both')).status}
+- assertTrue: ${output.carol == 200 && output.dave == 200}
+- evalScript: ${http.get(PEER + '/say?name=Dave&group=trio&text=' + encodeURIComponent('Dave was here'))}
+- extendedWaitUntil:
+    visible: "Dave was here"
+    timeout: 60000

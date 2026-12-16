@@ -1,0 +1,25 @@
+# 🔒 Removing a contact (roadmap 3.2, screen 7): Keep changes nothing;
+# Remove takes them off the list.
+appId: dev.firl.dev
+name: remove
+tags: [two-people]
+---
+- runFlow: common/start.yaml
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Carol
+- tapOn: "People"
+- tapOn: ${output.Carol}
+- tapOn: "Remove contact"
+- tapOn: "Keep"
+- runFlow: common/to-chats.yaml
+- assertVisible: "You are me · 1 contacts"
+- tapOn: "People"
+- tapOn: ${output.Carol}
+- tapOn: "Remove contact"
+- tapOn: "Remove"
+- runFlow: common/to-chats.yaml
+- extendedWaitUntil:
+    visible: "You are me · 0 contacts"
+    timeout: 30000

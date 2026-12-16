@@ -1,0 +1,43 @@
+# Meets the terminal phone ${NAME} by code (dev only: nothing can touch the
+# phones together). Starts it if needed. Ends on the chats.
+appId: dev.firl.dev
+---
+- evalScript: ${output[NAME] = json(http.get(PEER + '/start?name=' + NAME).body).contact}
+- tapOn: "Chats"
+- tapOn:
+    text: "Meet someone"
+    index: 0
+# With NFC it opens on touching phones; the codes are further down.
+- runFlow:
+    when:
+      notVisible: "Copy my code"
+    commands:
+      - scrollUntilVisible:
+          element: "Use a code instead"
+          direction: DOWN
+      - tapOn: "Use a code instead"
+- extendedWaitUntil:
+    visible: "Copy my code"
+    timeout: 20000
+- copyTextFrom:
+    id: "my-code"
+- evalScript: ${output.mine = maestro.copiedText}
+- scrollUntilVisible:
+    element: "…or paste their code"
+    direction: DOWN
+- tapOn: "…or paste their code"
+# The helper types it (adb): Maestro types 800 letters about as slowly as a
+# code lasts (2 minutes).
+- evalScript: ${output.typed = http.get(PEER + '/type_code?name=' + NAME).status}
+- assertTrue: ${output.typed == 200}
+- evalScript: "${output.meet = http.get(PEER + '/meet?name=' + NAME + '&code=' + output.mine); console.log('peer meet, ' + output.meet.status + ' ' + output.meet.body)}"
+- assertTrue: ${output.meet.status == 200}
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Use code"
+    direction: DOWN
+- tapOn: "Use code"
+- extendedWaitUntil:
+    visible: "Met ${output[NAME]}"
+    timeout: 60000
+- tapOn: "Done"

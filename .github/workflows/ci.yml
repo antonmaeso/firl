@@ -161,6 +161,13 @@ jobs:
         with:
           name: firl-dev-apk
           path: apk
+      # The other people in the two-people flows (scripts/maestro-peer.py).
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo build --release -p firl-cli
+        working-directory: core
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
