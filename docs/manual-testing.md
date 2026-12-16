@@ -142,6 +142,7 @@ model, Android version, and what **You → Security → Your key** says.
 | H9 | At the prompt in H7, tap away / cancel | The prompt doesn't come back by itself for a minute; the next Confirm (after a minute) asks again |
 | H10 🔒 | Two phones where H1/H2 said "checked": meet by touch (T1, T2) | Works as before (dev builds meet without checking; the check itself is the H1–H3 verdict) |
 | H11 🔒 | `adb backup` / device transfer of the app (Android 12+: `adb shell bmgr backupnow dev.firl.dev`) | Nothing of firl is backed up (`no_backup`); the storage key file is in the no-backup files and useless without this phone's keystore |
+| H12 🔒 | Phone with a screen lock: close firl (swipe it away), wait 6 minutes, open firl | The unlock prompt shows over the set-up screen; after unlocking, the chats screen (no "Couldn't start"). Again, but dismiss the prompt: "Couldn't start: unlock the phone, then tap Start"; **Start** at once: the prompt shows again (not kept quiet); unlock, the chats screen |
 
 ## Android app on two phones (dev build, fast track B.3)
 
