@@ -1218,8 +1218,13 @@ impl<'a> Replay<'a> {
     fn apply_excused(&self, st: &mut State, found: &mut BTreeSet<Cutoff>, excused: &[Key]) {
         for rk in excused {
             if let Some((_, r)) = self.revs.iter().find(|(k, _)| k == rk) {
-                // Only effects; a non-guardian's record has none.
-                if self.revoke(st, found, *rk, r).is_ok() {
+                // Only effects; a non-guardian's record has none. Its own
+                // turn is skipped only if the effect took someone out here
+                // (K156): if the two weren't both active members yet at this
+                // action, nothing ran, and the revocation still has its
+                // effect at its own turn.
+                let before = st.members.clone();
+                if self.revoke(st, found, *rk, r).is_ok() && st.members != before {
                     st.excused.insert(*rk);
                 }
             }

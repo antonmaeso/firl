@@ -99,7 +99,10 @@ None (library API; `firl-engine` will wrap it in commands and events).
   `an_unacknowledged_add_still_loses_to_a_concurrent_unfriend`). That
   revocation is then applied itself, never void by its own effect, wherever
   the entry ids put it (`an_excused_revocation_is_never_void_by_its_own_effect_k31`,
-  ADR 0049).
+  ADR 0049). If its effect took nobody out there (the unfriender wasn't a
+  member yet), it still takes effect at its own turn
+  (`an_unfriend_racing_an_add_before_the_unfrienders_own_add_still_counts_k156`,
+  ADR 0065).
 - Two people separated by an unfriend are never both active (property test).
 - A message can't be dated before anything it had seen, and an expired vote
   can't be revived by backdating (`a_message_dated_before_what_it_had_seen_is_void`,
