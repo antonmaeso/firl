@@ -1,0 +1,29 @@
+# firl's relay on the Pi (iroh-relay 1.7, ADR 0033, PLAN §7). Written by
+# deploy/pi/install.sh from relay.toml.in; edit the .in file, not the copy.
+#
+# It passes QUIC packets it can't read between phones that can't reach each
+# other directly, and tells phones their public address (QUIC address
+# discovery) so they can then connect directly. It stores nothing.
+
+# HTTPS (relay traffic and probes) on 443, with a certificate it gets and
+# renews by itself from Let's Encrypt (TLS-ALPN on port 443, no port 80).
+[tls]
+cert_mode = "LetsEncrypt"
+hostname = "@DOMAIN@"
+contact = "@EMAIL@"
+cert_dir = "/var/lib/firl-relay/certs"
+https_bind_addr = "[::]:443"
+
+# Plain HTTP only for phones' "am I behind a captive portal?" probe. Caddy
+# passes port 80 to it, so Caddy can use port 80 for the wake-up server's
+# certificate.
+http_bind_addr = "127.0.0.1:3340"
+
+# QUIC address discovery on UDP 7842: lets phones find their public address,
+# so most chats go directly instead of through the Pi.
+enable_quic_addr_discovery = true
+
+# No metrics server (it would listen on another port and count traffic).
+enable_metrics = false
+
+relay_urls = ["https://@DOMAIN@/"]
