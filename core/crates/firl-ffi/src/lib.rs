@@ -226,7 +226,8 @@ pub struct Chat {
     pub members: Vec<Person>,
     /// Is this phone's owner still in it? If not, it's read-only.
     pub active: bool,
-    /// The last message.
+    /// The last message: this phone's newest not sent yet, if there is one
+    /// (K45), else the last sent.
     pub last: Option<Message>,
     /// How many of the others' messages haven't been read here.
     pub unread: u32,
@@ -579,7 +580,11 @@ fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
         name: chat_name(node, id, g.name()),
         members: g.active_members().iter().map(|k| person(node, k)).collect(),
         active: g.is_active(me),
-        last: summary.last.map(|l| message(node, &node.reached(id), l)),
+        // One not sent yet is newer than any sent (K45).
+        last: match summary.unsent {
+            Some(u) => Some(unsent_message(node, u)),
+            None => summary.last.map(|l| message(node, &node.reached(id), l)),
+        },
         unread: summary.unread,
         last_at: summary.at,
     })
