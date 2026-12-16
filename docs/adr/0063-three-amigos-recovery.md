@@ -1,7 +1,7 @@
 # ADR 0063: Three Amigos recovery: friends vouch in person and publish the move; words optional
 
-- **Status:** proposed (waiting for the user's approval; nothing is built.
-  Number may change when parallel branches merge)
+- **Status:** accepted (the user approved it on 2026-12-16, with the
+  numbers proposed in part 5, and asked for an easy way to test it: part 8)
 - **Date:** 2026-12-16
 - **Consensus-critical:** yes (part 6 changes which recovery cert counts in
   a group; the rest uses existing records)
@@ -118,6 +118,25 @@ lookups of random slots.
    group and publishes it next to the card in each slot; contacts that see
    it refuse the move. (A thief holding the phone can cancel too, K14:
    the words, which have no wait, are the answer to that.)
+
+8. **Testing it must be easy** (the user's condition when approving).
+   Three ways, from quickest:
+   1. **Simulator tests** in `firl-node` (`tests/amigos.rs`): every step,
+      the 48 hours, cancels, forged and early cards, run by `cargo nextest`.
+   2. **One command on a computer:** `scripts/three-amigos.sh` starts six
+      terminal phones (`firl`): the old phone, three friends, a contact who
+      shares no chat with the friends, and the new phone, with a local DHT
+      node. It chooses friends, "loses" the old phone, vouches, moves every
+      clock 49 hours on (`firl` dev option `--clock-offset`), and checks that
+      the contact finds the new phone and they can chat. Under a minute; no
+      phone needed. Also in CI.
+   3. **On a real phone:** the dev build has **You → Developer → Move the
+      clock on** (dev variant only, never in release builds: CLAUDE.md
+      security rules). The Samsung plays the new phone; the friends are
+      terminal phones run by `scripts/maestro-peer.py`, or the Blackviews.
+      A Maestro flow (`e2e/one-phone/three-amigos.yaml`) does it end to end.
+   The 48-hour rule itself is never shortened: every phone in a test moves
+   its clock together, so the rules see real 48 hours pass.
 
 ## Alternatives considered
 - **Email to a trusted address** (the user's first idea): whoever reads the
