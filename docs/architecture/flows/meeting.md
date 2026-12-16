@@ -1,7 +1,7 @@
 # Flow: meeting in person
 
-**Status:** implemented (roadmap 2.3, ADR 0045): touch, handshake over the network, emoji, confirm. Attestation is a hook until Phase 3; names and photos later.
-**Modules:** `:feature-meet`, `:platform-android` (NFC touch), `:domain`, `firl-ffi`, `firl-node` (meeting, driver), `firl-meet` (handshake, emoji), `firl-net-iroh` (Transport), `firl-engine` (Olm sessions), `firl-protocol` (MetCert), `firl-ports` (Store, Transport).
+**Status:** implemented (roadmap 2.3, ADR 0045): touch, handshake over the network, emoji, confirm; the key attestation check since roadmap 3.1 (ADR 0060). Names and photos later.
+**Modules:** `:feature-meet`, `:platform-android` (NFC touch, Keystore signer), `:domain`, `firl-ffi`, `firl-node` (meeting, driver), `firl-meet` (handshake, emoji), `firl-attest` (attestation check), `firl-net-iroh` (Transport), `firl-engine` (Olm sessions), `firl-protocol` (MetCert), `firl-ports` (Store, Transport).
 
 ```mermaid
 sequenceDiagram
@@ -20,6 +20,7 @@ sequenceDiagram
     CB-->>CA: Commit (Bob's commitment)
     CA->>CB: Noise XX 1: e (checked against Alice's commitment)
     CB-->>CA: Noise XX 2: e, ee, s, es, Bob's card (e checked against Bob's commitment)
+    Note over CA: Bob's card: records, endpoint, attestation chain (firl-attest, release builds)
     CA->>CB: Noise XX 3: s, se, Alice's card
     CB-->>CA: Shown
     CA-->>UA: Meeting(Bob, 4 emoji)
@@ -45,13 +46,17 @@ sequenceDiagram
    `Inbound` (`Node::answer_meeting`, `firl_meet::Responder`). Each checks
    the other's one-time key against its commitment (no ground keys), the
    touches (in the prologue), freshness (60 s), single use, and the other's
-   card (endpoint cert naming the endpoint talking, device keys, attestation:
-   none in dev, required otherwise, Phase 3).
+   card (endpoint cert naming the endpoint talking, device keys, and the
+   key attestation: in release builds `firl_attest::verify` with Google's
+   roots and this phone's own app id, ADR 0060; none needed in dev builds).
 3. Both screens show the other person and the same **4 emoji**
    (`Meeting`; the responder's app hears `MeetingChanged`). Nothing is signed
    or stored yet.
 4. Each person compares and taps **Confirm** (`confirmMeeting`): the phone
-   signs the MetCert body (`DeviceSigner`; nonces from the handshake hash)
+   signs the MetCert body (`DeviceSigner`: the Keystore key through
+   `firl-ffi`'s `HardwareKey`; nonces from the handshake hash; if the unlock
+   window ran out the confirm fails with "unlock the phone, then confirm
+   again", the app shows the unlock prompt, and Confirm works again)
    and sends it over the meeting's encrypted channel. The first gets
    `Waiting`; whoever confirms second completes it on both phones: each
    verifies the MetCert, stores the contact (`Store`), and the phone with the
@@ -63,9 +68,10 @@ sequenceDiagram
 ## Failure cases
 Expired or reused touch · a key that isn't the committed one (ground key) ·
 tampered handshake · wrong card (another endpoint, mixed identities, bad
-signature, no attestation in release) · different emoji → **Not them**
+signature; in release no attestation or one that fails: software key,
+unlocked bootloader, another app, unknown root) · different emoji → **Not them**
 (`cancelMeeting`, the other phone is told) · nobody confirms within 5
-minutes · signing cancelled. Each ends the meeting with a reason
+minutes · signing cancelled or the key locked (Confirm again after unlocking). Each ends the meeting with a reason
 (`MeetingFailed`) and stores nothing; people touch again.
 
 ## Dev builds: meeting by code (ADR 0033)

@@ -283,8 +283,8 @@ review (boxes left for the user to tick).
 ### 3.1 Platform modules (Kotlin, behind interfaces in `app/platform`)
 | Module | Contents |
 |---|---|
-| `DeviceSigner` | Keystore P-256, StrongBox → TEE fallback, **refuse if SOFTWARE** (release builds), biometric prompt with a short reuse window, attestation chain |
-| `DbKeyProvider` | Hardware-wrapped AES key for SQLCipher |
+| `DeviceSigner` | Keystore P-256, StrongBox → TEE fallback, **refuse if SOFTWARE** (release builds), biometric prompt with a short reuse window, attestation chain (built: `KeystoreSigner`, checked by `firl-attest`, ADR 0060) |
+| `DbKeyProvider` | Hardware-wrapped AES key for SQLCipher (built: `KeystoreDbKey`, also the pickle and endpoint keys, ADR 0060) |
 | `BleTransport` | Advertise/scan, L2CAP channel, permissions (Android 12+: `BLUETOOTH_SCAN`/`CONNECT`/`ADVERTISE`) |
 | `QrScanner` / `QrDisplay` | CameraX + a QR library; full-brightness display |
 | `PushService` | FCM (default) and UnifiedPush; hands sealed tokens to the core |

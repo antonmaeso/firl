@@ -451,9 +451,10 @@ cd app && ./gradlew installDevDebug          # every phone plugged in
 Rebuild with `scripts/build-android.sh` after any change in `core/`.
 
 The **release build** (`hardwareRelease`, app id `dev.firl`, called "firl")
-installs next to the dev one. It can't open a phone until hardware keys
-exist (K150), blocks screenshots, and is signed with the debug key for now
-(K151):
+installs next to the dev one. It opens a phone only with hardware keys
+(StrongBox or the TEE, and a screen lock: ADR 0060), so not on an emulator;
+it has no default relay, blocks screenshots, and is signed with the debug
+key for now (K151):
 ```bash
 cd app && ./gradlew installHardwareRelease
 ```
@@ -482,6 +483,15 @@ adb install -r /tmp/firl-apk/app-dev-debug.apk
 If that says `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed one was built
 on another computer or by another CI run (K42): `adb uninstall dev.firl.dev`
 first, which deletes firl's contacts and chats on that phone.
+
+**Keys (ADR 0060).** A new dev install keeps its identity key in the
+phone's Keystore (StrongBox if it has one) and asks for the phone's unlock
+when the key has been idle 5 minutes (only if the phone has a screen lock);
+an emulator falls back to a software key. An install from before hardware
+keys keeps its old software keys: to switch it, clear firl's data
+(`adb shell pm clear dev.firl.dev`, or uninstall), which deletes its
+contacts and chats. **You → Security → Your key** shows where the key lives
+and whether a release build would accept it (manual cases H1–H11).
 
 ### Use it
 1. Open firl. It starts by itself on a public test relay (ADR 0040), also on

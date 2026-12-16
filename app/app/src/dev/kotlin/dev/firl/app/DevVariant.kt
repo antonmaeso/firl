@@ -1,13 +1,17 @@
 package dev.firl.app
 
+import android.content.Context
 import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.FirlMessenger
-import dev.firl.domain.FirlProblem
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
 import dev.firl.platform.AppFolder
+import dev.firl.platform.android.KeyPolicy
+import dev.firl.platform.android.UnlockState
+import dev.firl.platform.android.hasScreenLock
+import java.io.File
+import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
-import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNode
 import uniffi.firl_ffi.Person
 import uniffi.firl_ffi.publicTestRelay
@@ -20,18 +24,28 @@ import uniffi.firl_ffi.publicTestRelay
 internal const val SECURE_SCREENS = false
 
 /**
- * Dev only (ADR 0033, K26): a phone with software keys kept in the app's
- * private files, meeting by touch and by shown, scanned or pasted codes.
+ * Dev builds (ADR 0033, 0060): a new install keeps its keys in the Android
+ * Keystore like a release build, but may fall back to software keys
+ * (emulators) and asks for an unlock only on a phone with a screen lock; an
+ * install from before hardware keys keeps its software keys (the `secrets`
+ * file) until its data is cleared. Meetings go without attestation, also by
+ * shown, scanned or pasted codes (`DevCodeCalls`, ADR 0070).
  */
-class DevPhoneOpener(private val folder: AppFolder) : PhoneOpener {
+class DevPhoneOpener(
+    private val context: Context,
+    private val folder: AppFolder,
+    private val unlock: UnlockState,
+) : PhoneOpener {
     /** iroh's public test relay, so a dev build works without set-up (ADR 0040). */
     override val defaultRelay: String by lazy { publicTestRelay() }
 
     override suspend fun open(relayUrl: String?): Messenger {
-        val node = try {
-            FirlNode.openDev(folder.path(), relayUrl, false)
-        } catch (e: FirlException) {
-            throw FirlProblem(FirlProblem.Kind.CANNOT_START, e.message.orEmpty())
+        val node = cannotStart {
+            if (File(folder.path(), "secrets").exists()) {
+                FirlNode.openDev(folder.path(), relayUrl, false)
+            } else {
+                openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
+            }
         }
         return FirlMessenger(node, NodeCodes(node))
     }
@@ -48,5 +62,5 @@ private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
 
 /** This variant's part of the wiring. */
 val variantModule = module {
-    single<PhoneOpener> { DevPhoneOpener(get()) }
+    single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get()) }
 }

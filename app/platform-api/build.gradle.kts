@@ -21,4 +21,6 @@ android {
 dependencies {
     implementation(platform(libs.compose.bom))
     api(libs.compose.runtime)
+    // KeyUnlock.needed is a StateFlow.
+    api(libs.coroutines.core)
 }

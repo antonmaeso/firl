@@ -12,6 +12,8 @@ import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
+import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
 import uniffi.firl_ffi.Emoji as CoreEmoji
 import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
@@ -69,6 +71,10 @@ private class FakeNode : FirlNodeInterface {
         return chat
     }
     override fun me() = ME
+
+    var key = CoreKeyProtection(CoreKeyLevel.STRONG_BOX, true, "Google (RSA)", null, false)
+
+    override fun keyProtection() = key
     var shown: CoreMeeting? = null
     override fun touchOffer(): ByteArray {
         refuse?.let { throw it }
@@ -128,6 +134,19 @@ class FirlMessengerTest {
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),
             m.messages("c1"),
         )
+    }
+
+    @Test
+    fun theKeyReportBecomesWhereItLives() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        assertEquals(KeyProtection(KeyPlace.STRONGBOX, true), m.keyProtection())
+        node.key = CoreKeyProtection(CoreKeyLevel.TRUSTED_ENVIRONMENT, true, "Google Key Attestation CA1", null, false)
+        assertEquals(KeyPlace.SECURE_AREA, m.keyProtection().place)
+        node.key = CoreKeyProtection(CoreKeyLevel.UNPROVEN, false, null, "the key isn't in secure hardware", false)
+        assertEquals(KeyProtection(KeyPlace.UNPROVEN, false, "the key isn't in secure hardware"), m.keyProtection())
+        node.key = CoreKeyProtection(CoreKeyLevel.UNPROVEN, false, null, "a dev phone with a software key", true)
+        assertEquals("Software key (dev build)", m.keyProtection().forPeople())
     }
 
     @Test

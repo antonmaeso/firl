@@ -13,6 +13,9 @@ interface Messenger {
     /** This phone's owner. */
     fun me(): Person
 
+    /** How well this phone's identity key is protected (ADR 0060). No I/O. */
+    fun keyProtection(): KeyProtection
+
     /** Everyone met. */
     fun contacts(): List<Person>
 

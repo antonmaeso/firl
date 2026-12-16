@@ -28,7 +28,8 @@ byte pipe later).
 - Signing, storing contacts, Olm sessions, deciding when people confirm
   (`firl-node`); carrying bytes (`firl-net-iroh`, `firl-ports`); the NFC
   touch itself (`:platform-android`); checking a real key attestation
-  (Phase 3; here only the hook).
+  (`firl-attest`, handed in by `firl-node` through `Attestation::with`,
+  ADR 0060; here only the hook).
 
 ## Public API
 - `Offer::new(endpoint, relay, now, random: [u8; 64])`, `Offer::touch`;
@@ -42,7 +43,9 @@ byte pipe later).
 - `Met` (`their_key`, `card`, `their_touch`, `emoji`, `channel`,
   `initiator`, `met_at`, `cert_body(me)`); `Channel::seal` / `open`; `Inner`.
 - `Card` (`cert`, `device_keys`, `attestation`; `check`), `Attestation`
-  (`required()`; `off()` with feature `dev` only).
+  (`required()` refuses every card; `with(check)` runs a handed-in check on
+  the card's identity key and attestation bytes, ADR 0060; `off()` with
+  feature `dev` only).
 - `Msg`, `to_frame`, `from_frame`, `is_meet_frame`, `MAGIC`, `CALLING`, `MAX_MEET_FRAME`.
 - `emoji::TABLE`, `emoji::COUNT`, `emoji::show`.
 - `MEET_VERSION`, `TOUCH_LIFETIME_SECS` (60), `CONFIRM_LIFETIME_SECS` (300),
@@ -65,7 +68,7 @@ None: `firl-node` turns these steps into commands (`touch_offer`, `touched`,
 - 🔒 Someone in the middle with their own keys gets different emoji on the two phones and shows their own identity (`someone_in_the_middle_shows_different_emoji`); passing Noise through with changed touches breaks the handshake (`passing_noise_through_with_swapped_touches_breaks`).
 - 🔒 A ground key is refused: a responder whose Noise key isn't its commitment (`a_responder_that_changes_its_key_after_committing_is_refused`), a changed `Commit` (`a_changed_commitment_is_refused`), an initiator whose key isn't its touch's (`an_initiator_that_changes_its_key_is_refused`).
 - 🔒 Touches expire (60 s own, with 30 s skew for the other's) at every step (`an_expired_touch_is_refused`) and are used once; a recorded `Hello` doesn't work on a new touch, and one without the touch's commitment doesn't use it up (`a_replayed_touch_is_refused`); once the touch delivered the other's touch, only that phone is answered, from its own endpoint (`only_the_phone_touched_is_answered`).
-- 🔒 A card for another endpoint, with mixed identities, a bad signature or (where required) no attestation is refused (`a_wrong_identity_is_refused`).
+- 🔒 A card for another endpoint, with mixed identities, a bad signature or (where required) no attestation is refused, and a handed-in check sees the card's own key and attestation bytes (`a_wrong_identity_is_refused`).
 - 🔒 Any changed byte in a Noise or channel message ends it (`a_tampered_transcript_is_refused`); channel messages are read once.
 - Messages out of turn change nothing (`messages_out_of_turn_or_for_another_meeting_are_refused`).
 - 🔒 One-time secrets are wiped on drop; `Debug` of touches, offers, messages, cards and `Met` shows no key, commitment or emoji (`debug_shows_no_keys`, `debug_shows_no_contents`, `errors_say_something`).
@@ -83,4 +86,4 @@ None: `firl-node` turns these steps into commands (`touch_offer`, `touched`,
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`.
 - Protocol: `docs/protocol/meeting.md`.
-- ADRs: 0037, 0038 (point 4), 0045; 0024 (Olm keys in the card), 0003 (attestation).
+- ADRs: 0037, 0038 (point 4), 0045; 0024 (Olm keys in the card), 0003 (attestation), 0060 (the attestation check).

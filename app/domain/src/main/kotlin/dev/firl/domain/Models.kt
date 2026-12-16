@@ -155,3 +155,33 @@ class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reaso
         FAILED,
     }
 }
+
+/** Where this phone's identity key lives, as its key attestation shows (ADR 0060). */
+enum class KeyPlace {
+    /** A separate security chip. */
+    STRONGBOX,
+
+    /** The phone's secure area (Trusted Execution Environment). */
+    SECURE_AREA,
+
+    /** Not shown by a passing attestation. */
+    UNPROVEN,
+
+    /** A dev build's software key. */
+    SOFTWARE,
+}
+
+/**
+ * How well this phone's identity key is protected: does its attestation pass
+ * the check other phones make at a meeting? [problem] is English, for
+ * developers and testers.
+ */
+data class KeyProtection(val place: KeyPlace, val attested: Boolean, val problem: String? = null) {
+    /** One line for the settings screen. */
+    fun forPeople(): String = when {
+        place == KeyPlace.SOFTWARE -> "Software key (dev build)"
+        attested && place == KeyPlace.STRONGBOX -> "In a separate security chip (StrongBox), checked"
+        attested -> "In the phone's secure area (TEE), checked"
+        else -> "Not checked: ${problem ?: "unknown"}"
+    }
+}

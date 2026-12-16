@@ -99,6 +99,14 @@ struct Sim {
 
 impl Sim {
     fn new(n: usize) -> Sim {
+        let ids = (0..n)
+            .map(|_| Identity::new(Arc::new(SoftwareSigner::generate())))
+            .collect();
+        Sim::with(ids)
+    }
+
+    /// Phones with these identities.
+    fn with(identities: Vec<Identity>) -> Sim {
         let net = Net::default();
         let clock = Arc::new(AtomicU64::new(1_800_000_000));
         let mut sim = Sim {
@@ -106,8 +114,7 @@ impl Sim {
             clock,
             phones: Vec::new(),
         };
-        for i in 0..n {
-            let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
+        for (i, identity) in identities.into_iter().enumerate() {
             let store = MemoryStore::new();
             let pickle = Node::new_pickle_key();
             let mut node =
@@ -1863,6 +1870,95 @@ fn a_hello_without_the_touch_is_refused() {
     let b = block_on(sim.d(1).touched(&t0)).unwrap();
     assert!(a.is_some() || b.is_some());
     assert!(sim.d(0).node().meeting(now).is_some());
+}
+
+/// 🔒 ADR 0060: each phone checks the other's card with the attestation
+/// check it was given, and its own card carries its identity's proof.
+#[test]
+fn a_meeting_asks_for_the_attestation_each_phone_was_given() {
+    let attested = Identity::attested(Arc::new(SoftwareSigner::generate()), b"proof-0".to_vec());
+    let plain = Identity::new(Arc::new(SoftwareSigner::generate()));
+    let sim = Sim::with(vec![attested, plain]);
+    let id0 = sim.id(0);
+    let only_phone_0 = move |k: &PublicKey, p: &[u8]| *k == id0 && p == b"proof-0";
+    sim.d(1)
+        .node()
+        .set_attestation(firl_meet::Attestation::with(only_phone_0));
+    // Phone 0 asks for a proof; phone 1 has none: they can't meet.
+    sim.d(0)
+        .node()
+        .set_attestation(firl_meet::Attestation::with(|_, p| !p.is_empty()));
+    let now = sim.now();
+    let t0 = sim.d(0).node().touch_offer(now).unwrap();
+    let t1 = sim.d(1).node().touch_offer(now).unwrap();
+    let _ = block_on(sim.d(0).touched(&t1));
+    let _ = block_on(sim.d(1).touched(&t0));
+    let _ = block_on(sim.d(0).confirm_meeting());
+    let _ = block_on(sim.d(1).confirm_meeting());
+    sim.settle();
+    assert!(sim.d(0).contacts().is_empty() && sim.d(1).contacts().is_empty());
+    // Phone 0 accepts any card now; phone 1 still asks for phone 0's proof,
+    // which phone 0's card carries.
+    sim.later(firl_meet::CONFIRM_LIFETIME_SECS + 1);
+    sim.d(0)
+        .node()
+        .set_attestation(firl_meet::Attestation::with(|_, _| true));
+    sim.touch_and_confirm(0, 1);
+    assert!(sim.d(1).node().contact(id0).is_some());
+}
+
+/// A hardware key whose unlock window can run out (ADR 0060).
+struct Lockable {
+    key: SoftwareSigner,
+    locked: std::sync::atomic::AtomicBool,
+}
+
+impl firl_ports::DeviceSigner for Lockable {
+    fn public_key(&self) -> PublicKey {
+        self.key.public_key()
+    }
+
+    fn sign(&self, msg: &[u8]) -> Result<firl_types::Signature, firl_ports::SignError> {
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(firl_ports::SignError::NeedsAuth);
+        }
+        self.key.sign(msg)
+    }
+}
+
+/// ADR 0060: when the hardware key needs the owner to unlock, confirming a
+/// meeting says so and works after unlocking; a message written meanwhile
+/// waits, and goes once the phone is unlocked.
+#[test]
+fn a_locked_key_delays_signing_and_loses_nothing() {
+    use firl_ports::DeviceSigner;
+    let key = Arc::new(Lockable {
+        key: SoftwareSigner::generate(),
+        locked: false.into(),
+    });
+    let plain = Identity::new(Arc::new(SoftwareSigner::generate()));
+    let sim = Sim::with(vec![Identity::new(key.clone()), plain]);
+    assert_eq!(sim.id(0), key.public_key());
+    sim.touch(0, 1);
+    key.locked.store(true, Ordering::SeqCst);
+    let e = block_on(sim.d(0).confirm_meeting()).unwrap_err();
+    assert!(e.to_string().contains("unlock the phone"), "{e}");
+    key.locked.store(false, Ordering::SeqCst);
+    assert!(block_on(sim.d(0).confirm_meeting()).unwrap().is_none());
+    assert!(block_on(sim.d(1).confirm_meeting()).unwrap().is_some());
+    let g = block_on(sim.d(0).create_group("locked", &[sim.id(1)])).unwrap();
+    sim.settle();
+    key.locked.store(true, Ordering::SeqCst);
+    sim.d(0).queue(g, "written while locked").unwrap();
+    block_on(sim.d(0).send_queued());
+    sim.settle();
+    assert!(sim.texts(1, g).is_empty());
+    assert_eq!(sim.d(0).node().unsent(g).len(), 1);
+    key.locked.store(false, Ordering::SeqCst);
+    sim.later(3600);
+    block_on(sim.d(0).send_queued());
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec!["written while locked"]);
 }
 
 /// Meeting someone again by touch makes a new MetCert; nothing else changes.

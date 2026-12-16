@@ -36,7 +36,7 @@ None.
 
 ## Depends on / used by
 - **Depends on:** `firl-types`. External: `p256` 0.14 (features `ecdsa`, `std`; RustCrypto, pure Rust), `blake3` 1, `sha2` 0.11 (BIP39 checksum; already used by `p256`), `zeroize` 1 (wipes the recovery secret; already used by `p256`). The BIP39 English wordlist is embedded (`src/bip39_english.txt`, checked against its official SHA-256). Dev: `proptest`, `bip39` 2 (cross-checks our word encoding).
-- **Used by:** `firl-protocol`, `firl-prototype`; `firl-ports` (dev-dependency, contract tests).
+- **Used by:** `firl-protocol`, `firl-prototype`, `firl-attest` (SEC1 key parsing); `firl-node` (`HardwareSigner`: DER signatures from the app); `firl-ports` (dev-dependency, contract tests).
 
 ## Invariants & security guarantees
 - The same 24 words give the same recovery key on every phone and platform; the derivation is pinned by `derived_key_never_changes` (ADR 0023).

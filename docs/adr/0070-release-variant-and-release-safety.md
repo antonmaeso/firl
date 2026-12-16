@@ -26,9 +26,9 @@ Three things stood in the way:
 ## Decision
 1. **Two flavours** in dimension `keys`: `dev` (id `dev.firl.dev`, label
    "firl dev") and `hardware` (id `dev.firl`, label "firl"), the release one.
-   A release APK is `hardwareRelease`. Hardware keys (Keystore) aren't built
-   yet: until they are, `HardwarePhoneOpener` refuses to open a phone and
-   says so on the set-up screen (K150). It has no default relay.
+   A release APK is `hardwareRelease`. Its `HardwarePhoneOpener` opens the
+   phone with Keystore keys under `KeyPolicy.RELEASE` (ADR 0060; until that
+   work was merged it refused to open one). It has no default relay.
 2. **Two sets of bindings**, both written by `scripts/build-android.sh`:
    `core/target/kotlin-release` from `firl-ffi` without `dev`, and
    `core/target/kotlin` from the dev one (also the FFI tests'). `:core-bridge`
@@ -43,8 +43,9 @@ Three things stood in the way:
    is in `src/dev`; `src/hardware` has an empty one.
 4. **`scripts/check-release-apk.sh`** runs in CI on the release APK, with the
    dev APK to prove each marker is still found there: no dev-only call or
-   test-relay address in `libfirl_ffi.so`, no software signer; in the code no
-   dev opener, dev bindings or code screen; in the merged manifest backups
+   test-relay address in `libfirl_ffi.so`, no software signer, but the
+   hardware-key constructor `open`; in the code no dev opener, dev bindings
+   or code screen, but the release opener; in the merged manifest backups
    off, data-extraction rules set, not debuggable.
 5. **`FLAG_SECURE`** on every activity's window (also libraries' ones; Compose
    dialogs and menus inherit it), set by `SecureScreens` from `FirlApp`.
@@ -82,8 +83,9 @@ Three things stood in the way:
 - Bad / costs: `scripts/build-android.sh` builds the core twice for phones
   (`FIRL_ANDROID_FLAVOURS=dev` builds one); `:feature-meet` runs its tests per
   flavour; manual and phone tests of `FLAG_SECURE` need a release build.
-- Follow-up: hardware keys open a phone in `hardware` (K150, roadmap 3.1);
-  attestation lets it finish a meeting (K90); a release key (K151); R8 (K152).
+- Follow-up: done since: hardware keys open a phone in `hardware`, and
+  attestation lets it finish a meeting (ADR 0060, K90). Still: a release key
+  (K151); R8 (K152).
 
 ## Affected modules, flows and docs
 - Modules: `:app`, `:core-bridge`, `:domain`, `:feature-meet`, `:testing`,

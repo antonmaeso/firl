@@ -32,6 +32,8 @@ data class YouState(
     /** Light, dark, or as the phone is set. */
     val appearance: Appearance = Appearance.SYSTEM,
     val problem: String? = null,
+    /** Where this phone's key lives and whether its attestation passes (ADR 0060). */
+    val key: String? = null,
 )
 
 /** About this phone's owner; read again whenever anything changes. */
@@ -64,6 +66,7 @@ class YouViewModel(
                 Triple(messenger.me().firstName, messenger.contacts().size, settings.relayUrl?.ifEmpty { null })
             }
             state.value.copy(
+                key = messenger.keyProtection().forPeople(),
                 name = name,
                 met = met,
                 relay = chosen ?: session.defaultRelay,

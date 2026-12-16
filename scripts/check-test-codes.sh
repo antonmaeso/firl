@@ -30,6 +30,7 @@ cargo build --release -p firl-ffi
 # relays' host names: iroh's own list of n0's relays is data in every
 # library that sets a relay (`RelayMode::relay_map`), never used, since
 # firl-net-iroh only ever passes its own relay or none.
+release_open='fn_constructor_firlnode_open([^a-z_]|$)'
 dev_only='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay|SoftwareSigner'
 found=0
 for lib in "$target/release/libfirl_ffi.so" "$target/release/libfirl_ffi.dylib"; do
@@ -39,6 +40,8 @@ for lib in "$target/release/libfirl_ffi.so" "$target/release/libfirl_ffi.dylib";
     echo "✗ $lib contains dev-only calls, test relays or the software signer"; exit 1
   fi
   grep -qa "create_chat" "$lib" || { echo "✗ $lib: can't find its calls, so this check is blind"; exit 1; }
+  # Its one way to open a phone: with a hardware key (ADR 0060).
+  grep -qaE "$release_open" "$lib" || { echo "✗ $lib has no hardware-key constructor (open)"; exit 1; }
 done
 [ "$found" = 1 ] || { echo "✗ no release libfirl_ffi in $target/release, so this check is blind"; exit 1; }
 echo "✓ release builds have no hour-long test codes and no dev-only calls"

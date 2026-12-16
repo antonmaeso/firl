@@ -7,16 +7,33 @@ use firl_types::{PublicKey, Signature};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The phone's identity key, through its signer.
+/// The phone's identity key, through its signer, and the proof that the
+/// key lives in secure hardware (shown at meetings, ADR 0060).
 #[derive(Clone)]
 pub struct Identity {
     signer: Arc<dyn DeviceSigner>,
+    attestation: Arc<[u8]>,
 }
 
 impl Identity {
-    /// An identity backed by `signer`.
+    /// An identity backed by `signer`, with no attestation (dev phones with
+    /// software keys).
     pub fn new(signer: Arc<dyn DeviceSigner>) -> Self {
-        Identity { signer }
+        Identity::attested(signer, Vec::new())
+    }
+
+    /// An identity backed by `signer` whose key `attestation` vouches for
+    /// (`firl_attest`'s format).
+    pub fn attested(signer: Arc<dyn DeviceSigner>, attestation: Vec<u8>) -> Self {
+        Identity {
+            signer,
+            attestation: attestation.into(),
+        }
+    }
+
+    /// The key's attestation (empty if none).
+    pub fn attestation(&self) -> &[u8] {
+        &self.attestation
     }
 
     /// The public key: how everyone else knows this phone.

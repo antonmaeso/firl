@@ -7,6 +7,8 @@ import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.Chat as CoreChat
+import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
+import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
 import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Message as CoreMessage
@@ -27,6 +29,8 @@ class FirlMessenger(private val node: FirlNodeInterface, devCodes: DevCodeCalls?
     override val changes: Flow<Change> = events.events.map { it.toChange() }
 
     override fun me(): Person = node.me().toDomain()
+
+    override fun keyProtection(): KeyProtection = node.keyProtection().toDomain()
 
     override fun contacts(): List<Person> = node.contacts().map { it.toDomain() }
 
@@ -178,3 +182,15 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
     is Event.MeetingChanged -> Change.MeetingChanged
 }
+
+/** The core's report on the key, as the screens show it. */
+internal fun CoreKeyProtection.toDomain(): KeyProtection = KeyProtection(
+    place = when {
+        software -> KeyPlace.SOFTWARE
+        level == CoreKeyLevel.STRONG_BOX -> KeyPlace.STRONGBOX
+        level == CoreKeyLevel.TRUSTED_ENVIRONMENT -> KeyPlace.SECURE_AREA
+        else -> KeyPlace.UNPROVEN
+    },
+    attested = attested,
+    problem = problem,
+)

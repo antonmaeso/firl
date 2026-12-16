@@ -1,7 +1,10 @@
 //! Two phones on this computer, used the way the app will (real network
 //! connections, no relay).
 
-use firl_ffi::{Event, EventListener, FirlError, FirlNode, MeetingState, Person, What};
+use firl_ffi::{
+    Event, EventListener, FirlError, FirlNode, HardwareKey, KeyError, KeyLevel, MeetingState,
+    Person, What,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -473,4 +476,103 @@ async fn not_them_keeps_nothing() {
         a.node.touched(vec![1, 2, 3]).await,
         Err(FirlError::MeetingFailed { .. })
     ));
+}
+
+/// The app's hardware key, in software: DER signatures as Android gives.
+struct SoftKey(p256::ecdsa::SigningKey);
+
+impl HardwareKey for SoftKey {
+    fn public_key(&self) -> Vec<u8> {
+        self.0
+            .verifying_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .to_vec()
+    }
+
+    fn attestation_chain(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
+    fn sign(&self, message: Vec<u8>) -> Result<Vec<u8>, KeyError> {
+        use p256::ecdsa::signature::Signer;
+        let sig: p256::ecdsa::Signature = self.0.sign(&message);
+        Ok(sig.to_der().as_bytes().to_vec())
+    }
+}
+
+async fn open_hardware(
+    dir: &tempfile::TempDir,
+    key: &Arc<SoftKey>,
+) -> Result<Arc<FirlNode>, FirlError> {
+    let folder = dir.path().to_str().unwrap().to_string();
+    FirlNode::open(folder, key.clone(), vec![5; 32], None, false).await
+}
+
+/// ADR 0060: a phone opened with the app's key (a dev build: no
+/// attestation needed) meets a dev phone, chats and opens again as itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_with_the_apps_key_meets_chats_and_reopens() {
+    let key = Arc::new(SoftKey(
+        p256::ecdsa::SigningKey::from_slice(&[3; 32]).unwrap(),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let node = open_hardware(&dir, &key).await.unwrap();
+    let me = node.me().id;
+    let protection = node.key_protection();
+    assert!(!protection.attested && !protection.software);
+    assert_eq!(protection.level, KeyLevel::Unproven);
+    assert_eq!(protection.problem.as_deref(), Some("no attestation"));
+    let log = Arc::new(Log::default());
+    node.start(log.clone());
+    let hw = Phone { node, log, dir };
+    let other = phone().await;
+    let met = meet(&hw, &other).await;
+    assert_eq!(met.id, other.node.me().id);
+    let chat = hw
+        .node
+        .create_chat("hw".into(), vec![met.id])
+        .await
+        .unwrap();
+    hw.node.send(chat.id, "signed in hardware".into()).unwrap();
+    let got = other
+        .log
+        .wait("message", |e| match e {
+            Event::MessageReceived { message, .. } => message.text.clone(),
+            _ => None,
+        })
+        .await;
+    assert_eq!(got, "signed in hardware");
+    hw.node.stop().await;
+    drop(hw.node);
+    let again = open_hardware(&hw.dir, &key).await.unwrap();
+    assert_eq!(again.me().id, me);
+    assert_eq!(again.contacts().len(), 1);
+    again.stop().await;
+}
+
+/// Wrong input from the app is an error, never a crash.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_key_or_storage_key_cannot_start() {
+    let key = Arc::new(SoftKey(
+        p256::ecdsa::SigningKey::from_slice(&[3; 32]).unwrap(),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().to_str().unwrap().to_string();
+    let short = FirlNode::open(folder.clone(), key.clone(), vec![5; 31], None, false).await;
+    assert!(matches!(short, Err(FirlError::CannotStart { .. })));
+    struct NotAKey;
+    impl HardwareKey for NotAKey {
+        fn public_key(&self) -> Vec<u8> {
+            vec![4; 65]
+        }
+        fn attestation_chain(&self) -> Vec<Vec<u8>> {
+            Vec::new()
+        }
+        fn sign(&self, _: Vec<u8>) -> Result<Vec<u8>, KeyError> {
+            Err(KeyError::Unavailable)
+        }
+    }
+    let bad = FirlNode::open(folder, Arc::new(NotAKey), vec![5; 32], None, false).await;
+    assert!(matches!(bad, Err(FirlError::CannotStart { .. })));
 }
