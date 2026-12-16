@@ -4,11 +4,12 @@
 //! so two phones asking each other at once can't deadlock. Every command
 //! saves before its packets leave (see [`crate::node`]).
 
+use crate::identity::random_bytes;
 use crate::meeting::{MeetStep, MeetingView};
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
 use crate::waiting_chat::WaitProblem;
-use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport, WakeError, WakeSender};
+use firl_ports::{Address, BoxFuture, Directory, Inbound, Slot, Transport, WakeError, WakeSender};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame, ProofSet};
 use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
@@ -116,6 +117,8 @@ pub struct Driver<T: Transport> {
     looked_up: Mutex<BTreeMap<PublicKey, u64>>,
     /// When this phone's moved card was last published.
     published: Mutex<Option<u64>>,
+    /// When the vouched cards were last published (ADR 0063).
+    vouched_published: Mutex<Option<u64>>,
     /// When each waiting chat is due another try (ADR 0064). Not saved: a
     /// restarted phone tries them all at once.
     waiting_chats: Mutex<BTreeMap<u64, (u64, u64)>>,
@@ -190,6 +193,7 @@ impl<T: Transport> Driver<T> {
             directory: Mutex::new(None),
             looked_up: Mutex::new(BTreeMap::new()),
             published: Mutex::new(None),
+            vouched_published: Mutex::new(None),
             waiting_chats: Mutex::new(BTreeMap::new()),
         }
     }
@@ -270,6 +274,114 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// The owner says `new`, met just now, is the new phone of contact
+    /// `lost` (Three Amigos recovery, ADR 0063): `new` gets `lost`'s
+    /// recovery cert and may then ask this phone to vouch.
+    pub async fn vouch_for(&self, new: PublicKey, lost: PublicKey) -> Result<(), NodeError> {
+        let now = self.now();
+        let packet = self.node().vouch_for(new, lost, now)?;
+        match self.ask(new, packet).await {
+            Some(Packet::Ack) => Ok(()),
+            Some(_) => Err(NodeError::Recovery("their phone refused")),
+            None => Err(NodeError::Recovery("their phone can't be reached")),
+        }
+    }
+
+    /// On the new phone: the lost key's friends who will vouch
+    /// ([`Node::choose_vouchers`]); those met are asked at once.
+    pub async fn choose_vouchers(&self, vouchers: &[PublicKey]) -> Result<(), NodeError> {
+        let now = self.now();
+        self.node().choose_vouchers(vouchers, now)?;
+        self.ask_vouches().await;
+        Ok(())
+    }
+
+    /// On the new phone: asks the chosen vouchers met so far to sign. Once
+    /// all did, sends each the complete rotation and leaves it in the
+    /// directory. Call it after meeting one of them.
+    pub async fn ask_vouches(&self) {
+        let asks = self.node().vouches_to_ask();
+        for (friend, ask) in asks {
+            let Some(answer) = self.ask(friend, ask).await else {
+                continue;
+            };
+            let now = self.now();
+            let done = self.node().on_vouch(friend, answer, now);
+            if let Ok(Some((rotation, vouchers))) = done {
+                for v in vouchers {
+                    let _ = self.ask(v, Packet::Vouched(rotation.clone())).await;
+                }
+                self.publish_vouched(true).await;
+            }
+        }
+    }
+
+    async fn publish_vouched(&self, force: bool) {
+        let now = self.now();
+        let due = force
+            || lock(&self.vouched_published)
+                .is_none_or(|t| now >= t + crate::vouch::LOOKUP_EVERY_SECS);
+        let Some(dir) = self.dir() else { return };
+        if !due {
+            return;
+        }
+        let cards = self.node().vouched_cards(now);
+        if cards.is_empty() {
+            return;
+        }
+        let mut all = true;
+        for (slot, value) in cards {
+            all &= dir.publish(slot, value).await.is_ok();
+        }
+        if all {
+            *lock(&self.vouched_published) = Some(now);
+        }
+    }
+
+    /// Looks for contacts silent for days in their vouched slots (ADR
+    /// 0063), with one random slot looked up alongside each, and follows a
+    /// move that counts.
+    async fn vouched_lookups(&self, dir: &Arc<dyn Directory>) {
+        let now = self.now();
+        let due = self.node().vouch_lookups(now);
+        for (lost, slots) in due {
+            let mut found = Vec::new();
+            for slot in slots {
+                let decoy: Slot = random_bytes();
+                let _ = dir.lookup(decoy).await;
+                if let Ok(values) = dir.lookup(slot).await {
+                    found.push((slot, values));
+                }
+            }
+            let now = self.now();
+            let Some(new) = self.node().on_vouched_lookup(lost, &found, now) else {
+                continue;
+            };
+            let own_slot = crate::directory::slot(crate::directory::Kind::Own, &new);
+            let Ok(values) = dir.lookup(own_slot).await else {
+                continue;
+            };
+            let Some((their_endpoint, handover)) = self.node().on_vouched_card(lost, &values)
+            else {
+                continue;
+            };
+            let own = self.node().own_card();
+            if let Some((slot, value)) = own {
+                let _ = dir.publish(slot, value).await;
+            }
+            let Some(answer) = self.exchange(&their_endpoint, handover).await else {
+                continue;
+            };
+            let now = self.now();
+            let done = self.node().on_vouched_answer(lost, answer, now);
+            if let Ok(out) = done {
+                lock(&self.retries).remove(&lost);
+                lock(&self.looked_up).remove(&lost);
+                self.flush(out).await;
+            }
+        }
+    }
+
     /// The directory's part of background work (ADR 0047); call it every
     /// minute or so, apart from [`Driver::step`]:
     /// - a recovered phone republishes its moved card while the recovery is
@@ -281,6 +393,8 @@ impl<T: Transport> Driver<T> {
     pub async fn directory_round(&self, all: bool) {
         let Some(dir) = self.dir() else { return };
         self.publish_moved(false).await;
+        self.publish_vouched(false).await;
+        self.vouched_lookups(&dir).await;
         let waiting = self.node().waiting();
         for (who, slot) in waiting {
             let Ok(values) = dir.lookup(slot).await else {
@@ -633,6 +747,7 @@ impl<T: Transport> Driver<T> {
         *lock(&self.queue_backoff) = Backoff::default();
         self.send_queued().await;
         self.give_recovery_cert().await;
+        self.ask_vouches().await;
         let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
         {
             let node = self.node();

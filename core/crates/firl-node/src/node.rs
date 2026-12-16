@@ -275,6 +275,14 @@ pub struct Node {
     pub(crate) contact_recovery_next: BTreeMap<PublicKey, (RecoveryCert, u64)>,
     /// Contacts not yet handed this phone's latest recovery cert (ADR 0063).
     pub(crate) cert_owed: BTreeSet<PublicKey>,
+    /// Three Amigos recovery, saved (ADR 0063).
+    pub(crate) amigos: crate::vouch::Amigos,
+    /// As a friend: new phones met whose owner said whose they are (new →
+    /// lost key). In memory: a restart needs another word from the owner.
+    pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
+    /// As a contact: a vouched move found (lost key → its rotation), until
+    /// the new phone answers.
+    pub(crate) vouch_found: BTreeMap<PublicKey, firl_protocol::records::KeyRotation>,
     /// Contacts' moves from old keys, to carry into new groups.
     pub(crate) contact_moves: BTreeMap<PublicKey, Vec<CarriedMove>>,
     /// People who handed this recovered phone its old key, until their
@@ -339,6 +347,9 @@ impl Node {
             contact_recovery: BTreeMap::new(),
             contact_recovery_next: BTreeMap::new(),
             cert_owed: BTreeSet::new(),
+            amigos: crate::vouch::Amigos::default(),
+            vouch_open: BTreeMap::new(),
+            vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
@@ -638,6 +649,7 @@ impl Node {
         if !contact && (!self.knows(from) || matches!(packet, Packet::ProofsAsk { .. })) {
             return Ok((Packet::Refused, out));
         }
+        self.heard_from(from, now);
         let answer = match packet {
             Packet::Direct(d) if d.from == from => {
                 let mut c = Changes::default();
@@ -691,6 +703,10 @@ impl Node {
                 Packet::Ack
             }
             Packet::ProofsAsk { members } => Packet::Proofs(self.proofs_for(&members)),
+            // Three Amigos recovery (ADR 0063), between people who met.
+            Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
+            Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
+            Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             _ => Packet::Refused,
         };
         Ok((answer, out))

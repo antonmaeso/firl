@@ -36,6 +36,7 @@ pub mod replica;
 mod unfriend;
 mod unread;
 mod unsent;
+pub mod vouch;
 pub mod waiting_chat;
 mod wake;
 pub mod watch;
@@ -58,6 +59,7 @@ pub use persist::LoadError;
 pub use recovery::{check_recovery_words, WordsCheck};
 pub use unread::Summary;
 pub use unsent::Unsent;
+pub use vouch::LostKey;
 /// The transport a host phone uses.
 #[cfg(feature = "host")]
 pub type IrohNetHandle = firl_net_iroh::IrohNet;
