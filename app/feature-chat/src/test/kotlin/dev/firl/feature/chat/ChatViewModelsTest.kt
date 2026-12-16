@@ -148,4 +148,12 @@ class ChatViewModelsTest {
         runCurrent()
         assertEquals(listOf("hi"), model.ui.value.messages.map { it.text })
     }
+
+    /** K63: the field stops where the core would refuse. */
+    @Test
+    fun theDraftStopsAtTheLongestMessage() = runTest(main.dispatcher) {
+        val model = ChatViewModel(phoneWithAChat(), "c1", main.dispatcher)
+        model.draftChanged("a".repeat(MAX_MESSAGE_LENGTH + 5))
+        assertEquals(MAX_MESSAGE_LENGTH, model.ui.value.draft.length)
+    }
 }

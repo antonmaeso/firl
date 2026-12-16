@@ -50,7 +50,7 @@ threads to the end, even if the coroutine is cancelled).
 | `createChat(name, contactIds)` → `Chat` | N | `NotFound`, `NotAllowed`, `OutOfReach`, `CatchingUp`, `Failed` | all |
 | `addMember(chatId, contactId)` | N | same as `createChat` | all |
 | `leaveChat(chatId)` | C | `NotFound`, `NotAllowed`, `Failed` | all |
-| `send(chatId, text)` (queues, ADR 0042) | C | `NotFound`, `NotAllowed`, `Failed` | all |
+| `send(chatId, text)` (queues, ADR 0042; at most 10,000 characters, K63) | C | `NotFound`, `NotAllowed` (also: too long), `Failed` | all |
 | `discardUnsent(chatId, messageId)` | C | `NotFound`, `Failed` | all |
 | `start(listener)` | returns at once; starts background work | none | all |
 | `catchUp()` | N | `Failed` | all |

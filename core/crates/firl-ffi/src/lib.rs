@@ -163,7 +163,7 @@ impl From<NodeError> for FirlError {
     fn from(e: NodeError) -> Self {
         let reason = e.to_string();
         match e {
-            NodeError::Compose(_) => FirlError::NotAllowed { reason },
+            NodeError::Compose(_) | NodeError::TooLong => FirlError::NotAllowed { reason },
             NodeError::UnknownGroup | NodeError::NotAContact => FirlError::NotFound,
             NodeError::Meet(why) => FirlError::MeetingFailed { reason: why.into() },
             NodeError::Behind => FirlError::CatchingUp,
@@ -1065,7 +1065,8 @@ impl FirlNode {
     ///
     /// Local command: writes the database on the caller's thread, then
     /// sending starts on this library's threads. Errors (nothing is kept):
-    /// `NotFound`, `NotAllowed` (e.g. left the chat), `Failed`. A refusal
+    /// `NotFound`, `NotAllowed` (e.g. left the chat, or longer than 10,000
+    /// characters: K63), `Failed`. A refusal
     /// found later shows as [`Unsent::Refused`].
     pub fn send(&self, chat_id: String, text: String) -> Result<(), FirlError> {
         let group = self.group(&chat_id)?;

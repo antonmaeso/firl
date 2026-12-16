@@ -2233,3 +2233,53 @@ fn a_removed_contact_is_never_woken() {
     assert!(!block_on(sim.d(0).wake(sim.id(1))));
     assert!(server.pushed().is_empty());
 }
+
+// ---------- K63: how long a message or a chat name can be ----------
+
+/// K63: any length was kept, but a frame holds at most 1 MiB: a huge
+/// message would be kept and never travel. Longer than the limit is
+/// refused at once, and nothing is kept.
+#[test]
+fn a_message_longer_than_the_limit_is_refused_k63() {
+    use firl_node::MAX_MESSAGE_CHARS;
+    let (sim, g) = group_of_three();
+    let longest = "é".repeat(MAX_MESSAGE_CHARS);
+    sim.d(0).queue(g, &longest).unwrap();
+    let too_long = "a".repeat(MAX_MESSAGE_CHARS + 1);
+    assert_eq!(
+        sim.d(0).queue(g, &too_long),
+        Err(firl_node::NodeError::TooLong)
+    );
+    assert_eq!(
+        block_on(sim.d(0).send(g, &too_long)),
+        Err(firl_node::NodeError::TooLong)
+    );
+    assert_eq!(
+        sim.d(0).node().unsent(g).len(),
+        1,
+        "only the longest that fits"
+    );
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec![longest], "and it travels");
+}
+
+/// A chat's name is one visible line of at most `MAX_NAME_CHARS`, like a
+/// contact's name.
+#[test]
+fn a_chat_name_is_kept_short_and_on_one_line_k63() {
+    let sim = Sim::new(2);
+    sim.meet(0, 1);
+    sim.settle();
+    let long = format!("Allot\u{202E}ment\n{}", "x".repeat(100));
+    let g = block_on(sim.d(0).create_group(&long, &[sim.id(1)])).unwrap();
+    let name = sim
+        .d(0)
+        .node()
+        .group(g)
+        .unwrap()
+        .name()
+        .unwrap()
+        .to_string();
+    assert_eq!(name.chars().count(), firl_node::MAX_NAME_CHARS);
+    assert!(name.starts_with("Allotment x"), "{name}");
+}

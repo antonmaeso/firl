@@ -87,6 +87,20 @@ pub enum NodeError {
     BadToken,
     /// A recovery step failed (see the message; ADR 0047).
     Recovery(&'static str),
+    /// The message is longer than [`MAX_MESSAGE_CHARS`] (K63).
+    TooLong,
+}
+
+/// The longest chat message, in characters (K63). Even at 4 bytes each it
+/// travels in one network frame, with room to spare.
+pub const MAX_MESSAGE_CHARS: usize = 10_000;
+
+/// Refuses a message longer than [`MAX_MESSAGE_CHARS`].
+pub(crate) fn check_length(text: &str) -> Result<(), NodeError> {
+    match text.chars().nth(MAX_MESSAGE_CHARS) {
+        Some(_) => Err(NodeError::TooLong),
+        None => Ok(()),
+    }
 }
 
 impl From<firl_ports::StoreError> for NodeError {
@@ -114,6 +128,7 @@ impl std::fmt::Display for NodeError {
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
             NodeError::BadToken => f.write_str("not a push address or wake-up token"),
             NodeError::Recovery(why) => write!(f, "recovery: {why}"),
+            NodeError::TooLong => write!(f, "too long: at most {MAX_MESSAGE_CHARS} characters"),
         }
     }
 }
@@ -709,7 +724,8 @@ impl Node {
         }
         proofs.push(self.own_proofs(members));
         let all = merge(proofs);
-        let (group, env) = replica::create(&self.identity, name, members.to_vec(), all, now)?;
+        let name = crate::names::clean(name);
+        let (group, env) = replica::create(&self.identity, &name, members.to_vec(), all, now)?;
         let id = group.id();
         self.groups.insert(id, group);
         self.own_seq.insert(id, 1);
@@ -828,6 +844,7 @@ impl Node {
         now: u64,
         extra: Changes,
     ) -> Result<Outgoing, NodeError> {
+        check_length(text)?;
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         if !g.is_active(self.id()) {
             return Err(NodeError::Compose(ComposeError::Rules(
