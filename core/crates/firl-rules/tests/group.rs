@@ -8,6 +8,7 @@ use firl_protocol::records::{
 };
 use firl_protocol::ProtocolVersion;
 use firl_rules::{Group, Outcome, Reject, Status};
+use std::collections::BTreeSet;
 
 fn keys() -> (Key, Key, Key, Key) {
     (Key::new(1), Key::new(2), Key::new(3), Key::new(4))
@@ -287,14 +288,10 @@ fn settled_add_then_stale_unfriend(with_b_ack: bool) -> (Group, [Key; 4]) {
         group
             .insert(msg(&b, g, 1, &[(&a, 1), (&c, 1)], 4, Body::Seen))
             .unwrap();
-        // Stored either way. Whether the stale message itself is applied
-        // or cut off depends on where the entry ids put it among the
-        // concurrent messages: its effect (a leaves at the add) is the same
-        // (K31).
-        match group.insert(stale) {
-            Ok(()) | Err(Reject::Removed { .. }) => {}
-            Err(e) => panic!("{e:?}"),
-        }
+        // Its effect (a leaves at the add) is applied right after the add,
+        // and the stale message itself is applied too, wherever the entry
+        // ids put it among the concurrent messages (K31, ADR 0049).
+        group.insert(stale).unwrap();
     } else {
         group.insert(stale).unwrap();
         // b's first message after the add has also seen the unfriend.
@@ -312,6 +309,61 @@ fn a_stale_unfriend_cannot_undo_an_add_everyone_acknowledged() {
     assert!(group.is_active(d.pk));
     // The unfriend still has its forward effect: the unfriender leaves.
     assert_eq!(group.status(a.pk), Some(Status::Left));
+}
+
+#[test]
+fn an_excused_revocation_is_never_void_by_its_own_effect_k31() {
+    // K31 (ADR 0049): whichever way the entry ids order the stale unfriend
+    // and the add, the unfriend is applied (its effect ran at the add), not
+    // void because its author had already left by that very effect.
+    let (a, b, c, d) = keys();
+    let mut orders = BTreeSet::new();
+    for at in 100..140 {
+        let (g, create) = create(&a, &[&a, &b, &c], "Pizza");
+        let add = Body::Add {
+            member: d.pk,
+            certs: vec![met(&d, &a, 1), met(&d, &b, 1), met(&d, &c, 1)],
+            guardians: vec![],
+            approvals: vec![],
+            recovery: vec![],
+            moves: Vec::new(),
+        };
+        let unfriend = ContactRevocation::sign(a.pk, d.pk, at, a.signer()).unwrap();
+        let stale = msg(
+            &a,
+            g,
+            2,
+            &[],
+            at,
+            Body::Revoke(GroupRevocation::Contact(unfriend)),
+        );
+        let mut group = Group::new(g);
+        group.insert(create).unwrap();
+        group.insert(msg(&c, g, 1, &[(&a, 1)], 2, add)).unwrap();
+        group
+            .insert(msg(&d, g, 1, &[(&a, 1), (&c, 1)], 3, Body::Seen))
+            .unwrap();
+        group
+            .insert(msg(&b, g, 1, &[(&a, 1), (&c, 1)], 4, Body::Seen))
+            .unwrap();
+        assert_eq!(group.insert(stale), Ok(()), "dated {at}");
+        assert_eq!(
+            group.outcome(a.pk, 2),
+            Some(&Outcome::Applied),
+            "dated {at}"
+        );
+        assert!(group.is_active(d.pk));
+        assert_eq!(group.status(a.pk), Some(Status::Left));
+        assert!(group.matches_full_replay());
+        let order = group.order();
+        let pos = |k| order.iter().position(|x| *x == k).unwrap();
+        // The add always comes first among the concurrent messages here;
+        // the stale unfriend lands either among the acknowledgements or last.
+        assert!(pos((c.pk, 1)) < pos((a.pk, 2)));
+        orders.insert(pos((a.pk, 2)) == order.len() - 1);
+    }
+    // Both places were tried.
+    assert_eq!(orders.len(), 2);
 }
 
 #[test]
@@ -467,4 +519,63 @@ fn a_backwards_range_is_empty() {
     assert_eq!(group.range(a.pk, 1, 1).len(), 1);
     assert!(group.range(a.pk, 2, 1).is_empty());
     assert!(group.range(a.pk, u64::MAX, 0).is_empty());
+}
+
+/// K7 (ADR 0053): racing removal votes whose cut-offs undo each other.
+/// a, p and y vote q out; y's vote completes it. a and z vote y out; z's
+/// vote, which hadn't seen y's, completes it only once q is gone. With y's
+/// vote applied, q is out and z's vote removes y, which cuts off y's vote;
+/// without it, q stays and z's vote removes nobody, so y's vote counts
+/// again: no set of cut-offs is stable. Returns the group, or `None` when
+/// the entry ids put z's vote first (then it simply removes nobody).
+fn racing_votes(z_at: u64) -> Option<(Group, [Key; 5])> {
+    let [a, y, z, q, p] = [1, 2, 3, 4, 5].map(Key::new);
+    let (g, create) = create(&a, &[&a, &y, &z, &q, &p], "Pizza");
+    let vote = |by: &Key, target: &Key, at: u64| {
+        Body::Vote(RemovalVote::sign(g, by.pk, target.pk, at, by.signer()).unwrap())
+    };
+    let msgs = vec![
+        create,
+        msg(&a, g, 2, &[], 10, vote(&a, &q, 10)),
+        msg(&a, g, 3, &[], 11, vote(&a, &y, 11)),
+        msg(&p, g, 1, &[(&a, 1)], 12, vote(&p, &q, 12)),
+        msg(&y, g, 1, &[(&a, 3), (&p, 1)], 13, vote(&y, &q, 13)),
+        msg(&z, g, 1, &[(&a, 3)], z_at, vote(&z, &y, z_at)),
+    ];
+    let mut group = Group::new(g);
+    for m in &msgs {
+        let _ = group.insert(m.clone());
+    }
+    let order = group.order();
+    let pos = |k| order.iter().position(|x| *x == k).unwrap();
+    (pos((y.pk, 1)) < pos((z.pk, 1))).then_some((group, [a, y, z, q, p]))
+}
+
+#[test]
+fn racing_removals_that_undo_each_other_stop_at_the_round_bound_k7() {
+    let (group, [a, y, z, q, p]) = (20..60)
+        .find_map(racing_votes)
+        .expect("some date puts y's vote first");
+    // There is no fixed point: the replay stops at the bound and keeps
+    // every cut-off it found (ADR 0022, ADR 0053). Deterministic, so every
+    // phone agrees; but y's vote is void although y stays a member: more
+    // was cut off than a fixed point would need (K7).
+    assert_eq!(group.most_replay_rounds(), firl_rules::REPLAY_ROUNDS + 1);
+    assert!(matches!(
+        group.outcome(y.pk, 1),
+        Some(Outcome::Void(Reject::Removed { .. }))
+    ));
+    for k in [&a, &y, &z, &q, &p] {
+        assert!(group.is_active(k.pk));
+    }
+    assert!(group.matches_full_replay());
+    // The same messages in the opposite order give the same outcomes.
+    let mut again = Group::new(group.id());
+    let mut all: Vec<_> = group.envelopes().cloned().collect();
+    all.reverse();
+    for m in all {
+        let _ = again.insert(m);
+    }
+    assert_eq!(again.outcomes_in_order(), group.outcomes_in_order());
+    assert_eq!(again.active_members(), group.active_members());
 }

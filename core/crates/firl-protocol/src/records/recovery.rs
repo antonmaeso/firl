@@ -24,7 +24,8 @@ pub struct RecoveryBody {
     /// The recovery public key (from the printed words / QR), if set up.
     pub recovery: Option<PublicKey>,
     /// Chosen recovery friends, strictly increasing; empty, or at least
-    /// [`MIN_RECOVERY_FRIENDS`] (any 3 of them can move the key, after 48 h).
+    /// [`MIN_RECOVERY_FRIENDS`] (a majority of them, at least 3, can move
+    /// the key after 48 h: `recovery_friends_needed`, ADR 0050).
     pub friends: Vec<PublicKey>,
     /// When (unix seconds).
     pub created_at: u64,

@@ -37,9 +37,9 @@
 use crate::policy::{standard_policies, Context};
 use crate::reject::Reject;
 use firl_protocol::records::{
-    Approval, ApprovalRevocation, Authority, Body, CarriedMove, ContactRevocation, Envelope,
-    GroupId, GroupRevocation, GuardianCert, GuardianshipEnd, KeyChange, KeyChangeCancel, MetCert,
-    RecoveryCert, RemovalVote, Sealed,
+    recovery_friends_needed, Approval, ApprovalRevocation, Authority, Body, CarriedMove,
+    ContactRevocation, Envelope, GroupId, GroupRevocation, GuardianCert, GuardianshipEnd,
+    KeyChange, KeyChangeCancel, MetCert, RecoveryCert, RemovalVote, Sealed,
 };
 use firl_protocol::to_frame;
 use firl_types::PublicKey;
@@ -93,6 +93,8 @@ pub struct Group {
     state: State,
     /// How many times the whole log was replayed (for tests and audits).
     full_replays: u64,
+    /// The most rounds any of those replays took (K7).
+    most_rounds: usize,
 }
 
 /// What the replay reads from the whole log, independent of outcomes.
@@ -130,6 +132,11 @@ struct State {
     pools: Pools,
     /// The cut-offs the state was computed with.
     cutoffs: BTreeSet<Cutoff>,
+    /// Revocations whose effect already ran right after an action that was
+    /// final for them (ADR 0022). When the revocation's own turn comes it
+    /// is applied without running again, never void by its own effect
+    /// (K31, ADR 0049).
+    excused: BTreeSet<Key>,
     /// The round at which the last full replay's cut-offs were stable, or
     /// `None` if it stopped at the bound (ADR 0022). Appending on top is
     /// exact only when a full replay would also have stabilised: within one
@@ -148,8 +155,14 @@ impl State {
     }
 }
 
-/// Above this many rounds the replay stops looking for stable cut-offs.
-const ROUNDS: usize = 8;
+/// Above this many rounds the replay stops looking for stable cut-offs and
+/// keeps every cut-off found so far. Part of the rules: every phone stops at
+/// the same round, so they agree either way (ADR 0022, K7, ADR 0053). Racing
+/// removals whose cut-offs undo each other never become stable and stop
+/// here; other histories need a few rounds. The simulator runs record the
+/// most any run used ([`Group::most_replay_rounds`]).
+pub const REPLAY_ROUNDS: usize = 8;
+const ROUNDS: usize = REPLAY_ROUNDS;
 
 impl Group {
     /// An empty copy of group `group`, filled by inserting its messages.
@@ -166,6 +179,7 @@ impl Group {
                 ..State::default()
             },
             full_replays: 0,
+            most_rounds: 0,
         }
     }
 
@@ -296,6 +310,8 @@ impl Group {
     pub fn replay_from_scratch(&mut self) {
         (self.derived, self.state) = replay(self.group, &self.log, &self.checked);
         self.full_replays += 1;
+        let rounds = self.state.rounds.unwrap_or(ROUNDS + 1);
+        self.most_rounds = self.most_rounds.max(rounds);
     }
 
     /// Does the current state equal a full replay of the log from scratch?
@@ -311,6 +327,13 @@ impl Group {
     /// benchmarks: in-order delivery should rarely need one).
     pub fn full_replays(&self) -> u64 {
         self.full_replays
+    }
+
+    /// The most rounds any full replay of this copy needed to find stable
+    /// cut-offs (0 if it never replayed). [`REPLAY_ROUNDS`]` + 1` means one
+    /// stopped at the bound (K7, ADR 0053).
+    pub fn most_replay_rounds(&self) -> usize {
+        self.most_rounds
     }
 
     fn is_ready(&self, e: &Envelope) -> bool {
@@ -1196,7 +1219,9 @@ impl<'a> Replay<'a> {
         for rk in excused {
             if let Some((_, r)) = self.revs.iter().find(|(k, _)| k == rk) {
                 // Only effects; a non-guardian's record has none.
-                let _ = self.revoke(st, found, *rk, r);
+                if self.revoke(st, found, *rk, r).is_ok() {
+                    st.excused.insert(*rk);
+                }
             }
         }
     }
@@ -1264,6 +1289,12 @@ impl<'a> Replay<'a> {
         }
         if let Some(r) = self.record_error(k) {
             return Err(r.clone());
+        }
+        // Its effect already ran at the action it raced (K31, ADR 0049):
+        // its author may have left by that very effect, which mustn't make
+        // the revocation itself void.
+        if st.excused.contains(&k) {
+            return Ok(());
         }
         let own_move = matches!(
             &e.body,
@@ -1348,6 +1379,11 @@ impl<'a> Replay<'a> {
             Authority::Friends(ks) => {
                 let chosen = cert.map(|c| &c.friends);
                 if !chosen.is_some_and(|f| ks.iter().all(|k| f.contains(k))) {
+                    return Err(Reject::NoAuthority);
+                }
+                // A majority of the chosen friends, at least 3 (K70,
+                // ADR 0050). `ks` is sorted and distinct (the record's shape).
+                if chosen.is_some_and(|f| ks.len() < recovery_friends_needed(f.len())) {
                     return Err(Reject::NoAuthority);
                 }
                 if sent_at < effective_at {

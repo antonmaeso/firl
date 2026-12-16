@@ -97,3 +97,21 @@ fn found_by_fuzzing_backwards_fetch_and_message_zero() {
     let reply = Response::Messages(vec![zero]);
     firl_fuzz::targets::sync(&[&[1][..], &encode(&reply)].concat());
 }
+
+#[test]
+fn a_huge_summary_is_planned_quickly() {
+    // K47 (ADR 0052): the `sync` target used to skip summaries claiming
+    // more than 100,000 missing messages; now it plans them, quickly.
+    use firl_engine::sync::{Summary, VersionVector};
+    use firl_fuzz::fixture::World;
+    use firl_protocol::encode;
+    let w = World::get();
+    let huge = VersionVector([(w.bob, 1u64 << 60), (w.alice.id(), u64::MAX)].into());
+    let s = Summary {
+        have: huge.clone(),
+        membership: huge,
+    };
+    let started = std::time::Instant::now();
+    firl_fuzz::targets::sync(&[&[2][..], &encode(&s)].concat());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}

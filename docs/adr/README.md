@@ -51,3 +51,9 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0045](0045-meeting-handshake-noise-xx.md) | Meeting handshake: Noise XX with a key commitment over iroh (Android) | no |
 | [0046](0046-wake-up-tokens-and-server.md) | Wake-up tokens sealed to the server's key, and the stateless wake-up server (proposed: handing tokens over needs approval) | no (handing over: a `DirectBody` variant) |
 | [0047](0047-recovery-discovery.md) | Recovery discovery: "I moved" cards in the Mainline DHT (proposed; number may change) | no |
+| [0048](0048-trusted-time-for-future-dates.md) | A deterministic bound on future dates ("trusted time") (proposed: waits for the user, it slows time checks in quiet groups) | yes |
+| [0049](0049-excused-revocation-is-applied.md) | A revocation whose effect ran at a final action is applied itself, never void by that effect (K31) | yes |
+| [0050](0050-social-recovery-majority-of-chosen-friends.md) | Social recovery needs a majority of the chosen friends, at least 3 (K70) | yes |
+| [0051](0051-supervision-known-without-the-child.md) | Recovery hands back guardian links (done); supervision known without the child's help (proposed, K72 (b)) | yes (the proposal) |
+| [0052](0052-bounded-sync-planning.md) | The sync planner plans a bounded window per summary (K47) | yes (sync) |
+| [0053](0053-replay-round-bound-is-a-rule.md) | The 8-round bound on cut-off replay is part of the rules, and tests record the rounds used (K7) | yes (documents an existing rule) |

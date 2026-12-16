@@ -273,3 +273,37 @@ fn record_errors_display() {
         assert!(!e.to_string().is_empty());
     }
 }
+
+#[test]
+fn social_recovery_needs_a_majority_of_the_chosen_friends_at_least_three() {
+    // K70, ADR 0050: 3 of 3, 4 or 5; 4 of 6 or 7; 5 of 8 or 9; 11 of 20.
+    use firl_protocol::records::recovery_friends_needed as needed;
+    let table = [
+        (3, 3),
+        (4, 3),
+        (5, 3),
+        (6, 4),
+        (7, 4),
+        (8, 5),
+        (9, 5),
+        (20, 11),
+    ];
+    for (chosen, n) in table {
+        assert_eq!(needed(chosen), n, "{chosen} chosen");
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn the_friends_needed_are_the_smallest_majority_of_at_least_three(chosen in 3usize..10_000) {
+        use firl_protocol::records::{recovery_friends_needed as needed, MIN_RECOVERY_FRIENDS};
+        let n = needed(chosen);
+        proptest::prop_assert!(n <= chosen);
+        proptest::prop_assert!(n >= MIN_RECOVERY_FRIENDS);
+        proptest::prop_assert!(2 * n > chosen, "a majority");
+        // Smallest such number: one fewer is either below 3 or not a majority.
+        proptest::prop_assert!(n - 1 < MIN_RECOVERY_FRIENDS || 2 * (n - 1) <= chosen);
+        // Two disjoint groups of friends can never both reach it.
+        proptest::prop_assert!(2 * n > chosen);
+    }
+}

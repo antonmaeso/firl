@@ -2,7 +2,7 @@
 
 use firl_engine::sync::{
     admit, learn_exit, respond, Fetch, Planner, Refused, Request, Response, Summary, VersionVector,
-    MAX_AHEAD_SECS, PENDING_PER_AUTHOR, PENDING_PER_GROUP,
+    MAX_AHEAD_SECS, PENDING_PER_AUTHOR, PENDING_PER_GROUP, PLAN_AHEAD_PER_AUTHOR, PLAN_PER_SUMMARY,
 };
 use firl_protocol::records::{Body, Envelope, GroupId};
 use firl_rules::Group;
@@ -397,4 +397,76 @@ fn a_message_numbered_zero_is_admitted_without_panicking() {
     let zero = chat_msg(&sk, founder, id, 0);
     assert_eq!(receive(&mut g, zero), Ok(()));
     assert!(g.is_pending(founder, 0));
+}
+
+#[test]
+fn a_summary_claiming_two_to_the_sixty_messages_is_planned_quickly_k47() {
+    // K47 (ADR 0052): a contact's sealed reply claiming 2^60 messages from
+    // each of many authors used to make the planner list every number. Now
+    // one summary plans a bounded window, fast and in bounded memory.
+    let peer = key(3).1;
+    let authors: Vec<_> = (10..60).map(|i| key(i).1).collect();
+    let mut p = Planner::new(VersionVector::default());
+    let huge: Vec<_> = authors.iter().map(|a| (*a, 1u64 << 60)).collect();
+    let started = std::time::Instant::now();
+    let fetches = p.on_summary(
+        peer,
+        Summary {
+            have: vv(&huge),
+            membership: vv(&huge),
+        },
+    );
+    let planned: u64 = fetches.iter().map(|f| f.to - f.from + 1).sum();
+    assert!(planned <= PLAN_PER_SUMMARY as u64, "{planned}");
+    assert!(p.outstanding() <= PLAN_PER_SUMMARY);
+    for f in &fetches {
+        assert!(f.to <= PLAN_AHEAD_PER_AUTHOR, "{f:?}");
+    }
+    // The liar never delivers: once it fails, nothing more is planned.
+    assert!(p.on_peer_failed(peer).is_empty());
+    assert!(p.next_window().is_empty());
+    assert_eq!(p.outstanding(), 0);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn the_largest_number_is_planned_without_overflow_k47() {
+    let ((_, a), (_, peer)) = (key(1), key(2));
+    let mut p = Planner::new(vv(&[(a, u64::MAX - 1)]));
+    let f = p.on_summary(peer, plain(&[(a, u64::MAX)]));
+    assert_eq!(f, vec![fetch(peer, a, u64::MAX, u64::MAX)]);
+    p.on_received(a, u64::MAX);
+    assert!(p.next_window().is_empty());
+    let mut p = Planner::new(vv(&[(a, u64::MAX)]));
+    assert!(p.on_summary(peer, plain(&[(a, u64::MAX)])).is_empty());
+}
+
+#[test]
+fn an_honest_long_catch_up_comes_a_window_at_a_time_k47() {
+    // A phone far behind gets everything, a window per round, from the
+    // fastest phone that has it.
+    let ((_, a), (_, fast), (_, slow)) = (key(1), key(2), key(3));
+    let total = 3 * PLAN_AHEAD_PER_AUTHOR + 7;
+    let mut p = Planner::new(VersionVector::default());
+    let mut queue = p.on_summary(fast, plain(&[(a, total)]));
+    assert!(p.on_summary(slow, plain(&[(a, total)])).is_empty());
+    let mut got = 0;
+    let mut windows = 1;
+    loop {
+        for f in queue.drain(..) {
+            assert_eq!(f.peer, fast);
+            for s in f.from..=f.to {
+                p.on_received(a, s);
+                got += 1;
+            }
+        }
+        queue = p.next_window();
+        if queue.is_empty() {
+            break;
+        }
+        windows += 1;
+    }
+    assert_eq!(got, total);
+    assert_eq!(windows, 4);
+    assert_eq!(p.outstanding(), 0);
 }

@@ -50,6 +50,11 @@ pub struct RunSummary {
     pub excused: Vec<String>,
     /// Sync rounds it took to settle after healing.
     pub rounds: usize,
+    /// The most rounds any phone's full replay of any group needed to find
+    /// stable cut-offs (K7, ADR 0053; `firl_rules::Group::most_replay_rounds`).
+    /// `firl_rules::REPLAY_ROUNDS + 1` means one stopped at the bound, which
+    /// is excused as K7; a phone that restarted counts from its reload.
+    pub replay_rounds: usize,
 }
 
 /// Why a run failed, with the seed that replays it.
@@ -87,12 +92,13 @@ pub fn run(seed: u64, config: &RunConfig) -> Result<RunSummary, RunFailure> {
     let mut trace = Vec::new();
     let outcome = catch_unwind(AssertUnwindSafe(|| play(seed, config, &mut trace)));
     match outcome {
-        Ok(Ok((members, excused, rounds))) => Ok(RunSummary {
+        Ok(Ok((members, excused, rounds, replay_rounds))) => Ok(RunSummary {
             seed,
             trace,
             members,
             excused,
             rounds,
+            replay_rounds,
         }),
         Ok(Err(what)) => Err(RunFailure { seed, what, trace }),
         Err(panic) => {
@@ -150,13 +156,25 @@ fn play(
     seed: u64,
     config: &RunConfig,
     trace: &mut Vec<String>,
-) -> Result<(Vec<String>, Vec<String>, usize), String> {
+) -> Result<(Vec<String>, Vec<String>, usize, usize), String> {
     let mut w = world(seed, config, trace)?;
     let names = w.names.clone();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let rounds = w.rounds;
+    let replay_rounds = most_replay_rounds(&w.sim);
     check(&mut w)
-        .map(|(members, excused)| (members, excused, rounds))
+        .map(|(members, mut excused)| {
+            // Racing removals whose cut-offs undo each other have no stable
+            // set: the replay stops at the bound, deterministically (K7,
+            // ADR 0053, `racing_removals_that_undo_each_other_stop_at_the_round_bound_k7`).
+            if replay_rounds > firl_rules::REPLAY_ROUNDS {
+                excused.push(format!(
+                    "K7: a replay reached the {}-round bound (cut-offs that undo each other)",
+                    firl_rules::REPLAY_ROUNDS
+                ));
+            }
+            (members, excused, rounds, replay_rounds)
+        })
         .map_err(|e| {
             let mut out = format!("{e} (after {rounds} rounds)\nfinal views:");
             for (name, view) in refs.iter().zip(views(&w.sim, w.group, &refs)) {
@@ -558,6 +576,16 @@ fn views(sim: &Sim, g: GroupId, names: &[&str]) -> Vec<Option<View>> {
 
 /// The invariants a settled run must meet. Returns the agreed members and
 /// the known issues the run ran into (excused, each naming its K-number).
+/// The most rounds any phone's copy of any group needed in a full replay.
+pub fn most_replay_rounds(sim: &Sim) -> usize {
+    sim.phones
+        .iter()
+        .flat_map(|p| p.groups.values())
+        .map(|r| r.rules().most_replay_rounds())
+        .max()
+        .unwrap_or(0)
+}
+
 fn check(w: &mut World) -> Result<(Vec<String>, Vec<String>), String> {
     let names: Vec<&str> = w.names.iter().map(String::as_str).collect();
     let (g, names) = (w.group, &names[..]);

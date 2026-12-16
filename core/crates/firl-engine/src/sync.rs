@@ -240,11 +240,28 @@ pub struct Fetch {
     pub to: u64,
 }
 
+/// One summary plans at most this many of an author's messages beyond what
+/// the phone holds (and has received meanwhile); the rest is planned by
+/// [`Planner::next_window`] once those arrived (K47, ADR 0052). A summary
+/// claiming 2^60 messages costs no more than one claiming this many.
+pub const PLAN_AHEAD_PER_AUTHOR: u64 = 2_000;
+
+/// One summary (or one [`Planner::next_window`]) assigns at most this many
+/// messages in all, however many authors it names (K47, ADR 0052).
+pub const PLAN_PER_SUMMARY: usize = 20_000;
+
 /// Decides which phone to ask for which missing messages.
+///
+/// Planning is bounded (K47, ADR 0052): each summary assigns at most
+/// [`PLAN_AHEAD_PER_AUTHOR`] messages per author beyond what is held, and
+/// [`PLAN_PER_SUMMARY`] in all. Claims beyond that are kept as numbers only
+/// and planned a window at a time by [`Planner::next_window`], so time and
+/// memory grow with the messages that really arrive, never with a claim.
 pub struct Planner {
+    /// What the phone holds, moved forward as messages arrive in order.
     mine: VersionVector,
     /// Summaries in the order they arrived (= fastest first).
-    replies: Vec<(PublicId, VersionVector)>,
+    replies: Vec<(PublicId, Summary)>,
     /// Who each missing message has been requested from.
     assigned: BTreeMap<(PublicId, u64), PublicId>,
     received: BTreeSet<(PublicId, u64)>,
@@ -268,15 +285,57 @@ impl Planner {
     /// first each author's messages up to their latest membership change,
     /// then the rest (ADR 0028), so changes such as removals are applied
     /// before chat even if the sync is cut short.
+    ///
+    /// At most [`PLAN_AHEAD_PER_AUTHOR`] per author and [`PLAN_PER_SUMMARY`]
+    /// in all; call [`next_window`](Self::next_window) when the fetches are
+    /// done to plan more.
     pub fn on_summary(&mut self, peer: PublicId, theirs: Summary) -> Vec<Fetch> {
-        self.replies.push((peer, theirs.have.clone()));
+        self.replies.push((peer, theirs));
         if self.failed.contains(&peer) {
             return Vec::new();
         }
+        let last = self.replies.len() - 1;
+        self.plan_from(last)
+    }
+
+    /// Plans the next window from every summary still usable, fastest first:
+    /// the messages they claim beyond what was planned so far, within the
+    /// same limits as [`on_summary`](Self::on_summary). Call it when every
+    /// fetch was answered (nothing [`outstanding`](Self::outstanding)); empty
+    /// when nothing more can be planned. A claim that nobody delivers ends
+    /// the windows: the peer that made it fails, and failed peers' summaries
+    /// are skipped.
+    pub fn next_window(&mut self) -> Vec<Fetch> {
+        let mut out = Vec::new();
+        for i in 0..self.replies.len() {
+            if !self.failed.contains(&self.replies[i].0) {
+                out.extend(self.plan_from(i));
+            }
+        }
+        out
+    }
+
+    /// Assigns to reply `i`'s peer the messages it claims that nobody was
+    /// asked for yet, within the limits.
+    fn plan_from(&mut self, i: usize) -> Vec<Fetch> {
+        let (peer, theirs) = &self.replies[i];
+        let peer = *peer;
         let (mut first, mut rest) = (Vec::new(), Vec::new());
+        let mut budget = PLAN_PER_SUMMARY;
         for (&author, &their_max) in &theirs.have.0 {
+            if budget == 0 {
+                break;
+            }
             let head = theirs.membership.get(author).min(their_max);
-            for seq in self.mine.get(author) + 1..=their_max {
+            let held = self.mine.get(author);
+            let Some(from) = held.checked_add(1) else {
+                continue; // holds the largest number there is
+            };
+            let to = their_max.min(held.saturating_add(PLAN_AHEAD_PER_AUTHOR));
+            if from > to {
+                continue;
+            }
+            for seq in from..=to {
                 let key = (author, seq);
                 if !self.assigned.contains_key(&key) && !self.received.contains(&key) {
                     self.assigned.insert(key, peer);
@@ -284,6 +343,10 @@ impl Planner {
                         first.push(key);
                     } else {
                         rest.push(key);
+                    }
+                    budget -= 1;
+                    if budget == 0 {
+                        break;
                     }
                 }
             }
@@ -295,8 +358,20 @@ impl Planner {
 
     /// A message arrived and was stored.
     pub fn on_received(&mut self, author: PublicId, seq: u64) {
-        self.received.insert((author, seq));
         self.assigned.remove(&(author, seq));
+        self.received.insert((author, seq));
+        // Move "what I hold" forward over messages now held in order, so the
+        // next window starts after them and `received` stays small.
+        let mut held = self.mine.get(author);
+        while let Some(next) = held.checked_add(1) {
+            if !self.received.remove(&(author, next)) {
+                break;
+            }
+            held = next;
+        }
+        if held > self.mine.get(author) {
+            self.mine.0.insert(author, held);
+        }
     }
 
     /// `peer` stopped answering (or sent less than asked). Moves its
@@ -316,7 +391,7 @@ impl Planner {
                 .replies
                 .iter()
                 .enumerate()
-                .find(|(_, (p, vv))| !self.failed.contains(p) && vv.get(key.0) >= key.1);
+                .find(|(_, (p, s))| !self.failed.contains(p) && s.have.get(key.0) >= key.1);
             if let Some((order, (p, _))) = next {
                 self.assigned.insert(key, *p);
                 by_peer.entry(order).or_default().push(key);

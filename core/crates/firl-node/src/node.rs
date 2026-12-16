@@ -162,6 +162,11 @@ impl SyncRun {
     /// The next request to send, and to whom; `None` when the sync is done.
     pub fn next_request(&mut self) -> Option<(PublicKey, Packet)> {
         assert!(self.in_flight.is_none(), "answer the last request first");
+        if self.queue.is_empty() && self.to_ask.is_empty() {
+            // Everyone was asked and every fetch answered: plan what the
+            // summaries claimed beyond the last window (K47, ADR 0052).
+            self.queue.extend(self.planner.next_window());
+        }
         let (peer, req, fetch) = if let Some(f) = self.queue.pop_front() {
             let req = Request::Fetch {
                 author: f.author,

@@ -8,7 +8,7 @@ mod common;
 
 use common::{chat, create, met, msg, Key};
 use firl_protocol::records::{Body, ContactRevocation, Envelope, GroupRevocation, RemovalVote};
-use firl_rules::Group;
+use firl_rules::{Group, REPLAY_ROUNDS};
 use proptest::prelude::*;
 
 /// One random action: (author index, what, target index, how much of each
@@ -101,6 +101,13 @@ proptest! {
         let mut reversed = msgs.clone();
         reversed.reverse();
         let (a, b, c) = (run(&msgs), run(&shuffled), run(&reversed));
+        // The 8-round bound on cut-off replay is part of the rules (K7,
+        // ADR 0053): whether or not a history reaches it, every delivery
+        // order gives the same outcomes (checked above) and never more
+        // rounds than the bound allows.
+        for g in [&a, &b, &c] {
+            prop_assert!(g.most_replay_rounds() <= REPLAY_ROUNDS + 1);
+        }
         prop_assert_eq!(a.outcomes_in_order(), b.outcomes_in_order());
         prop_assert_eq!(a.outcomes_in_order(), c.outcomes_in_order());
         prop_assert_eq!(a.active_members(), b.active_members());
@@ -121,4 +128,27 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn a_history_with_a_cut_off_records_its_replay_rounds() {
+    // K7 (ADR 0053): a history whose removals void earlier messages needs
+    // more than one round, and the group records it
+    // (`racing_removals_that_undo_each_other_stop_at_the_round_bound_k7`
+    // shows one that reaches the bound).
+    let steps: Vec<Step> = vec![
+        (1, 1, 3, 10),
+        (3, 0, 0, 10),
+        (0, 3, 3, 0),
+        (2, 3, 3, 0),
+        (3, 0, 0, 10),
+        (1, 2, 0, 3),
+        (2, 4, 1, 5),
+    ];
+    let msgs = history(&steps);
+    let mut reversed = msgs.clone();
+    reversed.reverse();
+    let g = run(&reversed);
+    let most = g.most_replay_rounds();
+    assert!((2..REPLAY_ROUNDS).contains(&most), "{most}");
 }

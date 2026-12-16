@@ -21,7 +21,9 @@ packets over the network (ADR 0033).
   what changed (K25).
 - Sync over the network: `begin_sync` / `SyncRun::next_request` /
   `on_sync_reply` / `finish_sync`, the first-responder planner from
-  `firl-engine`, `admit` before insert (K4, K29), refusal proofs (K5).
+  `firl-engine` (a bounded window at a time: `next_request` asks it for the
+  next window once everyone was asked and every fetch answered, K47,
+  ADR 0052), `admit` before insert (K4, K29), refusal proofs (K5).
 - Removing a contact (`unfriend`, ADR 0039): signs and saves it, posts it into
   every group both are in (also later ones), tells those left behind, and drops
   whoever removed this phone's owner.
