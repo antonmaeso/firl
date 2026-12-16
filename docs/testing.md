@@ -164,7 +164,11 @@ the dev build on both, and the relay. It taps, types and reads the screen
 through adb, and reads the QR codes from screenshots, so it needs a Mac with
 Xcode's command line tools. The third person is the `firl`
 terminal client (`cd core && cargo build --release -p firl-cli`). firl's data
-on the phones is set aside and put back at the end; after an interrupted run,
+on the phones is set aside and put back at the end; the tests' own firl uses
+software keys (it writes `e2e-software-keys` in the phone's folder first,
+`DevVariant.kt`), so a run needs no fingerprint and never replaces the
+Keystore keys of the owner's firl. Hardware keys are tested by hand (H
+cases in `docs/manual-testing.md`); after an interrupted run,
 `--restore` does that. After a failure it says where it kept a picture and the
 structure of both screens. Leave the phones alone while it runs. It meets by code, as nothing can touch
 the phones together: meeting by touch is tested by hand (T cases in

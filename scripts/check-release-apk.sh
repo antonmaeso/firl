@@ -42,24 +42,29 @@ dex_dev=(
 
 libs() { unzip -Z1 "$1" | grep -E '^lib/[^/]+/libfirl_ffi\.so$' || true; }
 dex() { unzip -p "$1" 'classes*.dex'; }
+# Each part is unpacked to a file and searched there: `unzip | grep -q` fails
+# under pipefail when grep stops reading early (SIGPIPE), which looked like a
+# finding (phone run 2026-12-15).
+so_file=$(mktemp); release_dex=$(mktemp); dev_dex=$(mktemp)
+trap 'rm -f "$so_file" "$release_dex" "$dev_dex"' EXIT
 
 # The library, for every phone type in the APK.
 [ -n "$(libs "$release")" ] || bad "$release holds no libfirl_ffi.so"
 for so in $(libs "$release"); do
-  if unzip -p "$release" "$so" | grep -qaE "$lib_dev"; then bad "release $so has dev-only calls or test relays"; fi
-  if unzip -p "$release" "$so" | grep -qaF "$lib_never"; then bad "release $so has the software signer"; fi
-  unzip -p "$release" "$so" | grep -qa "create_chat" || bad "release $so: can't find its calls, so this check is blind"
-  unzip -p "$release" "$so" | grep -qaE "$lib_release" || bad "release $so has no hardware-key constructor (open)"
+  unzip -p "$release" "$so" >"$so_file"
+  if grep -qaE "$lib_dev" "$so_file"; then bad "release $so has dev-only calls or test relays"; fi
+  if grep -qaF "$lib_never" "$so_file"; then bad "release $so has the software signer"; fi
+  grep -qa "create_chat" "$so_file" || bad "release $so: can't find its calls, so this check is blind"
+  grep -qaE "$lib_release" "$so_file" || bad "release $so has no hardware-key constructor (open)"
 done
 for so in $(libs "$dev"); do
+  unzip -p "$dev" "$so" >"$so_file"
   for marker in open_dev meet_code public_test_relay; do
-    unzip -p "$dev" "$so" | grep -qaE "$marker" || bad "dev $so lacks '$marker': update this check"
+    grep -qaE "$marker" "$so_file" || bad "dev $so lacks '$marker': update this check"
   done
 done
 
 # The code.
-release_dex=$(mktemp); dev_dex=$(mktemp)
-trap 'rm -f "$release_dex" "$dev_dex"' EXIT
 dex "$release" >"$release_dex"
 dex "$dev" >"$dev_dex"
 grep -qa 'dev/firl/domain/FirlMessenger' "$release_dex" || bad "release: can't read its code, so this check is blind"
