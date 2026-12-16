@@ -45,6 +45,9 @@ pub use directory::MOVED_CARD_SECS;
 /// The relay dev builds use unless told otherwise (ADR 0040).
 #[cfg(all(feature = "dev", feature = "host"))]
 pub use firl_net_iroh::public_test_relay;
+/// Dev builds only (ADR 0066): how many friends must vouch for a new phone.
+#[cfg(feature = "dev")]
+pub use firl_protocol::records::dev_vouches;
 pub use firl_protocol::records::GroupId;
 pub use firl_rules::Reject;
 pub use firl_types::PublicKey;

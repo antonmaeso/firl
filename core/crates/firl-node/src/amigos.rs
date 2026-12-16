@@ -19,7 +19,7 @@ use crate::node::{Node, NodeError, Outgoing};
 use crate::persist::Changes;
 use firl_crypto::recovery::RecoverySecret;
 use firl_protocol::records::{
-    Body, KeyChange, RecoveryBody, RecoveryCert, MIN_RECOVERY_FRIENDS, SOCIAL_RECOVERY_DELAY_SECS,
+    min_recovery_friends, Body, KeyChange, RecoveryBody, RecoveryCert, SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_protocol::ProtocolVersion;
 use firl_types::PublicKey;
@@ -48,7 +48,7 @@ impl Node {
         let mut chosen = friends.to_vec();
         chosen.sort();
         chosen.dedup();
-        if chosen.len() < MIN_RECOVERY_FRIENDS {
+        if chosen.len() < min_recovery_friends() {
             return Err(NodeError::Recovery("choose at least 3 friends"));
         }
         if chosen

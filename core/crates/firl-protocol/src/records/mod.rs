@@ -20,9 +20,11 @@ mod revocations;
 
 pub use device::{DeviceKeys, Direct, DirectBody, DirectPlain};
 pub use guardian::{Approval, GuardianBody, GuardianCert};
+#[cfg(feature = "dev")]
+pub use keys::dev_vouches;
 pub use keys::{
-    recovery_friends_needed, Authority, KeyRevocation, KeyRotation, RevocationBody, RotationBody,
-    MIN_RECOVERY_FRIENDS, SOCIAL_RECOVERY_DELAY_SECS,
+    min_recovery_friends, recovery_friends_needed, Authority, KeyRevocation, KeyRotation,
+    RevocationBody, RotationBody, MIN_RECOVERY_FRIENDS, SOCIAL_RECOVERY_DELAY_SECS,
 };
 pub use message::{Body, CarriedMove, Envelope, GroupId, GroupRevocation, KeyChange, Sealed};
 pub use metcert::{CertBody, MetCert};

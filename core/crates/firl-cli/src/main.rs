@@ -47,6 +47,7 @@ commands:
   vouchers <friend#>...       on a new phone: which of those friends will vouch (numbers from `lost`)
   ask                         on a new phone: ask the vouchers met so far to sign
   later <hours>               DEV: move this phone's clock on (every phone in a test together)
+  needed <1|2|3>              DEV: how many friends must vouch (every phone in a test the same)
   quit";
 
 struct Args {
@@ -402,6 +403,16 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
                 .map_err(|_| "not a number")?;
             firl_node::driver::dev_clock::move_on(hours * 3600);
             println!("Clock moved on {hours} h.");
+        }
+        "needed" => {
+            let n: usize = words
+                .next()
+                .ok_or("needed <1|2|3>")?
+                .parse()
+                .map_err(|_| "not a number")?;
+            firl_node::dev_vouches::set(n);
+            let now = firl_node::dev_vouches::needed().unwrap_or(3);
+            println!("{now} friends must vouch.");
         }
         other => return Err(format!("unknown command {other} (try help)")),
     }

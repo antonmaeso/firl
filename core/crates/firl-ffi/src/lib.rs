@@ -1649,6 +1649,25 @@ impl FirlNode {
         (firl_node::driver::dev_clock::ahead() / 3600) as u32
     }
 
+    /// **Dev only** (ADR 0066): from now on `n` friends (1 to 3) must vouch
+    /// for a new phone, and that many can be chosen; 3 or anything else goes
+    /// back to the rules (a majority of the chosen friends, at least 3).
+    /// Every phone in a test must set the same number. In memory: the app
+    /// sets it again at each start.
+    ///
+    /// Local command. Can't fail.
+    pub fn set_vouches_needed(&self, n: u32) {
+        firl_node::dev_vouches::set(n as usize);
+    }
+
+    /// **Dev only** (ADR 0066): how many friends must vouch, if
+    /// [`FirlNode::set_vouches_needed`] lowered it; 3 (the rules) otherwise.
+    ///
+    /// Query. Can't fail.
+    pub fn vouches_needed(&self) -> u32 {
+        firl_node::dev_vouches::needed().unwrap_or(3) as u32
+    }
+
     /// Opens (or creates) the phone kept in `folder`. The keys sit in a
     /// plain file there (K26). `relay`: a relay URL, or none for iroh's
     /// default. With `relay_only` it never connects directly.
