@@ -64,6 +64,7 @@ private class FakeNode : FirlNodeInterface {
     override fun markRead(chatId: String) {
         calls += "read $chatId"
     }
+    override fun clockBehindSecs(): ULong? = 3_600uL
     override fun chats() = listOf(
         CoreChat("c2", "Allotment", listOf(ME, ANA), true, null, 0u, 5uL),
         CoreChat("c3", "Zoo", listOf(ME, ANA), true, null, 0u, 6uL),
@@ -151,6 +152,7 @@ class FirlMessengerTest {
         assertEquals(Person("aa", "me", true), m.me())
         assertEquals(listOf("pals", "Zoo", "Allotment"), m.chats().map { it.name }, "the latest first")
         val pals = m.chats().first()
+        assertEquals(3_600L, m.clockBehindSecs())
         assertEquals(Triple("hi", 1, 1_800_000_000L), Triple(pals.last?.text, pals.unread, pals.lastAtSecs))
         assertEquals(
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),

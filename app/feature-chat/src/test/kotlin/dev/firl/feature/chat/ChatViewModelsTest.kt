@@ -12,6 +12,7 @@ import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -147,5 +148,24 @@ class ChatViewModelsTest {
         phone.emit(Change.MessageReceived("c1", phone.messages["c1"]!!.last()))
         runCurrent()
         assertEquals(listOf("hi"), model.ui.value.messages.map { it.text })
+    }
+
+    /** K120: the list says when the clock is behind, and why messages wait. */
+    @Test
+    fun aClockBehindIsShown() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = ChatsViewModel(phone, main.dispatcher)
+        runCurrent()
+        assertEquals(null, model.ui.value.clockBehindMinutes)
+        phone.clockBehind = 3_601
+        model.refresh()
+        runCurrent()
+        assertEquals(61, model.ui.value.clockBehindMinutes)
+        assertEquals(
+            "This phone's clock seems 61 minutes behind, so new messages wait until it's right. " +
+                "Turn on automatic date and time in the phone's settings.",
+            clockBehindText(61),
+        )
+        assertTrue(clockBehindText(180).contains("3 hours"))
     }
 }

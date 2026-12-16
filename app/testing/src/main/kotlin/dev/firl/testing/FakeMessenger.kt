@@ -78,6 +78,10 @@ class FakeMessenger : Messenger, CodeMeeting {
 
     override fun chats() = chats.sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
     override fun chat(chatId: String) = chats.firstOrNull { it.id == chatId }
+
+    /** How far the clock is behind, in seconds (K120). */
+    var clockBehind: Long? = null
+    override fun clockBehindSecs() = clockBehind
     override fun messages(chatId: String): List<Message> =
         messages[chatId]?.toList() ?: throw FirlProblem(FirlProblem.Kind.NOT_FOUND, chatId)
 

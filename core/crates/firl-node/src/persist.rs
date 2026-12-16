@@ -498,6 +498,7 @@ pub(crate) fn load(
         unsent,
         next_unsent,
         ack_owed: BTreeMap::new(),
+        held_ahead: BTreeMap::new(),
         push,
         wake_tokens,
         my_recovery,

@@ -231,6 +231,9 @@ pub struct Node {
     /// Chat messages written but not sent yet, per group, by number.
     pub(crate) unsent: BTreeMap<GroupId, BTreeMap<u64, crate::unsent::Unsent>>,
     pub(crate) next_unsent: u64,
+    /// Per author, the latest date of a message of theirs held back as from
+    /// the future (K29, K120). Not saved.
+    pub(crate) held_ahead: BTreeMap<PublicKey, u64>,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
@@ -298,6 +301,7 @@ impl Node {
             unsent: BTreeMap::new(),
             next_unsent: 0,
             ack_owed: BTreeMap::new(),
+            held_ahead: BTreeMap::new(),
             push: None,
             wake_tokens: BTreeMap::new(),
             my_recovery: None,
@@ -987,6 +991,8 @@ impl Node {
                         Ok(()) => {}
                         Err(Refused::FromTheFuture) => {
                             run.report.too_early += 1;
+                            let latest = self.held_ahead.entry(m.author).or_default();
+                            *latest = (*latest).max(m.sent_at);
                             continue;
                         }
                         Err(Refused::PendingFull) => {
@@ -1013,6 +1019,22 @@ impl Node {
             _ => run.report.failed.push(peer),
         }
         self.commit(c)
+    }
+
+    /// How far this phone's clock seems behind, in seconds (K120): messages
+    /// from at least two people are held back as dated after `now` plus
+    /// the allowed lead (K29). One person's clock alone proves nothing.
+    /// `None` once the clock caught up (or was put right).
+    pub fn clock_behind(&self, now: u64) -> Option<u64> {
+        let limit = now.saturating_add(firl_engine::sync::MAX_AHEAD_SECS);
+        let mut leads: Vec<u64> = self
+            .held_ahead
+            .values()
+            .filter(|at| **at > limit)
+            .map(|at| at - now)
+            .collect();
+        leads.sort_unstable();
+        (leads.len() >= 2).then(|| leads[0])
     }
 
     /// Ends a sync: a group this phone turned out not to be in (an empty

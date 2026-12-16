@@ -59,6 +59,8 @@ class FirlMessenger(
 
     override fun removeContact(id: String) = translate { node.removeContact(id) }
 
+    override fun clockBehindSecs(): Long? = node.clockBehindSecs()?.toLong()
+
     override fun chats(): List<Chat> = node.chats().map { it.toDomain() }
         .sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
 
