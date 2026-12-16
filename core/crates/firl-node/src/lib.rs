@@ -49,7 +49,10 @@ pub use firl_types::PublicKey;
 pub use firl_wake::{PushAddress, ServerPublicKey};
 pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
-pub use node::{ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS};
+pub use node::{
+    ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS,
+    MAX_MESSAGE_CHARS,
+};
 pub use persist::LoadError;
 pub use recovery::{check_recovery_words, WordsCheck};
 pub use unread::Summary;

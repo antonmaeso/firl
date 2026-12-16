@@ -17,6 +17,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * The longest message the field takes, in UTF-16 units: never more
+ * characters than the core's `MAX_MESSAGE_CHARS` (K63), which refuses longer.
+ */
+const val MAX_MESSAGE_LENGTH = 10_000
+
 /** What one chat shows. */
 data class ChatState(
     val chat: Chat? = null,
@@ -110,6 +116,8 @@ class ChatViewModel(
 
     /** The message field changed. */
     fun draftChanged(text: String) = state.update { it.copy(draft = text, problem = null) }
+    /** The message field changed. It stops at [MAX_MESSAGE_LENGTH]. */
+    fun draftChanged(text: String) = state.update { it.copy(draft = text.take(MAX_MESSAGE_LENGTH), problem = null) }
 
     /** Shows who has one of one's own messages. */
     fun open(messageId: String) = state.update { s ->
