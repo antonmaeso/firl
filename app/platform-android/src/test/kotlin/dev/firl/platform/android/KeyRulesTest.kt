@@ -3,6 +3,9 @@ package dev.firl.platform.android
 import dev.firl.platform.KeyProtectionLevel
 import dev.firl.platform.UnsupportedPhoneException
 import java.math.BigInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -80,6 +83,56 @@ class KeyRulesTest {
         assertTrue(unlock.needed.value)
         unlock.unlocked()
         assertFalse(unlock.needed.value)
+        unlock.ask()
+        assertTrue(unlock.needed.value)
+    }
+
+    @Test
+    fun answerSaysWhetherThePersonUnlocked() = runBlocking {
+        val unlock = UnlockState()
+        unlock.ask()
+        assertEquals(1, unlock.asks)
+        val before = unlock.unlocks
+        val waiting = async { unlock.answer(before, 10_000) }
+        yield()
+        unlock.unlocked()
+        assertTrue(waiting.await())
+
+        unlock.ask()
+        val before2 = unlock.unlocks
+        val dismissed = async { unlock.answer(before2, 10_000) }
+        yield()
+        unlock.dismissed()
+        assertFalse(dismissed.await())
+    }
+
+    @Test
+    fun answerGivesUpAfterTheTimeout() = runBlocking {
+        val unlock = UnlockState()
+        unlock.ask()
+        assertFalse(unlock.answer(unlock.unlocks, 50))
+        assertTrue(unlock.needed.value, "the prompt stays up for the person")
+    }
+
+    @Test
+    fun aQuietAskIsStillCounted() {
+        var now = 0L
+        val unlock = UnlockState(quietMillis = 60_000) { now }
+        unlock.ask()
+        unlock.dismissed()
+        unlock.ask()
+        assertEquals(2, unlock.asks)
+        assertFalse(unlock.needed.value)
+    }
+
+    @Test
+    fun whenThePersonAsksTheDismissalIsForgotten() {
+        var now = 0L
+        val unlock = UnlockState(quietMillis = 60_000) { now }
+        unlock.ask()
+        unlock.dismissed()
+        now = 10_000
+        unlock.personAsked()
         unlock.ask()
         assertTrue(unlock.needed.value)
     }

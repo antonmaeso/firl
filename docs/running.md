@@ -498,7 +498,7 @@ an emulator falls back to a software key. An install from before hardware
 keys keeps its old software keys: to switch it, clear firl's data
 (`adb shell pm clear dev.firl.dev`, or uninstall), which deletes its
 contacts and chats. **You → Security → Your key** shows where the key lives
-and whether a release build would accept it (manual cases H1–H11).
+and whether a release build would accept it (manual cases H1–H12).
 
 ### Use it
 1. Open firl. It starts by itself on a public test relay (ADR 0040), also on

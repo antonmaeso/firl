@@ -9,6 +9,7 @@ import dev.firl.platform.android.KeyPolicy
 import dev.firl.platform.android.KeystoreDbKey
 import dev.firl.platform.android.KeystoreSigner
 import dev.firl.platform.android.UnlockState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.withContext
@@ -53,10 +54,47 @@ suspend fun openHardwarePhone(
         KeystoreSigner.open(context, policy, unlock) to KeystoreDbKey(context, policy).storageKey()
     }
     try {
-        return FirlNode.open(folder, SignerKey(signer), storage, relayUrl, false)
+        // Opening signs with the identity key; after the unlock window that
+        // needs the person's fingerprint or screen lock first.
+        return withUnlock(unlock) { FirlNode.open(folder, SignerKey(signer), storage, relayUrl, false) }
     } finally {
         storage.fill(0)
     }
+}
+
+/** What set-up shows when the person didn't unlock in time, or dismissed the prompt. */
+internal const val UNLOCK_FIRST = "unlock the phone, then tap Start"
+
+/**
+ * Runs [open]; if it failed because a signature needed an unlock
+ * ([UnlockState.asks] grew), waits up to [waitMillis] for the person's answer
+ * and runs it again once they unlocked, at most [attempts] times in all.
+ * If they dismissed the prompt or didn't answer, throws a [FirlProblem] of
+ * kind `CANNOT_START` saying to unlock first. Other failures pass through.
+ * Opening is the person's own step (or a rare background one), so a recent
+ * dismissal doesn't keep the prompt away.
+ */
+internal suspend fun <T> withUnlock(
+    unlock: UnlockState,
+    attempts: Int = 3,
+    waitMillis: Long = 120_000,
+    open: suspend () -> T,
+): T {
+    require(attempts >= 1)
+    unlock.personAsked()
+    repeat(attempts - 1) {
+        val asks = unlock.asks
+        val unlocks = unlock.unlocks
+        try {
+            return open()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (unlock.asks == asks) throw e
+            if (!unlock.answer(unlocks, waitMillis)) throw FirlProblem(FirlProblem.Kind.CANNOT_START, UNLOCK_FIRST)
+        }
+    }
+    return open()
 }
 
 /**

@@ -7,6 +7,8 @@ import java.math.BigInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 // The parts of the hardware keys (ADR 0060) that need no Android: checked
 // by JVM tests. The Keystore calls are in KeystoreSigner and KeystoreDbKey.
@@ -95,6 +97,9 @@ class WrappedKey(val iv: ByteArray, val sealed: ByteArray) {
  * [KeyUnlock] for the Keystore signer. A refused signature asks for an
  * unlock; if the person dismissed the prompt, it isn't asked again for
  * [quietMillis], so background retries don't keep showing it.
+ *
+ * [asks] and [unlocks] count, so a caller can tell whether its attempt
+ * needed an unlock and whether the person then gave one ([answer]).
  */
 class UnlockState(
     private val quietMillis: Long = 60_000,
@@ -105,9 +110,20 @@ class UnlockState(
 
     override val needed: StateFlow<Boolean> = state.asStateFlow()
 
+    /** How many times a signature asked for an unlock (shown or kept quiet). */
+    @Volatile
+    var asks: Int = 0
+        private set
+
+    /** How many times the person unlocked. */
+    @Volatile
+    var unlocks: Int = 0
+        private set
+
     /** A signature needs an unlock. */
     @Synchronized
     fun ask() {
+        asks++
         val quiet = dismissedAt?.let { clock() - it < quietMillis } ?: false
         if (!quiet) state.value = true
     }
@@ -115,7 +131,14 @@ class UnlockState(
     @Synchronized
     override fun unlocked() {
         dismissedAt = null
+        unlocks++
         state.value = false
+    }
+
+    /** The person asked for something that may need an unlock (e.g. tapped Start): forget a dismissal, so it asks. */
+    @Synchronized
+    fun personAsked() {
+        dismissedAt = null
     }
 
     /** The person dismissed the prompt (or it failed). */
@@ -123,5 +146,14 @@ class UnlockState(
     fun dismissed() {
         dismissedAt = clock()
         state.value = false
+    }
+
+    /**
+     * Waits until the prompt is answered (or [timeoutMillis] passes) and says
+     * whether the person unlocked since [unlocks] was [unlocksBefore].
+     */
+    suspend fun answer(unlocksBefore: Int, timeoutMillis: Long): Boolean {
+        withTimeoutOrNull(timeoutMillis) { state.first { !it } }
+        return unlocks > unlocksBefore
     }
 }
