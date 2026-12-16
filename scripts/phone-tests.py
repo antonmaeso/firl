@@ -15,7 +15,8 @@ is faked. Where a third person is needed, it's the `firl` terminal client on
 this computer.
 
 What firl already holds on the phones is set aside first and put back at the
-end, also after a failure. If a phone is unplugged half way, `--restore`
+end, also after a failure. The tests' firl uses software keys, so it needs no
+fingerprint and leaves the Keystore keys of the owner's firl alone. If a phone is unplugged half way, `--restore`
 puts it back. Don't use firl on the phones while this runs.
 """
 import argparse
@@ -37,6 +38,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 APP = "dev.firl.dev"
 PUBLIC_RELAY = "https://euc1-1.relay.n0.iroh.link/"  # firl_net_iroh::public_test_relay
 ACTIVITY = f"{APP}/dev.firl.app.MainActivity"
+SOFTWARE_KEYS = "e2e-software-keys"  # DevVariant.kt: SOFTWARE_KEYS_FOR_TESTS
 DUMP = "/data/local/tmp/firl-phone-tests.xml"
 CODE = re.compile(r"^[0-9a-f]{100,}$")
 CODE_LASTS = 120  # seconds; firl_node::meet::QR_LIFETIME_SECS
@@ -143,6 +145,10 @@ class Phone:
     # The app.
 
     def open(self):
+        # Software keys (DevVariant.kt): a test start then leaves the Keystore
+        # keys of the owner's own firl alone (their names are fixed, so a new
+        # key would replace them) and needs no fingerprint (2026-12-15 run).
+        self.in_app_folder(f"mkdir -p files/phone && touch files/phone/{SOFTWARE_KEYS}")
         self.sh("input keyevent KEYCODE_WAKEUP")
         self.sh(f"am start -W -n {ACTIVITY}")
         if "mInTouchMode=false" in self.sh("dumpsys window | grep mInTouchMode", check=False):
@@ -215,10 +221,10 @@ class Phone:
     def size(self):
         return [int(n) for n in re.findall(r"(\d+)x(\d+)", self.sh("wm size"))[-1]]
 
-    def see(self, pattern, timeout=30):
+    def see(self, pattern, timeout=30, scroll=False):
         """The first match of `pattern` in a text on the screen."""
         return self.look(lambda ns: next((m for n in ns if (m := re.search(pattern, n[0]))), None),
-                         f"“{pattern}”", timeout)
+                         f"“{pattern}”", timeout, scroll)
 
     def tap_box(self, box):
         self.sh(f"input tap {(box[0] + box[2]) // 2} {(box[1] + box[3]) // 2}")
@@ -266,13 +272,14 @@ class Phone:
         self.see("^You are me · 0 contacts$", 60)
         if relay != PUBLIC_RELAY:
             self.tap("You")
-            self.tap("Relay")
+            self.tap("Relay", scroll=True)
             self.type(relay)
             self.tap("Save and restart")
             time.sleep(5)
             self.see("^You are me · 0 contacts$", 60)
         self.tap("You")
-        self.see(re.escape(relay))
+        # Below the Security and Look groups on a small screen (2026-12-15 run).
+        self.see(re.escape(relay), scroll=True)
         self.to_chats()
 
     def skip_welcome(self):

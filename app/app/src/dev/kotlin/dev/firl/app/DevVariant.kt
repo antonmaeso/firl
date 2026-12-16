@@ -28,7 +28,10 @@ internal const val SECURE_SCREENS = false
  * Keystore like a release build, but may fall back to software keys
  * (emulators) and asks for an unlock only on a phone with a screen lock; an
  * install from before hardware keys keeps its software keys (the `secrets`
- * file) until its data is cleared. Meetings go without attestation, also by
+ * file) until its data is cleared. The phone tests put [SOFTWARE_KEYS_FOR_TESTS]
+ * in the folder first, so their phones use software keys too: they then
+ * leave the Keystore keys of the person's own firl alone and need no unlock
+ * (phone run 2026-12-15, findings 4 and 5). Meetings go without attestation, also by
  * shown, scanned or pasted codes (`DevCodeCalls`, ADR 0070).
  */
 class DevPhoneOpener(
@@ -41,7 +44,7 @@ class DevPhoneOpener(
 
     override suspend fun open(relayUrl: String?): Messenger {
         val node = cannotStart {
-            if (File(folder.path(), "secrets").exists()) {
+            if (usesSoftwareKeys(File(folder.path()))) {
                 FirlNode.openDev(folder.path(), relayUrl, false)
             } else {
                 openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
@@ -50,6 +53,13 @@ class DevPhoneOpener(
         return FirlMessenger(node, NodeCodes(node))
     }
 }
+
+/** The file `scripts/phone-tests.py` puts in the phone's folder before firl starts there. */
+internal const val SOFTWARE_KEYS_FOR_TESTS = "e2e-software-keys"
+
+/** Whether the phone in [folder] opens with software keys: made so before ADR 0060, or by the phone tests. */
+internal fun usesSoftwareKeys(folder: File): Boolean =
+    File(folder, "secrets").exists() || File(folder, SOFTWARE_KEYS_FOR_TESTS).exists()
 
 /** The dev library's meeting by code, which `:domain` can't call itself (ADR 0070, K61). */
 private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
