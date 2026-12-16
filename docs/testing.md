@@ -174,7 +174,26 @@ structure of both screens. Leave the phones alone while it runs. It meets by cod
 the phones together: meeting by touch is tested by hand (T cases in
 `docs/manual-testing.md`). `--help` lists the scenarios.
 
-From Phase 3: Maestro flows on two emulators (`maestro test e2e/`), at the same key moments, plus the real-device checklist.
+### Maestro flows (roadmap 3.4)
+`e2e/*.yaml`, one phone or emulator with the dev build, run by
+`scripts/maestro-tests.sh [--device SERIAL] [flow…]`. Before each flow it
+clears firl dev's data and sets software keys (as the phone tests do), so
+**it deletes firl dev's data on that phone**. CI runs every flow on an
+Android 14 emulator after the Android job (`maestro` in `ci.yml`), with
+Maestro's analytics off; on a failure it keeps Maestro's screenshots and
+screen trees (`maestro-debug`). The flows find recovery words by their
+test tags (`word-5`), which the dev build shows as view ids
+(`TEST_TAGS_AS_IDS`; never in release). The words they read belong to a
+throwaway test identity; `recover` types BIP 39's public test phrase.
+
+| Flow | Checks |
+|---|---|
+| `welcome` | a name, words later, the chats; the name stays after a restart, the welcome isn't shown again |
+| `recovery-words` | the 24 words shown, a wrong word refused, three asked back |
+| `recover` | an unknown word stays in the field, 24 that don't add up are refused, ones that do start a recovery; the keyboard closes with the 24th word |
+
+Flows with a second person (meet, chat, groups, unfriend) come next, with
+the `firl` terminal client as the other phone.
 
 ## Manual
 Hands-on cases on real phones, a bug template and a results log: `docs/manual-testing.md`.

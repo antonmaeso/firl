@@ -164,4 +164,20 @@ class RecoverViewModelTest {
         val text = model.ui.value.toString()
         assertFalse("word1" in text || "word2" in text, text)
     }
+
+    /** With all 24 typed the field goes (and the screen closes the keyboard); changing one brings it back. */
+    @Test
+    fun theFieldGoesOnceAllTheWordsAreTyped() {
+        val model = model()
+        assertTrue(model.ui.value.asksForWord)
+        model.typed("$all ")
+        assertEquals(24, model.ui.value.words.size)
+        assertFalse(model.ui.value.asksForWord)
+        model.edit(3)
+        assertTrue(model.ui.value.asksForWord)
+        model.undo()
+        assertFalse(model.ui.value.asksForWord)
+        model.undo()
+        assertTrue(model.ui.value.asksForWord, "23 words: the next one is asked")
+    }
 }

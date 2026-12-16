@@ -16,9 +16,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -93,7 +96,15 @@ private fun Typing(ui: RecoverState, model: RecoverViewModel) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    if (ui.words.size < WordsViewModel.WORDS || ui.editing != null) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    LaunchedEffect(ui.asksForWord) {
+        if (!ui.asksForWord) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+    }
+    if (ui.asksForWord) {
         OutlinedTextField(
             value = ui.typing,
             onValueChange = model::typed,

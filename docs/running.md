@@ -19,6 +19,7 @@ Install only what the section you want needs.
 | Faster test runner (optional; CI uses it) | `cargo install cargo-nextest --locked` |
 | Spike S1 on the desktop | A JDK 17+ and Gradle: `brew install gradle` (Mac) or `sdk install gradle` (Linux, via SDKMAN). The spike builds with Java 21: Gradle downloads it if it is missing (or `brew install --cask temurin@21`) |
 | The Android app (`app/`) | Android Studio + NDK, Rust's Android targets, `cargo-ndk`, `adb` and Java on `PATH` (§5, One-time setup) |
+| Maestro flows (`e2e/`, roadmap 3.4) | Java, and Maestro: `brew tap mobile-dev-inc/tap && brew install mobile-dev-inc/tap/maestro` (not the `maestro` cask, which is another product), or the release zip as CI does. Set `MAESTRO_CLI_NO_ANALYTICS=1` (`scripts/maestro-tests.sh` does) |
 | Spike S1 on a phone | Android Studio + NDK, `rustup target add aarch64-linux-android`, `cargo install cargo-ndk` (see `spikes/s1-uniffi/README.md`) |
 
 ## 1. Automated checks (run before every change is "done")

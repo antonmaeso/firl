@@ -13,6 +13,9 @@ import uniffi.firl_ffi.FirlNode
 /** Release builds (ADR 0070): no screenshots, screen recordings or previews in Recents. */
 internal const val SECURE_SCREENS = true
 
+/** Release builds don't show Compose test tags to other apps as view ids (dev does, for Maestro). */
+internal const val TEST_TAGS_AS_IDS = false
+
 /**
  * The release variant's phone (ADR 0060, 0070): its identity and storage keys
  * live in the phone's hardware (Android Keystore) under [KeyPolicy.RELEASE]:
