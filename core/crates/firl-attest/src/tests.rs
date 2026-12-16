@@ -609,3 +609,13 @@ fn the_verifier_interface_runs_the_same_check() {
         "the key isn't in secure hardware"
     );
 }
+
+/// An Android 9 phone that kept its Android 8 key hardware (Keymaster 3,
+/// attestation version 2) was told "Android 9 or later needed" (phone run
+/// 2026-12-15, H3): the refusal names the hardware instead.
+#[test]
+fn too_old_names_the_key_hardware_not_the_android_version() {
+    let text = Refusal::TooOld.to_string();
+    assert!(text.contains("Keymaster 4"), "{text}");
+    assert!(!text.contains("Android 9 or later needed"), "{text}");
+}

@@ -215,7 +215,8 @@ pub enum Refusal {
     OtherKey,
     /// The leaf has no attestation, or a certificate above it has one.
     NoAttestation,
-    /// Attestation older than version 3 (Android 9).
+    /// Attestation older than version 3 (Keymaster 4, made for Android 9).
+    /// A phone updated to Android 9 may keep Keymaster 3 (version 2).
     TooOld,
     /// The key (or its attestation) is in software, not secure hardware.
     Software,
@@ -246,7 +247,7 @@ impl Refusal {
             Refusal::NoAttestation => {
                 "the certificate holds no attestation (or holds it in the wrong place)"
             }
-            Refusal::TooOld => "the phone's attestation is too old (Android 9 or later needed)",
+            Refusal::TooOld => "the phone's key hardware is too old (Keymaster 4 needed: phones made for Android 9 or later)",
             Refusal::Software => "the key isn't in secure hardware",
             Refusal::WrongChallenge => "the key wasn't made by firl",
             Refusal::WrongKind => "the key wasn't made inside the hardware as a P-256 signing key",
