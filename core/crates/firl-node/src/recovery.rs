@@ -486,10 +486,14 @@ impl Node {
         moves.push(carried.clone());
         self.contact_moves.insert(new, moves);
         self.found.remove(&old);
+        if let Some(photo) = self.photos.remove(&old) {
+            self.photos.insert(new, photo);
+        }
         let mut c = Changes::default();
         for k in [old, new] {
             c.contacts.insert(k);
             c.contact_recovery.insert(k);
+            c.photos.insert(k);
         }
         // What waited for the old phone can't reach it any more.
         for n in self.outbox.remove(&old).unwrap_or_default().into_keys() {

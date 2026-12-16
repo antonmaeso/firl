@@ -1,6 +1,7 @@
 //! Handshake tests: the happy path and every attack ADR 0045 names.
 
 use super::*;
+use crate::card::{Profile, MAX_PHOTO, MAX_PROFILE_NAME};
 use crate::channel::Inner;
 use crate::touch::role;
 use crate::{Role, TOUCH_LIFETIME_SECS};
@@ -27,10 +28,22 @@ fn phone(n: u8) -> Phone {
             cert,
             device_keys,
             attestation: Vec::new(),
+            profile: Profile {
+                name: format!("Phone {n}"),
+                photo: jpeg(100 + n as usize),
+            },
         },
         signer,
         endpoint,
     }
+}
+
+/// A JPEG-shaped photo of `len` bytes.
+fn jpeg(len: usize) -> Vec<u8> {
+    let mut photo = vec![0x55; len];
+    photo[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+    photo[len - 2..].copy_from_slice(&[0xFF, 0xD9]);
+    photo
 }
 
 fn offer(p: &Phone, seed: u8, now: u64) -> Offer {
@@ -70,6 +83,9 @@ fn two_phones_see_the_same_emoji_and_each_other() {
     assert_eq!(ma.their_key, b.signer.public_key());
     assert_eq!(mb.their_key, a.signer.public_key());
     assert!(ma.initiator && !mb.initiator);
+    // Each has the other's name and photo (ADR 0065).
+    assert_eq!(ma.card.profile, b.card.profile);
+    assert_eq!(mb.card.profile, a.card.profile);
     // Both sign the same body; the signatures make a valid MetCert.
     let body = ma.cert_body(a.signer.public_key());
     assert_eq!(body, mb.cert_body(b.signer.public_key()));
@@ -386,6 +402,63 @@ fn a_wrong_identity_is_refused() {
         attempt(&b.card, Attestation::with(only)),
         Some(MeetError::Attestation)
     );
+}
+
+/// The largest card there may be (the longest name, the largest photo and
+/// attestation) fits in a Noise message and a meeting frame.
+#[test]
+fn the_largest_card_still_meets() {
+    let (mut a, oa, mut b, ob) = pair();
+    for p in [&mut a, &mut b] {
+        p.card.attestation = vec![9; 16 * 1024];
+        p.card.profile = Profile {
+            name: "𝔉".repeat(MAX_PROFILE_NAME / 4),
+            photo: jpeg(MAX_PHOTO),
+        };
+    }
+    let (ma, mb) = run(&a, oa, &b, ob, NOW).unwrap();
+    assert_eq!(ma.card.profile, b.card.profile);
+    assert_eq!(mb.card.profile.photo.len(), MAX_PHOTO);
+}
+
+/// 🔒 A name or photo over the limits, or a photo that isn't a JPEG, ends
+/// the meeting: a phone decodes only small JPEGs from a stranger.
+#[test]
+fn an_oversized_or_odd_profile_is_refused() {
+    let attempt = |profile: Profile| {
+        let (a, oa, mut b, ob) = pair();
+        b.card.profile = profile;
+        let (mut init, hello) = Initiator::start(oa, ob.touch().clone(), NOW).unwrap();
+        let mut resp = Responder::new(ob, None);
+        let commit = resp.on_hello(&hello, &a.endpoint, NOW).unwrap();
+        let m1 = init.on_commit(&commit, NOW).unwrap();
+        let m2 = resp.on_noise1(&m1, &b.card, NOW).unwrap();
+        init.on_noise2(&m2, &a.card, off()).err()
+    };
+    let name = |name: String| Profile {
+        name,
+        photo: Vec::new(),
+    };
+    let photo = |photo: Vec<u8>| Profile {
+        name: String::new(),
+        photo,
+    };
+    assert_eq!(attempt(Profile::default()), None, "nothing is fine");
+    assert_eq!(attempt(name("a".repeat(MAX_PROFILE_NAME))), None);
+    assert_eq!(
+        attempt(name("a".repeat(MAX_PROFILE_NAME + 1))),
+        Some(MeetError::BadCard)
+    );
+    assert_eq!(
+        attempt(photo(jpeg(MAX_PHOTO + 1))),
+        Some(MeetError::BadCard)
+    );
+    let mut png = jpeg(500);
+    png[..4].copy_from_slice(b"\x89PNG");
+    assert_eq!(attempt(photo(png)), Some(MeetError::BadCard));
+    let mut cut = jpeg(500);
+    cut.pop();
+    assert_eq!(attempt(photo(cut)), Some(MeetError::BadCard));
 }
 
 /// 🔒 Any changed byte in the handshake ends it.

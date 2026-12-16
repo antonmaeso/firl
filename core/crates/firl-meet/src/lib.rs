@@ -17,7 +17,7 @@
 //!    checks that the other's one-time key is the one it committed to, so
 //!    nobody can pick a key after seeing the other's (a "ground key").
 //! 4. Inside Noise each sends its [`Card`]: endpoint cert, device keys,
-//!    attestation. The emoji ([`emoji`]) come from both touches and both
+//!    attestation, and the owner's name and photo ([`Profile`], ADR 0065). The emoji ([`emoji`]) come from both touches and both
 //!    one-time keys.
 //! 5. After both people confirm, the [`Channel`] carries their MetCert
 //!    signatures and the first Olm message ([`Inner`]).
@@ -31,7 +31,7 @@ mod handshake;
 mod touch;
 mod wire;
 
-pub use card::{Attestation, Card};
+pub use card::{is_jpeg, Attestation, Card, Profile, MAX_PHOTO, MAX_PROFILE_NAME};
 pub use channel::{Channel, Inner};
 pub use handshake::{Initiator, Met, Responder};
 pub use touch::{role, Offer, Role, Touch};
