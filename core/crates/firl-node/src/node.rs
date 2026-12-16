@@ -270,6 +270,11 @@ pub struct Node {
     pub(crate) recovery_secret: Option<firl_crypto::recovery::RecoverySecret>,
     /// Contacts' recovery certs (from meetings and proofs).
     pub(crate) contact_recovery: BTreeMap<PublicKey, RecoveryCert>,
+    /// A contact's newer recovery cert and when it arrived: it replaces the
+    /// one above 48 hours later (ADR 0063).
+    pub(crate) contact_recovery_next: BTreeMap<PublicKey, (RecoveryCert, u64)>,
+    /// Contacts not yet handed this phone's latest recovery cert (ADR 0063).
+    pub(crate) cert_owed: BTreeSet<PublicKey>,
     /// Contacts' moves from old keys, to carry into new groups.
     pub(crate) contact_moves: BTreeMap<PublicKey, Vec<CarriedMove>>,
     /// People who handed this recovered phone its old key, until their
@@ -332,6 +337,8 @@ impl Node {
             recovering_since: None,
             recovery_secret: None,
             contact_recovery: BTreeMap::new(),
+            contact_recovery_next: BTreeMap::new(),
+            cert_owed: BTreeSet::new(),
             contact_moves: BTreeMap::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
@@ -608,6 +615,11 @@ impl Node {
         // A hand-over of this recovered phone's old key (ADR 0047), from
         // anyone who can prove they met it.
         if let Packet::Proofs(p) = &packet {
+            // A contact's newer recovery cert (ADR 0063), outside a recovery.
+            if !self.welcomes_handovers() && self.contacts.contains_key(&from) {
+                self.learn_recovery(from, &p.recovery, now);
+                return Ok((Packet::Ack, out));
+            }
             return Ok((self.on_handover(from, p, now)?, out));
         }
         #[cfg(feature = "dev")]

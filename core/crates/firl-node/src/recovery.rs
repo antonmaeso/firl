@@ -518,23 +518,6 @@ impl Node {
         Ok(out)
     }
 
-    /// Recovery certs a contact sent along with proofs (kept if it's
-    /// theirs and this phone has none for them yet).
-    pub fn learn_recovery(&mut self, from: PublicKey, certs: &[RecoveryCert]) {
-        if !self.contacts.contains_key(&from) || self.contact_recovery.contains_key(&from) {
-            return;
-        }
-        if let Some(cert) = certs
-            .iter()
-            .find(|c| c.body.key == from && c.body.recovery.is_some() && c.verify().is_ok())
-        {
-            self.contact_recovery.insert(from, cert.clone());
-            let mut c = Changes::default();
-            c.contact_recovery.insert(from);
-            let _ = self.commit(c);
-        }
-    }
-
     /// The recovery cert of a contact, if known.
     pub fn contact_recovery(&self, id: PublicKey) -> Option<&RecoveryCert> {
         self.contact_recovery.get(&id)

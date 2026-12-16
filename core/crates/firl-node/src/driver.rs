@@ -9,7 +9,7 @@ use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
 use crate::waiting_chat::WaitProblem;
 use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport, WakeError, WakeSender};
-use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
+use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame, ProofSet};
 use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
 use firl_types::PublicKey;
@@ -632,6 +632,7 @@ impl<T: Transport> Driver<T> {
         // What waited (for the network, or for an unlock: K134) goes first.
         *lock(&self.queue_backoff) = Backoff::default();
         self.send_queued().await;
+        self.give_recovery_cert().await;
         let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
         {
             let node = self.node();
@@ -772,6 +773,43 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// The owner chooses friends to vouch for them (ADR 0063): signs the
+    /// new recovery cert, posts it into their groups and hands it to every
+    /// contact in reach (the others get it at a later catch-up).
+    pub async fn choose_recovery_friends(
+        &self,
+        friends: &[PublicKey],
+        words: Option<&str>,
+    ) -> Result<(), NodeError> {
+        let now = self.now();
+        let out = self.node().choose_recovery_friends(friends, words, now)?;
+        self.flush(out).await;
+        self.give_recovery_cert().await;
+        Ok(())
+    }
+
+    /// Hands this phone's latest recovery cert to the contacts that don't
+    /// have it yet, side by side.
+    async fn give_recovery_cert(&self) {
+        let (owed, cert) = {
+            let node = self.node();
+            (node.recovery_cert_owed(), node.recovery_cert().cloned())
+        };
+        let Some(cert) = cert else { return };
+        let give = |peer: PublicKey| {
+            let packet = Packet::Proofs(ProofSet {
+                recovery: vec![cert.clone()],
+                ..ProofSet::default()
+            });
+            Box::pin(async move {
+                if matches!(self.ask(peer, packet).await, Some(Packet::Ack)) {
+                    self.node().recovery_cert_given(peer);
+                }
+            }) as BoxFuture<'_, ()>
+        };
+        join_all(owed.into_iter().map(give).collect()).await;
+    }
+
     /// Asks `members` for their proofs and starts a group with them.
     pub async fn create_group(
         &self,
@@ -789,7 +827,8 @@ impl<T: Transport> Driver<T> {
             };
             match self.ask(*m, ask).await {
                 Some(Packet::Proofs(p)) => {
-                    self.node().learn_recovery(*m, &p.recovery);
+                    let now = self.now();
+                    self.node().learn_recovery(*m, &p.recovery, now);
                     proofs.push(p)
                 }
                 _ => {

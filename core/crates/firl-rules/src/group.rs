@@ -1669,7 +1669,7 @@ fn cert_at<'s>(
     });
     counting
         .map(|(c, _)| c)
-        .last()
+        .next_back()
         .or_else(|| st.registry.get(&key))
 }
 

@@ -17,6 +17,7 @@ compile_error!(
      use `--profile testing` instead of `--release`"
 );
 
+mod amigos;
 mod delivery;
 pub mod directory;
 pub mod driver;
