@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -15,6 +16,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
@@ -82,7 +85,9 @@ class MainActivity : ComponentActivity() {
             // The person's choice on the You tab: System (default), Light or Dark.
             val appearance = koinInject<Settings>().appearance
             FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {
-                FirlFrame { Screens(wanted) }
+                Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = TEST_TAGS_AS_IDS }) {
+                    FirlFrame { Screens(wanted) }
+                }
             }
         }
     }

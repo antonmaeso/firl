@@ -14,6 +14,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 /**
@@ -47,7 +48,7 @@ private fun WordChip(index: Int, word: String, marked: Boolean, onTap: ((Int) ->
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onSurfaceVariant,
             )
-            Text(word, style = MaterialTheme.typography.bodyLarge)
+            Text(word, Modifier.testTag("word-${index + 1}"), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }

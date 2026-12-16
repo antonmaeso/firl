@@ -1,0 +1,28 @@
+# Welcome (roadmap 3.2, screen 1; ADR 0062): a name, the words later, then the chats.
+appId: dev.firl.dev
+name: welcome
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Welcome"
+    timeout: 60000
+- tapOn: "Your name"
+- inputText: "Maestro"
+- hideKeyboard
+- tapOn: "Next"
+- assertVisible: "Recovery words"
+- tapOn: "Later"
+- extendedWaitUntil:
+    visible: "You are .* · 0 contacts"
+    timeout: 30000
+- tapOn: "You"
+- assertVisible: "Maestro"
+# The name stays, and the welcome isn't shown again.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "You are .* · 0 contacts"
+    timeout: 60000
+- assertNotVisible: "Welcome"
+- tapOn: "You"
+- assertVisible: "Maestro"

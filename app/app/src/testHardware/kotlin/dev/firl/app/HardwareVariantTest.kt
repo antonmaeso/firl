@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import uniffi.firl_ffi.FirlException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -25,6 +26,10 @@ class HardwareVariantTest {
     /** 🔒 No screenshots of a release build. */
     @Test
     fun screensAreSecure() = assertTrue(SECURE_SCREENS)
+
+    /** 🔒 Test tags (e.g. `word-5` on a recovery word) aren't view ids other apps can look up. */
+    @Test
+    fun testTagsAreNotViewIds() = assertFalse(TEST_TAGS_AS_IDS)
 
     /** 🔒 No test relay (dev only, ADR 0040): the person types theirs. */
     @Test

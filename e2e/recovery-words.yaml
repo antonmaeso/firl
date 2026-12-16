@@ -1,0 +1,54 @@
+# Recovery words (roadmap 3.2, screens 1 and 8; ADR 0062): shown once, three
+# asked back. A wrong word is refused. The words are a throwaway test
+# identity's and are never printed (Maestro keeps them only in `output`).
+appId: dev.firl.dev
+name: recovery-words
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Welcome"
+    timeout: 60000
+- tapOn: "Skip"
+- tapOn: "Show my words"
+- extendedWaitUntil:
+    visible: "Write these 24 words on paper, in this order."
+    timeout: 30000
+- evalScript: ${output.words = {}; output.n = 0}
+- repeat:
+    times: 24
+    commands:
+      - evalScript: ${output.n = output.n + 1}
+      - scrollUntilVisible:
+          element:
+            id: "word-${output.n}"
+          direction: DOWN
+      - copyTextFrom:
+          id: "word-${output.n}"
+      - evalScript: ${output.words[output.n] = maestro.copiedText}
+- scrollUntilVisible:
+    element: "I wrote them down"
+    direction: DOWN
+- tapOn: "I wrote them down"
+# A wrong answer first.
+- assertVisible: "Check you saved them"
+- tapOn:
+    text: "Word \\d+"
+- inputText: "zzzz"
+- tapOn: "Check"
+- assertVisible: "That isn't word .*"
+- eraseText: 10
+- repeat:
+    times: 3
+    commands:
+      - copyTextFrom:
+          text: "Look at your paper: which is word \\d+\\? .*"
+      - evalScript: ${output.asked = parseInt(maestro.copiedText.match(/word (\d+)\?/)[1])}
+      - tapOn:
+          text: "Word \\d+"
+      - eraseText: 20
+      - inputText: ${output.words[output.asked]}
+      - tapOn: "Check"
+- extendedWaitUntil:
+    visible: "Recovery is set up"
+    timeout: 10000
+- tapOn: "Done"
