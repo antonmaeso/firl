@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -39,12 +41,18 @@ import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.MessageBubble
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.timeOf
+import dev.firl.domain.ChatWaiting
 import dev.firl.domain.Message
 import kotlinx.coroutines.Dispatchers
 
 /** One chat: messages, oldest first, and a field to write. [onBack] shows a back arrow. */
 @Composable
-fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: () -> Unit) {
+fun ChatScreen(
+    model: ChatViewModel,
+    onBack: (() -> Unit)? = null,
+    onMade: (String) -> Unit = {},
+    onDetails: () -> Unit,
+) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     val list = rememberLazyListState()
@@ -56,6 +64,17 @@ fun ChatScreen(model: ChatViewModel, onBack: (() -> Unit)? = null, onDetails: ()
     val items = remember(ui.messages, ui.notes, today) { chatItems(ui.messages, ui.notes, today) }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1) }
     val group = (ui.chat?.members?.count { !it.isMe } ?: 0) > 1
+    LaunchedEffect(ui.madeId) { ui.madeId?.let(onMade) }
+    LaunchedEffect(ui.cancelled) { if (ui.cancelled) onBack?.invoke() }
+    val waiting = ui.chat?.waiting
+    if (waiting != null) {
+        Column(Modifier.fillMaxSize()) {
+            FirlTopBar(title = ui.chat?.name ?: "", subtitle = ui.chat?.let(::whoIsIn), onBack = onBack)
+            WaitingChat(waiting, onCancel = model::cancelWaiting)
+            ProblemText(ui.problem, Modifier.padding(horizontal = 16.dp))
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         FirlTopBar(
             title = ui.chat?.name ?: "",
@@ -176,4 +195,21 @@ private fun ReceiptDialog(message: Message, onClose: () -> Unit, onRemove: () ->
 private fun People(heading: String, names: List<String>) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(heading, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     names.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+}
+
+/** A chat not made yet (ADR 0064): why, and a way to give up. */
+@Composable
+private fun WaitingChat(waiting: ChatWaiting, onCancel: () -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(24.dp).testTag("waiting-chat"),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Text(
+        waiting.problem?.let { "This chat can't be made: $it." }
+            ?: "Waiting for their phones. firl keeps trying, also while the app is closed, " +
+            "and makes the chat as soon as one of them answers.",
+        style = MaterialTheme.typography.bodyLarge,
+        textAlign = TextAlign.Center,
+    )
+    OutlinedButton(onClick = onCancel) { Text(if (waiting.problem != null) "Remove" else "Cancel") }
 }

@@ -27,6 +27,10 @@ data class ChatState(
     val problem: String? = null,
     /** The message whose details are open (one's own, tapped), by id. */
     val opened: String? = null,
+    /** A waiting chat (ADR 0064) was made: this is the chat to show instead. */
+    val madeId: String? = null,
+    /** The owner gave up on this waiting chat. */
+    val cancelled: Boolean = false,
 ) {
     /** The opened message as it is now, or null. */
     val openedMessage: Message? get() = opened?.let { id -> messages.firstOrNull { it.id == id } }
@@ -65,9 +69,20 @@ class ChatViewModel(
 
     private suspend fun reload() {
         try {
-            val (chat, messages, notes) = withContext(io) {
-                Triple(messenger.chat(chatId), messenger.messages(chatId), messenger.notes(chatId))
+            val chat = withContext(io) { messenger.chat(chatId) }
+            if (chat == null) {
+                // A waiting chat that was made meanwhile: move on to it.
+                val made = withContext(io) { messenger.madeChat(chatId) }
+                if (made != null) {
+                    state.update { it.copy(madeId = made) }
+                    return
+                }
             }
+            if (chat?.waiting != null) {
+                state.update { it.copy(chat = chat, messages = emptyList(), notes = emptyList()) }
+                return
+            }
+            val (messages, notes) = withContext(io) { messenger.messages(chatId) to messenger.notes(chatId) }
             state.update { it.copy(chat = chat, messages = messages, notes = notes) }
             if (seen) withContext(io) { messenger.markRead(chatId) }
         } catch (e: Exception) {
@@ -79,6 +94,18 @@ class ChatViewModel(
     fun shown(seen: Boolean) {
         this.seen = seen
         if (seen) viewModelScope.launch { reload() }
+    }
+
+    /** Gives up on a chat that is waiting to be made (ADR 0064). */
+    fun cancelWaiting() {
+        viewModelScope.launch {
+            try {
+                withContext(io) { messenger.leaveChat(chatId) }
+                state.update { it.copy(cancelled = true) }
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            }
+        }
     }
 
     /** The message field changed. */

@@ -231,6 +231,11 @@ pub struct Node {
     /// Chat messages written but not sent yet, per group, by number.
     pub(crate) unsent: BTreeMap<GroupId, BTreeMap<u64, crate::unsent::Unsent>>,
     pub(crate) next_unsent: u64,
+    /// Chats waiting for a member's phone to answer (ADR 0064).
+    pub(crate) waiting_chats: BTreeMap<u64, crate::waiting_chat::WaitingChat>,
+    pub(crate) next_waiting_chat: u64,
+    /// Waiting chats made since this phone started, and their groups. Not saved.
+    pub(crate) made_chats: BTreeMap<u64, GroupId>,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
@@ -297,6 +302,9 @@ impl Node {
             next_out: 0,
             unsent: BTreeMap::new(),
             next_unsent: 0,
+            waiting_chats: BTreeMap::new(),
+            next_waiting_chat: 0,
+            made_chats: BTreeMap::new(),
             ack_owed: BTreeMap::new(),
             push: None,
             wake_tokens: BTreeMap::new(),

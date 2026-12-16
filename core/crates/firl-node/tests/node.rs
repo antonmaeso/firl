@@ -4,6 +4,7 @@
 
 use firl_node::driver::{Clock, Driver};
 use firl_node::meeting::{MeetingState, MeetingView};
+use firl_node::waiting_chat::WaitProblem;
 use firl_node::{Identity, Node};
 use firl_ports::{
     Address, Batch, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport,
@@ -2232,4 +2233,141 @@ fn a_removed_contact_is_never_woken() {
     assert!(sim.d(0).node().wake_token_of(sim.id(1)).is_none());
     assert!(!block_on(sim.d(0).wake(sim.id(1))));
     assert!(server.pushed().is_empty());
+}
+
+// ---------- chats waiting for closed phones (ADR 0064) ----------
+
+/// Three who all met; the two others' apps are closed.
+fn trio_with_the_others_closed() -> Sim {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.settle();
+    sim.set_online(1, false);
+    sim.set_online(2, false);
+    sim
+}
+
+fn waiting(sim: &Sim, i: usize) -> Vec<(u64, Option<WaitProblem>)> {
+    sim.d(i)
+        .node()
+        .waiting_chats()
+        .map(|w| (w.n, w.problem))
+        .collect()
+}
+
+/// The user's report (2026-12-16): a chat could only be made while the
+/// others' apps were open. It now waits and is made once one opens.
+#[test]
+fn a_chat_with_closed_phones_waits_and_is_made_when_one_opens() {
+    use firl_node::driver::Created;
+    let sim = trio_with_the_others_closed();
+    let (b, c) = (sim.id(1), sim.id(2));
+    let made = block_on(sim.d(0).create_chat("trio", &[b, c])).unwrap();
+    let Created::Waiting(n) = made else {
+        panic!("made without anyone to show Bob and Carol met: {made:?}")
+    };
+    assert_eq!(waiting(&sim, 0), vec![(n, None)]);
+    sim.later(600);
+    sim.settle();
+    assert_eq!(waiting(&sim, 0), vec![(n, None)], "still nobody to ask");
+
+    sim.set_online(2, true);
+    sim.later(600);
+    sim.settle();
+    assert!(waiting(&sim, 0).is_empty(), "made");
+    let g = sim
+        .d(0)
+        .node()
+        .made_from_waiting(n)
+        .expect("made as a group");
+    assert!(sim.d(2).node().group(g).is_some(), "Carol has it");
+    block_on(sim.d(0).send(g, "here at last")).unwrap();
+    sim.set_online(1, true);
+    sim.later(60);
+    sim.settle();
+    assert_eq!(
+        sim.texts(1, g),
+        vec!["here at last"],
+        "Bob too, once his opens"
+    );
+}
+
+/// Killed while waiting: the chat is still made after a restart.
+#[test]
+fn a_waiting_chat_survives_a_restart() {
+    let mut sim = trio_with_the_others_closed();
+    let (b, c) = (sim.id(1), sim.id(2));
+    block_on(sim.d(0).create_chat("", &[b, c])).unwrap();
+    sim.restart(0);
+    assert_eq!(waiting(&sim, 0).len(), 1);
+    sim.set_online(1, true);
+    sim.settle();
+    assert!(waiting(&sim, 0).is_empty());
+    assert_eq!(sim.d(1).node().groups().count(), 1);
+}
+
+/// The background catch-up (every 15 minutes with the app closed) tries
+/// every waiting chat, whenever it was last tried.
+#[test]
+fn the_background_catch_up_tries_waiting_chats() {
+    let sim = trio_with_the_others_closed();
+    let (b, c) = (sim.id(1), sim.id(2));
+    block_on(sim.d(0).create_chat("trio", &[b, c])).unwrap();
+    sim.set_online(1, true);
+    block_on(sim.d(0).catch_up()); // the clock stands still: no retry is due
+    assert!(waiting(&sim, 0).is_empty());
+}
+
+/// 🔒 Waiting doesn't get round the all-pairs rule: once a phone answers
+/// that two never met, the chat isn't made, and says why.
+#[test]
+fn a_waiting_chat_of_people_who_never_met_is_refused_once_one_answers() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.settle();
+    sim.set_online(1, false);
+    sim.set_online(2, false);
+    let (b, c) = (sim.id(1), sim.id(2));
+    block_on(sim.d(0).create_chat("strangers", &[b, c])).unwrap();
+    sim.set_online(1, true);
+    sim.later(600);
+    sim.settle();
+    let w = waiting(&sim, 0);
+    assert_eq!(w.len(), 1);
+    assert!(matches!(w[0].1, Some(WaitProblem::NotMet(..))), "{w:?}");
+    assert_eq!(sim.d(0).node().groups().count(), 0, "no chat");
+    assert_eq!(sim.d(1).node().groups().count(), 0);
+}
+
+/// The owner can give up on a waiting chat; it isn't made later.
+#[test]
+fn a_waiting_chat_can_be_cancelled() {
+    let sim = trio_with_the_others_closed();
+    let (b, c) = (sim.id(1), sim.id(2));
+    let Ok(firl_node::driver::Created::Waiting(n)) =
+        block_on(sim.d(0).create_chat("trio", &[b, c]))
+    else {
+        panic!("not waiting")
+    };
+    sim.d(0).node().cancel_waiting_chat(n).unwrap();
+    sim.set_online(1, true);
+    sim.later(600);
+    sim.settle();
+    assert_eq!(sim.d(0).node().groups().count(), 0);
+}
+
+/// With everyone in reach, nothing changes: the chat is made at once.
+#[test]
+fn a_chat_with_everyone_in_reach_is_made_at_once() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.settle();
+    let made = block_on(sim.d(0).create_chat("trio", &[sim.id(1), sim.id(2)])).unwrap();
+    assert!(matches!(made, firl_node::driver::Created::Made(_)));
+    assert!(waiting(&sim, 0).is_empty());
 }

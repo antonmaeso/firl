@@ -18,6 +18,18 @@ data class Chat(
     val unread: Int = 0,
     /** When the last message was sent or, without one, when something last happened here. */
     val lastAtSecs: Long = 0,
+    /** Set while the chat isn't made yet: the others' phones haven't answered (ADR 0064). */
+    val waiting: ChatWaiting? = null,
+)
+
+/**
+ * A chat waiting to be made (ADR 0064): it is tried again by itself, also
+ * while the app is closed, until a member's phone answers.
+ */
+data class ChatWaiting(
+    val sinceSecs: Long,
+    /** Why it can't be made after all (e.g. two of them never met); null while still trying. */
+    val problem: String? = null,
 )
 
 /** A message. [text] is null while this phone has no key for it yet. */

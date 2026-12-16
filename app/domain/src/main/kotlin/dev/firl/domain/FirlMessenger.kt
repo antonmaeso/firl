@@ -64,6 +64,8 @@ class FirlMessenger(
 
     override fun chat(chatId: String): Chat? = chats().firstOrNull { it.id == chatId }
 
+    override fun madeChat(chatId: String): String? = node.madeChat(chatId)
+
     override fun messages(chatId: String): List<Message> = translate {
         node.messages(chatId).map { it.toDomain() }
     }
@@ -184,6 +186,7 @@ internal fun CoreChat.toDomain() = Chat(
     last = last?.toDomain(),
     unread = unread.toInt(),
     lastAtSecs = lastAt.toLong(),
+    waiting = waiting?.let { ChatWaiting(it.since.toLong(), it.problem) },
 )
 
 internal fun CoreMessage.toDomain() =

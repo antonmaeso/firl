@@ -43,6 +43,7 @@ sequenceDiagram
 
 ## Adding and leaving, on the phones
 - **Add:** `:feature-groups` calls `addMember` (`firl-ffi`: `add_member`, `Driver::add_member`). The phone syncs the group, asks the newcomer for their MetCerts with the members, posts `Add` and pokes everyone. If two people haven't met, nothing is posted and the app names them.
+- **Start, with phones closed (ADR 0064):** `createChat` (`create_chat`, `Driver::create_chat`) asks every member for their MetCerts. If the only phones that can show two of them met don't answer, the chat is kept as a waiting chat (`waiting_chats` table) and listed as `waiting-N`. `Driver::retry` (from 15 s up to every 2 min) and `Driver::catch_up` (background, every 15 min) start it again from the beginning, asking for the proofs and checking the rules each time. Once a phone answers it is made and delivered like any new chat (`ChatChanged` for `waiting-N`; `madeChat` names the new chat). If two of them never met, it stops and says so; the owner can cancel it with `leaveChat`.
 - **Leave:** `leaveChat` (`leave_chat`, `Node::leave`) posts `Leave` at once, without a network. The others hear through farewells, as in steps 3 and 4 below.
 - **Notes:** every phone shows "Priya added Jo, …" and "Jo left" between the messages, from the group's own log (`Node::notes`), at the same places. Someone who left because they removed a contact just "left": the reason isn't shown (ADR 0039).
 

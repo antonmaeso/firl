@@ -35,6 +35,7 @@ pub mod replica;
 mod unfriend;
 mod unread;
 mod unsent;
+pub mod waiting_chat;
 mod wake;
 pub mod watch;
 
