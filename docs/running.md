@@ -457,7 +457,14 @@ scripts/deploy-phones.sh --no-build --phones <serial>
 ```
 It keeps firl's data and says per phone what happened. It never uninstalls:
 a phone whose copy is signed with another key (a CI build, K42) is left as
-it is, with a note.
+it is, with a note. It runs no tests (CI does), so it takes about a minute
+and a half.
+
+**One click, starting over:** double-click `scripts/reinstall-phones.command`
+in Finder (or run it). It **deletes firl dev and its data** from every
+connected phone and installs the latest code: on `main` with nothing
+uncommitted it pulls `main` first; on another branch it builds that branch.
+`scripts/deploy-phones.sh --fresh` does the same without the pull.
 
 Then open the `app/` folder in Android Studio, pick the `devDebug` variant
 (**Build → Select Build Variant**), plug in a phone and press **Run ▶**. Or
