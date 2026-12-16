@@ -7,23 +7,27 @@
 #   scripts/deploy-phones.sh --both       # both, side by side
 #   scripts/deploy-phones.sh --no-build   # install what was built last
 #   scripts/deploy-phones.sh --phones SERIAL...   # only these
+#   scripts/deploy-phones.sh --fresh      # uninstall first: DELETES firl's data on each phone
 #
 # It builds the Rust core first (scripts/build-android.sh), for phones only
-# unless an emulator is connected. It never uninstalls: when a phone has the
-# app signed with another key (e.g. a CI build, K42), it says so and goes on
-# with the others; uninstalling would delete firl's data on that phone.
+# unless an emulator is connected. It runs no tests (quick; CI and
+# docs/testing.md do that). Without --fresh it never uninstalls: when a phone
+# has the app signed with another key (e.g. a CI build, K42), it says so and
+# goes on with the others. scripts/reinstall-phones.command is the one-click
+# --fresh.
 # Needs what docs/running.md §5 lists (Android SDK and NDK, cargo-ndk, Java).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dev=1 release=0 build=1 only=()
+dev=1 release=0 build=1 fresh=0 only=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) dev=0 release=1 ;;
     --both) dev=1 release=1 ;;
     --no-build) build=0 ;;
+    --fresh) fresh=1 ;;
     --phones) shift; while [ $# -gt 0 ] && [[ "$1" != --* ]]; do only+=("$1"); shift; done; continue ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -72,9 +76,12 @@ if [ "$build" = 1 ]; then
 fi
 
 failed=0
-install() { # serial, apk, what
+install() { # serial, apk, what, app id
   [ -f "$2" ] || { echo "  ✗ no $3 APK at $2: build it first (drop --no-build)"; failed=1; return; }
   local out
+  if [ "$fresh" = 1 ] && "$adb" -s "$1" shell pm path "$4" >/dev/null 2>&1; then
+    "$adb" -s "$1" uninstall "$4" >/dev/null && echo "  – $3 uninstalled (its data is gone)"
+  fi
   if out=$("$adb" -s "$1" install -r "$2" 2>&1); then
     echo "  ✓ $3 installed"
   elif [[ "$out" == *INSTALL_FAILED_UPDATE_INCOMPATIBLE* ]]; then
@@ -88,10 +95,10 @@ install() { # serial, apk, what
 }
 for s in "${serials[@]}"; do
   echo "$(name "$s") ($s):"
-  [ "$dev" = 1 ] && install "$s" "$dev_apk" "firl dev"
+  [ "$dev" = 1 ] && install "$s" "$dev_apk" "firl dev" dev.firl.dev
   if [ "$release" = 1 ]; then
     if is_emulator "$s"; then echo "  – firl (release): not on an emulator (it needs hardware keys)"
-    else install "$s" "$release_apk" "firl (release)"; fi
+    else install "$s" "$release_apk" "firl (release)" dev.firl; fi
   fi
 done
 exit $failed
