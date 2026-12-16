@@ -5,15 +5,6 @@
 # other directly, and tells phones their public address (QUIC address
 # discovery) so they can then connect directly. It stores nothing.
 
-# HTTPS (relay traffic and probes) on 443, with a certificate it gets and
-# renews by itself from Let's Encrypt (TLS-ALPN on port 443, no port 80).
-[tls]
-cert_mode = "LetsEncrypt"
-hostname = "@DOMAIN@"
-contact = "@EMAIL@"
-cert_dir = "/var/lib/firl-relay/certs"
-https_bind_addr = "[::]:443"
-
 # Plain HTTP only for phones' "am I behind a captive portal?" probe. Caddy
 # passes port 80 to it, so Caddy can use port 80 for the wake-up server's
 # certificate.
@@ -26,4 +17,15 @@ enable_quic_addr_discovery = true
 # No metrics server (it would listen on another port and count traffic).
 enable_metrics = false
 
+# The address phones use (relay protocol v3 binds their handshake to it).
 relay_urls = ["https://@DOMAIN@/"]
+
+# HTTPS (relay traffic and probes) on 443, with a certificate it gets and
+# renews by itself from Let's Encrypt (TLS-ALPN on port 443, no port 80).
+# Keep this table last: every line after it belongs to it.
+[tls]
+cert_mode = "LetsEncrypt"
+hostname = "@DOMAIN@"
+contact = "@EMAIL@"
+cert_dir = "/var/lib/firl-relay/certs"
+https_bind_addr = "[::]:443"
