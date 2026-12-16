@@ -2,6 +2,7 @@ package dev.firl.feature.chat
 
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
+import dev.firl.domain.ChatWaiting
 import dev.firl.domain.Delivery
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Message
@@ -12,6 +13,7 @@ import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -147,5 +149,40 @@ class ChatViewModelsTest {
         phone.emit(Change.MessageReceived("c1", phone.messages["c1"]!!.last()))
         runCurrent()
         assertEquals(listOf("hi"), model.ui.value.messages.map { it.text })
+    }
+
+    private fun phoneWithAWaitingChat() = FakeMessenger().apply {
+        contacts += ana
+        chats += Chat("waiting-1", "pals", listOf(ana), true, waiting = ChatWaiting(sinceSecs = 5))
+    }
+
+    @Test
+    fun aWaitingChatShowsWhyAndMovesOnOnceMade() = runTest(main.dispatcher) {
+        val phone = phoneWithAWaitingChat()
+        val model = ChatViewModel(phone, "waiting-1", main.dispatcher)
+        runCurrent()
+        assertEquals(ChatWaiting(5), model.ui.value.chat?.waiting)
+        assertEquals("Waiting for their phones…", preview(phone.chats.single()))
+        val made = phone.makeWaiting("waiting-1")
+        phone.emit(Change.ChatChanged("waiting-1"))
+        runCurrent()
+        assertEquals(made.id, model.ui.value.madeId)
+    }
+
+    @Test
+    fun aWaitingChatCanBeCancelled() = runTest(main.dispatcher) {
+        val phone = phoneWithAWaitingChat()
+        val model = ChatViewModel(phone, "waiting-1", main.dispatcher)
+        runCurrent()
+        model.cancelWaiting()
+        runCurrent()
+        assertTrue(model.ui.value.cancelled)
+        assertTrue(phone.chats.isEmpty())
+    }
+
+    @Test
+    fun aWaitingChatThatCantBeMadeSaysWhy() {
+        val chat = Chat("waiting-1", "pals", listOf(ana), true, waiting = ChatWaiting(5, "Ana and Bo haven't met"))
+        assertEquals("Can't be made: Ana and Bo haven't met", preview(chat))
     }
 }

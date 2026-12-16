@@ -7,6 +7,7 @@
 use crate::meeting::{MeetStep, MeetingView};
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
+use crate::waiting_chat::WaitProblem;
 use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport, WakeError, WakeSender};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
 use firl_protocol::{from_frame, to_frame};
@@ -36,6 +37,10 @@ const RETRY_MAX_SECS: u64 = 30;
 /// How long one contact may take in one round of retries. Checked between
 /// requests, so a contact answering slowly can't hold up the next round.
 const RETRY_ROUND_SECS: u64 = 30;
+/// A waiting chat (ADR 0064) is tried again after this long at first…
+const WAITING_CHAT_MIN_SECS: u64 = 15;
+/// …and at least this often while the app runs.
+const WAITING_CHAT_MAX_SECS: u64 = 120;
 /// Groups this phone doesn't share with a contact (a new invitation, or
 /// made up) that are retried because that contact poked about them: how
 /// many per contact, and for how long.
@@ -76,6 +81,15 @@ struct Retry {
     backoff: Backoff,
 }
 
+/// What [`Driver::create_chat`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Created {
+    /// The chat is made.
+    Made(GroupId),
+    /// It waits for a member's phone to answer (ADR 0064): this number.
+    Waiting(u64),
+}
+
 /// A node with a transport.
 pub struct Driver<T: Transport> {
     node: Arc<Mutex<Node>>,
@@ -102,6 +116,9 @@ pub struct Driver<T: Transport> {
     looked_up: Mutex<BTreeMap<PublicKey, u64>>,
     /// When this phone's moved card was last published.
     published: Mutex<Option<u64>>,
+    /// When each waiting chat is due another try (ADR 0064). Not saved: a
+    /// restarted phone tries them all at once.
+    waiting_chats: Mutex<BTreeMap<u64, (u64, u64)>>,
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -173,6 +190,7 @@ impl<T: Transport> Driver<T> {
             directory: Mutex::new(None),
             looked_up: Mutex::new(BTreeMap::new()),
             published: Mutex::new(None),
+            waiting_chats: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -405,6 +423,7 @@ impl<T: Transport> Driver<T> {
         if lock(&self.queue_backoff).due <= now {
             work.push(Box::pin(self.send_queued()));
         }
+        work.push(Box::pin(self.try_waiting_chats(false)));
         join_all(work).await;
     }
 
@@ -631,7 +650,9 @@ impl<T: Transport> Driver<T> {
                 }
             }) as BoxFuture<'_, ()>
         };
-        join_all(shared.into_iter().map(each).collect()).await;
+        let mut work: Vec<BoxFuture<'_, ()>> = shared.into_iter().map(each).collect();
+        work.push(Box::pin(self.try_waiting_chats(true)));
+        join_all(work).await;
     }
 
     /// Syncs, then posts a chat message and delivers its keys and pokes.
@@ -671,6 +692,79 @@ impl<T: Transport> Driver<T> {
         for (group, peer) in new {
             let r = retries.entry(peer).or_default();
             r.pokes.insert(group);
+        }
+    }
+
+    /// Starts a chat with `members`, like [`Driver::create_group`]; but if
+    /// the only phones that can show two of them met don't answer, the
+    /// chat waits ([`Node::wait_for_chat`], ADR 0064) and is made later, by
+    /// [`Driver::retry`] or [`Driver::catch_up`], once one of them does.
+    pub async fn create_chat(
+        &self,
+        name: &str,
+        members: &[PublicKey],
+    ) -> Result<Created, NodeError> {
+        match self.create_group(name, members).await {
+            Ok(g) => Ok(Created::Made(g)),
+            Err(NodeError::OutOfReach(_)) => {
+                let now = self.now();
+                let n = self.node().wait_for_chat(name, members, now)?;
+                lock(&self.waiting_chats)
+                    .insert(n, (now + WAITING_CHAT_MIN_SECS, WAITING_CHAT_MIN_SECS));
+                Ok(Created::Waiting(n))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Tries to make the waiting chats that are due (all of them if
+    /// `every`). Made: delivered as any new chat. Refused for good (two of
+    /// them never met, one is no longer a contact): kept with the reason.
+    /// Still nobody answering: tried again later, less often.
+    async fn try_waiting_chats(&self, every: bool) {
+        let now = self.now();
+        let due: Vec<(u64, String, Vec<PublicKey>)> = {
+            let node = self.node();
+            let times = lock(&self.waiting_chats);
+            node.waiting_chats()
+                .filter(|w| w.problem.is_none())
+                .filter(|w| every || times.get(&w.n).is_none_or(|(due, _)| *due <= now))
+                .map(|w| (w.n, w.name.clone(), w.members.clone()))
+                .collect()
+        };
+        for (n, name, members) in due {
+            let made = self.create_group(&name, &members).await;
+            let now = self.now();
+            let failed = match made {
+                Ok(g) => {
+                    lock(&self.waiting_chats).remove(&n);
+                    let _ = self.node().waiting_chat_made(n, g);
+                    continue;
+                }
+                Err(e @ NodeError::Compose(_)) => {
+                    not_met(&e).map(|(a, b)| WaitProblem::NotMet(a, b))
+                }
+                Err(NodeError::NotAContact) => {
+                    let node = self.node();
+                    members
+                        .iter()
+                        .find(|m| node.contact(**m).is_none())
+                        .map(|m| WaitProblem::NotAContact(*m))
+                }
+                _ => None,
+            };
+            match failed {
+                Some(problem) => {
+                    lock(&self.waiting_chats).remove(&n);
+                    let _ = self.node().waiting_chat_failed(n, problem);
+                }
+                None => {
+                    let mut times = lock(&self.waiting_chats);
+                    let wait = times.get(&n).map_or(WAITING_CHAT_MIN_SECS, |(_, w)| *w);
+                    let next = (wait * 2).clamp(WAITING_CHAT_MIN_SECS, WAITING_CHAT_MAX_SECS);
+                    times.insert(n, (now + wait, next));
+                }
+            }
         }
     }
 

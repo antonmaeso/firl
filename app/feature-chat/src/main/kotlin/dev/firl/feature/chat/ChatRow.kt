@@ -28,7 +28,10 @@ import java.time.ZonedDateTime
 /** The line under a chat's name: its last message, and who wrote it where that isn't clear. */
 internal fun preview(chat: Chat): String {
     val last = chat.last
+    val waiting = chat.waiting
     return when {
+        waiting?.problem != null -> "Can't be made: ${waiting.problem}"
+        waiting != null -> "Waiting for their phones…"
         !chat.active -> "You left this chat"
         last == null -> "No messages yet"
         else -> {

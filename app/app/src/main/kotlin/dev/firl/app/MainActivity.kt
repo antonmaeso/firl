@@ -265,6 +265,7 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
             ChatScreen(
                 koinViewModel(key = id) { parametersOf(id) },
                 onBack = { nav.popBackStack() },
+                onMade = { made -> nav.navigate(Routes.chat(made)) { popUpTo(Routes.CHATS) } },
                 onDetails = { nav.navigate(Routes.details(id)) },
             )
         }

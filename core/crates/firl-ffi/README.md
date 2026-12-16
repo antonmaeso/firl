@@ -43,13 +43,14 @@ threads to the end, even if the coroutine is cancelled).
 | `contacts()` | Q | none | all |
 | `renameContact(contactId, name)` → kept name | C | `NotFound`, `Failed` | all |
 | `removeContact(contactId)` (ADR 0005, 0039) | C | `NotFound`, `NotAllowed`, `Failed` | all |
-| `chats()` | Q | none (see K62) | all |
+| `chats()` (waiting chats too, ids `waiting-N`, ADR 0064) | Q | none (see K62) | all |
 | `messages(chatId)` | Q | `NotFound`, `Failed` | all |
 | `notes(chatId)` | Q | `NotFound`, `Failed` | all |
 | `markRead(chatId)` | C | `NotFound`, `Failed` | all |
-| `createChat(name, contactIds)` → `Chat` | N | `NotFound`, `NotAllowed`, `OutOfReach`, `CatchingUp`, `Failed` | all |
+| `createChat(name, contactIds)` → `Chat` (with `waiting` set when the others' phones don't answer: it is made later by itself, ADR 0064) | N | `NotFound`, `NotAllowed`, `CatchingUp`, `Failed` | all |
+| `madeChat(chatId)` → `String?` (the chat a `waiting-` one became) | Q | none | all |
 | `addMember(chatId, contactId)` | N | same as `createChat` | all |
-| `leaveChat(chatId)` | C | `NotFound`, `NotAllowed`, `Failed` | all |
+| `leaveChat(chatId)` (a `waiting-` id: cancels it) | C | `NotFound`, `NotAllowed`, `Failed` | all |
 | `send(chatId, text)` (queues, ADR 0042) | C | `NotFound`, `NotAllowed`, `Failed` | all |
 | `discardUnsent(chatId, messageId)` | C | `NotFound`, `Failed` | all |
 | `start(listener)` | returns at once; starts background work | none | all |

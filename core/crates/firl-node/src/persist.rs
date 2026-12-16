@@ -18,6 +18,8 @@
 //! | `contact_recovery` | identity key | a contact's recovery cert (frame) |
 //! | `contact_moves` | identity key | a contact's moves from old keys |
 //! | `waiting` | identity key | someone who handed over this phone's old key, until their card is found |
+//! | `waiting_chats` | number (big-endian) | a [`WaitingChat`]: a chat to make once a member's phone answers (ADR 0064) |
+//! | `me` | `next_waiting_chat` | the last waiting chat's number |
 //!
 //! Only what a command changed is written (K25), in one batch, before the
 //! command's output leaves the phone (K32).
@@ -27,6 +29,7 @@ use crate::node::{Contact, Node};
 use crate::recovery::Waiting;
 use crate::unfriend::Removed;
 use crate::unsent::Unsent;
+use crate::waiting_chat::WaitingChat;
 use firl_engine::sessions::Sessions;
 use firl_ports::{Batch, Store, StoreError};
 use firl_protocol::records::{
@@ -71,6 +74,9 @@ pub(crate) struct Changes {
     pub contact_recovery: BTreeSet<PublicKey>,
     /// Hand-overs added or completed.
     pub waiting: BTreeSet<PublicKey>,
+    /// Waiting chats added, changed or gone (ADR 0064).
+    pub waiting_chats: BTreeSet<u64>,
+    pub next_waiting_chat: bool,
 }
 
 /// A contact as saved.
@@ -283,6 +289,17 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
             None => b.delete("wake", key),
         };
     }
+    for n in &changes.waiting_chats {
+        let key = n.to_be_bytes().to_vec();
+        b = match node.waiting_chats.get(n) {
+            Some(w) => b.put("waiting_chats", key, encode(w)),
+            None => b.delete("waiting_chats", key),
+        };
+    }
+    if changes.next_waiting_chat {
+        let n = node.next_waiting_chat.to_be_bytes().to_vec();
+        b = b.put("me", *b"next_waiting_chat", n);
+    }
     if changes.next_unsent {
         let n = node.next_unsent.to_be_bytes().to_vec();
         b = b.put("me", *b"next_unsent", n);
@@ -474,6 +491,16 @@ pub(crate) fn load(
         ),
         None => None,
     };
+    let mut waiting_chats = BTreeMap::new();
+    for (_, v) in store.scan("waiting_chats", b"")? {
+        let w: WaitingChat =
+            decode_canonical(&v).map_err(|_| LoadError::Damaged("waiting chat"))?;
+        waiting_chats.insert(w.n, w);
+    }
+    let next_waiting_chat = match store.get("me", b"next_waiting_chat")? {
+        Some(v) => u64_of(&v)?,
+        None => 0,
+    };
     let mut wake_tokens = BTreeMap::new();
     for (k, v) in store.scan("wake", b"")? {
         wake_tokens.insert(key_of(&k)?, v);
@@ -497,6 +524,9 @@ pub(crate) fn load(
         next_out,
         unsent,
         next_unsent,
+        waiting_chats,
+        next_waiting_chat,
+        made_chats: BTreeMap::new(),
         ack_owed: BTreeMap::new(),
         push,
         wake_tokens,

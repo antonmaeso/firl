@@ -45,11 +45,12 @@
 
 uniffi::setup_scaffolding!();
 
-use firl_node::driver::Driver;
+use firl_node::driver::{Created, Driver};
 use firl_node::host::{HardwareKeys, HardwareSigner, KeyCheck, Level, SignError};
 use firl_node::meeting::MeetingView;
 use firl_node::notes;
 use firl_node::replica::ComposeError;
+use firl_node::waiting_chat::{WaitProblem, WaitingChat};
 use firl_node::watch::{self, Watcher};
 use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey, Reject};
 use std::collections::BTreeMap;
@@ -233,6 +234,21 @@ pub struct Chat {
     /// When the last message was sent or, without one, when something last
     /// happened here, in unix seconds.
     pub last_at: u64,
+    /// Set while the chat isn't made yet (ADR 0064): the phones that can
+    /// show two of its members met haven't answered. It is tried again by
+    /// itself; its id starts `waiting-`.
+    pub waiting: Option<ChatWaiting>,
+}
+
+/// A chat waiting to be made (ADR 0064).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChatWaiting {
+    /// When it was started, in unix seconds.
+    pub since: u64,
+    /// Why it can't be made after all, in English (e.g. two of them never
+    /// met); `None` while it is still being tried. Remove it with
+    /// [`FirlNode::leave_chat`].
+    pub problem: Option<String>,
 }
 
 /// A message in a chat. Its `Debug` leaves out the text (only whether there
@@ -582,7 +598,40 @@ fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
         last: summary.last.map(|l| message(node, &node.reached(id), l)),
         unread: summary.unread,
         last_at: summary.at,
+        waiting: None,
     })
+}
+
+const WAITING: &str = "waiting-";
+
+/// A waiting chat (ADR 0064) as the app shows it.
+fn waiting_chat(node: &Node, w: &WaitingChat) -> Chat {
+    let names = |k: &PublicKey| person(node, k).name;
+    Chat {
+        id: format!("{WAITING}{}", w.n),
+        name: if w.name.is_empty() {
+            w.members.iter().map(names).collect::<Vec<_>>().join(", ")
+        } else {
+            w.name.clone()
+        },
+        members: w.members.iter().map(|k| person(node, k)).collect(),
+        active: true,
+        last: None,
+        unread: 0,
+        last_at: w.since,
+        waiting: Some(ChatWaiting {
+            since: w.since,
+            problem: w.problem.map(|p| match p {
+                WaitProblem::NotMet(a, b) => format!("{} and {} haven't met", names(&a), names(&b)),
+                WaitProblem::NotAContact(a) => format!("{} is no longer a contact", names(&a)),
+            }),
+        }),
+    }
+}
+
+/// The number of a `waiting-` chat id.
+fn waiting_number(chat_id: &str) -> Option<u64> {
+    chat_id.strip_prefix(WAITING)?.parse().ok()
 }
 
 /// `reached`: [`Node::reached`] of the message's group.
@@ -680,6 +729,9 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
             message: message(node, &node.reached(g), line),
         },
         watch::Event::MeetingChanged => Event::MeetingChanged,
+        watch::Event::WaitingChatChanged(n) => Event::ChatChanged {
+            chat_id: format!("{WAITING}{n}"),
+        },
     })
 }
 
@@ -825,6 +877,11 @@ fn protection(check: Option<&KeyCheck>) -> KeyProtection {
 }
 
 impl FirlNode {
+    /// Is `id` a chat still waiting to be made (ADR 0064)?
+    fn is_waiting(&self, id: &str) -> bool {
+        waiting_number(id).is_some_and(|n| self.phone.node().waiting_chat(n).is_some())
+    }
+
     fn group(&self, id: &str) -> Result<GroupId, FirlError> {
         let node = self.phone.node();
         let found = node.groups().map(|(g, _)| *g).find(|g| hex(&g.0) == id);
@@ -958,10 +1015,20 @@ impl FirlNode {
     pub fn chats(&self) -> Vec<Chat> {
         let mut node = self.phone.node();
         let groups: Vec<GroupId> = node.groups().map(|(g, _)| *g).collect();
-        groups
+        let mut all: Vec<Chat> = groups
             .into_iter()
             .filter_map(|g| chat(&mut node, g))
-            .collect()
+            .collect();
+        all.extend(node.waiting_chats().map(|w| waiting_chat(&node, w)));
+        all
+    }
+
+    /// The chat a waiting one (`waiting-` id, ADR 0064) became, once it is
+    /// made: a screen showing it can move on. `None` while it waits, or for
+    /// other ids. Query (in memory), on the caller's thread.
+    pub fn made_chat(&self, chat_id: String) -> Option<String> {
+        let n = waiting_number(&chat_id)?;
+        self.phone.node().made_from_waiting(n).map(|g| hex(&g.0))
     }
 
     /// A chat's messages, in the order every phone shows them, then this
@@ -970,6 +1037,9 @@ impl FirlNode {
     /// Query: reads the database, on the caller's thread (not the UI one).
     /// Decrypts the whole chat (K39). Errors: `NotFound`, `Failed`.
     pub fn messages(&self, chat_id: String) -> Result<Vec<Message>, FirlError> {
+        if self.is_waiting(&chat_id) {
+            return Ok(Vec::new());
+        }
         let group = self.group(&chat_id)?;
         let mut node = self.phone.node();
         let lines = node.messages(group)?;
@@ -989,6 +1059,9 @@ impl FirlNode {
     /// Query: reads the database, on the caller's thread (not the UI one).
     /// Errors: `NotFound`, `Failed`.
     pub fn notes(&self, chat_id: String) -> Result<Vec<Note>, FirlError> {
+        if self.is_waiting(&chat_id) {
+            return Ok(Vec::new());
+        }
         let group = self.group(&chat_id)?;
         let node = self.phone.node();
         let notes = node.notes(group)?;
@@ -1001,6 +1074,9 @@ impl FirlNode {
     /// Local command: writes the database on the caller's thread. Errors:
     /// `NotFound`, `Failed`.
     pub fn mark_read(&self, chat_id: String) -> Result<(), FirlError> {
+        if self.is_waiting(&chat_id) {
+            return Ok(());
+        }
         let group = self.group(&chat_id)?;
         Ok(self.phone.node().mark_read(group)?)
     }
@@ -1025,10 +1101,15 @@ impl FirlNode {
             .collect::<Result<Vec<_>, _>>()?;
         let phone = self.phone.clone();
         run(async move {
-            let made = phone.create_group(&name, &members).await;
-            let g = made.map_err(|e| explain(&phone.node(), e))?;
-            let made = chat(&mut phone.node(), g);
-            made.ok_or(FirlError::NotFound)
+            let made = phone.create_chat(&name, &members).await;
+            match made.map_err(|e| explain(&phone.node(), e))? {
+                Created::Made(g) => chat(&mut phone.node(), g).ok_or(FirlError::NotFound),
+                Created::Waiting(n) => {
+                    let node = phone.node();
+                    let w = node.waiting_chat(n).ok_or(FirlError::NotFound)?;
+                    Ok(waiting_chat(&node, w))
+                }
+            }
         })
         .await
     }
@@ -1054,6 +1135,13 @@ impl FirlNode {
     /// they're in reach. Errors: `NotFound`, `NotAllowed` (left already),
     /// `Failed`.
     pub fn leave_chat(&self, chat_id: String) -> Result<(), FirlError> {
+        if let Some(n) = waiting_number(&chat_id) {
+            return self
+                .phone
+                .node()
+                .cancel_waiting_chat(n)
+                .map_err(|_| FirlError::NotFound);
+        }
         let group = self.group(&chat_id)?;
         Ok(self.phone.leave(group)?)
     }

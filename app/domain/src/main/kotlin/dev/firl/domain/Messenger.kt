@@ -37,6 +37,9 @@ interface Messenger {
     /** One chat, or null. */
     fun chat(chatId: String): Chat?
 
+    /** The chat a waiting one became once it is made (ADR 0064), or null. */
+    fun madeChat(chatId: String): String? = null
+
     /** A chat's messages, oldest first. */
     fun messages(chatId: String): List<Message>
 
