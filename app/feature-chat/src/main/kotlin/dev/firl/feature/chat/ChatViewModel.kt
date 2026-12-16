@@ -114,8 +114,6 @@ class ChatViewModel(
         }
     }
 
-    /** The message field changed. */
-    fun draftChanged(text: String) = state.update { it.copy(draft = text, problem = null) }
     /** The message field changed. It stops at [MAX_MESSAGE_LENGTH]. */
     fun draftChanged(text: String) = state.update { it.copy(draft = text.take(MAX_MESSAGE_LENGTH), problem = null) }
 
