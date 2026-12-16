@@ -190,6 +190,17 @@ Phones on the same network (or computer) find each other through the relay
 and then talk directly. To send everything through the relay, add
 `--relay-only` on each phone.
 
+**Recovery with the 24 words (roadmap 2.5, ADR 0047).** Set it up *before*
+meeting, so contacts learn your recovery key: `recovery ~/alice-words.txt`
+writes the words to a new file (never on screen); keep them off the computer
+and delete the file. To try losing the phone: quit A, start a new phone with
+an empty folder (`--dir ~/.firl-a2`), type `restore ~/alice-words.txt`, and
+keep it open. B finds it through the Mainline DHT (the public BitTorrent DHT,
+no company service; `find` on B looks at once, otherwise B looks once A has
+been out of reach, at most every 6 hours). `--dht host:port,...` joins the
+DHT through other nodes; `--no-directory` turns discovery off. The DHT needs
+UDP to the internet.
+
 ### See it in the browser
 Two throwaway phones on this computer, chatting only through the relay:
 ```bash

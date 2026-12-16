@@ -13,8 +13,14 @@
 //!   so do its public relays, except in dev builds (ADR 0040). Peers are reached by endpoint id and the relay in
 //!   their cert (plus any direct address added with [`IrohNet::add_direct`]).
 //!
+//! Also the `Directory` adapter over the Mainline DHT
+//! ([`MainlineDirectory`], ADR 0047): where recovered phones are found.
+//!
 //! The iroh secret key is the phone's endpoint key: random, kept in the
 //! phone's database, certified by the identity key (`EndpointCert`).
+
+mod dht;
+pub use dht::MainlineDirectory;
 
 use firl_ports::{Address, BoxFuture, Inbound, Transport, TransportError, MAX_FRAME};
 use iroh::address_lookup::MemoryLookup;

@@ -7,7 +7,7 @@
 //! Then type `help`.
 
 use firl_node::driver::Driver;
-use firl_node::host::open_dev_phone;
+use firl_node::host::{dht_directory, open_dev_phone};
 use firl_node::meet::short;
 use firl_node::{Contact, Node};
 use std::collections::BTreeMap;
@@ -38,6 +38,9 @@ commands:
   say <group#> <text>         send a message
   read <group#>               show a group's messages
   sync                        catch up on every group now
+  recovery <file>             set up recovery: writes your 24 words to a NEW file (keep it safe, off this computer)
+  restore <file>              on a NEW phone (empty --dir): recover from the words in <file>
+  find                        look in the directory now for contacts who moved to a new phone
   quit";
 
 struct Args {
@@ -45,6 +48,10 @@ struct Args {
     relay: Option<String>,
     bind: Option<SocketAddr>,
     relay_only: bool,
+    /// DHT bootstrap nodes instead of Mainline's usual ones.
+    dht: Option<Vec<String>>,
+    /// No directory at all (no recovery discovery).
+    no_directory: bool,
 }
 
 fn args() -> Result<Args, String> {
@@ -52,12 +59,19 @@ fn args() -> Result<Args, String> {
     let mut relay = None;
     let mut bind = None;
     let mut relay_only = false;
+    let mut dht = None;
+    let mut no_directory = false;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--dir" => dir = it.next().map(PathBuf::from),
             "--relay" => relay = it.next(),
             "--relay-only" => relay_only = true,
+            "--dht" => {
+                let list = it.next().ok_or("--dht needs host:port[,host:port...]")?;
+                dht = Some(list.split(',').map(String::from).collect());
+            }
+            "--no-directory" => no_directory = true,
             "--bind" => {
                 bind = Some(
                     it.next()
@@ -68,7 +82,8 @@ fn args() -> Result<Args, String> {
             }
             "-h" | "--help" => {
                 return Err(
-                    "usage: firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>]"
+                    "usage: firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>] \
+                     [--dht <host:port,...> | --no-directory]"
                         .into(),
                 )
             }
@@ -80,6 +95,8 @@ fn args() -> Result<Args, String> {
         relay,
         bind,
         relay_only,
+        dht,
+        no_directory,
     })
 }
 
@@ -267,9 +284,54 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
                 );
             }
         }
+        "recovery" => {
+            let path = words
+                .next()
+                .ok_or("recovery <file>: where to write your words")?;
+            // Created new and private; never printed, never kept here.
+            let mut file = new_private_file(path)?;
+            let words = phone
+                .node()
+                .set_up_recovery(now())
+                .map_err(|e| e.to_string())?;
+            use std::io::Write;
+            writeln!(file, "{}", *words).map_err(|e| e.to_string())?;
+            println!(
+                "Your 24 recovery words are in {path}. Write them down or print them, keep \
+                 them somewhere safe, and delete the file. Anyone with them can take over \
+                 your identity. Contacts you meet from now on can find your next phone."
+            );
+        }
+        "restore" => {
+            let path = words
+                .next()
+                .ok_or("restore <file>: the file with your 24 words")?;
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            phone.recover(&text).await.map_err(|e| e.to_string())?;
+            println!(
+                "Recovering: your contacts' phones will find this one through the directory \
+                 (keep this open; `contacts` shows who is back)."
+            );
+        }
+        "find" => {
+            phone.directory_round(true).await;
+            println!("Looked. `contacts` shows who is reachable now.");
+        }
         other => return Err(format!("unknown command {other} (try help)")),
     }
     Ok(true)
+}
+
+/// A new file only this user can read.
+fn new_private_file(path: &str) -> Result<std::fs::File, String> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path).map_err(|e| format!("{path}: {e}"))
 }
 
 #[tokio::main]
@@ -289,6 +351,12 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    if !args.no_directory {
+        match dht_directory(args.dht.as_deref()) {
+            Ok(d) => phone.set_directory(d),
+            Err(e) => println!("! no directory (recovery discovery off): {e}"),
+        }
+    }
     println!("firl (dev) — key {}. Type help.", short(&phone.node().id()));
     #[cfg(feature = "test-codes")]
     println!("TEST BUILD: accepts meeting codes that last an hour. Never ship it.");
@@ -312,6 +380,15 @@ async fn main() {
         loop {
             retries.retry().await;
             tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+    // The directory, once a minute: republish after a recovery, find
+    // contacts who moved (ADR 0047).
+    let finder = phone.clone();
+    tokio::spawn(async move {
+        loop {
+            finder.directory_round(false).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
     let mut lines = BufReader::new(tokio::io::stdin()).lines();

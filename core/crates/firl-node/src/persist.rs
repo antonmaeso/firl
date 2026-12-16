@@ -14,18 +14,24 @@
 //! | `unsent` | group ‖ number | an [`Unsent`] chat message, not sent yet |
 //! | `me` | `push` | this phone's push address and the wake-up server's key (ADR 0046) |
 //! | `wake` | identity key | the sealed token a contact gave to wake them |
+//! | `me` | `recovery` / `moves` / `recovering` | own recovery cert (frame), own moves, when a recovery began (ADR 0047) |
+//! | `contact_recovery` | identity key | a contact's recovery cert (frame) |
+//! | `contact_moves` | identity key | a contact's moves from old keys |
+//! | `waiting` | identity key | someone who handed over this phone's old key, until their card is found |
 //!
 //! Only what a command changed is written (K25), in one batch, before the
 //! command's output leaves the phone (K32).
 
 use crate::identity::Identity;
 use crate::node::{Contact, Node};
+use crate::recovery::Waiting;
 use crate::unfriend::Removed;
 use crate::unsent::Unsent;
 use firl_engine::sessions::Sessions;
 use firl_ports::{Batch, Store, StoreError};
 use firl_protocol::records::{
-    ContactRevocation, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert,
+    CarriedMove, ContactRevocation, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert,
+    RecoveryCert,
 };
 use firl_protocol::{decode_canonical, encode, from_frame, to_frame};
 use firl_rules::Group;
@@ -59,6 +65,12 @@ pub(crate) struct Changes {
     pub push: bool,
     /// Contacts whose wake-up token came, changed or went.
     pub wake_tokens: BTreeSet<PublicKey>,
+    /// Own recovery cert, moves or recovery start.
+    pub recovery: bool,
+    /// Contacts whose recovery cert or moves changed.
+    pub contact_recovery: BTreeSet<PublicKey>,
+    /// Hand-overs added or completed.
+    pub waiting: BTreeSet<PublicKey>,
 }
 
 /// A contact as saved.
@@ -275,6 +287,33 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
         let n = node.next_unsent.to_be_bytes().to_vec();
         b = b.put("me", *b"next_unsent", n);
     }
+    if changes.recovery {
+        if let Some(c) = &node.my_recovery {
+            b = b.put("me", *b"recovery", to_frame(c));
+        }
+        b = b.put("me", *b"moves", encode(&node.my_moves));
+        if let Some(t) = node.recovering_since {
+            b = b.put("me", *b"recovering", t.to_be_bytes().to_vec());
+        }
+    }
+    for id in &changes.contact_recovery {
+        let key = id.as_bytes().to_vec();
+        b = match node.contact_recovery.get(id) {
+            Some(c) => b.put("contact_recovery", key.clone(), to_frame(c)),
+            None => b.delete("contact_recovery", key.clone()),
+        };
+        b = match node.contact_moves.get(id) {
+            Some(m) => b.put("contact_moves", key, encode(m)),
+            None => b.delete("contact_moves", key),
+        };
+    }
+    for id in &changes.waiting {
+        let key = id.as_bytes().to_vec();
+        b = match node.waiting.get(id) {
+            Some(w) => b.put("waiting", key, encode(w)),
+            None => b.delete("waiting", key),
+        };
+    }
     b
 }
 
@@ -389,6 +428,35 @@ pub(crate) fn load(
         Some(v) => u64_of(&v)?,
         None => 0,
     };
+    let my_recovery: Option<RecoveryCert> = match store.get("me", b"recovery")? {
+        Some(f) => Some(from_frame(&f).map_err(|_| LoadError::Damaged("recovery cert"))?),
+        None => None,
+    };
+    let my_moves: Vec<CarriedMove> = match store.get("me", b"moves")? {
+        Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("moves"))?,
+        None => Vec::new(),
+    };
+    let recovering_since = match store.get("me", b"recovering")? {
+        Some(v) => Some(u64_of(&v)?),
+        None => None,
+    };
+    let mut contact_recovery = BTreeMap::new();
+    for (k, v) in store.scan("contact_recovery", b"")? {
+        let c: RecoveryCert =
+            from_frame(&v).map_err(|_| LoadError::Damaged("contact recovery cert"))?;
+        contact_recovery.insert(key_of(&k)?, c);
+    }
+    let mut contact_moves = BTreeMap::new();
+    for (k, v) in store.scan("contact_moves", b"")? {
+        let m: Vec<CarriedMove> =
+            decode_canonical(&v).map_err(|_| LoadError::Damaged("contact moves"))?;
+        contact_moves.insert(key_of(&k)?, m);
+    }
+    let mut waiting = BTreeMap::new();
+    for (k, v) in store.scan("waiting", b"")? {
+        let w: Waiting = decode_canonical(&v).map_err(|_| LoadError::Damaged("hand-over"))?;
+        waiting.insert(key_of(&k)?, w);
+    }
     let mut unsent: BTreeMap<GroupId, BTreeMap<u64, Unsent>> = BTreeMap::new();
     for (k, v) in store.scan("unsent", b"")? {
         let (g, _) = k
@@ -432,6 +500,14 @@ pub(crate) fn load(
         ack_owed: BTreeMap::new(),
         push,
         wake_tokens,
+        my_recovery,
+        my_moves,
+        recovering_since,
+        recovery_secret: None,
+        contact_recovery,
+        contact_moves,
+        waiting,
+        found: BTreeMap::new(),
         #[cfg(feature = "dev")]
         meeting: None,
         touch_meeting: None,

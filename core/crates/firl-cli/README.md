@@ -6,15 +6,21 @@
 
 ## Purpose
 Fast track A.4: prove the core works between real machines before there is
-an app. A slice of roadmap 2.6; the full CLI (recovery, unfriend, guardians)
-comes later.
+an app. A slice of roadmap 2.6; recovery with the words since 2.5 (ADR 0047); the
+full CLI (unfriend, guardians) comes later.
 
 ## Responsibilities
 - Opens (or creates) a phone in a folder (`firl_node::host::open_dev_phone`):
   software identity key and database/pickle/endpoint keys in `secrets`
   (mode 0600), SQLCipher database `firl.db`, iroh endpoint.
 - Commands: `id`, `code`, `meet`, `contacts`, `direct`, `create`, `groups`,
-  `add`, `say`, `read`, `sync`, `quit` (`help` lists them).
+  `add`, `say`, `read`, `sync`, `recovery <file>` (set up recovery: the 24
+  words go into a new 0600 file, never on screen), `restore <file>` (on a new,
+  empty `--dir`: recover from the words in the file), `find` (look in the
+  directory now for contacts who moved), `quit` (`help` lists them).
+- The directory: the Mainline DHT (`--dht host:port,...` for other
+  bootstrap nodes, `--no-directory` for none). Once a minute it republishes
+  a recovered phone's card and looks up contacts out of reach (ADR 0047).
 - In the background every 2 s: delivers what waits, syncs groups contacts
   poked about, posts due acknowledgements, prints new messages. A second
   loop retries pokes and syncs that didn't get through.
@@ -24,7 +30,7 @@ throughout (software keys in a file, pasted codes instead of meeting in
 person).
 
 ## Public API
-The `firl` binary: `firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>]`.
+The `firl` binary: `firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>] [--dht <host:port,...> | --no-directory]`.
 `--relay-only` never connects directly, to prove a relay works.
 
 ## Commands / events
@@ -32,23 +38,24 @@ The terminal commands above, and `testcode` with the feature `test-codes`
 (ADR 0034; only with `--profile testing`).
 
 ## Ports
-- **Uses:** everything through `firl-node` (`host`): `DeviceSigner` (software), `Store` (SQLCipher), `Transport` (iroh).
+- **Uses:** everything through `firl-node` (`host`): `DeviceSigner` (software), `Store` (SQLCipher), `Transport` (iroh), `Directory` (Mainline DHT).
 
 ## Depends on / used by
 - **Depends on:** `firl-node` (features `dev`, `host`); external: `tokio`.
 - **Used by:** people testing (see `docs/running.md` §4).
 
 ## Invariants & security guarantees
-- Never prints message content other than to its own user, and never keys.
+- Never prints message content other than to its own user, and never keys or recovery words: `recovery` writes them to a new file only its user can read (it refuses an existing file), and `restore` reads them from one.
 - Dev only: must never be packaged for users (K26: keys not hardware-protected).
 
 ## Errors
 Each failed command prints `! <reason>` (from `NodeError`) and the prompt continues.
 
 ## Testing
-- Manual: `docs/manual-testing.md` cases N1–N9 (two computers).
+- Manual: `docs/manual-testing.md` cases N1–N9 (two computers), R1–R5 (recovery and discovery).
 - The node underneath is tested in `firl-node/tests` (in-memory and iroh).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`.
-- ADRs: 0033.
+- Flows: `docs/architecture/flows/recovery-qr.md`.
+- ADRs: 0033, 0047.

@@ -14,4 +14,9 @@ test suite** that every adapter must pass (`docs/PLAN.md` 19.2).
 | `Clock` | Current time | system clock, fake clock (tests) | monotonic within a run |
 | `Rng` | Randomness | OS randomness, seeded (tests) | seeded runs reproduce exactly |
 
-Status: `DeviceSigner` implemented (roadmap 1.1); `Transport` / `Inbound` (ADR 0033) and `BytePipe` (roadmap 2.2, ADR 0044, in-memory only) and `WakeSender` (roadmap 2.4, ADR 0046, in-memory only) implemented; `Store` implemented (roadmap 1.7, ADR 0025: `MemoryStore`, `firl-store-sqlcipher`, contract in `firl_ports::store_contract`). The other ports: design, implemented in Phase 1 (`firl-ports`) and Phase 2 (adapters).
+Status: `DeviceSigner` implemented (roadmap 1.1); `Transport` / `Inbound` (ADR 0033) and `BytePipe` (roadmap 2.2, ADR 0044, in-memory only) and `WakeSender` (roadmap 2.4, ADR 0046, in-memory only) implemented; `Directory` implemented (roadmap 2.5, ADR 0047: in-memory and Mainline DHT); `Store` implemented (roadmap 1.7, ADR 0025: `MemoryStore`, `firl-store-sqlcipher`, contract in `firl_ports::store_contract`). The other ports: design, implemented in Phase 1 (`firl-ports`) and Phase 2 (adapters).
+| `Directory` (in `firl-ports`, roadmap 2.5, ADR 0047) | A public, company-free directory of small opaque values (≤ 990 bytes) in 32-byte slots; anyone who can compute a slot can write it, so callers seal, sign and check | `MemoryDirectory` (tests), `MainlineDirectory` (`firl-net-iroh`, the Mainline DHT) | `firl_ports::directory_contract`: publish → lookup round-trip byte for byte; newer value found; empty slot gives nothing; over 990 bytes refused |
+| `WakeSender` | Ask the wake-up server to wake a peer via its sealed token | HTTP client, in-memory | sealed token sent unchanged; rate-limit errors surfaced |
+| `Clock` | Current time | system clock, fake clock (tests) | monotonic within a run |
+| `Rng` | Randomness | OS randomness, seeded (tests) | seeded runs reproduce exactly |
+

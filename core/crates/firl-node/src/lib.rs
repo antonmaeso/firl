@@ -18,6 +18,7 @@ compile_error!(
 );
 
 mod delivery;
+pub mod directory;
 pub mod driver;
 #[cfg(all(feature = "dev", feature = "host"))]
 pub mod host;
@@ -29,6 +30,7 @@ mod names;
 mod node;
 pub mod notes;
 mod persist;
+mod recovery;
 pub mod replica;
 mod unfriend;
 mod unread;
@@ -36,6 +38,7 @@ mod unsent;
 mod wake;
 pub mod watch;
 
+pub use directory::MOVED_CARD_SECS;
 /// The relay dev builds use unless told otherwise (ADR 0040).
 #[cfg(all(feature = "dev", feature = "host"))]
 pub use firl_net_iroh::public_test_relay;

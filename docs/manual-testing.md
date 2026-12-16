@@ -66,6 +66,20 @@ Setup: `docs/running.md` §4. Two terminals A and B (two computers, or two
 | N12 | Two test builds (`docs/running.md` §4): `testcode` on both, wait 10 minutes, `meet` on both | They meet. Both say `TEST BUILD` when they start |
 | N13 🔒 | `testcode` in a test build, `meet` with that code in the usual `firl` (after `code`) | `! meeting failed: not a meeting code` |
 
+### Recovery with the 24 words (`firl`, roadmap 2.5, ADR 0047)
+
+Setup: three terminals A, B, C as above, each with internet access for the
+DHT. Before meeting, `recovery ~/<name>-words.txt` on each. Then meet all
+pairs, `create pals 1 2` on A, and say something.
+
+| # | Try | Expected |
+|---|---|---|
+| R1 🔒 | `recovery ~/a-words.txt`, then `recovery ~/a-words.txt` again | The first writes a file readable only by you (`ls -l`: `-rw-------`) and prints no words; the second says recovery is already set up and leaves the file alone |
+| R2 | Quit A for good. Start A2 with a new empty `--dir`, `restore ~/a-words.txt`; on B and C type `find` | Within a minute `contacts` on A2 lists B and C, and on B and C the contact keeps its name; `groups` on A2 lists `pals (3 members)`; `read 1` on A2 shows only `<can't read yet>` for old messages |
+| R3 | After R2: `say 1 I'm back` on A2, then `say 1 welcome` on B | B and C print `I'm back`; A2 prints `welcome` |
+| R4 | After R2: quit and restart A2 (before B or C found it, or after) | Everything found so far stays; if a contact hadn't found it yet, `restore ~/a-words.txt` again resumes |
+| R5 🔒 | `restore` with a file of 24 other valid words, or with A's words on a phone that already has contacts | Nobody finds it (no one knows that recovery key) / `! recovery: recover on a new, empty phone` |
+
 ## Spike S1: Rust inside Android
 
 Setup: `docs/running.md` §3. Run on a real phone (and, optionally, an emulator).

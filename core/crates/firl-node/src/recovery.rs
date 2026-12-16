@@ -1,0 +1,465 @@
+//! Recovery with the 24 words, and finding a recovered phone through the
+//! public directory (roadmap 2.5, ADR 0023, ADR 0047).
+//!
+//! **The recovered phone** (`N`, new key) starts knowing nothing but its
+//! recovery key `R`:
+//! 1. [`Node::begin_recovery`]: checks the words, signs its own
+//!    `RecoveryCert(N, R)`, keeps the secret **in memory only**, and from
+//!    then on [`Node::moved_card`] is its card for `R`'s moved slot.
+//! 2. A contact `C` of the old key `K` finds the card and hands over what
+//!    proves it knew `K`: `Packet::Proofs` with `MetCert(K, C)` and
+//!    `RecoveryCert(K, R)`. `N` signs `KeyRotation(K → N)` with `R` and `N`
+//!    and answers with it ([`Node::handle`] → `on_handover`). `C` waits
+//!    in [`Node::waiting`] until its own card is looked up.
+//! 3. [`Node::on_card_lookup`]: `C`'s card gives its encryption keys and
+//!    endpoint; `C` becomes a contact and the pairwise session starts.
+//!
+//! **A contact** (`C`):
+//! 1. [`Node::moved_slots`]: where to look for each contact's move.
+//! 2. [`Node::on_moved_lookup`]: a valid, newer card signed by the
+//!    contact's registered recovery key: the hand-over to send to `N`.
+//! 3. [`Node::on_handover_answer`]: checks the rotation (signed by that
+//!    recovery key, `K → N`), replaces the contact, posts the rotation into
+//!    every group where `K` is active, and starts a session with `N`.
+
+use crate::directory::{self, Card, Kind};
+use crate::identity::random_bytes;
+use crate::names::first_name;
+use crate::node::{Contact, Node, NodeError, Outgoing};
+use crate::persist::Changes;
+use firl_crypto::recovery::RecoverySecret;
+use firl_ports::Slot;
+use firl_protocol::records::{
+    Authority, Body, CarriedMove, EndpointCert, KeyChange, KeyRotation, MetCert, Packet, ProofSet,
+    RecoveryBody, RecoveryCert, RotationBody,
+};
+use firl_protocol::ProtocolVersion;
+use firl_types::PublicKey;
+use serde::{Deserialize, Serialize};
+use std::ops::Deref;
+
+/// Someone who handed this recovered phone its old key: they become a
+/// contact once their card is found.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Waiting {
+    /// The MetCert between them and the old key.
+    pub cert: MetCert,
+    /// Their recovery cert, if they sent it.
+    pub recovery: Option<RecoveryCert>,
+}
+
+fn signing_failed<E>(_: E) -> NodeError {
+    NodeError::Compose(crate::replica::ComposeError::Signing)
+}
+
+impl Node {
+    /// This phone's recovery cert, once set up (or made by a recovery).
+    pub fn recovery_cert(&self) -> Option<&RecoveryCert> {
+        self.my_recovery.as_ref()
+    }
+
+    /// Sets up recovery: a new recovery key, its cert (signed by the device
+    /// key and the recovery key), and the 24 words to write down. The words
+    /// are returned once and never kept; show them, then drop them. Refused
+    /// if this phone already has a recovery cert (groups keep the first one).
+    pub fn set_up_recovery(&mut self, now: u64) -> Result<impl Deref<Target = String>, NodeError> {
+        if self.my_recovery.is_some() {
+            return Err(NodeError::Recovery("recovery is already set up"));
+        }
+        let secret = RecoverySecret::from_entropy(random_bytes());
+        self.my_recovery = Some(self.sign_recovery_cert(&secret, now)?);
+        self.commit(Changes {
+            recovery: true,
+            ..Changes::default()
+        })?;
+        Ok(secret.words())
+    }
+
+    fn sign_recovery_cert(
+        &self,
+        secret: &RecoverySecret,
+        now: u64,
+    ) -> Result<RecoveryCert, NodeError> {
+        let body = RecoveryBody {
+            version: ProtocolVersion::CURRENT,
+            key: self.id(),
+            recovery: Some(secret.public_key()),
+            friends: Vec::new(),
+            created_at: now,
+        };
+        let id = self.identity.clone();
+        RecoveryCert::sign(
+            body,
+            |b| id.sign(b).map_err(signing_failed),
+            |b| Ok(secret.sign(b).expect("infallible")),
+        )
+    }
+
+    /// Starts recovering on this new, empty phone from the 24 words: signs
+    /// this key's recovery cert with the recovery key and keeps the secret
+    /// in memory (never saved) to sign the move once a contact names the
+    /// old key. Publish [`Node::moved_card`] next.
+    ///
+    /// On a phone already recovering with these words (the app restarted
+    /// and forgot the secret), typing them again only takes the secret back.
+    pub fn begin_recovery(&mut self, words: &str, now: u64) -> Result<(), NodeError> {
+        let secret = RecoverySecret::from_words(words)
+            .map_err(|_| NodeError::Recovery("those aren't valid recovery words"))?;
+        let same = self
+            .my_recovery
+            .as_ref()
+            .is_some_and(|c| c.body.recovery == Some(secret.public_key()));
+        if same && self.recovering_since.is_some() {
+            self.recovery_secret = Some(secret);
+            return Ok(());
+        }
+        if self.my_recovery.is_some() || !self.contacts.is_empty() || !self.groups.is_empty() {
+            return Err(NodeError::Recovery("recover on a new, empty phone"));
+        }
+        self.my_recovery = Some(self.sign_recovery_cert(&secret, now)?);
+        self.recovering_since = Some(now);
+        self.recovery_secret = Some(secret);
+        self.commit(Changes {
+            recovery: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Is a recovery still open (contacts may still be looking for this
+    /// phone)? For [`directory::MOVED_CARD_SECS`] after it began.
+    pub fn recovering(&self, now: u64) -> bool {
+        self.recovering_since
+            .is_some_and(|t| t.saturating_add(directory::MOVED_CARD_SECS) >= now)
+    }
+
+    /// Forgets the recovery secret now (it is never saved; a restart
+    /// forgets it too). Contacts who find this phone later still get the
+    /// moves already signed.
+    pub fn forget_recovery_secret(&mut self) {
+        self.recovery_secret = None;
+    }
+
+    /// While recovering: this phone's card for its recovery key's moved
+    /// slot, sealed (ADR 0047). `None` otherwise.
+    pub fn moved_card(&self, now: u64) -> Option<(Slot, Vec<u8>)> {
+        if !self.recovering(now) {
+            return None;
+        }
+        let cert = self.my_recovery.clone()?;
+        let r = cert.body.recovery?;
+        directory::seal(Kind::Moved, &r, &self.directory_card(Some(cert))?)
+    }
+
+    /// This phone's own card, sealed for its identity key's slot: left for a
+    /// recovered contact, so it can find this phone's keys and endpoint.
+    pub fn own_card(&self) -> Option<(Slot, Vec<u8>)> {
+        let card = self.directory_card(self.my_recovery.clone())?;
+        directory::seal(Kind::Own, &self.id(), &card)
+    }
+
+    fn directory_card(&self, recovery: Option<RecoveryCert>) -> Option<Card> {
+        Some(Card {
+            version: ProtocolVersion::CURRENT,
+            endpoint: self.endpoint.clone()?,
+            keys: self.device_keys.clone(),
+            recovery,
+        })
+    }
+
+    /// The moves this phone made (to carry into new groups).
+    pub fn moves(&self) -> &[CarriedMove] {
+        &self.my_moves
+    }
+
+    /// May someone who isn't a contact call (to hand over an old key)?
+    /// [`Node::handle`] also checks the recovery is still open.
+    pub(crate) fn welcomes_handovers(&self) -> bool {
+        self.recovering_since.is_some()
+            && (self.recovery_secret.is_some() || !self.my_moves.is_empty())
+    }
+
+    /// A contact (or would-be contact) hands this recovered phone its old
+    /// key. Answers with the signed move, or `Refused`.
+    pub(crate) fn on_handover(
+        &mut self,
+        from: PublicKey,
+        p: &ProofSet,
+        now: u64,
+    ) -> Result<Packet, NodeError> {
+        let me = self.id();
+        let Some(r) = self.my_recovery.as_ref().and_then(|c| c.body.recovery) else {
+            return Ok(Packet::Refused);
+        };
+        if !self.recovering(now) {
+            return Ok(Packet::Refused);
+        }
+        // The old key's cert, signed by this phone's recovery key.
+        let Some(old_cert) = p
+            .recovery
+            .iter()
+            .find(|c| c.body.recovery == Some(r) && c.body.key != me && c.verify().is_ok())
+        else {
+            return Ok(Packet::Refused);
+        };
+        let old = old_cert.body.key;
+        // Proof that the caller met the old key.
+        let Some(met) = p.certs.iter().find(|m| {
+            let pair = (m.body.a, m.body.b);
+            (pair == (old, from) || pair == (from, old)) && m.verify()
+        }) else {
+            return Ok(Packet::Refused);
+        };
+        let mut c = Changes::default();
+        let carried = match self.my_moves.iter().find(|m| m.rotation.body.old == old) {
+            Some(m) => m.clone(),
+            None => {
+                let Some(secret) = self.recovery_secret.as_ref() else {
+                    return Ok(Packet::Refused);
+                };
+                let body = RotationBody {
+                    version: ProtocolVersion::CURRENT,
+                    old,
+                    new: me,
+                    created_at: now,
+                    authority: Authority::RecoveryKey(r),
+                };
+                let id = self.identity.clone();
+                let rotation = KeyRotation::sign(body, |key, bytes| {
+                    if key == r {
+                        Ok(secret.sign(bytes).expect("infallible"))
+                    } else {
+                        id.sign(bytes).map_err(signing_failed)
+                    }
+                })?;
+                let m = CarriedMove {
+                    rotation,
+                    old_cert: Some(old_cert.clone()),
+                };
+                self.my_moves.push(m.clone());
+                c.recovery = true;
+                m
+            }
+        };
+        if !self.contacts.contains_key(&from) {
+            let theirs = p
+                .recovery
+                .iter()
+                .find(|x| x.body.key == from && x.verify().is_ok())
+                .cloned();
+            self.waiting.insert(
+                from,
+                Waiting {
+                    cert: met.clone(),
+                    recovery: theirs,
+                },
+            );
+            c.waiting.insert(from);
+        }
+        self.commit(c)?;
+        Ok(Packet::Proofs(ProofSet {
+            recovery: self.my_recovery.iter().cloned().collect(),
+            moves: vec![carried],
+            ..ProofSet::default()
+        }))
+    }
+
+    /// People who handed over an old key, and the slot of their card.
+    pub fn waiting(&self) -> Vec<(PublicKey, Slot)> {
+        self.waiting
+            .keys()
+            .map(|k| (*k, directory::slot(Kind::Own, k)))
+            .collect()
+    }
+
+    /// What was found in `who`'s card slot (they're [`Node::waiting`]):
+    /// with a valid card of theirs, they become a contact and the pairwise
+    /// session starts.
+    pub fn on_card_lookup(
+        &mut self,
+        who: PublicKey,
+        values: &[Vec<u8>],
+    ) -> Result<Outgoing, NodeError> {
+        let mut out = Outgoing::default();
+        let Some(w) = self.waiting.get(&who).cloned() else {
+            return Ok(out);
+        };
+        let Some(card) = directory::newest_own(directory::open(Kind::Own, &who, values), who)
+        else {
+            return Ok(out);
+        };
+        if self.crypto.add_peer(card.keys.clone()).is_err() {
+            return Ok(out);
+        }
+        let recovery = card.recovery.clone().or(w.recovery);
+        let contact = Contact {
+            name: self
+                .name_of(who)
+                .map_or_else(|| first_name(&who), str::to_string),
+            cert: w.cert,
+            keys: card.keys,
+            endpoint: Some(card.endpoint),
+        };
+        self.contacts.insert(who, contact);
+        if let Some(r) = recovery {
+            self.contact_recovery.insert(who, r);
+        }
+        self.waiting.remove(&who);
+        let mut c = Changes::default();
+        c.contacts.insert(who);
+        c.contact_recovery.insert(who);
+        c.waiting.insert(who);
+        c.sessions = true;
+        self.pair(who, &mut c, &mut out);
+        self.commit(c)?;
+        Ok(out)
+    }
+
+    /// Contacts with a recovery key, and the moved slot to look them up in.
+    pub fn moved_slots(&self) -> Vec<(PublicKey, Slot)> {
+        self.contact_recovery
+            .iter()
+            .filter(|(k, _)| self.contacts.contains_key(k))
+            .filter_map(|(k, c)| Some((*k, directory::slot(Kind::Moved, &c.body.recovery?))))
+            .collect()
+    }
+
+    /// What was found in contact `old`'s moved slot. A valid card that
+    /// shows they moved (ADR 0047: newer, fresh, signed by their registered
+    /// recovery key): their new endpoint and the hand-over to send there.
+    pub fn on_moved_lookup(
+        &mut self,
+        old: PublicKey,
+        values: &[Vec<u8>],
+        now: u64,
+    ) -> Option<(EndpointCert, Packet)> {
+        let old_cert = self.contact_recovery.get(&old)?.clone();
+        let r = old_cert.body.recovery?;
+        let contact = self.contacts.get(&old)?;
+        let cards = directory::open(Kind::Moved, &r, values);
+        let card = directory::newest_move(cards, &old_cert, now)?;
+        if self.knows(card.id()) {
+            return None;
+        }
+        let mut recovery = vec![old_cert];
+        recovery.extend(self.my_recovery.clone());
+        let handover = Packet::Proofs(ProofSet {
+            certs: vec![contact.cert.clone()],
+            recovery,
+            ..ProofSet::default()
+        });
+        let endpoint = card.endpoint.clone();
+        self.found.insert(old, card);
+        Some((endpoint, handover))
+    }
+
+    /// The recovered phone's answer to the hand-over about contact `old`:
+    /// a rotation `old → new`, signed by `old`'s registered recovery key,
+    /// to the key of the card found. Then `new` replaces `old` as a
+    /// contact, the rotation is posted into every group where `old` is
+    /// active, and a pairwise session with `new` starts.
+    pub fn on_handover_answer(
+        &mut self,
+        old: PublicKey,
+        answer: Packet,
+        now: u64,
+    ) -> Result<Outgoing, NodeError> {
+        let mut out = Outgoing::default();
+        let refused = Err(NodeError::Recovery("their move doesn't check out"));
+        let Some(card) = self.found.get(&old).cloned() else {
+            return refused;
+        };
+        let Packet::Proofs(p) = answer else {
+            return refused;
+        };
+        let Some(old_cert) = self.contact_recovery.get(&old).cloned() else {
+            return refused;
+        };
+        let new = card.id();
+        let Some(r) = old_cert.body.recovery else {
+            return refused;
+        };
+        let Some(m) = p.moves.into_iter().find(|m| {
+            let b = &m.rotation.body;
+            b.old == old
+                && b.new == new
+                && b.authority == Authority::RecoveryKey(r)
+                && m.rotation.verify().is_ok()
+        }) else {
+            return refused;
+        };
+        let Some(new_cert) = card.recovery.clone() else {
+            return refused;
+        };
+        if self.crypto.add_peer(card.keys.clone()).is_err() {
+            return refused;
+        }
+        let carried = CarriedMove {
+            rotation: m.rotation,
+            old_cert: Some(old_cert),
+        };
+        // The contact, under the new key; the MetCert with the old key
+        // counts for it wherever the move is known.
+        let mut contact = self.contacts.remove(&old).ok_or(NodeError::NotAContact)?;
+        contact.keys = card.keys.clone();
+        contact.endpoint = Some(card.endpoint.clone());
+        self.contacts.insert(new, contact);
+        self.contact_recovery.remove(&old);
+        self.contact_recovery.insert(new, new_cert.clone());
+        let mut moves = self.contact_moves.remove(&old).unwrap_or_default();
+        moves.push(carried.clone());
+        self.contact_moves.insert(new, moves);
+        self.found.remove(&old);
+        let mut c = Changes::default();
+        for k in [old, new] {
+            c.contacts.insert(k);
+            c.contact_recovery.insert(k);
+        }
+        // What waited for the old phone can't reach it any more.
+        for n in self.outbox.remove(&old).unwrap_or_default().into_keys() {
+            c.outbox_delete.push((old, n));
+        }
+        c.sessions = true;
+        self.pair(new, &mut c, &mut out);
+        self.commit(c)?;
+        // Into every group where the old key is still active.
+        let me = self.id();
+        let groups: Vec<_> = self
+            .groups
+            .iter()
+            .filter(|(_, g)| g.is_active(me) && g.is_active(old))
+            .map(|(id, _)| *id)
+            .collect();
+        for group in groups {
+            let change = KeyChange::Rotation {
+                rotation: carried.rotation.clone(),
+                recovery: Some(new_cert.clone()),
+            };
+            if self.post(group, Body::KeyChange(change), now).is_ok() {
+                out.pokes.extend(self.poke_all(group).pokes);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Recovery certs a contact sent along with proofs (kept if it's
+    /// theirs and this phone has none for them yet).
+    pub fn learn_recovery(&mut self, from: PublicKey, certs: &[RecoveryCert]) {
+        if !self.contacts.contains_key(&from) || self.contact_recovery.contains_key(&from) {
+            return;
+        }
+        if let Some(cert) = certs
+            .iter()
+            .find(|c| c.body.key == from && c.body.recovery.is_some() && c.verify().is_ok())
+        {
+            self.contact_recovery.insert(from, cert.clone());
+            let mut c = Changes::default();
+            c.contact_recovery.insert(from);
+            let _ = self.commit(c);
+        }
+    }
+
+    /// The recovery cert of a contact, if known.
+    pub fn contact_recovery(&self, id: PublicKey) -> Option<&RecoveryCert> {
+        self.contact_recovery.get(&id)
+    }
+}

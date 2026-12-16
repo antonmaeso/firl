@@ -107,3 +107,83 @@ async fn two_phones_meet_by_touch_over_iroh_and_chat() {
         .collect();
     assert_eq!(texts, vec!["straight after the touch"]);
 }
+
+/// Roadmap 2.5 over real connections: a phone restored from the words is
+/// found through the Mainline DHT (a local test network) and chats again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recovered_phone_is_found_through_the_dht_and_chats_again() {
+    use firl_net_iroh::MainlineDirectory;
+    use std::time::Duration;
+    let dht = mainline::Testnet::builder(10)
+        .bind_address(std::net::Ipv4Addr::LOCALHOST)
+        .build()
+        .unwrap();
+    let directory = || Arc::new(MainlineDirectory::local(&dht.bootstrap).unwrap());
+    let (a, b) = (phone().await, phone().await);
+    let now = (system_clock())();
+    let words = a.node().set_up_recovery(now).unwrap().to_string();
+    let _ = b.node().set_up_recovery(now).unwrap();
+    let link = |x: &Driver<IrohNet>, y: &Driver<IrohNet>| {
+        let id = y.node().endpoint().unwrap().endpoint;
+        x.net().add_direct(id, y.net().local_addrs()[0]);
+    };
+    link(&a, &b);
+    link(&b, &a);
+    let code_a = a.node().meet_code(now).unwrap();
+    let code_b = b.node().meet_code(now).unwrap();
+    assert!(b.meet(&code_a).await.unwrap().is_none());
+    assert!(a.meet(&code_b).await.unwrap().is_some());
+    for _ in 0..3 {
+        a.step().await;
+        b.step().await;
+    }
+    let b_id = b.node().id();
+    let g = a.create_group("us", &[b_id]).await.unwrap();
+    for _ in 0..20 {
+        a.step().await;
+        b.step().await;
+        a.retry().await;
+        if b.node().group(g).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert!(b.node().group(g).is_some());
+    // Alice loses her phone; a new one restores from her words.
+    a.net().close().await;
+    let n = phone().await;
+    link(&n, &b);
+    link(&b, &n);
+    b.set_directory(directory());
+    n.set_directory(directory());
+    n.recover(&words).await.unwrap();
+    let new = n.node().id();
+    let mut back = false;
+    for _ in 0..30 {
+        b.directory_round(true).await;
+        n.directory_round(true).await;
+        for d in [&b, &n] {
+            d.step().await;
+            d.retry().await;
+        }
+        let in_group = n.node().group(g).is_some_and(|x| x.is_active(new));
+        let has_bob = n.node().contact(b_id).is_some();
+        if in_group && has_bob {
+            back = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(back, "the new phone got its contact and group back");
+    assert!(b.node().contact(new).is_some());
+    n.send(g, "found me").await.unwrap();
+    for _ in 0..10 {
+        b.step().await;
+        let lines = b.node().messages(g).unwrap();
+        if lines.iter().any(|l| l.text.as_deref() == Some("found me")) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    panic!("Bob never read the recovered phone's message");
+}
