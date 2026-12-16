@@ -30,6 +30,7 @@ impl Node {
     /// Keeps `text` to send to `group`. Refused at once if this phone isn't
     /// an active member of it. Returns its number.
     pub fn queue_send(&mut self, group: GroupId, text: &str, now: u64) -> Result<u64, NodeError> {
+        crate::node::check_length(text)?;
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         if !g.is_active(self.id()) {
             return Err(NodeError::Compose(ComposeError::Rules(

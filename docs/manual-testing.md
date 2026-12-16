@@ -200,6 +200,7 @@ mobile data (B7), B11, and how it feels.
 | B41 | Continue B40 before anyone comes back: swipe A's app away and open it again; then bring B back | The waiting chat is still listed and is made once B is back |
 | B42 🔒 | A met B and C, but B and C never met. B and C are offline; A starts a chat with both, then B comes back | The chat waits, then says "Can't be made: B and C haven't met" with Remove. No chat appears on any phone |
 | B43 | A starts a waiting chat (B40) and taps **Cancel** | It leaves the list; the chat is not made when B and C come back |
+| B44 | Paste a very long text (more than 10,000 characters) into a chat's message field; then start a chat named with 60 characters | The field stops at 10,000 characters and the message is sent; the chat's name is cut to 40 characters |
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
 
 ## Release build on a phone (roadmap 3.3, ADR 0070)

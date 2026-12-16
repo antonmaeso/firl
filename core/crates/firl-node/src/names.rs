@@ -24,7 +24,7 @@ pub fn first_name(key: &PublicKey) -> String {
 
 /// `name` as it's kept: one line, no invisible characters that could make
 /// it read differently than it is, at most [`MAX_NAME_CHARS`].
-fn clean(name: &str) -> String {
+pub(crate) fn clean(name: &str) -> String {
     let hidden = |c: char| matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}');
     let visible: String = name
         .chars()

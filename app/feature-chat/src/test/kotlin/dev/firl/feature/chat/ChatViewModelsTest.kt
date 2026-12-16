@@ -198,4 +198,12 @@ class ChatViewModelsTest {
         val chat = Chat("waiting-1", "pals", listOf(ana), true, waiting = ChatWaiting(5, "Ana and Bo haven't met"))
         assertEquals("Can't be made: Ana and Bo haven't met", preview(chat))
     }
+
+    /** K63: the field stops where the core would refuse. */
+    @Test
+    fun theDraftStopsAtTheLongestMessage() = runTest(main.dispatcher) {
+        val model = ChatViewModel(phoneWithAChat(), "c1", main.dispatcher)
+        model.draftChanged("a".repeat(MAX_MESSAGE_LENGTH + 5))
+        assertEquals(MAX_MESSAGE_LENGTH, model.ui.value.draft.length)
+    }
 }
