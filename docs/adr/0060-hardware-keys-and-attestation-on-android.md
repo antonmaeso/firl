@@ -47,7 +47,9 @@ Questions this ADR answers:
    - the leaf's key **is** the card's identity key (the card's records are
      signed by that key, and the endpoint cert names the endpoint the
      connection authenticated, so a copied proof is useless);
-   - attestation version ≥ 3 (Android 9); attestation and KeyMint security
+   - attestation version ≥ 3 (Keymaster 4: phones made for Android 9 or
+     later; a phone updated to 9 from 8 may keep Keymaster 3, attestation
+     version 2, and is refused, as the BV9800Pro was on 2026-12-15); attestation and KeyMint security
      level TEE or StrongBox (**never software**); challenge
      `firl/identity/1`; in the hardware-enforced list: origin GENERATED
      (not imported), EC P-256, purpose SIGN, user authentication required
