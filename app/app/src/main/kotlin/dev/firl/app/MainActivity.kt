@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
@@ -31,6 +34,7 @@ import dev.firl.designsystem.FirlTab
 import dev.firl.designsystem.FirlTabs
 import dev.firl.designsystem.FirlTheme
 import dev.firl.domain.Announcer
+import dev.firl.domain.FirlProblem
 import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
@@ -82,6 +86,19 @@ class MainActivity : ComponentActivity() {
             val unlock = koinInject<UnlockState>()
             val needsUnlock by unlock.needed.collectAsStateWithLifecycle()
             LaunchedEffect(needsUnlock) { if (needsUnlock) UnlockPrompt.show(this@MainActivity, unlock) }
+            // Once unlocked, what waited for the key (a message written meanwhile) goes at once (K134).
+            val session = koinInject<PhoneSession>()
+            var unlocksSeen by remember { mutableIntStateOf(unlock.unlocks) }
+            LaunchedEffect(needsUnlock) {
+                if (!needsUnlock && unlock.unlocks > unlocksSeen) {
+                    unlocksSeen = unlock.unlocks
+                    try {
+                        session.messenger.value?.catchUp()
+                    } catch (e: FirlProblem) {
+                        // Nothing to show: the retries send it anyway.
+                    }
+                }
+            }
             // The person's choice on the You tab: System (default), Light or Dark.
             val appearance = koinInject<Settings>().appearance
             FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {

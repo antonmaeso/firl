@@ -82,5 +82,6 @@ dependencies {
     implementation("${libs.jna.get().module}:${libs.jna.get().version}@aar")
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit5)
+    testImplementation(project(":testing"))
     testRuntimeOnly(libs.junit5.launcher)
 }
