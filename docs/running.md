@@ -534,6 +534,15 @@ and whether a release build would accept it (manual cases H1–H12).
 
 Logs: Android Studio **Logcat**, or `adb logcat --pid=$(adb shell pidof dev.firl.dev)`.
 
+## 6. Three Amigos recovery in one command (ADR 0063)
+
+```bash
+scripts/three-amigos.sh            # no phone: in-memory phones, then six phones over real connections and a local DHT
+scripts/three-amigos.sh --phone    # the main test phone, with terminal phones as the three friends (DELETES firl dev's data on it)
+```
+
+Days pass in seconds: every phone's clock moves on together (dev builds: **You** > **Move the clock on**; the CLI's `later <hours>`). The rules never change: a move counts 48 hours after it is made, and a majority of the chosen friends (at least 3) must vouch, in every build. With one or two real phones, the other friends are terminal phones (`firl`: `friends`, `vouch`, `lost`, `vouchers`, `ask`, `later`).
+
 ## Troubleshooting
 
 | Symptom | Fix |

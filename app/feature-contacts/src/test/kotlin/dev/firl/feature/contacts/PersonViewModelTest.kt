@@ -103,4 +103,29 @@ class PersonViewModelTest {
         assertEquals("You leave the chat you share with Ana. Ana stays in it.", whatRemovingDoes("Ana", 1))
         assertEquals("You leave the 2 chats you share with Ana. Ana stays in them.", whatRemovingDoes("Ana", 2))
     }
+
+    /** Three Amigos (ADR 0063): this contact is the new phone of another. */
+    @Test
+    fun vouchingNamesWhoseNewPhoneThisIs() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        model.askVouch()
+        runCurrent()
+        assertEquals(listOf(bo), model.ui.value.vouching, "everyone else, not them")
+        model.vouchFor(bo)
+        runCurrent()
+        assertEquals(listOf(ana.id to bo.id), phone.vouched)
+        assertEquals("Bo", model.ui.value.vouchedFor)
+    }
+
+    @Test
+    fun aRefusedVouchIsShown() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        phone.refuse = FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "they didn't choose you as a recovery friend")
+        model.vouchFor(bo)
+        runCurrent()
+        assertNotNull(model.ui.value.problem)
+        assertEquals(null, model.ui.value.vouchedFor)
+    }
 }

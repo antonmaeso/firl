@@ -14,6 +14,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
 - Any rule: the core decides.
+- The welcome offers "Lost your phone? Your recovery friends bring you back" (ADR 0063) and "Recover with your 24 words".
 
 ## Public API
 `SetupScreen(model, onReady: (AfterSetup) -> Unit)`, `SetupViewModel(session, settings)`, `afterSetup(recovery, welcomed)`; `WelcomeScreen(model, onWords, onRecover, onDone)`, `WelcomeViewModel(settings)`.
@@ -43,4 +44,4 @@ Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `onboarding.md`.
-- ADRs: 0033, 0035, 0036, 0062.
+- ADRs: 0063, 0033, 0035, 0036, 0062.

@@ -41,6 +41,12 @@ commands:
   recovery <file>             set up recovery: writes your 24 words to a NEW file (keep it safe, off this computer)
   restore <file>              on a NEW phone (empty --dir): recover from the words in <file>
   find                        look in the directory now for contacts who moved to a new phone
+  friends <contact#>...       choose at least 3 recovery friends (Three Amigos, ADR 0063)
+  vouch <new#> <lost#>        contact <new#> is the new phone of <lost#>, who lost theirs: vouch (`last`: the newest contact)
+  lost                        on a new phone: the recovery under way, and the lost phone's friends
+  vouchers <friend#>...       on a new phone: which of those friends will vouch (numbers from `lost`)
+  ask                         on a new phone: ask the vouchers met so far to sign
+  later <hours>               DEV: move this phone's clock on (every phone in a test together)
   quit";
 
 struct Args {
@@ -159,12 +165,7 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
     let Some(cmd) = words.next() else {
         return Ok(true);
     };
-    let now = || {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
-    };
+    let now = || (firl_node::driver::system_clock())();
     match cmd {
         "help" => println!("{HELP}{TEST_HELP}"),
         "quit" | "exit" => return Ok(false),
@@ -316,6 +317,91 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
         "find" => {
             phone.directory_round(true).await;
             println!("Looked. `contacts` shows who is reachable now.");
+        }
+        "friends" => {
+            let list = contacts(phone);
+            let chosen = words
+                .map(|n| pick(&list, Some(n)).map(|c| c.id()))
+                .collect::<Result<Vec<_>, _>>()?;
+            phone
+                .choose_recovery_friends(&chosen, None)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("Recovery friends chosen: {}.", chosen.len());
+        }
+        "vouch" => {
+            let list = contacts(phone);
+            // `last`: the contact met most recently (the new phone, just met).
+            let last = list.len().to_string();
+            let number = |w: Option<&str>| match w {
+                Some("last") => Some(last.clone()),
+                other => other.map(String::from),
+            };
+            let new = pick(&list, number(words.next()).as_deref())?.id();
+            let lost = pick(&list, number(words.next()).as_deref())?.id();
+            phone
+                .vouch_for(new, lost)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("Vouching: their new phone can now ask you to sign.");
+        }
+        "lost" => {
+            let node = phone.node();
+            match node.lost_key() {
+                None => println!("No recovery under way."),
+                Some(l) => {
+                    println!(
+                        "Recovering {}: {} of these friends must vouch{}",
+                        short(&l.key),
+                        l.needed,
+                        if l.done { " (done: all vouched)" } else { "" }
+                    );
+                    for (i, f) in l.friends.iter().enumerate() {
+                        let mark = match (l.signed.contains(f), l.vouchers.contains(f)) {
+                            (true, _) => "vouched",
+                            (_, true) => "chosen",
+                            _ => "",
+                        };
+                        println!("{}. {} {mark}", i + 1, who(&node, f));
+                    }
+                }
+            }
+        }
+        "vouchers" => {
+            let friends = phone
+                .node()
+                .lost_key()
+                .ok_or("no recovery under way: meet one of their friends first")?
+                .friends;
+            let chosen = words
+                .map(|n| pick(&friends, Some(n)))
+                .collect::<Result<Vec<_>, _>>()?;
+            phone
+                .choose_vouchers(&chosen)
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("Vouchers chosen; those met were asked.");
+        }
+        "ask" => {
+            phone.ask_vouches().await;
+            let done = phone.node().lost_key().is_some_and(|l| l.done);
+            println!(
+                "{}",
+                if done {
+                    "All vouched."
+                } else {
+                    "Asked those met so far."
+                }
+            );
+        }
+        "later" => {
+            let hours: u64 = words
+                .next()
+                .ok_or("later <hours>")?
+                .parse()
+                .map_err(|_| "not a number")?;
+            firl_node::driver::dev_clock::move_on(hours * 3600);
+            println!("Clock moved on {hours} h.");
         }
         other => return Err(format!("unknown command {other} (try help)")),
     }

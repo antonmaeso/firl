@@ -25,11 +25,35 @@ pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// The system clock.
 pub fn system_clock() -> Clock {
     Arc::new(|| {
-        std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0)
+            .unwrap_or(0);
+        #[cfg(feature = "dev")]
+        let now = now + dev_clock::ahead();
+        now
     })
+}
+
+/// **Dev only**: moves this phone's clock on, to try what takes days
+/// (Three Amigos recovery waits 48 hours, ADR 0063) in minutes. Every
+/// phone in such a test must be moved on together: the rules themselves
+/// are never shortened. In memory: a restart puts the clock back.
+#[cfg(feature = "dev")]
+pub mod dev_clock {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static AHEAD: AtomicU64 = AtomicU64::new(0);
+
+    /// Moves the clock on by `secs`.
+    pub fn move_on(secs: u64) {
+        AHEAD.fetch_add(secs, Ordering::SeqCst);
+    }
+
+    /// How far the clock was moved on, in seconds.
+    pub fn ahead() -> u64 {
+        AHEAD.load(Ordering::SeqCst)
+    }
 }
 
 /// Shortest and longest wait between two tries to reach a phone.

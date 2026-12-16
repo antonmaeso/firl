@@ -3,6 +3,7 @@ package dev.firl.domain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -22,6 +23,7 @@ import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Note as CoreNote
+import uniffi.firl_ffi.LostPhone as CoreLostPhone
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
@@ -135,6 +137,26 @@ private class FakeNode : FirlNodeInterface {
         recovery = recovery.copy(hasDirectory = true)
     }
     override fun recovery() = recovery
+
+    // Three Amigos (ADR 0063)
+    override fun recoveryFriends() = listOf(ANA)
+    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
+        refuse?.let { throw it }
+        calls += "friends ${contactIds.joinToString()} words=${words != null}"
+    }
+    override suspend fun vouchFor(newId: String, lostId: String) {
+        refuse?.let { throw it }
+        calls += "vouch $newId for $lostId"
+    }
+    var lost: CoreLostPhone? = null
+    override fun lostPhone() = lost
+    override suspend fun chooseVouchers(friendIds: List<String>) {
+        refuse?.let { throw it }
+        calls += "vouchers ${friendIds.joinToString()}"
+    }
+    override suspend fun askVouches() {
+        calls += "ask vouches"
+    }
     override fun setUpRecovery(): List<String> {
         if (recovery.state != CoreRecoveryState.NotSetUp) throw FirlException.RecoveryFailed("recovery is already set up")
         recovery = recovery.copy(state = CoreRecoveryState.SetUp(5uL))
@@ -148,6 +170,30 @@ private class FakeNode : FirlNodeInterface {
 }
 
 class FirlMessengerTest {
+    /** Three Amigos (ADR 0063): commands reach the core, refusals come back as problems. */
+    @Test
+    fun recoveryFriendsAndVouchingReachTheCore() = runTest {
+        val node = FakeNode()
+        val phone = FirlMessenger(node)
+        assertEquals(listOf(ANA.id), phone.recoveryFriends().map { it.id })
+        phone.chooseRecoveryFriends(listOf("a", "b", "c"), null)
+        phone.vouchFor("n", "k")
+        phone.chooseVouchers(listOf("a", "b", "c"))
+        phone.askVouches()
+        assertEquals(
+            listOf("friends a, b, c words=false", "vouch n for k", "vouchers a, b, c", "ask vouches"),
+            node.calls,
+        )
+        assertNull(phone.lostPhone())
+        node.lost = CoreLostPhone(ME, listOf(ANA), 3u, listOf(ANA.id), emptyList(), false)
+        assertEquals(3, phone.lostPhone()?.needed)
+        assertEquals(listOf(ANA.id), phone.lostPhone()?.vouchers)
+        node.refuse = FirlException.RecoveryFailed("they didn't choose you as a recovery friend")
+        val e = assertFailsWith<FirlProblem> { phone.vouchFor("n", "k") }
+        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, e.kind)
+        assertNull(phone.devClock, "🔒 no dev clock unless the dev build passes one in")
+    }
+
     @Test
     fun recordsBecomePlainModels() {
         val m = FirlMessenger(FakeNode())

@@ -260,6 +260,11 @@ fn three_friends_vouch_and_contacts_follow_after_48_hours() {
     // In the group, the new phone takes the old key's place.
     let active = |i: usize, who: usize| sim.d(i).node().group(g).unwrap().is_active(sim.id(who));
     assert!(active(4, n) && !active(4, 0));
+    assert!(
+        sim.d(n).node().group(g).is_some(),
+        "the new phone has the group"
+    );
+    assert!(active(n, n), "and is in it");
 }
 
 /// 🔒 Fewer friends than needed, or someone not chosen, can't vouch.
@@ -437,4 +442,33 @@ fn a_forged_rotation_in_the_directory_is_ignored() {
         sim.d(4).node().on_vouched_lookup(k, &found, now),
         Some(sim.id(n))
     );
+}
+
+/// 🔒 In a group made before the friends were chosen, they count two days
+/// later: a move vouched for at once is refused there.
+#[test]
+fn friends_chosen_just_now_dont_move_an_older_group() {
+    let mut sim = Sim::new();
+    for _ in 0..5 {
+        sim.phone(false);
+    }
+    for i in 1..5 {
+        sim.meet(0, i);
+    }
+    sim.meet(1, 4);
+    let g = block_on(sim.d(0).create_group("us", &[sim.id(1), sim.id(4)])).unwrap();
+    sim.settle();
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    sim.settle();
+    sim.lose(0);
+    let n = vouched(&mut sim);
+    sim.later(4 * DAY);
+    sim.look();
+    let active = |i: usize, who: usize| sim.d(i).node().group(g).unwrap().is_active(sim.id(who));
+    assert!(!active(4, n), "the group refuses the move");
+    assert!(active(4, 0));
 }

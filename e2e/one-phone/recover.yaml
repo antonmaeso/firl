@@ -8,7 +8,7 @@ name: recover
 - extendedWaitUntil:
     visible: "Welcome"
     timeout: 60000
-- tapOn: "Had firl on a phone you lost? Recover"
+- tapOn: "Recover with your 24 words"
 - assertVisible: "Type your 24 recovery words in order.*"
 # An unknown word stays in the field.
 - tapOn:

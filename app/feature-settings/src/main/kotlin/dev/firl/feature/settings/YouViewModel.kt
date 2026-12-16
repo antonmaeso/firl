@@ -41,6 +41,12 @@ data class YouState(
     val problem: String? = null,
     /** Where this phone's key lives and whether its attestation passes (ADR 0060). */
     val key: String? = null,
+    /** The recovery friends chosen (Three Amigos, ADR 0063). */
+    val friends: List<String> = emptyList(),
+    /** A Three Amigos recovery is under way on this phone. */
+    val lostPhone: Boolean = false,
+    /** Dev builds: how many hours the clock was moved on; null in release builds. */
+    val clockAheadHours: Int? = null,
 )
 
 /**
@@ -76,6 +82,8 @@ class YouViewModel(
                 Triple(messenger.me().firstName, messenger.contacts().size, settings.relayUrl?.ifEmpty { null })
             }
             val recovery = withContext(io) { messenger.recovery() }
+            val friends = withContext(io) { messenger.recoveryFriends().map { it.name } }
+            val lostPhone = withContext(io) { messenger.lostPhone() != null }
             state.value.copy(
                 key = messenger.keyProtection().forPeople(),
                 name = name,
@@ -84,11 +92,24 @@ class YouViewModel(
                 relayIsDefault = chosen == null,
                 ownName = settings.ownName,
                 recovery = recovery,
+                friends = friends,
+                lostPhone = lostPhone,
+                clockAheadHours = messenger.devClock?.aheadHours(),
                 problem = null,
             )
         } catch (e: Exception) {
             state.value.copy(problem = e.forPeople())
         }
+    }
+
+    /**
+     * Dev builds: moves the clock on a day (ADR 0063 part 8). Every phone in
+     * a test must be moved on together.
+     */
+    fun moveClockOn() {
+        val clock = messenger.devClock ?: return
+        clock.moveOn(HOURS_A_DAY)
+        state.update { it.copy(clockAheadHours = clock.aheadHours()) }
     }
 
     /** Keeps [choice] as how the app looks; the theme follows at once. */
@@ -138,5 +159,8 @@ class YouViewModel(
     private companion object {
         /** As long as the core keeps names (`firl_node::MAX_NAME_CHARS`). */
         const val MAX_NAME = 40
+
+        /** What one tap on "Move the clock on" adds. */
+        const val HOURS_A_DAY = 24
     }
 }

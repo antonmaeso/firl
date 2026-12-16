@@ -31,7 +31,13 @@ import kotlinx.coroutines.Dispatchers
  * the chats (words later).
  */
 @Composable
-fun WelcomeScreen(model: WelcomeViewModel, onWords: () -> Unit, onRecover: () -> Unit, onDone: () -> Unit) {
+fun WelcomeScreen(
+    model: WelcomeViewModel,
+    onWords: () -> Unit,
+    onRecover: () -> Unit,
+    onDone: () -> Unit,
+    onLost: () -> Unit = {},
+) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(ui.done) { if (ui.done) onDone() }
@@ -45,7 +51,7 @@ fun WelcomeScreen(model: WelcomeViewModel, onWords: () -> Unit, onRecover: () ->
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (ui.step) {
-                WelcomeStep.NAME -> NameStep(ui.name, model, onRecover)
+                WelcomeStep.NAME -> NameStep(ui.name, model, onRecover, onLost)
                 WelcomeStep.WORDS -> WordsStep(onWords, model::later)
             }
         }
@@ -53,7 +59,7 @@ fun WelcomeScreen(model: WelcomeViewModel, onWords: () -> Unit, onRecover: () ->
 }
 
 @Composable
-private fun NameStep(name: String, model: WelcomeViewModel, onRecover: () -> Unit) {
+private fun NameStep(name: String, model: WelcomeViewModel, onRecover: () -> Unit, onLost: () -> Unit) {
     Text(
         "firl is for people you've met in person: you add friends by touching phones.",
         style = MaterialTheme.typography.bodyLarge,
@@ -72,7 +78,8 @@ private fun NameStep(name: String, model: WelcomeViewModel, onRecover: () -> Uni
     )
     WideButton("Next", model::next)
     WideOutlinedButton("Skip", model::skipName)
-    TextButton(onClick = onRecover) { Text("Had firl on a phone you lost? Recover") }
+    TextButton(onClick = onLost) { Text("Lost your phone? Your recovery friends bring you back") }
+    TextButton(onClick = onRecover) { Text("Recover with your 24 words") }
 }
 
 @Composable

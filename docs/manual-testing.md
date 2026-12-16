@@ -249,6 +249,11 @@ the internet (UDP); write down which network each case ran on.
 | O12 🔒 | On the words and Recover screens, look at the keyboard while typing; then in a notes app type the first letters of one of the words | No suggestions on firl's word fields; the notes app doesn't suggest the word (the keyboard didn't learn it) |
 | O13 | **You**: tap the name card, change the name, **Save**; then empty it and **Save** | The new name at once and after a restart; empty shows "contact-…" and "What others see until people have names" again |
 | O14 | Repeat O6 with both phones on mobile data only (Wi-Fi off) | Same as O6 (some mobile networks block UDP: then note it, it's K142) |
+| O15 | A has met at least 3 people. **You** > **Recovery friends**: tick 2, then a third; **Save 3 friends** | The button says "Choose 1 more" until 3 are ticked; after saving, **You** lists their names: "… they vouch for you if you lose this phone" |
+| O16 | Three Amigos with one phone (dev build): `scripts/three-amigos.sh --phone` (ADR 0063; the computer plays Carol, Dave and Erin) | The flow passes: the chat "amigos" comes back on the phone after it was "lost", all vouched, and every clock moved on 4 days |
+| O17 🔒 | Three Amigos with two phones A and B plus terminal friends: A chooses B and two terminal phones as friends; reinstall A; A meets B; on B open A's new contact: **Vouch: this is the new phone of…**, choose A's old name. On the new A: **You** > **Your friends are vouching**, tick the three, meet the terminal friends and let them `vouch last 1`; **Ask again**; **Move the clock on** 4 times on both phones and `later 96` in each terminal | "Your friends vouched for you."; within a few minutes B shows A's chats again and A's contacts come back one by one. B can't vouch for a **second** new phone of A (another reinstall) within 30 days: "you vouched for another phone of theirs less than 30 days ago" |
+| O18 🔒 | On B, open a contact who did **not** choose B as a recovery friend: **Vouch: this is the new phone of…** and pick them | "they didn't choose you as a recovery friend"; nothing changes on either phone |
+| O19 🔒 | Release build: **You** | No "Move the clock on" anywhere |
 
 ---
 

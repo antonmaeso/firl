@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import android.content.Context
+import dev.firl.domain.DevClock
 import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.FirlMessenger
 import dev.firl.domain.Messenger
@@ -56,7 +57,7 @@ class DevPhoneOpener(
                 openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
             }
         }
-        return FirlMessenger(node, NodeCodes(node))
+        return FirlMessenger(node, NodeCodes(node), devClock = NodeClock(node))
     }
 }
 
@@ -74,6 +75,13 @@ private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
     override fun whoseCode(code: String): Person = node.whoseCode(code)
 
     override suspend fun meet(code: String): Person? = node.meet(code)
+}
+
+/** The dev library's clock moved on (ADR 0063 part 8). */
+private class NodeClock(private val node: FirlNode) : DevClock {
+    override fun moveOn(hours: Int) = node.moveClockOn(hours.toUInt())
+
+    override fun aheadHours(): Int = node.clockAheadHours().toInt()
 }
 
 /** This variant's part of the wiring. */

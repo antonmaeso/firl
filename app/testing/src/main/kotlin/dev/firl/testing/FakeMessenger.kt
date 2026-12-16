@@ -2,6 +2,8 @@ package dev.firl.testing
 
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
+import dev.firl.domain.DevClock
+import dev.firl.domain.LostPhone
 import dev.firl.domain.CodeMeeting
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.KeyPlace
@@ -246,4 +248,68 @@ class FakeMessenger : Messenger, CodeMeeting {
         meetWaits?.await()
         return codesOf[code]?.also { contacts += it }
     }
+
+    // ---------- Three Amigos (ADR 0063) ----------
+
+    /** The chosen recovery friends. */
+    val friends = mutableListOf<Person>()
+
+    /** The words given with the last choice of friends. */
+    var friendsWords: String? = null
+
+    /** Vouches given: (new phone, lost phone). */
+    val vouched = mutableListOf<Pair<String, String>>()
+
+    /** The recovery under way on this phone, as the core says it. */
+    var lost: LostPhone? = null
+
+    /** Times [askVouches] was called. */
+    var asked = 0
+
+    override fun recoveryFriends(): List<Person> = friends.toList()
+
+    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
+        refuse?.let { throw it }
+        if (contactIds.size < 3) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose at least 3 friends")
+        friends.clear()
+        friends += contactIds.map { id -> contacts.first { it.id == id } }
+        friendsWords = words
+    }
+
+    override suspend fun vouchFor(newId: String, lostId: String) {
+        refuse?.let { throw it }
+        vouched += newId to lostId
+    }
+
+    override fun lostPhone(): LostPhone? = lost
+
+    override suspend fun chooseVouchers(friendIds: List<String>) {
+        refuse?.let { throw it }
+        val l = lost ?: throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "meet one of their friends first")
+        if (friendIds.size < l.needed) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose more of their friends")
+        lost = l.copy(vouchers = friendIds)
+    }
+
+    override suspend fun askVouches() {
+        asked++
+    }
+
+    /** The dev clock: hours moved on. */
+    var aheadHours = 0
+
+    /** Whether this phone has the dev clock, as dev builds do. */
+    var hasDevClock = false
+
+    override val devClock: DevClock?
+        get() = if (!hasDevClock) {
+            null
+        } else {
+            object : DevClock {
+                override fun moveOn(hours: Int) {
+                    aheadHours += hours
+                }
+
+                override fun aheadHours() = aheadHours
+            }
+        }
 }

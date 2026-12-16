@@ -12,6 +12,8 @@ import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
 import dev.firl.feature.onboarding.WelcomeViewModel
+import dev.firl.feature.recovery.FriendsViewModel
+import dev.firl.feature.recovery.LostPhoneViewModel
 import dev.firl.feature.recovery.RecoverViewModel
 import dev.firl.feature.recovery.WordsViewModel
 import dev.firl.feature.settings.YouViewModel
@@ -49,6 +51,8 @@ val appModule = module {
     viewModel { WelcomeViewModel(get()) }
     viewModel { WordsViewModel(get()) }
     viewModel { RecoverViewModel(get()) }
+    viewModel { FriendsViewModel(get()) }
+    viewModel { LostPhoneViewModel(get()) }
     viewModel { ChatsViewModel(get(), { get<Settings>().ownName }) }
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }

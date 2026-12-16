@@ -159,4 +159,37 @@ class YouViewModelTest {
         model.keepName()
         assertNull(settings.ownName)
     }
+
+    /** Dev builds only (ADR 0063 part 8): the clock moves on a day per tap. */
+    @Test
+    fun theDevClockMovesOnADayATime() = runTest(main.dispatcher) {
+        val phone = FakeMessenger().apply { hasDevClock = true }
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(0, model.ui.value.clockAheadHours)
+        model.moveClockOn()
+        model.moveClockOn()
+        assertEquals(48, model.ui.value.clockAheadHours)
+        assertEquals(48, phone.aheadHours)
+    }
+
+    /** 🔒 A release build has no clock to move. */
+    @Test
+    fun aReleaseBuildHasNoClockToMove() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertNull(model.ui.value.clockAheadHours)
+        model.moveClockOn()
+        assertEquals(0, phone.aheadHours)
+    }
+
+    @Test
+    fun showsTheRecoveryFriends() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        phone.friends += listOf(Person("bb", "Ana", false), Person("cc", "Bo", false))
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(listOf("Ana", "Bo"), model.ui.value.friends)
+    }
 }
