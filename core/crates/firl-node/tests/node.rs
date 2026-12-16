@@ -2409,6 +2409,8 @@ fn a_chat_with_everyone_in_reach_is_made_at_once() {
     let made = block_on(sim.d(0).create_chat("trio", &[sim.id(1), sim.id(2)])).unwrap();
     assert!(matches!(made, firl_node::driver::Created::Made(_)));
     assert!(waiting(&sim, 0).is_empty());
+}
+
 // ---------- K63: how long a message or a chat name can be ----------
 
 /// K63: any length was kept, but a frame holds at most 1 MiB: a huge
@@ -2457,6 +2459,8 @@ fn a_chat_name_is_kept_short_and_on_one_line_k63() {
         .to_string();
     assert_eq!(name.chars().count(), firl_node::MAX_NAME_CHARS);
     assert!(name.starts_with("Allotment x"), "{name}");
+}
+
 // ---------- K120: a phone whose clock is far behind ----------
 
 /// K120: a phone whose clock is behind holds back everyone's new messages
