@@ -10,7 +10,9 @@ import dev.firl.domain.Person
 import dev.firl.domain.forPeople
 import dev.firl.platform.TouchProblem
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,7 +72,12 @@ data class MeetState(
 class MeetViewModel(
     private val messenger: Messenger,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Outlives the screen: telling the other phone when it is left (K91). */
+    private val outlive: CoroutineScope = CoroutineScope(SupervisorJob() + io),
 ) : ViewModel() {
+    /** This phone's confirm didn't get to the other phone: offer Confirm again (K91). */
+    private var confirmFailed = false
+
     /** Meeting by code: null in release builds. */
     private val byCode = messenger.byCode
 
@@ -223,7 +230,11 @@ class MeetViewModel(
                     )
                 }
             }
-            MeetingState.WAITING_FOR_THEM -> state.update { it.copy(meeting = m, confirm = null, waitingFor = m.person) }
+            MeetingState.WAITING_FOR_THEM -> state.update {
+                // After a network error the core waits too, but nothing reached them: send again.
+                if (confirmFailed) it.copy(meeting = m, confirm = m.person, waitingFor = null)
+                else it.copy(meeting = m, confirm = null, waitingFor = m.person)
+            }
             MeetingState.MET -> {
                 touchedBy = m.person
                 state.update { it.copy(meeting = m) }
@@ -277,7 +288,9 @@ class MeetViewModel(
     /** The emoji match and it's them: confirms. The meeting is done when both did. */
     fun confirm() {
         val m = state.value.meeting ?: return
-        if (state.value.busy || m.state != MeetingState.COMPARING) return
+        val again = confirmFailed && m.state == MeetingState.WAITING_FOR_THEM
+        if (state.value.busy || (m.state != MeetingState.COMPARING && !again)) return
+        confirmFailed = false
         state.update { it.copy(busy = true, confirm = null, waitingFor = m.person, problem = null) }
         viewModelScope.launch {
             try {
@@ -291,8 +304,23 @@ class MeetViewModel(
                 }
             } catch (e: Exception) {
                 // Still on the screen: tapping Confirm again sends it again.
+                confirmFailed = true
                 state.update { it.copy(busy = false, confirm = m.person, waitingFor = null, problem = e.forPeople()) }
             }
+        }
+    }
+
+    /**
+     * The screen is gone. A meeting whose emoji were shown but not confirmed
+     * here (or whose confirm didn't get through) is cancelled, so the other
+     * phone doesn't wait for the time limit (K91). One confirmed here stays:
+     * the other's confirm still completes it.
+     */
+    override fun onCleared() {
+        val m = state.value.meeting ?: return
+        val unconfirmed = m.state == MeetingState.COMPARING || confirmFailed
+        if (unconfirmed && m.state != MeetingState.MET && m.id != dismissed) {
+            outlive.launch { messenger.cancelMeeting() }
         }
     }
 

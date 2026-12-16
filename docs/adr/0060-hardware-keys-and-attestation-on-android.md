@@ -168,7 +168,7 @@ person sees it, inside the encrypted meeting channel.
   - Clearing the screen lock invalidates the identity key; recovery
     (ADR 0008) is then the way back.
 - Follow-up work: fetch and hand in the revocation list (K130); prompt before
-  Confirm rather than after (K134); GrapheneOS boot keys; Apple App Attest
+  Confirm rather than after (K134, done: Confirm waits for the unlock); GrapheneOS boot keys; Apple App Attest
   behind `Verifier` (Phase 9).
 
 ## Affected modules, flows and docs

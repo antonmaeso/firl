@@ -118,6 +118,8 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T8 | Meet by touch 10 times (**Not them** each time) | Note how many touches worked at once |
 | T10 🔒 | Emoji differ (pretend they do): touch, then **Not them** on A before anyone confirms | Both phones go back to touching; neither lists the other; touching again shows **different** emoji than before |
 | T11 | Touch; **Confirm** on B first, then on A | Same as T2 with the roles swapped: both "Met contact-…", 1 contact each |
+| T13 | Touch; when the emoji show on both, press Back on A | B says "… said it isn't you, or the emoji differed. Nothing was kept." within seconds, not after 5 minutes (K91) |
+| T14 | Touch; turn on airplane mode on A, tap **Confirm** on A; turn it off | A shows the network problem and **Confirm** again (not "Waiting for …"); tapping it completes the meeting once B confirms (K91) |
 | T12 🔒 | Touch, then wait 6 minutes without confirming; then **Confirm** | "Time ran out: start again on both phones"; nobody is added |
 | T13 | After T2, A at once makes a chat with B and writes "hi" | B sees "hi" readable (not locked) at once (K40) |
 | T14 🔒 | Touch with B's mobile data and Wi-Fi off | A says it couldn't reach the other phone ("touch again"); nothing is shown as met; with B back online the next touch works |
@@ -137,9 +139,9 @@ model, Android version, and what **You → Security → Your key** says.
 | H4 🔒 | Emulator (no screen lock): fresh dev install | Opens; "Not checked: the key isn't in secure hardware" or "… can be used without unlocking the phone" (software key allowed in dev only) |
 | H5 | Phone with a dev install **from before** hardware keys: update the app | It opens as before (same contacts, chats); You says "Software key (dev build)". Clear the app's data and set up again: now H1/H2 apply |
 | H6 🔒 | After H1/H2: Settings → Security → Screen lock → None, then open firl | The key stops working: signing fails ("unlock the phone…" never succeeds or "Couldn't start"); clearing data and setting up again is the way back (recovery, ADR 0008). Then set the lock again |
-| H7 🔒 | Phone with a screen lock: unlock, open firl, wait 6 minutes without unlocking the phone (screen on), then touch and **Confirm** a meeting | "Meeting failed: unlock the phone, then confirm again" and the phone's unlock prompt (fingerprint/face/PIN); after unlocking, **Confirm** works |
-| H8 🔒 | As H7 but write a message instead: wait 6 minutes, write "after the window" | The prompt shows; the message shows as queued until you unlock, then is sent (within a minute) |
-| H9 | At the prompt in H7, tap away / cancel | The prompt doesn't come back by itself for a minute; the next Confirm (after a minute) asks again |
+| H7 🔒 | Phone with a screen lock: unlock, open firl, wait 6 minutes without unlocking the phone (screen on), then touch and **Confirm** a meeting | The phone's unlock prompt (fingerprint/face/PIN) shows; after unlocking, the meeting goes on by itself, without tapping **Confirm** again (K134) |
+| H8 🔒 | As H7 but write a message instead: wait 6 minutes, write "after the window" | The prompt shows; the message shows as queued until you unlock, then is sent within seconds (K134) |
+| H9 | At the prompt in H7, tap away / cancel | "Meeting failed: unlock the phone, then confirm again" with **Confirm**; the prompt doesn't come back by itself for a minute; the next Confirm asks again |
 | H10 🔒 | Two phones where H1/H2 said "checked": meet by touch (T1, T2) | Works as before (dev builds meet without checking; the check itself is the H1–H3 verdict) |
 | H11 🔒 | `adb backup` / device transfer of the app (Android 12+: `adb shell bmgr backupnow dev.firl.dev`) | Nothing of firl is backed up (`no_backup`); the storage key file is in the no-backup files and useless without this phone's keystore |
 | H12 🔒 | Phone with a screen lock: close firl (swipe it away), wait 6 minutes, open firl | The unlock prompt shows over the set-up screen; after unlocking, the chats screen (no "Couldn't start"). Again, but dismiss the prompt: "Couldn't start: unlock the phone, then tap Start"; **Start** at once: the prompt shows again (not kept quiet); unlock, the chats screen |

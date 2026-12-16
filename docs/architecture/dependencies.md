@@ -84,7 +84,7 @@ graph TD
 
 | Module | Depends on |
 |---|---|
-| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-contacts`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:feature-recovery`, `:feature-settings`, `:platform-android`, `:platform-api` |
+| `:app` | `:core-bridge`, `:designsystem`, `:domain`, `:feature-chat`, `:feature-contacts`, `:feature-groups`, `:feature-meet`, `:feature-onboarding`, `:feature-recovery`, `:feature-settings`, `:platform-android`, `:platform-api`, `:testing` |
 | `:architecture-tests` | — |
 | `:core-bridge` | — |
 | `:designsystem` | — |
@@ -129,6 +129,7 @@ graph TD
     a_app --> a_feature_settings
     a_app --> a_platform_android
     a_app --> a_platform_api
+    a_app --> a_testing
     a_domain --> a_core_bridge
     a_feature_chat --> a_designsystem
     a_feature_chat --> a_domain
