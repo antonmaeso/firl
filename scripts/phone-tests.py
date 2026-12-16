@@ -7,7 +7,8 @@
     python3 scripts/phone-tests.py --only chat restart
     python3 scripts/phone-tests.py --restore
 
-Run by hand at key moments (docs/testing.md), never in CI: it needs two phones connected with adb, the dev
+Run by hand at key moments (docs/testing.md), never in CI: it needs two phones connected with adb (with
+three, the two that aren't the main test phone, scripts/main-phone.sh), the dev
 build on both, and a relay they can reach (by default the one the first phone
 already uses). The computer must be a Mac with Xcode's command line tools,
 which read the QR codes in screenshots. It taps and types like a person and reads the screen; nothing
@@ -735,6 +736,11 @@ def connected(adb, wanted):
     out = subprocess.run([adb, "devices"], capture_output=True, text=True, check=True).stdout
     states = dict(l.split("\t") for l in out.splitlines() if "\t" in l)
     serials = wanted or [s for s, state in states.items() if state == "device"]
+    if not wanted and len(serials) > 2:
+        # The main test phone (scripts/main-phone.sh) is for the one-phone
+        # tests: these take the others.
+        main = subprocess.run([str(HERE / "main-phone.sh")], capture_output=True, text=True).stdout.strip()
+        serials = [s for s in serials if s != main]
     if len(serials) != 2 or any(states.get(s) != "device" for s in serials):
         sys.exit(f"exactly two connected phones are needed (or choose with --phones); adb lists {states or 'none'}")
     phones = [Phone(adb, s) for s in serials]
