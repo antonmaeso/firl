@@ -542,6 +542,7 @@ pub(crate) fn load(
         next_waiting_chat,
         made_chats: BTreeMap::new(),
         ack_owed: BTreeMap::new(),
+        held_ahead: BTreeMap::new(),
         push,
         wake_tokens,
         my_recovery,

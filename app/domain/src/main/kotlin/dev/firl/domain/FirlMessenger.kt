@@ -66,6 +66,8 @@ class FirlMessenger(
     override fun photo(personId: String): Photo? =
         runCatching { node.photo(personId) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(::Photo)
 
+    override fun clockBehindSecs(): Long? = node.clockBehindSecs()?.toLong()
+
     override fun chats(): List<Chat> = node.chats().map { it.toDomain() }
         .sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
 
