@@ -15,6 +15,7 @@ The You tab (roadmap 3.2, screen 8). Notifications and deleting the identity com
 - Opening the phone with the relay (`:feature-onboarding`), restarting the app (`:app`).
 - Meeting, the list of people, moving between screens (`:app`).
 - You → Recovery: "Recovery friends" (who, or none yet), "Lost phone? Your friends vouch" / "Your friends are vouching" (ADR 0063). Dev builds: "Move the clock on" (a day per tap, for trying Three Amigos recovery; `Messenger.devClock`).
+- Dev builds: "Friends needed to vouch" (3 → 2 → 1, ADR 0066; `YouViewModel.nextVouchesNeeded`, tested in `theDevVouchCountGoesDownThenBackTo3`, 🔒 `aReleaseBuildCantLowerTheVouchCount`).
 
 ## Public API
 `YouScreen(model, onMeet, onPeople, onRestart, onRecoveryWords, onRecover)`, `YouViewModel(messenger, session, settings)` (`chooseAppearance(choice)`, `editName`, `nameChanged`, `saveName`, `keepName`), `YouState` (with `ownName`, `recovery`).
@@ -47,4 +48,4 @@ Errors are shown with `forPeople()`; what was read before stays.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `onboarding.md`, `recovery-qr.md`.
-- ADRs: 0063, 0033, 0036, 0040, 0060, 0062.
+- ADRs: 0063, 0066, 0033, 0036, 0040, 0060, 0062.

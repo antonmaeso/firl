@@ -21,6 +21,7 @@ logs nothing they say.
     GET /vouch?name=Carol&lost=1          Carol vouches: her newest contact is the new phone of her
                                           contact number `lost` (Three Amigos, ADR 0063)
     GET /later?hours=96                   every terminal phone's clock moves on (dev only)
+    GET /needed?n=1                       every terminal phone: n friends must vouch (dev only, ADR 0066)
     GET /find?name=Carol                  Carol looks in the directory now
     GET /lose                             the phone "is lost": firl dev's data is cleared (software
                                           keys again, as scripts/maestro-tests.sh does before a flow)
@@ -97,6 +98,11 @@ class People:
             phone.ask(f"later {int(hours)}", r"^Clock moved on")
         return {"hours": int(hours)}
 
+    def needed(self, n):
+        for phone, _ in self.phones.values():
+            phone.ask(f"needed {int(n)}", r"friends must vouch\.$")
+        return {"n": int(n)}
+
     def find(self, name):
         self.phone(name).ask("find", r"^Looked\.", 120)
         return {"looked": True}
@@ -154,7 +160,7 @@ def serve(people, port):
                 q["with_"] = q.pop("with")
             try:
                 if action not in ("start", "code", "type_code", "meet", "meet_each_other", "create", "say", "wait",
-                                  "stop", "vouch", "later", "find", "lose"):
+                                  "stop", "vouch", "later", "needed", "find", "lose"):
                     raise two_computers.Failed(f"no such thing: {action}")
                 body, status = getattr(people, action)(**q), 200
             except (two_computers.Failed, TypeError, subprocess.SubprocessError) as e:

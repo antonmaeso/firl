@@ -253,7 +253,9 @@ the internet (UDP); write down which network each case ran on.
 | O16 | Three Amigos with one phone (dev build): `scripts/three-amigos.sh --phone` (ADR 0063; the computer plays Carol, Dave and Erin) | The flow passes: the chat "amigos" comes back on the phone after it was "lost", all vouched, and every clock moved on 4 days |
 | O17 🔒 | Three Amigos with two phones A and B plus terminal friends: A chooses B and two terminal phones as friends; reinstall A; A meets B; on B open A's new contact: **Vouch: this is the new phone of…**, choose A's old name. On the new A: **You** > **Your friends are vouching**, tick the three, meet the terminal friends and let them `vouch last 1`; **Ask again**; **Move the clock on** 4 times on both phones and `later 96` in each terminal | "Your friends vouched for you."; within a few minutes B shows A's chats again and A's contacts come back one by one. B can't vouch for a **second** new phone of A (another reinstall) within 30 days: "you vouched for another phone of theirs less than 30 days ago" |
 | O18 🔒 | On B, open a contact who did **not** choose B as a recovery friend: **Vouch: this is the new phone of…** and pick them | "they didn't choose you as a recovery friend"; nothing changes on either phone |
-| O19 🔒 | Release build: **You** | No "Move the clock on" anywhere |
+| O19 🔒 | Release build: **You** | No "Move the clock on" and no "Friends needed to vouch" anywhere |
+| O20 | Dev builds, two phones A and B (ADR 0066): on both, **You** > **Friends needed to vouch** until it says 1. A chooses B as its one recovery friend; reinstall A, set 1 again, meet B; B vouches (as O17); **Move the clock on** 4 times on both | "Your friends vouched for you." at once; B follows A's new phone and the chats come back. Or with one phone: `scripts/three-amigos.sh --phone --one` |
+| O21 🔒 | As O20, but leave B at 3 | A can't choose B alone on B's side of the rules: the move never counts on B. Phones with different settings don't accept the move |
 
 ---
 

@@ -52,7 +52,7 @@ fun FriendsScreen(model: FriendsViewModel, onBack: () -> Unit, onDone: () -> Uni
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-                "Choose at least 3 people you'd find in person. More than half of them must vouch.",
+                "Choose at least ${ui.fewest} people you'd find in person. More than half of them must vouch.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -64,8 +64,8 @@ fun FriendsScreen(model: FriendsViewModel, onBack: () -> Unit, onDone: () -> Uni
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (ui.contacts.size < FriendsState.MIN_FRIENDS) {
-                Text("Meet at least 3 people first.", color = MaterialTheme.colorScheme.error)
+            if (ui.contacts.size < ui.fewest) {
+                Text("Meet at least ${ui.fewest} people first.", color = MaterialTheme.colorScheme.error)
             }
             for (p in ui.contacts) PersonTick(p, p.id in ui.chosen) { model.toggle(p.id) }
             if (ui.needsWords) {
@@ -86,7 +86,7 @@ fun FriendsScreen(model: FriendsViewModel, onBack: () -> Unit, onDone: () -> Uni
         }
         Column(Modifier.padding(20.dp)) {
             val n = ui.chosen.size
-            WideButton(if (n < FriendsState.MIN_FRIENDS) "Choose ${FriendsState.MIN_FRIENDS - n} more" else "Save $n friends", {
+            WideButton(if (n < ui.fewest) "Choose ${ui.fewest - n} more" else "Save $n friends", {
                 if (ui.canSave) model.save()
             })
         }

@@ -190,8 +190,9 @@ interface CodeMeeting {
 }
 
 /**
- * **Dev builds only** (ADR 0063 part 8): moves this phone's clock on, to try
- * Three Amigos recovery without waiting days. Move every phone in a test on
+ * **Dev builds only** (ADR 0063 part 8, 0066): moves this phone's clock on,
+ * and lowers how many friends must vouch, to try Three Amigos recovery
+ * without waiting days or needing three friends' phones. Move every phone in a test on
  * together; the 48-hour rule never changes. A restart puts it back.
  */
 interface DevClock {
@@ -200,4 +201,17 @@ interface DevClock {
 
     /** How many hours it was moved on. */
     fun aheadHours(): Int
+
+    /**
+     * How many friends must vouch for a new phone: 3 (the rules), or fewer
+     * if set with [setVouchesNeeded] (ADR 0066).
+     */
+    fun vouchesNeeded(): Int = 3
+
+    /**
+     * From now on [n] friends (1 to 3) must vouch, and that many can be
+     * chosen (ADR 0066). Every phone in a test must use the same number; kept
+     * across restarts.
+     */
+    fun setVouchesNeeded(n: Int) {}
 }

@@ -47,6 +47,8 @@ data class YouState(
     val lostPhone: Boolean = false,
     /** Dev builds: how many hours the clock was moved on; null in release builds. */
     val clockAheadHours: Int? = null,
+    /** Dev builds: how many friends must vouch (ADR 0066); null in release builds. */
+    val vouchesNeeded: Int? = null,
 )
 
 /**
@@ -95,6 +97,7 @@ class YouViewModel(
                 friends = friends,
                 lostPhone = lostPhone,
                 clockAheadHours = messenger.devClock?.aheadHours(),
+                vouchesNeeded = messenger.devClock?.vouchesNeeded(),
                 problem = null,
             )
         } catch (e: Exception) {
@@ -110,6 +113,17 @@ class YouViewModel(
         val clock = messenger.devClock ?: return
         clock.moveOn(HOURS_A_DAY)
         state.update { it.copy(clockAheadHours = clock.aheadHours()) }
+    }
+
+    /**
+     * Dev builds: how many friends must vouch, 3 → 2 → 1 → 3 (ADR 0066).
+     * Every phone in a test must use the same number.
+     */
+    fun nextVouchesNeeded() {
+        val clock = messenger.devClock ?: return
+        val now = clock.vouchesNeeded()
+        clock.setVouchesNeeded(if (now <= 1) 3 else now - 1)
+        state.update { it.copy(vouchesNeeded = clock.vouchesNeeded()) }
     }
 
     /** Keeps [choice] as how the app looks; the theme follows at once. */

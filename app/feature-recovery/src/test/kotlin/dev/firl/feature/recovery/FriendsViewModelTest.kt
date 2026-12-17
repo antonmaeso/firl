@@ -40,6 +40,18 @@ class FriendsViewModelTest {
         assertNull(phone.friendsWords, "no words set up, none given")
     }
 
+    /** Dev builds (ADR 0066): with 1 set as the vouches needed, one friend is enough. */
+    @Test
+    fun aDevBuildSetToOneSavesOneFriend() {
+        phone.hasDevClock = true
+        phone.vouchesNeeded = 1
+        val model = model()
+        assertEquals(1, model.ui.value.fewest)
+        model.toggle(ana.id)
+        model.save()
+        assertEquals(listOf(ana), phone.friends)
+    }
+
     @Test
     fun theFriendsChosenBeforeAreTicked() {
         phone.friends += listOf(ana, bo, cy)

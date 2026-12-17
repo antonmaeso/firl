@@ -20,6 +20,7 @@ B.2, ADR 0035).
 what counts as new (`firl_node::watch`); the app's screens and Flows
 (`:core-bridge`, B.3).
 - Three Amigos recovery (ADR 0063): `recovery_friends`, `choose_recovery_friends(contact_ids, words)`, `vouch_for(new_id, lost_id)`, `lost_phone() -> LostPhone`, `choose_vouchers(friend_ids)`, `ask_vouches()`; dev only: `move_clock_on(hours)`, `clock_ahead_hours()` (ADR 0063 part 8: every phone in a test moves together; the rules never change).
+- Dev only (ADR 0066): `set_vouches_needed(n)`, `vouches_needed()`.
 
 ## Public API
 Kotlin sees exactly the items below (package `uniffi.firl_ffi`; Kotlin names
@@ -127,7 +128,7 @@ again; they are not a log to rebuild state from.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`, `recovery-qr.md`, `onboarding.md`.
-- ADRs: 0063, 0033, 0035, 0037, 0041, 0045, 0047, 0060, 0062.
+- ADRs: 0063, 0066, 0033, 0035, 0037, 0041, 0045, 0047, 0060, 0062.
 
 ## Review (1.12)
 Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`

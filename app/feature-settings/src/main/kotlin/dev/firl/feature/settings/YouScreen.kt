@@ -107,6 +107,14 @@ fun YouScreen(
                         model::moveClockOn,
                     )
                 }
+                ui.vouchesNeeded?.let { n ->
+                    Entry(
+                        "Friends needed to vouch: $n",
+                        "Tap to change (3, 2, 1). Fewer than 3 is for trying recovery with one or two " +
+                            "phones only; every phone in the test must use the same number",
+                        model::nextVouchesNeeded,
+                    )
+                }
             }
             // Last, so the entries above stay where scripts/phone-tests.py finds them.
             Group("Recovery") {

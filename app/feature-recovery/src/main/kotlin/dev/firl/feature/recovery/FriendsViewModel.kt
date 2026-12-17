@@ -30,10 +30,12 @@ data class FriendsState(
     /** Saved: the screen closes. */
     val saved: Boolean = false,
     val problem: String? = null,
+    /** The fewest friends: [MIN_FRIENDS], or fewer set in a dev build (ADR 0066). */
+    val fewest: Int = MIN_FRIENDS,
 ) {
-    /** Can they be saved? At least [MIN_FRIENDS], and the words if needed. */
+    /** Can they be saved? At least [fewest], and the words if needed. */
     val canSave: Boolean
-        get() = chosen.size >= MIN_FRIENDS && !saving && (!needsWords || words.isNotBlank())
+        get() = chosen.size >= fewest && !saving && (!needsWords || words.isNotBlank())
 
     override fun toString() =
         "FriendsState(${contacts.size} contacts, ${chosen.size} chosen, ${current.size} before, needsWords=$needsWords, " +
@@ -71,6 +73,7 @@ class FriendsViewModel(
                         current = current,
                         chosen = current.map { p -> p.id }.toSet(),
                         needsWords = recovery.state is RecoveryState.SetUp,
+                        fewest = messenger.devClock?.vouchesNeeded() ?: FriendsState.MIN_FRIENDS,
                     )
                 }
             } catch (e: Exception) {

@@ -270,7 +270,8 @@ class FakeMessenger : Messenger, CodeMeeting {
 
     override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
         refuse?.let { throw it }
-        if (contactIds.size < 3) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose at least 3 friends")
+        val fewest = if (hasDevClock) vouchesNeeded else 3
+        if (contactIds.size < fewest) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose at least $fewest friends")
         friends.clear()
         friends += contactIds.map { id -> contacts.first { it.id == id } }
         friendsWords = words
@@ -297,6 +298,9 @@ class FakeMessenger : Messenger, CodeMeeting {
     /** The dev clock: hours moved on. */
     var aheadHours = 0
 
+    /** The dev setting: how many friends must vouch. */
+    var vouchesNeeded = 3
+
     /** Whether this phone has the dev clock, as dev builds do. */
     var hasDevClock = false
 
@@ -310,6 +314,12 @@ class FakeMessenger : Messenger, CodeMeeting {
                 }
 
                 override fun aheadHours() = aheadHours
+
+                override fun vouchesNeeded() = vouchesNeeded
+
+                override fun setVouchesNeeded(n: Int) {
+                    vouchesNeeded = if (n in 1..3) n else 3
+                }
             }
         }
 }
