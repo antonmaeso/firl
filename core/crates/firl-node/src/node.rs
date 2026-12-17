@@ -253,6 +253,10 @@ pub struct Node {
     pub(crate) made_chats: BTreeMap<u64, GroupId>,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
+    /// Chat texts already decrypted (K39). Not saved.
+    pub(crate) opened: crate::opened::Opened,
+    /// Counts the changes saved since this phone opened (K39). Not saved.
+    pub(crate) revision: u64,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
     pub(crate) push: Option<(firl_wake::PushAddress, firl_wake::ServerPublicKey)>,
     /// The sealed tokens contacts gave to wake their phones.
@@ -321,6 +325,8 @@ impl Node {
             next_waiting_chat: 0,
             made_chats: BTreeMap::new(),
             ack_owed: BTreeMap::new(),
+            opened: Default::default(),
+            revision: 0,
             push: None,
             wake_tokens: BTreeMap::new(),
             my_recovery: None,
@@ -359,6 +365,7 @@ impl Node {
     pub(crate) fn commit(&mut self, changes: Changes) -> Result<(), NodeError> {
         let batch = persist::batch(self, &changes);
         self.store.write(batch)?;
+        self.revision += 1;
         Ok(())
     }
 
@@ -424,8 +431,16 @@ impl Node {
             .unwrap_or_default()
     }
 
+    /// Goes up whenever a change is saved, never on reads. The driver tells
+    /// listeners when it moved (K39); its value means nothing across
+    /// restarts.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The chat lines of `group`, in the group's (causal) order, decrypted where
-    /// this phone has the key.
+    /// this phone has the key. Each message is decrypted once and kept in
+    /// memory (K39).
     pub fn messages(&mut self, group: GroupId) -> Result<Vec<ChatLine>, NodeError> {
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         // The group's deterministic order: causal, the same on every phone.
@@ -439,10 +454,8 @@ impl Node {
         for (author, seq, sealed) in g.chats() {
             let sent_at = g.range(author, seq, seq).first().map_or(0, |e| e.sent_at);
             let text = self
-                .crypto
-                .open(group, author, sealed)
-                .ok()
-                .map(|b| String::from_utf8_lossy(&b).into_owned());
+                .opened
+                .open(&mut self.crypto, group, author, seq, sealed);
             lines.push(ChatLine {
                 author,
                 seq,
@@ -876,6 +889,22 @@ impl Node {
         Ok(out)
     }
 
+    /// When [`Node::tick`] has something to do next without news: the
+    /// earliest owed acknowledgement (`now` for one not counted yet).
+    /// `None`: nothing until something changes (K39).
+    pub fn tick_due(&self, now: u64) -> Option<u64> {
+        let me = self.id();
+        self.groups
+            .iter()
+            .filter(|(_, g)| g.is_active(me) && g.needs_ack(me))
+            .map(|(id, _)| {
+                self.ack_owed
+                    .get(id)
+                    .map_or(now, |since| since.saturating_add(ACK_DELAY_SECS))
+            })
+            .min()
+    }
+
     /// Posts the `Seen`s that have come due (K9). Call now and then.
     pub fn tick(&mut self, now: u64) -> Result<Outgoing, NodeError> {
         let me = self.id();
@@ -1104,6 +1133,27 @@ pub(crate) mod tests {
         a.meet_answer(answer, NOW).unwrap().expect("met");
         let (g, _) = a.create_group("pals", &[b.id()], Vec::new(), NOW).unwrap();
         (a, g, b.id())
+    }
+
+    /// K39: a chat is decrypted once, then read from memory; reading it
+    /// saves nothing, so it doesn't wake the app's background work.
+    #[test]
+    fn chat_texts_are_decrypted_once_k39() {
+        let (mut a, g, _) = node_in_a_group();
+        a.send(g, "one", NOW + 1).unwrap();
+        a.send(g, "two", NOW + 2).unwrap();
+        assert_eq!(a.opened.len(), 0);
+        let first = a.messages(g).unwrap();
+        assert_eq!(a.opened.len(), 2);
+        let texts: Vec<_> = first.iter().map(|l| l.text.clone()).collect();
+        assert_eq!(texts, [Some("one".into()), Some("two".into())]);
+        let revision = a.revision();
+        assert_eq!(a.messages(g).unwrap(), first);
+        a.summary(g).unwrap();
+        assert_eq!(a.opened.len(), 2);
+        assert_eq!(a.revision(), revision, "reading saves nothing");
+        a.send(g, "three", NOW + 3).unwrap();
+        assert!(a.revision() > revision, "a change is counted");
     }
 
     /// Review of K36, 4: someone who left a group has no news for it.

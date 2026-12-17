@@ -29,6 +29,7 @@ pub mod meeting;
 mod names;
 mod node;
 pub mod notes;
+mod opened;
 mod persist;
 mod recovery;
 pub mod replica;

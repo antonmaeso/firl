@@ -700,6 +700,85 @@ fn quiet_pair() -> (Sim, GroupId) {
     (sim, g)
 }
 
+/// K39: a phone with nothing to do has nothing due, so the app's background
+/// work sleeps; reading changes nothing and wakes nobody.
+#[test]
+fn a_quiet_phone_has_nothing_due_k39() {
+    let (sim, g) = quiet_pair();
+    for i in 0..2 {
+        assert_eq!(sim.d(i).step_due(), None, "phone {i}");
+        assert_eq!(sim.d(i).retry_due(), None, "phone {i}");
+        let seen = sim.d(i).changes().seen();
+        sim.texts(i, g);
+        sim.d(i).node().summary(g).unwrap();
+        sim.d(i).contacts();
+        assert_eq!(sim.d(i).changes().seen(), seen, "phone {i}");
+    }
+}
+
+/// K39: news wakes the phone it is for. A poke makes its `step` due at
+/// once and wakes whoever waits; after the step the message is there.
+#[test]
+fn news_wakes_the_phone_it_is_for_k39() {
+    let (sim, g) = quiet_pair();
+    let seen = sim.d(1).changes().seen();
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let mut woken = std::pin::pin!(sim.d(1).changes().after(seen));
+    assert!(woken.as_mut().poll(&mut cx).is_pending());
+    block_on(sim.d(0).send(g, "wake up")).unwrap();
+    assert!(woken.as_mut().poll(&mut cx).is_ready());
+    assert_eq!(sim.d(1).step_due(), Some(sim.now()));
+    block_on(sim.d(1).step());
+    assert_eq!(sim.texts(1, g), vec!["wake up"]);
+}
+
+/// What the app's background work does without a timer (K39): each phone
+/// runs `step` and `retry` only when they're due, and the clock jumps to
+/// the next time anything is due. False once nothing is due anywhere.
+fn run_when_due(sim: &Sim) -> bool {
+    let mut next: Option<u64> = None;
+    for p in &sim.phones {
+        if p.driver.step_due().is_some_and(|t| t <= sim.now()) {
+            block_on(p.driver.step());
+        }
+        if p.driver.retry_due().is_some_and(|t| t <= sim.now()) {
+            block_on(p.driver.retry());
+        }
+        for t in [p.driver.step_due(), p.driver.retry_due()]
+            .into_iter()
+            .flatten()
+        {
+            next = Some(next.map_or(t, |n| n.min(t)));
+        }
+    }
+    match next {
+        Some(t) => {
+            sim.later(t.saturating_sub(sim.now()).max(2));
+            true
+        }
+        None => false,
+    }
+}
+
+/// K39: a poke that didn't get through makes `retry` due later, not now;
+/// run only when due, the message arrives once the phone is back, and
+/// then nothing is due anymore.
+#[test]
+fn a_missed_poke_comes_due_later_k39() {
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "later")).unwrap();
+    let due = sim.d(0).retry_due().expect("a retry is due");
+    assert!(due > sim.now());
+    sim.set_online(1, true);
+    let mut rounds = 0;
+    while run_when_due(&sim) {
+        rounds += 1;
+        assert!(rounds < 50, "never quiet");
+    }
+    assert_eq!(sim.texts(1, g), vec!["later"]);
+}
+
 /// K36: the poke failed because the other phone was out of reach. It must
 /// get the message once it's back, without anyone doing anything.
 #[test]

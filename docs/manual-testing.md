@@ -202,6 +202,7 @@ mobile data (B7), B11, and how it feels.
 | B43 | A starts a waiting chat (B40) and taps **Cancel** | It leaves the list; the chat is not made when B and C come back |
 | B44 | Paste a very long text (more than 10,000 characters) into a chat's message field; then start a chat named with 60 characters | The field stops at 10,000 characters and the message is sent; the chat's name is cut to 40 characters |
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
+| B50 | A and B have the app open on a chat. B writes three messages a few seconds apart; then both leave the phones alone, screen on, for 10 minutes (K39, ADR 0090) | Each message shows on A within a second or two, not in a burst. While idle, Android's battery screen (or `adb shell dumpsys batterystats`) shows firl using next to no CPU; writing again still arrives at once |
 
 ## Release build on a phone (roadmap 3.3, ADR 0070)
 
