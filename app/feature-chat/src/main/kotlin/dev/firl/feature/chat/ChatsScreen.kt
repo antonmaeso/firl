@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +56,7 @@ fun ChatsScreen(
                             )
                         }
                         ProblemText(ui.problem)
+                        ui.clockBehindMinutes?.let { ClockBehind(it) }
                         // `me` is there once the phone was read: until then nothing is missing.
                         if (ui.me != null && ui.chats.isEmpty()) {
                             if (ui.contacts == 0) {
@@ -100,4 +102,20 @@ private fun MeetFirst(onMeet: () -> Unit) = Column(
         textAlign = TextAlign.Center,
     )
     WideButton("Meet someone", onMeet, icon = FirlIcons.Touch)
+}
+
+/** K120: messages from others wait while this phone's clock is behind. */
+@Composable
+private fun ClockBehind(minutes: Long) = Text(
+    clockBehindText(minutes),
+    Modifier.testTag("clock-behind"),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.error,
+)
+
+/** What the chats list says when this phone's clock is [minutes] behind. */
+internal fun clockBehindText(minutes: Long): String {
+    val by = if (minutes < 120) "$minutes minutes" else "${minutes / 60} hours"
+    return "This phone's clock seems $by behind, so new messages wait until it's right. " +
+        "Turn on automatic date and time in the phone's settings."
 }
