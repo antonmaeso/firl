@@ -1,6 +1,6 @@
 # Flow: the welcome and setting up the recovery words
 
-**Status:** implemented in the Android app (roadmap 3.2 screens 1 and 8, ADR 0062, proposed); recovery words made by `firl-node` (roadmap 2.5). No photo yet (K143), no QR (K144).
+**Status:** implemented in the Android app (roadmap 3.2 screens 1 and 8, ADR 0062, proposed); recovery words made by `firl-node` (roadmap 2.5). The welcome also takes a photo, and the name and photo are sent at meetings (ADR 0065). No QR (K144).
 **Modules:** `:app` (routes, `FLAG_SECURE`), `:feature-onboarding` (set-up, welcome), `:feature-recovery` (words screen), `:feature-settings` (You > Recovery), `:domain` (`Messenger.recovery`, `setUpRecovery`), `:platform-api` (`Settings.ownName`, `welcomed`), `firl-ffi` (`set_up_recovery`, `recovery`), `firl-node` (`Node::set_up_recovery`, `can_recover`), `firl-crypto` (the words).
 
 ```mermaid

@@ -29,7 +29,8 @@ is the **initiator** (I); the other is the **responder** (R).
 
 ## Frames
 A meeting message is one request or answer of the `Transport` port
-(ADR 0033): `"firl-meet/1"` (11 bytes) ‖ postcard `Msg`, at most 32 KiB.
+(ADR 0033): `"firl-meet/1"` (11 bytes) ‖ postcard `Msg`, at most 66 KiB
+(one Noise message of at most 65,535 bytes and its framing, ADR 0065).
 The cert frame of a meeting exchange is `"firl-meet/1"` alone. The first
 byte, `f` (0x66), read as a packet frame's version varint is 102, so a
 meeting frame is never a packet frame; receivers check the prefix first.
@@ -61,10 +62,15 @@ R → I  Shown
   (each touch postcard-encoded).
 - `e` is the key the touch committed to; `s` is another one-time key.
 - `Card` (Noise payload): `cert: EndpointCert`, `device_keys: DeviceKeys`,
-  `attestation: Vec<u8>` (≤ 16 KiB). Checked: both records verify, both
-  name the same identity key, `cert.endpoint` is the endpoint of the
-  sender's touch (which the connection authenticated), and the attestation
-  (none needed in dev builds; required otherwise, ADR 0060).
+  `attestation: Vec<u8>` (≤ 16 KiB), `profile: Profile` (ADR 0065).
+  Checked: both records verify, both name the same identity key,
+  `cert.endpoint` is the endpoint of the sender's touch (which the
+  connection authenticated), the profile is within its limits, and the
+  attestation (none needed in dev builds; required otherwise, ADR 0060).
+- `Profile` (ADR 0065): `name: String` (≤ 160 bytes; empty: none; the
+  receiver cleans it like a typed name), `photo: Vec<u8>` (empty, or a JPEG
+  of ≤ 32 KiB: starts `FF D8 FF`, ends `FF D9`). Not signed: what the
+  other phone says about its owner, bound to it by the Noise channel.
 - `attestation` bytes (ADR 0060, `firl_attest::encode_android`): `0x01`
   (Android Key Attestation), the number of certificates (1–8), then each
   certificate as a 2-byte big-endian length and its DER, leaf first. Empty
