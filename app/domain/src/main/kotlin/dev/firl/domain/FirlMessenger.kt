@@ -59,6 +59,13 @@ class FirlMessenger(
 
     override fun removeContact(id: String) = translate { node.removeContact(id) }
 
+    override fun setProfile(name: String?, photo: Photo?) = translate {
+        node.setProfile(name.orEmpty(), photo?.jpeg ?: ByteArray(0))
+    }
+
+    override fun photo(personId: String): Photo? =
+        runCatching { node.photo(personId) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(::Photo)
+
     override fun chats(): List<Chat> = node.chats().map { it.toDomain() }
         .sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
 
@@ -169,6 +176,7 @@ internal fun CoreMeeting.toDomain() = Meeting(
     id = id.toLong(),
     person = person.toDomain(),
     emoji = emoji.map { Emoji(it.symbol, it.name) },
+    photo = photo.takeIf { it.isNotEmpty() }?.let(::Photo),
     state = when (state) {
         CoreMeetingState.COMPARING -> MeetingState.COMPARING
         CoreMeetingState.WAITING_FOR_THEM -> MeetingState.WAITING_FOR_THEM

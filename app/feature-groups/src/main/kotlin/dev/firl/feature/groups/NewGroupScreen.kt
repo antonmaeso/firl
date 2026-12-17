@@ -56,7 +56,7 @@ fun NewGroupScreen(model: NewGroupViewModel, onBack: (() -> Unit)? = null, onCre
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Checkbox(checked = person.id in ui.chosen, onCheckedChange = { model.toggle(person.id) })
-                        Avatar(person.name, size = 40.dp)
+                        Avatar(person.name, size = 40.dp, personId = person.id)
                         Text(person.name, style = MaterialTheme.typography.titleMedium)
                     }
                 }

@@ -56,7 +56,9 @@ internal fun ChatRow(chat: Chat, today: ZonedDateTime, onOpen: () -> Unit) = Row
 ) {
     val scheme = MaterialTheme.colorScheme
     val new = chat.unread > 0
-    Avatar(chat.name)
+    // A chat with one other person shows their photo, if they sent one.
+    val other = chat.members.filterNot { it.isMe }.singleOrNull()
+    Avatar(chat.name, personId = other?.id)
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(

@@ -55,7 +55,7 @@ private fun FriendRow(friend: Friend, onOpen: () -> Unit) = Row(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {
-    Avatar(friend.person.name)
+    Avatar(friend.person.name, personId = friend.person.id)
     Column(Modifier.weight(1f)) {
         Text(
             friend.person.name,

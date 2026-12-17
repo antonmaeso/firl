@@ -26,6 +26,19 @@ interface Messenger {
     fun renameContact(id: String, name: String): String
 
     /**
+     * The owner's [name] and [photo], sent to the other person at every
+     * meeting from now on (ADR 0065): the other screen shows them next to the
+     * emoji, and the new contact gets the name. Blank or null sends none.
+     * Kept in memory only: set it when the phone opens and when either
+     * changes. Throws [FirlProblem] (`NOT_ALLOWED`) for a photo that isn't a
+     * JPEG of at most [Photo.MAX_BYTES].
+     */
+    fun setProfile(name: String?, photo: Photo?) {}
+
+    /** The photo a contact sent when you last met (ADR 0065), or null. */
+    fun photo(personId: String): Photo? = null
+
+    /**
      * Removes a contact and leaves every chat shared with them. Works without
      * a network. Only meeting again undoes it.
      */
