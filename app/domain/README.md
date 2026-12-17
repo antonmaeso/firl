@@ -14,6 +14,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - `PhoneSession`: opens the phone once per run through a `PhoneOpener` the app provides.
 - `FirlMessenger(node, directory)` starts the directory (ADR 0047) when the phone opens: the Mainline DHT through its usual bootstrap nodes (K142); if it can't, the phone still works and `recovery().hasDirectory` says so.
 - `forPeople()`: a short text for an error.
+- `DebugLog` (ADR 0081): what happened lately (`DebugEvent`s with a number, an enum and an error's types and code locations), the newest 1,500 lines in a file, for the person to share.
 
 **Not responsible for:**
 - Opening a phone with keys (the app's variant: dev = software keys).
@@ -25,6 +26,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - `FirlMessenger(node, devCodes = null, directory = emptyList(), checkWords)`.
 - `PhoneSession(opener)`: `open(relayUrl)`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
+- `DebugLog(file, about, now)`: `note(event, count, detail, error)`, `export()`, `clear()`; `DebugLog.whereFrom(error)`; `DebugEvent`.
 
 - `Announcer`: `tell(show)` (messages to notify about: each chat's latest, at most once a second, never the chat on the screen: `AnnouncerTest`), `opened`, `closed`; `News` (`toString()` leaves out who and what).
 
@@ -45,6 +47,7 @@ Commands: create chat, send, meet by touch (confirm, cancel), meet by code (dev)
 - The phone is opened once per run (`thePhoneIsOpenedOnce`).
 - 🔒 Built against the release core's bindings (ADR 0070): its code can only call what every build has; meeting by code comes in from the dev flavour (`withoutTheDevCallsThereIsNoMeetingByCode`, `codesAreTrimmedBeforeMeeting`). A release build meets only phones whose key attestation passes (ADR 0060).
 - 🔒 Printing a `Message`, a `Chat`, a `Change` or `News` shows no message text (`NothingSecretInLogsTest`).
+- 🔒 The debug log can't hold content: `note` takes no text (`notingTakesNoText`), and an error keeps only its types and code locations, never its message (`anErrorLosesItsMessage`).
 
 ## Errors
 `FirlProblem.Kind`: `CANNOT_START`, `NOT_FOUND`, `NOT_ALLOWED` (group rules), `MEETING_FAILED`, `CATCHING_UP` (try again soon), `RECOVERY_FAILED` (a typo in the words, not a new phone, set up already, no directory; `forPeople()` says which), `FAILED`. `reason` is for developers; show `forPeople()`.
@@ -55,4 +58,4 @@ Commands: create chat, send, meet by touch (confirm, cancel), meet by code (dev)
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `onboarding.md`, `recovery-qr.md`.
-- ADRs: 0033, 0035, 0036, 0041, 0045, 0047, 0062, 0070.
+- ADRs: 0033, 0035, 0036, 0041, 0045, 0047, 0062, 0070, 0081.

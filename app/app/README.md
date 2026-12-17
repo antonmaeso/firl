@@ -12,6 +12,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 - `TEST_TAGS_AS_IDS` (per flavour): dev shows Compose test tags as view ids for the Maestro flows (`e2e/`); release doesn't (`HardwareVariantTest`).
 - `SecureScreens`: `FLAG_SECURE` on every activity's window (the scanner's too; Compose dialogs inherit it), when the flavour's `SECURE_SCREENS` says so: always in `hardware`, never in `dev`, whose screenshots the phone tests read.
 - `FirlApp` also shows the `Announcer`'s news with the `Notifier`, and schedules `CatchUp` once a phone is open.
+- `DebugNotes.kt` (ADR 0081): the `DebugLog` in the no-backup folder (`debugLogFor`, its first line the build, Android version and phone model), `noteCrashes` (a crash's types and code locations, then Android's handler as before), `NotedOpener` (whether the phone opened, or the problem's kind). `FirlApp` notes each start, `CatchUp` each turn's outcome.
 - `CatchUp`: opens the phone every 15 minutes and asks everyone for news (WorkManager, ADR 0041); the core's background work also looks in the directory then (10 s after opening, ADR 0047, ADR 0062).
 - `UnlockingMessenger`: the `Messenger` the screens get. **Confirm** of a meeting waits for the unlock prompt and goes on by itself once unlocked (K134, with `withUnlock`). After an unlock, `MainActivity` catches up, which sends messages that waited for the key at once.
 - `Notices.kt`: asks to show notifications; which chat a tapped one opens.
@@ -57,9 +58,9 @@ None of its own.
 Opening fails with `CANNOT_START` and is shown on the set-up screen.
 
 ## Testing
-- `src/test`: `RoutesTest` (also where a phone just opened goes, and which screens are secure), `NoticesTest`, `SignerKeyTest`, `BackupIsOffTest`, `WithUnlockTest`, `UnlockingMessengerTest`. `src/testHardware`: `HardwareVariantTest` (secure screens, no default relay, the release key policy).
+- `src/test`: `RoutesTest` (also where a phone just opened goes, and which screens are secure), `NoticesTest`, `NotedOpenerTest`, `SignerKeyTest`, `BackupIsOffTest`, `WithUnlockTest`, `UnlockingMessengerTest`. `src/testHardware`: `HardwareVariantTest` (secure screens, no default relay, the release key policy).
 - Whole app: `cd app && ./gradlew assembleDevDebug assembleHardwareRelease`, then `scripts/check-release-apk.sh`; on two real phones: `scripts/phone-tests.py` (`docs/testing.md`) and the B and H cases and O1–O14 in `docs/manual-testing.md`; the release build: the R cases.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `app-restart.md`, `onboarding.md`, `recovery-qr.md`.
-- ADRs: 0033, 0035, 0036, 0041, 0060, 0062, 0070.
+- ADRs: 0033, 0035, 0036, 0041, 0060, 0062, 0070, 0081.

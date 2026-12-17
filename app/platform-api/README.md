@@ -16,6 +16,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 - `DeviceSigner` (ADR 0060): the identity key in secure hardware: its public key, attestation chain, where it lives (`KeyProtectionLevel`), and DER signatures; `SignerException` (`NEEDS_AUTH`, `CANCELLED`, `KEY_INVALIDATED`, `UNAVAILABLE`), `UnsupportedPhoneException`.
 - `DbKeyProvider` (ADR 0060, K26): the 32-byte storage key, kept wrapped by a hardware key.
 - `KeyUnlock` (ADR 0060): whether a signature waits for the person to unlock (`needed`), and `unlocked()`.
+- `TextSharer` (ADR 0081): hands text to an app the person picks (the debug log).
 
 **Not responsible for:**
 - Implementations (`:platform-android`).
@@ -30,6 +31,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 - `DeviceSigner.publicKey`, `attestationChain`, `protection`, `sign(message)`; `KeyProtectionLevel` (`STRONGBOX`, `TRUSTED_ENVIRONMENT`, `SOFTWARE`).
 - `DbKeyProvider.storageKey()`.
 - `KeyUnlock.needed` (`StateFlow<Boolean>`), `unlocked()`.
+- `TextSharer.share(title, text)`.
 
 ## Commands / events
 None.
@@ -54,4 +56,4 @@ None.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `app-restart.md`.
-- ADRs: 0033, 0035, 0036, 0037, 0041, 0060.
+- ADRs: 0033, 0035, 0036, 0037, 0041, 0060, 0081.

@@ -533,6 +533,9 @@ and whether a release build would accept it (manual cases H1–H12).
    does most of them by itself (`docs/testing.md`).
 
 Logs: Android Studio **Logcat**, or `adb logcat --pid=$(adb shell pidof dev.firl.dev)`.
+firl itself writes nothing there (ADR 0070). Its own debug log (no
+messages, names or contacts, ADR 0081) is under **You** → **Help** → **Share
+debug log**: friends can send it to you that way when something goes wrong.
 
 ## Troubleshooting
 

@@ -57,7 +57,8 @@ Three things stood in the way:
 7. **Nothing logs** (K60): a Konsist rule (`appCodeLogsNothing`) forbids
    printing and Android's log in the app's code, and `:domain`'s `Message` and
    `News` leave the text out of `toString()`. UniFFI's records still print it,
-   which the rule makes harmless.
+   which the rule makes harmless. Since ADR 0081 a debug log that can't take
+   text stays on the phone until the person shares it.
 8. Until there is a release key, `hardwareRelease` is signed with the debug
    key so it installs on test phones (K151). It isn't shrunk yet (K152).
 

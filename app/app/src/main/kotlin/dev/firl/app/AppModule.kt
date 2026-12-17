@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import dev.firl.domain.Announcer
+import dev.firl.domain.DebugLog
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.feature.chat.ChatViewModel
@@ -21,6 +22,8 @@ import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import dev.firl.platform.TextSharer
+import dev.firl.platform.android.AndroidTextSharer
 import dev.firl.platform.android.AndroidNotifier
 import dev.firl.platform.android.FilesFolder
 import dev.firl.platform.android.NfcTouch
@@ -41,7 +44,10 @@ val appModule = module {
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.
     single { UnlockState() }
     single<KeyUnlock> { get<UnlockState>() }
-    single { PhoneSession(get()) }
+    // What happened, for the person to share (ADR 0081: no content).
+    single { debugLogFor(androidContext()) }
+    single<TextSharer> { AndroidTextSharer(androidContext()) }
+    single { PhoneSession(NotedOpener(get(), get<DebugLog>())) }
     single { Announcer(get()) }
     // Screens after set-up only: the phone is open by then.
     factory<Messenger> { UnlockingMessenger(get<PhoneSession>().require(), get()) }
@@ -52,7 +58,7 @@ val appModule = module {
     viewModel { ChatsViewModel(get(), { get<Settings>().ownName }) }
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }
-    viewModel { YouViewModel(get(), get(), get()) }
+    viewModel { YouViewModel(get(), get(), get(), debugLog = get(), sharer = get()) }
     viewModel { MeetViewModel(get()) }
     viewModel { NewGroupViewModel(get()) }
     viewModel { (id: String) -> ChatDetailsViewModel(get(), id) }

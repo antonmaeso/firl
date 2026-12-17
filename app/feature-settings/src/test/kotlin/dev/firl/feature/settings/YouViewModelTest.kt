@@ -1,6 +1,8 @@
 package dev.firl.feature.settings
 
 import dev.firl.domain.Change
+import dev.firl.domain.DebugEvent
+import dev.firl.domain.DebugLog
 import dev.firl.domain.KeyPlace
 import dev.firl.domain.KeyProtection
 import dev.firl.domain.Messenger
@@ -158,5 +160,31 @@ class YouViewModelTest {
         model.nameChanged("x")
         model.keepName()
         assertNull(settings.ownName)
+    }
+
+    /** The debug log goes to the app the person picks, and notes a changed relay without its address (ADR 0081). */
+    @Test
+    fun theDebugLogCanBeShared() = runTest(main.dispatcher) {
+        val log = DebugLog(null)
+        log.note(DebugEvent.APP_STARTED, count = 7)
+        val shared = mutableListOf<Pair<String, String>>()
+        val model = YouViewModel(FakeMessenger(), PhoneSession(Opener), settings, main.dispatcher, log) { t, x -> shared += t to x }
+        runCurrent()
+        assertTrue(model.canShareDebugLog)
+        model.editRelay()
+        model.relayChanged("https://firl.example.org")
+        assertTrue(model.saveRelay())
+        model.shareDebugLog()
+        val (title, text) = shared.single()
+        assertEquals("firl debug log", title)
+        assertTrue("APP_STARTED 7" in text && "RELAY_CHANGED" in text, text)
+        assertFalse("example.org" in text || "192.168" in text, text)
+    }
+
+    @Test
+    fun withoutALogThereIsNothingToShare() = runTest(main.dispatcher) {
+        val model = YouViewModel(FakeMessenger(), PhoneSession(Opener), settings, main.dispatcher)
+        assertFalse(model.canShareDebugLog)
+        model.shareDebugLog()
     }
 }
