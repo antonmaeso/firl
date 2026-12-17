@@ -102,7 +102,7 @@ None (library API; `firl-engine` will wrap it in commands and events).
   ADR 0049). If its effect took nobody out there (the unfriender wasn't a
   member yet), it still takes effect at its own turn
   (`an_unfriend_racing_an_add_before_the_unfrienders_own_add_still_counts_k156`,
-  ADR 0065).
+  ADR 0067).
 - Two people separated by an unfriend are never both active (property test).
 - A message can't be dated before anything it had seen, and an expired vote
   can't be revived by backdating (`a_message_dated_before_what_it_had_seen_is_void`,

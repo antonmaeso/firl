@@ -1,4 +1,4 @@
-# ADR 0065: A revocation's own turn is skipped only if its effect took someone out
+# ADR 0067: A revocation's own turn is skipped only if its effect took someone out
 
 - **Status:** accepted (the user asked to fix the failing property runs, 2026-12-16)
 - **Date:** 2026-12-16
