@@ -66,6 +66,7 @@ private class FakeNode : FirlNodeInterface {
     override fun markRead(chatId: String) {
         calls += "read $chatId"
     }
+    override fun clockBehindSecs(): ULong? = 3_600uL
     override fun chats() = listOf(
         CoreChat("c2", "Allotment", listOf(ME, ANA), true, null, 0u, 5uL, null),
         CoreChat("waiting-1", "Zoo", listOf(ANA), true, null, 0u, 6uL, CoreChatWaiting(6uL, null)),
@@ -156,6 +157,7 @@ class FirlMessengerTest {
         assertEquals(ChatWaiting(6), m.chat("waiting-1")?.waiting, "a waiting chat (ADR 0064)")
         assertEquals(null, pals.waiting)
         assertEquals("c9", m.madeChat("waiting-1"))
+        assertEquals(3_600L, m.clockBehindSecs())
         assertEquals(Triple("hi", 1, 1_800_000_000L), Triple(pals.last?.text, pals.unread, pals.lastAtSecs))
         assertEquals(
             listOf(Message("m1", Person("bb", "contact-bb", false), 1_800_000_000, "hi"), Message("m2", Person("bb", "contact-bb", false), 1_800_000_001, null)),

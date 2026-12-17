@@ -2519,3 +2519,29 @@ fn a_chat_name_is_kept_short_and_on_one_line_k63() {
     assert_eq!(name.chars().count(), firl_node::MAX_NAME_CHARS);
     assert!(name.starts_with("Allotment x"), "{name}");
 }
+
+// ---------- K120: a phone whose clock is far behind ----------
+
+/// K120: a phone whose clock is behind holds back everyone's new messages
+/// as "from the future", and nothing said why. It now notices, once two
+/// people's messages are held (one person's clock alone proves nothing).
+#[test]
+fn a_clock_far_behind_is_noticed_k120() {
+    let (sim, g) = group_of_three();
+    let ahead = sim.now() + 3600;
+    sim.d(1).node().send(g, "from the future", ahead).unwrap();
+    block_on(sim.d(0).catch_up());
+    let behind = |sim: &Sim| sim.d(0).node().clock_behind(sim.now());
+    assert_eq!(behind(&sim), None, "one member's clock alone says nothing");
+    sim.d(2).node().send(g, "me too", ahead + 60).unwrap();
+    block_on(sim.d(0).catch_up());
+    let by = behind(&sim).expect("noticed");
+    assert!((3590..=3610).contains(&by), "{by}");
+    assert_eq!(
+        sim.d(1).node().clock_behind(sim.now()),
+        None,
+        "theirs is fine"
+    );
+    sim.later(3700); // the clock is put right
+    assert_eq!(behind(&sim), None);
+}
