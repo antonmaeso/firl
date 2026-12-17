@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; "You are …" with the welcome's name (`Settings.ownName`, else the core's) and the contact count, buttons to meet and start a chat, what to do before meeting anyone; reads again on every change.
+- `ChatsScreen` + `ChatsViewModel`: chats, the latest first, with their last message, time and unread count; "You are …" with the welcome's name (`Settings.ownName`, else the core's) and the contact count, buttons to meet and start a chat, what to do before meeting anyone; when this phone's clock seems behind, says so and how to fix it (K120); reads again on every change.
 - `ChatScreen` + `ChatViewModel`: messages oldest first with their times and, for one's own, whose phones have them, under a heading per day, with notes of who started the chat, came and left (locked ones say so), sending; one's own bubbles coloured by how far they got (gold until another phone has it, gold edge while only some have, red edge if not sent, ADR 0042); tapping one's own lists who has it and who not yet, and takes back one not sent; marks them read while the chat is on the screen; reads again when this chat changes. A chat still waiting to be made (ADR 0064) shows why, with Cancel (or Remove, when it can't be made), and moves on to the chat once made (`onMade`); the list says "Waiting for their phones…".
 
 **Not responsible for:**
@@ -40,7 +40,7 @@ Commands: send, mark read, discard unsent. Listens to every `Change`.
 Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
-- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); waiting chats (shown, made, cancelled, refused); the field stops at `MAX_MESSAGE_LENGTH` (K63); `ChatItemsTest`: days, titles, delivery, notes, colours and what a tap shows.
+- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); waiting chats (shown, made, cancelled, refused); the field stops at `MAX_MESSAGE_LENGTH` (K63); the clock warning (K120); `ChatItemsTest`: days, titles, delivery, notes, colours and what a tap shows.
 - Run: `cd app && ./gradlew :feature-chat:test`.
 
 ## Related flows & ADRs
