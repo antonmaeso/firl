@@ -113,6 +113,16 @@ private class FakeNode : FirlNodeInterface {
         if (contactId != ANA.id) throw FirlException.NotFound()
         removed += contactId
     }
+    var profile: Pair<String, ByteArray>? = null
+    override fun setProfile(name: String, photo: ByteArray) {
+        if (photo.size > 4) throw FirlException.NotAllowed("the photo must be a JPEG of at most 32 KiB")
+        profile = name to photo
+    }
+    override fun photo(contactId: String): ByteArray? = when (contactId) {
+        ANA.id -> byteArrayOf(1, 2, 3)
+        "cc" -> byteArrayOf()
+        else -> throw FirlException.NotFound()
+    }
     override fun send(chatId: String, text: String) {
         sent += chatId to text
     }
@@ -270,7 +280,7 @@ class FirlMessengerTest {
         val node = FakeNode()
         val m = FirlMessenger(node)
         val emoji = listOf(CoreEmoji("🐶", "Dog"), CoreEmoji("🔑", "Key"), CoreEmoji("🌙", "Moon"), CoreEmoji("🚀", "Rocket"))
-        node.shown = CoreMeeting(7uL, ANA, emoji, CoreMeetingState.COMPARING)
+        node.shown = CoreMeeting(7uL, ANA, ByteArray(0), emoji, CoreMeetingState.COMPARING)
         val shown = m.touched(byteArrayOf(9, 9, 9))
         val bb = Person("bb", "contact-bb", false)
         assertEquals(Meeting(7, bb, listOf(Emoji("🐶", "Dog"), Emoji("🔑", "Key"), Emoji("🌙", "Moon"), Emoji("🚀", "Rocket")), MeetingState.COMPARING), shown)
@@ -282,13 +292,33 @@ class FirlMessengerTest {
         // 🔒 The emoji stay out of logs.
         assertEquals("Meeting(7, COMPARING)", shown.toString())
         for ((core, domain) in CoreMeetingState.entries.zip(MeetingState.entries)) {
-            node.shown = CoreMeeting(1uL, ANA, emoji, core)
+            node.shown = CoreMeeting(1uL, ANA, byteArrayOf(5), emoji, core)
             assertEquals(domain, m.meeting()?.state)
+            assertEquals(Photo(byteArrayOf(5)), m.meeting()?.photo)
         }
         assertEquals(Change.MeetingChanged, Event.MeetingChanged.toChange())
         node.refuse = FirlException.MeetingFailed("touch again")
         assertEquals(FirlProblem.Kind.MEETING_FAILED, assertFailsWith<FirlProblem> { m.touchOffer() }.kind)
         assertEquals(FirlProblem.Kind.MEETING_FAILED, assertFailsWith<FirlProblem> { m.touched(byteArrayOf()) }.kind)
+    }
+
+    /** Names and photos for meetings (ADR 0065): sent as given, refused ones become problems. */
+    @Test
+    fun theOwnersNameAndPhotoGoToTheCore() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        m.setProfile("Ana", Photo(byteArrayOf(1, 2)))
+        assertEquals("Ana", node.profile?.first)
+        assertEquals(listOf<Byte>(1, 2), node.profile?.second?.toList())
+        m.setProfile(null, null)
+        assertEquals("", node.profile?.first)
+        assertEquals(0, node.profile?.second?.size)
+        val big = assertFailsWith<FirlProblem> { m.setProfile("Ana", Photo(ByteArray(9))) }
+        assertEquals(FirlProblem.Kind.NOT_ALLOWED, big.kind)
+        assertEquals(Photo(byteArrayOf(1, 2, 3)), m.photo("bb"))
+        assertEquals(null, m.photo("cc"), "none sent")
+        assertEquals(null, m.photo("zz"), "not a contact")
+        assertEquals("Photo(3 bytes)", m.photo("bb").toString())
     }
 
     /** As `firl-node` names a new contact (checked in firl-ffi's two_phones.rs). */

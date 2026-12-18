@@ -88,7 +88,7 @@ private fun PersonRow(person: Person, name: String, modifier: Modifier = Modifie
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(14.dp),
 ) {
-    Avatar(person.name, size = 40.dp)
+    Avatar(person.name, size = 40.dp, personId = person.id)
     Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 

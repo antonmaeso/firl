@@ -21,6 +21,31 @@ class PhoneSessionTest {
         assertSame(fake, session.require())
     }
 
+    /** ADR 0065: the phone gets the owner's name and photo when it opens and when they change. */
+    @Test
+    fun thePhoneGetsTheOwnersNameAndPhoto() = runTest {
+        val sent = mutableListOf<Pair<String?, Photo?>>()
+        val fake = object : Messenger by unusedMessenger() {
+            override fun setProfile(name: String?, photo: Photo?) {
+                if (photo?.jpeg?.size == 9) throw FirlProblem(FirlProblem.Kind.NOT_ALLOWED, "too big")
+                sent += name to photo
+            }
+        }
+        var own = OwnProfile("Ana", Photo(byteArrayOf(1)))
+        val session = PhoneSession({ own }, { fake })
+        session.profileChanged() // not open yet: nothing to tell
+        session.open(null)
+        own = OwnProfile("Anna", null)
+        session.profileChanged()
+        own = OwnProfile("Anna", Photo(ByteArray(9)))
+        session.profileChanged()
+        assertEquals(
+            listOf<Pair<String?, Photo?>>("Ana" to Photo(byteArrayOf(1)), "Anna" to null, "Anna" to null),
+            sent,
+            "a refused photo is left out, the name still goes",
+        )
+    }
+
     @Test
     fun problemsReadWell() {
         assertEquals("Catching up, try again in a moment", FirlProblem(FirlProblem.Kind.CATCHING_UP, "x").forPeople())

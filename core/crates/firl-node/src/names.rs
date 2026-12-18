@@ -1,8 +1,12 @@
-//! What this phone calls people. Names are the owner's own: they are kept
-//! here and never sent anywhere.
+//! What this phone calls people, and the owner's own name and photo.
+//!
+//! At a meeting each phone sends its owner's name and photo (ADR 0065). A
+//! new contact gets the name they sent; a name chosen here always wins and
+//! is never sent anywhere. Their photo is the one from their last meeting.
 
 use crate::node::{Node, NodeError};
 use crate::persist::Changes;
+use firl_meet::Profile;
 use firl_protocol::records::GroupId;
 use firl_types::PublicKey;
 
@@ -36,7 +40,46 @@ pub(crate) fn clean(name: &str) -> String {
     cut.trim_end().to_string()
 }
 
+/// The name `who` gets at a meeting where they sent `theirs`: the one this
+/// phone already calls them, unless that is still the one from their key;
+/// else the name they sent, cleaned; else the one from their key.
+pub(crate) fn met_name(known: Option<&str>, who: &PublicKey, theirs: &Profile) -> String {
+    let default = first_name(who);
+    match known {
+        Some(n) if n != default => n.to_string(),
+        _ => match clean(&theirs.name) {
+            n if n.is_empty() => default,
+            n => n,
+        },
+    }
+}
+
 impl Node {
+    /// The owner's name and photo, sent to the other phone at each meeting
+    /// from now on (ADR 0065). The name is cleaned like a contact's; blank
+    /// sends none. `photo` is a JPEG of at most [`firl_meet::MAX_PHOTO`]
+    /// bytes, or empty. Kept in memory only: set it each time the phone
+    /// opens. Errors: `Meet` (the photo is too large or not a JPEG).
+    pub fn set_profile(&mut self, name: &str, photo: Vec<u8>) -> Result<(), NodeError> {
+        let profile = Profile {
+            name: clean(name),
+            photo,
+        };
+        if !profile.is_valid() {
+            return Err(NodeError::Meet(
+                "the photo must be a JPEG of at most 32 KiB",
+            ));
+        }
+        self.profile = profile;
+        Ok(())
+    }
+
+    /// The photo `who` sent at their last meeting (a JPEG), contacts and
+    /// removed ones alike; none if they sent none.
+    pub fn photo_of(&self, who: PublicKey) -> Option<&[u8]> {
+        self.photos.get(&who).map(Vec::as_slice)
+    }
+
     /// Calls contact `who` `name` on this phone; blank gives back the name
     /// from their key. Returns the name as kept.
     pub fn rename(&mut self, who: PublicKey, name: &str) -> Result<String, NodeError> {
@@ -93,5 +136,19 @@ mod tests {
         assert_eq!(clean(" \u{200B} "), "");
         assert_eq!(clean("👩‍👧 Zoë"), "👩‍👧 Zoë", "emoji and accents stay");
         assert_eq!(clean(&"é".repeat(99)).chars().count(), MAX_NAME_CHARS);
+    }
+
+    #[test]
+    fn a_met_name_keeps_a_chosen_one() {
+        let who = PublicKey([2; 33]);
+        let sent = |name: &str| Profile {
+            name: name.into(),
+            photo: Vec::new(),
+        };
+        assert_eq!(met_name(None, &who, &sent(" Sam\u{202E} ")), "Sam");
+        assert_eq!(met_name(None, &who, &sent(" \u{200B}")), first_name(&who));
+        let default = first_name(&who);
+        assert_eq!(met_name(Some(&default), &who, &sent("Sam")), "Sam");
+        assert_eq!(met_name(Some("Mum"), &who, &sent("Sam")), "Mum");
     }
 }
