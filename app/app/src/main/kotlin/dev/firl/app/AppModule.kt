@@ -45,8 +45,9 @@ val appModule = module {
     single<Settings> { PrefsSettings(androidContext()) }
     single<AppFolder> { FilesFolder(androidContext()) }
     single<QrScanner> { ZxingQrScanner() }
-    // NFC where the phone has it, else Bluetooth held close (ADR 0068).
-    single<PhoneTouch> { CarrierTouch(androidContext()) }
+    // NFC where the phone has it, else Bluetooth held close (ADR 0068); the
+    // person may choose Bluetooth on a phone with both (kept in Settings).
+    single<PhoneTouch> { CarrierTouch(androidContext(), get()) }
     single<PhotoPicker> { AndroidPhotoPicker() }
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.

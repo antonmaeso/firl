@@ -6,6 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import dev.firl.platform.TouchProblem
 import org.junit.jupiter.api.Test
 
 class BleSwapTest {
@@ -97,5 +98,46 @@ class BleSwapTest {
         near.heard(Advert(ann, 0), rssi = -90)
         near.heard(Advert(ann, 0), rssi = -90)
         assertEquals(Closest.TooFar, near.closest())
+    }
+
+    @Test
+    fun theScreenIsToldWhenPhonesAreTooFarOrCrowded() {
+        var now = 0L
+        val near = Nearby { now }
+        assertNull(near.notice(), "nobody heard")
+        near.heard(Advert(ann, -15), rssi = -80)
+        assertNull(near.notice(), "one reading can't tell yet")
+        near.heard(Advert(ann, -15), rssi = -80)
+        assertEquals(TouchProblem.TOO_FAR, near.notice())
+        near.heard(Advert(ann, -15), rssi = -33)
+        near.heard(Advert(ann, -15), rssi = -33)
+        near.heard(Advert(ann, -15), rssi = -33)
+        assertNull(near.notice(), "held close (18 dB, as measured on two phones 2026-12-18)")
+        near.heard(Advert(bob, -15), rssi = -35)
+        near.heard(Advert(bob, -15), rssi = -35)
+        assertEquals(TouchProblem.CROWDED, near.notice())
+    }
+
+    /** The bug seen on Android 9 (2026-12-18): no MTU answer left the phone dialling forever. */
+    @Test
+    fun aDialWithoutAnMtuAnswerStillGoesOnAndAStuckDialEnds() {
+        val steps = DialSteps()
+        // No onMtuChanged: the wait runs out and services are looked up anyway.
+        assertTrue(steps.discoverNow())
+        // A late MTU answer doesn't look them up twice.
+        assertFalse(steps.discoverNow())
+        // Stuck after that: the time limit ends the dial, once.
+        assertTrue(steps.timeUp())
+        assertTrue(steps.isOver)
+        assertFalse(steps.end(), "Android reporting the drop afterwards ends nothing again")
+    }
+
+    @Test
+    fun aFinishedDialIgnoresItsTimeLimit() {
+        val steps = DialSteps()
+        assertTrue(steps.discoverNow())
+        assertTrue(steps.end()) // finished
+        assertFalse(steps.timeUp())
+        assertFalse(steps.discoverNow(), "nothing more after the end")
     }
 }

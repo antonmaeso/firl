@@ -135,6 +135,9 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T25 | First run on a phone with NFC off: refuse the Bluetooth permission, then tap **Start touch** and allow it | "Allow Bluetooth" first; after allowing, the phones can meet |
 | T26 | Leave **Meet someone** on A during a Bluetooth meeting; open it again | Nothing is shown as met; A's Bluetooth stops (the phone doesn't stay advertising in the background) |
 | T27 | Meet by Bluetooth (T20), then by NFC on a phone with NFC (T1), in the same session | Both meetings work; the second uses NFC and says so ("NFC is on") |
+| T28 | On a phone with NFC, open **Meet someone** and tap the "NFC is on" chip; close firl and open Meet again; tap the chip again | The chip's switch turns on and it says "Bluetooth is on" ("Hold the phones together"); still Bluetooth after the restart; the second tap goes back to "NFC is on". With Bluetooth off the switch is still there. A phone without NFC shows a plain chip, no switch |
+
+Automated: T20, T23, T24 and T26 by `python3 scripts/phone-tests.py --bluetooth` (phones back to back); T25 by the Maestro flow `bluetooth-permission`.
 
 ## Hardware keys (roadmap 3.1, ADR 0060)
 Only a real phone can show these: StrongBox or not, the unlock prompt, a
@@ -350,6 +353,8 @@ Screenshot/video:
 ```
 
 ## Results log
+
+- **2026-12-18, Bluetooth meeting (ADR 0068), SM-A055F (Android 15, no NFC) and BV9800Pro (Android 9, Bluetooth chosen):** phones within 30 cm measured 18 dB path loss (limit 42). Found and fixed: the Blackview's dial stuck for good when Android gave no MTU answer (no dial after that; old connections leaked); a refused permission was never asked again; "NFC is off" shown on a phone without NFC; too far / crowded never shown. After the fixes both phones asked "Is this …?" with the same 4 emoji about 8 s after opening Meet.
 
 | Date | Build | Device | Cases | Result | Notes |
 |---|---|---|---|---|---|

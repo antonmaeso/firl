@@ -17,7 +17,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - By touch: gives a fresh touch (`Messenger.touchOffer`) for every touch, hands theirs to `Messenger.touched`, shows the four emoji with the name and photo their phone sent (ADR 0065) and "Is this …?", and only **Confirm** on both phones makes them contacts (`confirmMeeting`); **Not them** cancels on both (`cancelMeeting`). Follows the core's meeting on `MeetingChanged` and every tick.
 
 **Not responsible for:**
-- NFC itself (`PhoneTouch`, `:platform-api`).
+- NFC and Bluetooth themselves (`PhoneTouch`, `:platform-api`). The screen shows which one listens; on a phone with both, its status chip is a switch to Bluetooth (`ToggleChip`, ADR 0068 point 8). Over Bluetooth it says to compare all four emoji, and "Bluetooth is off" when it is (`touchWords`, `TouchWordsTest`).
 - Other features (navigation between them is `:app`'s).
 - Any rule: the core decides.
 

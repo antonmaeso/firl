@@ -10,8 +10,8 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 ## Responsibilities
 - `ZxingQrScanner`: the ZXing camera screen (asks for the camera itself).
 - `NfcTouch`: `PhoneTouch` over NFC. Whichever phone sees the other first reads, the other answers as a card (`TouchCardService`). `TouchSwap.kt` is the exchange, without Android.
-- `CarrierTouch`: the `PhoneTouch` the app uses: NFC when the phone has it, else `BleTouch` (chosen by the hardware, never on a setting; ADR 0068).
-- `BleTouch`: `NearbyTouch` over Bluetooth LE for phones without NFC (ADR 0068). Each phone advertises a random tag (16-bit service data `0xF1A7`, at the lowest power) and scans; the phone with the smaller tag dials the one that is close (`BleSwap.kt`: the advert, the frames, the chunks, and which phones are close: a path loss of at most 42 dB over 3 seconds). The dialled phone's GATT service has two characteristics, `SEND` and `GET`, for chunks of 180 bytes. Asks for Bluetooth permissions when the screen opens (`NEEDS_PERMISSION`).
+- `CarrierTouch(context, settings)`: the `PhoneTouch` the app uses: NFC when the phone has it, else `BleTouch`; on a phone with both, Bluetooth if the person chose it (`Settings.meetByBluetooth`, ADR 0068 point 8). Never both at once.
+- `BleTouch`: `NearbyTouch` over Bluetooth LE for phones without NFC (ADR 0068). Each phone advertises a random tag (16-bit service data `0xF1A7`, at the lowest power) and scans; the phone with the smaller tag dials the one that is close (`BleSwap.kt`: the advert, the frames, the chunks, and which phones are close: a path loss of at most 42 dB over 3 seconds). The dialled phone's GATT service has two characteristics, `SEND` and `GET`, for chunks of 180 bytes. Asks for Bluetooth permissions when the screen opens and at each new attempt (`NEEDS_PERMISSION`). A dial ends within 10 s and goes on without the MTU answer after 1.5 s (`DialSteps`); too far or crowded is told to the screen once each time it changes (`Nearby.notice`).
 - `AndroidPhotoPicker`: `PhotoPicker` over Android's photo picker (no permission); `Photos.square` makes the picked image a 256 × 256 JPEG of ≤ 32 KiB without its metadata, `Photos.decode` reads a sent JPEG for the screen, scaled down (ADR 0065).
 - `PrefsSettings`: private shared preferences (the own photo as Base64) (never recovery words: they aren't kept anywhere); the appearance is also Compose state, so the theme changes at once; `welcomed` is written at once.
 - `AndroidNotifier`: one notification per chat; tapping it starts the app with the chat's id.
@@ -53,7 +53,7 @@ None.
 A scan the person cancels gives `null`. A touch that didn't work gives a `TouchProblem`. Keys: `UnsupportedPhoneException` (no secure hardware or no screen lock, as the policy asks; the set-up screen shows it), `SignerException`.
 
 ## Testing
-- `src/test`: `TouchSwapTest` (the exchange, damaged, cut short, hostile), `BleSwapTest` (adverts, frames, chunks in order, closeness), `KeyRulesTest` (key policy, encodings, unlock state). `BleTouch`'s GATT calls are checked on phones (T20–T27, K201).
+- `src/test`: `TouchSwapTest` (the exchange, damaged, cut short, hostile), `BleSwapTest` (adverts, frames, chunks in order, closeness, what the screen is told, a dial that never gets its MTU answer), `CarrierChoiceTest` (NFC or Bluetooth), `KeyRulesTest` (key policy, encodings, unlock state). `BleTouch`'s GATT calls are checked on phones (T20–T28, `scripts/phone-tests.py --bluetooth`, K201).
 - The rest are thin wrappers over Android, checked by hand (`docs/manual-testing.md`, B1–B2, the T cases and the H cases for the Keystore). Instrumented tests come with Phase 3.
 
 ## Related flows & ADRs

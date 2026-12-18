@@ -46,6 +46,7 @@ import dev.firl.designsystem.NoteCard
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.StatusChip
 import dev.firl.designsystem.Steps
+import dev.firl.designsystem.ToggleChip
 import dev.firl.designsystem.TouchPicture
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
@@ -55,6 +56,46 @@ import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.TouchState
 import kotlinx.coroutines.Dispatchers
+
+/** What the touch part of the Meet screen says: a title, an explanation and, when it listens, a chip. */
+internal data class TouchWords(val title: String, val explain: String, val chip: String? = null)
+
+/** The words for [touch], over Bluetooth ([byBluetooth], ADR 0068) or NFC. */
+internal fun touchWords(touch: TouchState, byBluetooth: Boolean): TouchWords = when (touch) {
+    TouchState.READY -> if (byBluetooth) {
+        TouchWords(
+            "Hold the phones together",
+            "firl uses Bluetooth here: both open Meet someone, hold the phones close and keep still until both phones ask. Bluetooth can't tell who is there, so compare all four emoji before you confirm.",
+            "Bluetooth is on",
+        )
+    } else {
+        TouchWords(
+            "Touch phones to meet",
+            "Both open Meet someone. Hold the phones back to back and keep still until both phones ask.",
+            "NFC is on",
+        )
+    }
+    TouchState.NEEDS_PERMISSION ->
+        TouchWords("Allow Bluetooth", "firl needs Bluetooth to meet here. Allow it when Android asks, then tap Start touch.")
+    // Only in release builds: dev builds show the codes instead.
+    TouchState.MISSING -> if (byBluetooth) {
+        TouchWords("This phone has no NFC or Bluetooth", "Meeting needs two phones that can touch: firl can't meet people on this one.")
+    } else {
+        TouchWords("This phone has no NFC", "Meeting needs two phones that can touch: firl can't meet people on this one.")
+    }
+    TouchState.SWITCHED_OFF -> if (byBluetooth) {
+        TouchWords("Bluetooth is off", "Switch it on in the phone's settings to meet by holding phones together.")
+    } else {
+        TouchWords("NFC is off", "Switch it on in the phone's settings to meet by touching phones.")
+    }
+}
+
+/**
+ * The toggle chip's words on a phone that can choose (ADR 0068 point 2):
+ * what listens now, or nothing; the chip and its Bluetooth switch are shown
+ * in every state, so the person can always switch back.
+ */
+internal fun carrierChip(touch: TouchState, byBluetooth: Boolean): String? = touchWords(touch, byBluetooth).chip
 
 /** Touch phones and confirm. Codes (QR or pasted) are one tap away, or shown when there is no NFC. */
 @Composable
@@ -78,7 +119,13 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
                 model, scanner, onDone,
                 onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
             )
-            else -> Touch(ui, touch, phoneTouch.byBluetooth, model::startTouch, onCodes = { codes = true }.takeIf { ui.byCode }, onDone)
+            else -> Touch(
+                ui, touch, phoneTouch.byBluetooth, model::startTouch,
+                onCodes = { codes = true }.takeIf { ui.byCode },
+                onDone,
+                // A fresh attempt on the other carrier: the old one stops first.
+                onSwitch = { on: Boolean -> phoneTouch.choose(on); model.startTouch() }.takeIf { phoneTouch.canChoose },
+            )
         }
     }
 }
@@ -91,28 +138,18 @@ internal fun Touch(
     onStart: () -> Unit,
     onCodes: (() -> Unit)?,
     onDone: () -> Unit,
+    onSwitch: ((Boolean) -> Unit)? = null,
 ) = Step(
     ui.step,
     content = {
         TouchPicture(Modifier.fillMaxWidth().height(210.dp))
-        if (touch == TouchState.READY && byBluetooth) {
-            Title("Hold the phones together")
-            Explain("No NFC here, so firl uses Bluetooth: both open Meet someone, hold the phones close and keep still until both phones ask. Bluetooth can't tell who is there, so compare all four emoji before you confirm.")
-            StatusChip("Bluetooth is on", FirlIcons.Touch)
-        } else if (touch == TouchState.READY) {
-            Title("Touch phones to meet")
-            Explain("Both open Meet someone. Hold the phones back to back and keep still until both phones ask.")
-            StatusChip("NFC is on", FirlIcons.Touch)
-        } else if (touch == TouchState.NEEDS_PERMISSION) {
-            Title("Allow Bluetooth")
-            Explain("firl needs Bluetooth to meet here. Allow it when Android asks, then tap Start touch.")
-        } else if (touch == TouchState.MISSING) {
-            // Only in release builds: dev builds show the codes instead.
-            Title("This phone has no NFC")
-            Explain("Meeting needs two phones that can touch: firl can't meet people on this one.")
+        val words = touchWords(touch, byBluetooth)
+        Title(words.title)
+        Explain(words.explain)
+        if (onSwitch != null) {
+            ToggleChip(carrierChip(touch, byBluetooth), FirlIcons.Touch, "Bluetooth", byBluetooth, onSwitch)
         } else {
-            Title("NFC is off")
-            Explain("Switch it on in the phone's settings to meet by touching phones.")
+            words.chip?.let { StatusChip(it, FirlIcons.Touch) }
         }
         ui.status?.let { Text(it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
         ui.secondsLeft?.let { TimeLeft(it) }

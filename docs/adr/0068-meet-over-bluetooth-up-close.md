@@ -81,6 +81,19 @@ What Bluetooth gives and doesn't give:
    `BLUETOOTH_ADMIN` and fine location (only up to API 30), which Android
    needs there for any scan. Bluetooth off shows "Bluetooth is off".
 
+8. **Choosing (added 2026-12-18, at the user's request):** on a phone with
+   both NFC and Bluetooth LE the Meet screen's status chip ("NFC is on" /
+   "Bluetooth is on") is a switch to Bluetooth (`PhoneTouch.canChoose`,
+   `choose`), shown in every state so the person can always switch back.
+   The choice is kept (`Settings.meetByBluetooth`); the carrier not chosen
+   stops first, so the phone still never listens on both.
+9. **A dial always ends (added 2026-12-18, found on phones):** a dial
+   gives up after 10 s, and goes on without Android's MTU answer after
+   1.5 s (an Android 9 phone never gave one on a link that already had it,
+   and dialled no more after that); an earlier connection is closed before
+   the next one. When phones are heard but none is close, or more than one
+   is, the screen says so (point 3), once each time that changes.
+
 ## Security
 - **Someone in the middle over Bluetooth** has to be within range of both,
   answer each phone with their own touch, and show up as close (point 3).

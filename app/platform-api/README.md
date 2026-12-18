@@ -12,7 +12,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 - `PhoneTouch`: swap a few hundred bytes with a phone held against this one (NFC).
 - `NearbyTouch`: the same swap over Bluetooth LE with phones held close together, where there is no NFC (ADR 0068).
 - `PhotoPicker`: the owner picks their photo; it comes back as a small square JPEG (ADR 0065).
-- `Settings`: the relay address, light/dark/system (`Appearance`), the owner's own name and photo (sent only to each person met, ADR 0065) and whether the welcome was done.
+- `Settings`: the relay address, light/dark/system (`Appearance`), the owner's own name and photo (sent only to each person met, ADR 0065), whether the welcome was done, and whether a phone with NFC meets over Bluetooth instead (`meetByBluetooth`, ADR 0068).
 - `Notifier`: tells the person about messages while they look elsewhere.
 - `AppFolder`: where the phone's data lives.
 - `DeviceSigner` (ADR 0060): the identity key in secure hardware: its public key, attestation chain, where it lives (`KeyProtectionLevel`), and DER signatures; `SignerException` (`NEEDS_AUTH`, `CANCELLED`, `KEY_INVALIDATED`, `UNAVAILABLE`), `UnsupportedPhoneException`.
@@ -27,9 +27,9 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
 - `PhoneTouch.rememberTouch(attempt, mine, onTheirs, onProblem)` (composable) gives a `TouchState` (`READY`, `SWITCHED_OFF`, `MISSING`, `NEEDS_PERMISSION`); a new `attempt` starts listening again from scratch (and asks again for a permission refused); `TouchProblem` (`BROKEN`, `NOT_READY`, and over Bluetooth `TOO_FAR`, `CROWDED`).
-- `NearbyTouch`: a `PhoneTouch` (ADR 0068).
+- `NearbyTouch`: a `PhoneTouch` (ADR 0068). `PhoneTouch.byBluetooth`, `canChoose` (the phone has NFC and Bluetooth LE) and `choose(bluetooth)`.
 - `PhotoPicker.rememberPick(onPhoto, onProblem)` (composable).
-- `Settings.relayUrl`, `Settings.appearance`, `Settings.ownName`, `Settings.ownPhoto`, `Settings.welcomed`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).
+- `Settings.relayUrl`, `Settings.appearance`, `Settings.ownName`, `Settings.ownPhoto`, `Settings.welcomed`, `Settings.meetByBluetooth`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).
 - `Notifier.show(chatId, title, text)`, `clear(chatId)`.
 - `AppFolder.path()`.
 - `DeviceSigner.publicKey`, `attestationChain`, `protection`, `sign(message)`; `KeyProtectionLevel` (`STRONGBOX`, `TRUSTED_ENVIRONMENT`, `SOFTWARE`).

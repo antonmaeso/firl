@@ -9,18 +9,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 /** A quiet explanation in a card, with a small icon. */
@@ -67,6 +70,36 @@ fun StatusChip(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
     ) {
         Icon(icon, contentDescription = null, Modifier.size(16.dp), tint = scheme.onPrimaryContainer)
         Text(text, style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
+    }
+}
+
+/**
+ * A [StatusChip] that is also a switch: tapping anywhere on it flips
+ * [checked]. [label] names what the switch turns on, e.g. "Bluetooth";
+ * [text], if any, says what is on now.
+ */
+@Composable
+fun ToggleChip(
+    text: String?,
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier.heightIn(min = 48.dp).background(scheme.primaryContainer, CircleShape)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, Modifier.size(16.dp), tint = scheme.onPrimaryContainer)
+        if (text != null) Text(text, style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = scheme.onPrimaryContainer)
+        // The row handles the tap and reads as one switch to screen readers.
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

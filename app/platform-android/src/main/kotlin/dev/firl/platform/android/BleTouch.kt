@@ -71,8 +71,10 @@ class BleTouch : NearbyTouch {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             granted = result.values.all { it }
         }
-        // Asked once, when the screen opens; a refusal shows NEEDS_PERMISSION.
-        LaunchedEffect(granted) {
+        // Asked when the screen opens; a refusal shows NEEDS_PERMISSION, and
+        // each new attempt (Start touch) asks again (manual case T25,
+        // e2e/one-phone/bluetooth-permission.yaml).
+        LaunchedEffect(granted, attempt) {
             if (!granted) ask.launch(permissions())
         }
         val give by rememberUpdatedState(mine)
@@ -115,6 +117,7 @@ internal class BleScreen(
     private val nearby = Nearby { SystemClock.elapsedRealtime() } // under lock
     private val devices = HashMap<Tag, BluetoothDevice>() // under lock
     private val exchanging = AtomicBoolean(false)
+    @Volatile private var said: TouchProblem? = null // the last closeness problem shown
     private var advertiser: BluetoothLeAdvertiser? = null
     private var scanner: BluetoothLeScanner? = null
     private var server: BluetoothGattServer? = null
@@ -125,9 +128,15 @@ internal class BleScreen(
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val advert = readAdvert(result.scanRecord?.getServiceData(ParcelUuid(BLE_ADVERT))) ?: return
             if (advert.tag == tag) return
-            synchronized(lock) {
+            val notice = synchronized(lock) {
                 nearby.heard(advert, result.rssi)
                 devices[advert.tag] = result.device
+                nearby.notice()
+            }
+            // Said once each time it changes, not for every advert (ADR 0068 point 3).
+            if (notice != said) {
+                said = notice
+                if (notice != null) main.post { if (!closed) onProblem(notice) }
             }
             maybeDial()
         }
@@ -261,7 +270,11 @@ internal class BleScreen(
             exchanging.set(false)
             return
         }
-        dialled = device.connectGatt(context, false, Dialer(pick.tag, frame(tag, payload)), BluetoothDevice.TRANSPORT_LE)
+        // One connection at a time: an earlier one that ended badly is closed, not leaked.
+        dialled?.close()
+        val dialer = Dialer(pick.tag, frame(tag, payload))
+        dialled = device.connectGatt(context, false, dialer, BluetoothDevice.TRANSPORT_LE)?.also { dialer.started(it) }
+            ?: run { exchanging.set(false); null }
     }
 
     /**
@@ -275,18 +288,37 @@ internal class BleScreen(
         private var send: BluetoothGattCharacteristic? = null
         private var get: BluetoothGattCharacteristic? = null
         private var finished = false
+        private val steps = DialSteps()
+
+        /**
+         * A step Android never answers (seen on Android 9: no MTU callback on
+         * a link that already has it) must not leave this phone dialling
+         * forever: after [DIAL_LIMIT_MS] the dial ends and the next advert
+         * starts a new one.
+         */
+        fun started(gatt: BluetoothGatt) {
+            main.postDelayed({ if (!steps.isOver) fail(gatt, TouchProblem.BROKEN) }, DIAL_LIMIT_MS)
+        }
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             when {
                 status != BluetoothGatt.GATT_SUCCESS -> fail(gatt, TouchProblem.BROKEN)
-                newState == BluetoothProfile.STATE_CONNECTED -> gatt.requestMtu(WANTED_MTU)
+                newState == BluetoothProfile.STATE_CONNECTED -> {
+                    gatt.requestMtu(WANTED_MTU)
+                    // No answer about the MTU: go on with the link's own (checked when writing).
+                    main.postDelayed({ discover(gatt) }, MTU_WAIT_MS)
+                }
                 newState == BluetoothProfile.STATE_DISCONNECTED -> fail(gatt, TouchProblem.BROKEN)
             }
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS || mtu - 3 < CHUNK + 2) return fail(gatt, TouchProblem.BROKEN)
-            gatt.discoverServices()
+            main.post { discover(gatt) }
+        }
+
+        private fun discover(gatt: BluetoothGatt) {
+            if (steps.discoverNow() && !gatt.discoverServices()) fail(gatt, TouchProblem.BROKEN)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -339,11 +371,8 @@ internal class BleScreen(
             fail(gatt, null) // done: drop the connection, without a problem
         }
 
-        private var ended = false
-
         private fun fail(gatt: BluetoothGatt, why: TouchProblem?) {
-            if (ended) return // disconnecting makes Android report the drop too
-            ended = true
+            if (!steps.end()) return // disconnecting makes Android report the drop too
             gatt.disconnect()
             gatt.close()
             exchanging.set(false)

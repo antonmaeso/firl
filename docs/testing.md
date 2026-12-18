@@ -157,6 +157,9 @@ only, never in CI and not for every change:**
 | Before merging a change to meeting, chat, sync or the FFI | `phone-tests.py` (start, meet, chat) | 3 minutes |
 | Before a release, and after a consensus or storage change | `phone-tests.py --all` (with recovery through the public DHT) | 15 minutes |
 | Looking into one thing | `phone-tests.py --only <names>` | |
+| Before merging a change to meeting over Bluetooth (ADR 0068) | `phone-tests.py --bluetooth`, phones **back to back** | 5 minutes |
+
+`--bluetooth` meets over Bluetooth (T20: the same 4 emoji, Confirm on both), says "Not them" (T23), checks a phone that left Meet isn't found (T26) and that the screen follows Bluetooth off and on (T24). A phone with NFC is switched with its chip. Outside these scenarios the tests switch Bluetooth off (and put it back at the end), so two phones without NFC side by side don't meet over Bluetooth while the code scenarios show codes. On Android 9 and 10 adb can't switch Bluetooth itself, so the tests press Allow in Android's dialog; Android 9 to 11 also need Location on.
 
 Everything else relies on the tests above, which run in seconds. One of the
 phones may be an emulator (`docs/running.md` §5).
@@ -212,6 +215,7 @@ test phrase.
 | `group` | Carol and Dave met each other; a chat with both, both read it, Dave's answer arrives |
 | `strangers` 🔒 | no chat with Carol and Dave, who never met ("Not allowed") |
 | `remove` 🔒 | Keep changes nothing; Remove takes Carol off the list |
+| `bluetooth-permission` | (tag `bluetooth`, skipped without Bluetooth LE) a refused Bluetooth permission shows "Allow Bluetooth", Start touch asks again, allowed it listens ("Hold the phones together", "compare all four emoji"); codes still work. `maestro-tests.sh` switches Bluetooth on for it and puts the setting back; other flows get the Bluetooth permissions granted |
 
 ## Manual
 Hands-on cases on real phones, a bug template and a results log: `docs/manual-testing.md`.

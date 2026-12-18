@@ -1,5 +1,7 @@
 package dev.firl.platform.android
 
+import dev.firl.platform.TouchProblem
+
 import java.util.UUID
 
 // Meeting over Bluetooth LE up close, without Android (ADR 0068). An advert
@@ -50,6 +52,12 @@ internal const val MAX_PATH_LOSS = 42
 
 /** Readings older than this are forgotten. */
 internal const val NEAR_WINDOW_MS = 3_000L
+
+/** The longest one dial may take before it is dropped and tried again (ADR 0068). */
+internal const val DIAL_LIMIT_MS = 10_000L
+
+/** How long the dialler waits for Android's MTU answer before going on without it. */
+internal const val MTU_WAIT_MS = 1_500L
 
 /** A phone counts as close only after this many readings in the window. */
 internal const val MIN_READINGS = 2
@@ -196,6 +204,17 @@ internal class Nearby(private val now: () -> Long) {
         return losses.size >= MIN_READINGS && median(losses) <= MAX_PATH_LOSS
     }
 
+    /**
+     * What to tell the person, if anything: [TouchProblem.CROWDED] when more
+     * than one phone is close, [TouchProblem.TOO_FAR] when phones were heard
+     * often enough to judge and none is close (one reading says nothing yet).
+     */
+    fun notice(): TouchProblem? = when (closest()) {
+        Closest.Crowded -> TouchProblem.CROWDED
+        Closest.TooFar -> if (seen.values.any { it.size >= MIN_READINGS }) TouchProblem.TOO_FAR else null
+        else -> null
+    }
+
     /** The one close phone, if there is exactly one. */
     fun closest(): Closest {
         forgetOld(now())
@@ -221,4 +240,38 @@ internal class Nearby(private val now: () -> Long) {
         val s = xs.sorted()
         return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
     }
+}
+
+/**
+ * The order of one dial's steps (ADR 0068), apart from Android: services are
+ * looked up once, after the MTU answer or, if Android never gives one (seen
+ * on Android 9), after [MTU_WAIT_MS]; and the dial ends once, by finishing,
+ * failing or reaching [DIAL_LIMIT_MS], so a stuck step can't keep the phone
+ * dialling forever.
+ */
+internal class DialSteps {
+    private var discovered = false
+    private var ended = false
+
+    /** Whether to look up the services now: true only the first time, and not after the end. */
+    @Synchronized
+    fun discoverNow(): Boolean {
+        if (discovered || ended) return false
+        discovered = true
+        return true
+    }
+
+    /** Whether this ends the dial: true only the first time. */
+    @Synchronized
+    fun end(): Boolean {
+        if (ended) return false
+        ended = true
+        return true
+    }
+
+    /** The time limit came: whether it ends the dial now (it hadn't ended yet). */
+    fun timeUp(): Boolean = end()
+
+    /** Whether the dial has ended. */
+    @get:Synchronized val isOver: Boolean get() = ended
 }

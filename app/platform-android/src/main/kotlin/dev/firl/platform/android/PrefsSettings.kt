@@ -39,6 +39,16 @@ class PrefsSettings(context: Context) : Settings {
             prefs.edit().putBoolean("welcomed", value).commit()
         }
 
+    // Compose state, so the Meet screen changes carrier as soon as the person picks.
+    private var bluetooth by mutableStateOf(prefs.getBoolean("meet_by_bluetooth", false))
+
+    override var meetByBluetooth: Boolean
+        get() = bluetooth
+        set(value) {
+            bluetooth = value
+            prefs.edit().putBoolean("meet_by_bluetooth", value).apply()
+        }
+
     // Compose state, so the theme changes as soon as the person picks.
     private var shown by mutableStateOf(Appearance.fromName(prefs.getString("appearance", null)))
 
