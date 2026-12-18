@@ -157,16 +157,34 @@ pub struct SyncReport {
     pub out: bool,
 }
 
-/// One sync of one group in progress: ask [`SyncRun::next_request`] what to send,
-/// send it, hand the answer to [`Node::on_sync_reply`].
+/// One sync of one group in progress. Either one request at a time: ask
+/// [`SyncRun::next_request`] what to send, send it, hand the answer to
+/// [`Node::on_sync_reply`]; or side by side (K38): take every request
+/// [`SyncRun::start`] gives, send them all, and hand each answer to
+/// [`Node::on_answer`] as it comes, until `start` gives none and
+/// [`SyncRun::waiting`] is 0.
 pub struct SyncRun {
     group: GroupId,
     planner: Planner,
     to_ask: VecDeque<PublicKey>,
     queue: VecDeque<Fetch>,
-    in_flight: Option<(PublicKey, Option<Fetch>)>,
+    /// Requests sent and not answered yet, by ticket.
+    in_flight: BTreeMap<u64, (PublicKey, Option<Fetch>)>,
+    next_ticket: u64,
     /// What happened so far.
     pub report: SyncReport,
+}
+
+/// A request of a [`SyncRun`], to send to `peer`; its answer goes to
+/// [`Node::on_answer`] with `ticket`.
+#[derive(Debug)]
+pub struct Asked {
+    /// Which request this is, within its run.
+    pub ticket: u64,
+    /// Who to ask.
+    pub peer: PublicKey,
+    /// What to send.
+    pub packet: Packet,
 }
 
 impl SyncRun {
@@ -176,14 +194,26 @@ impl SyncRun {
     }
 
     /// The next request to send, and to whom; `None` when the sync is done.
+    /// One at a time: answer it ([`Node::on_sync_reply`]) before asking again.
     pub fn next_request(&mut self) -> Option<(PublicKey, Packet)> {
-        assert!(self.in_flight.is_none(), "answer the last request first");
-        if self.queue.is_empty() && self.to_ask.is_empty() {
+        assert!(self.in_flight.is_empty(), "answer the last request first");
+        self.start().map(|a| (a.peer, a.packet))
+    }
+
+    /// A request that can go now, side by side with those already sent
+    /// (K38): every member's summary at once, and fetches from members
+    /// that have nothing on the way (one request per member at a time).
+    /// `None`: nothing can go until an answer comes; once nothing is
+    /// [`waiting`](Self::waiting) either, the sync is done.
+    pub fn start(&mut self) -> Option<Asked> {
+        if self.in_flight.is_empty() && self.queue.is_empty() && self.to_ask.is_empty() {
             // Everyone was asked and every fetch answered: plan what the
             // summaries claimed beyond the last window (K47, ADR 0052).
             self.queue.extend(self.planner.next_window());
         }
-        let (peer, req, fetch) = if let Some(f) = self.queue.pop_front() {
+        let busy = |p: &PublicKey| self.in_flight.values().any(|(q, _)| q == p);
+        let (peer, req, fetch) = if let Some(i) = self.queue.iter().position(|f| !busy(&f.peer)) {
+            let f = self.queue.remove(i).expect("found");
             let req = Request::Fetch {
                 author: f.author,
                 from: f.from,
@@ -191,16 +221,26 @@ impl SyncRun {
             };
             (f.peer, req, Some(f))
         } else {
-            (self.to_ask.pop_front()?, Request::Summary, None)
+            let i = self.to_ask.iter().position(|p| !busy(p))?;
+            let peer = self.to_ask.remove(i).expect("found");
+            (peer, Request::Summary, None)
         };
-        self.in_flight = Some((peer, fetch));
-        Some((
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.in_flight.insert(ticket, (peer, fetch));
+        Some(Asked {
+            ticket,
             peer,
-            Packet::Ask {
+            packet: Packet::Ask {
                 group: self.group,
                 request: encode(&req),
             },
-        ))
+        })
+    }
+
+    /// How many requests were sent and not answered yet.
+    pub fn waiting(&self) -> usize {
+        self.in_flight.len()
     }
 }
 
@@ -948,7 +988,8 @@ impl Node {
             planner: Planner::new(firl_engine::sync::VersionVector(g.version_vector())),
             to_ask: peers.into(),
             queue: VecDeque::new(),
-            in_flight: None,
+            in_flight: BTreeMap::new(),
+            next_ticket: 0,
             report: SyncReport::default(),
         }
     }
@@ -961,7 +1002,23 @@ impl Node {
         answer: Option<Packet>,
         now: u64,
     ) -> Result<(), NodeError> {
-        let (peer, fetch) = run.in_flight.take().expect("a request was sent");
+        let ticket = *run.in_flight.keys().next().expect("a request was sent");
+        self.on_answer(run, ticket, answer, now)
+    }
+
+    /// Handles the answer to request `ticket` of [`SyncRun::start`] (`None`:
+    /// the peer couldn't be reached), in the order answers arrive. Saves
+    /// what arrived before returning. An unknown ticket changes nothing.
+    pub fn on_answer(
+        &mut self,
+        run: &mut SyncRun,
+        ticket: u64,
+        answer: Option<Packet>,
+        now: u64,
+    ) -> Result<(), NodeError> {
+        let Some((peer, fetch)) = run.in_flight.remove(&ticket) else {
+            return Ok(());
+        };
         let group = run.group;
         let sealed = match answer {
             Some(Packet::Reply { group: g, sealed }) if g == group => sealed,
