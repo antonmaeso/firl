@@ -487,8 +487,8 @@ CI keeps it as **firl-release-apk** (`app-hardware-release.apk`), next to
 the dev APK below.
 
 ### A build for friends (ADR 0080)
-The release build, signed with your own release key, starting on your Pi's
-relay (`deploy/pi`). Built by GitHub, by hand; the key lives only in a GitHub
+The release build, signed with your own release key, starting on n0's public
+European relay, as dev builds do (ADR 0040, 0080; nothing to run at home). Built by GitHub, by hand; the key lives only in a GitHub
 environment's secrets, never in the repository.
 
 **Once: the release key** (on your Mac, which has `keytool` with Android
@@ -513,8 +513,9 @@ gh secret set FIRL_RELEASE_STORE_PASSWORD -e friends -R $R     # paste the passw
 gh secret set FIRL_RELEASE_KEY_PASSWORD -e friends -R $R       # the same password
 gh secret set FIRL_RELEASE_KEY_ALIAS -e friends -R $R --body firl
 gh variable set FIRL_RELEASE_CERT_SHA256 -R $R --body '<the SHA256 line from keytool, colons and all>'
-gh variable set FIRL_FRIENDS_RELAY -R $R --body 'https://<your Pi's name>'
 ```
+To use your own relay later instead of n0's (K161), add
+`gh variable set FIRL_FRIENDS_RELAY -R $R --body 'https://<your relay>'`.
 Optionally, in GitHub → **Settings → Environments → friends**: **Required
 reviewers** (you) and **Deployment branches** "main" only.
 
@@ -541,7 +542,7 @@ the environment instead of secrets, after `scripts/build-android.sh`:
 ```bash
 cd app && FIRL_REQUIRE_RELEASE_KEY=1 FIRL_RELEASE_KEYSTORE=~/firl-release.jks \
   FIRL_RELEASE_KEY_ALIAS=firl FIRL_RELEASE_STORE_PASSWORD=… FIRL_RELEASE_KEY_PASSWORD=… \
-  FIRL_DEFAULT_RELAY=https://<your Pi's name> FIRL_VERSION_CODE=2 ./gradlew assembleHardwareRelease
+  FIRL_DEFAULT_RELAY=https://euc1-1.relay.n0.iroh.link FIRL_VERSION_CODE=2 ./gradlew assembleHardwareRelease
 ```
 (Type the passwords with a leading space so the shell keeps them out of its
 history, or `read -s` them into variables first.)

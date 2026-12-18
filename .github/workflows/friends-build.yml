@@ -1,5 +1,5 @@
 # A build for friends (docs/running.md §5): the release APK signed with the
-# release key (K151), shrunk (K152), starting on the Pi's relay. Run it by
+# release key (K151), shrunk (K152), starting on n0's public European relay (ADR 0040, 0080). Run it by
 # hand: Actions → friends-build → Run workflow. It only runs in the
 # `friends` environment, whose secrets hold the key; ordinary CI never sees
 # them.
@@ -53,7 +53,7 @@ jobs:
           [ -n "$KEYSTORE_BASE64" ] || { echo "::error::No FIRL_RELEASE_KEYSTORE_BASE64 secret in the friends environment"; exit 1; }
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-      - name: Build (release key, R8, the Pi's relay)
+      - name: Build (release key, R8, n0's public relay)
         working-directory: app
         env:
           FIRL_REQUIRE_RELEASE_KEY: "1"
@@ -61,7 +61,9 @@ jobs:
           FIRL_RELEASE_STORE_PASSWORD: ${{ secrets.FIRL_RELEASE_STORE_PASSWORD }}
           FIRL_RELEASE_KEY_ALIAS: ${{ secrets.FIRL_RELEASE_KEY_ALIAS }}
           FIRL_RELEASE_KEY_PASSWORD: ${{ secrets.FIRL_RELEASE_KEY_PASSWORD }}
-          FIRL_DEFAULT_RELAY: ${{ vars.FIRL_FRIENDS_RELAY }}
+          # n0's European public relay, the dev builds' too (ADR 0040); a
+          # FIRL_FRIENDS_RELAY repository variable replaces it (own relay, K161).
+          FIRL_DEFAULT_RELAY: ${{ vars.FIRL_FRIENDS_RELAY || 'https://euc1-1.relay.n0.iroh.link' }}
           # Each run installs over the last one.
           FIRL_VERSION_CODE: ${{ github.run_number }}
           FIRL_VERSION_NAME: ${{ inputs.version_name }}

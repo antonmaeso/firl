@@ -1,4 +1,4 @@
-# ADR 0080: A build for friends: release key in a CI environment, R8 without renaming, the Pi as the build's relay
+# ADR 0080: A build for friends: release key in a CI environment, R8 without renaming, n0's public relay
 
 - **Status:** proposed (number may change: other work adds ADRs in parallel)
 - **Date:** 2026-12-16
@@ -9,7 +9,7 @@ The next step after the Phase 3 test run is to give the release build
 (`hardwareRelease`, ADR 0070) to a few friends. Two known issues stood in
 the way: it was signed with the debug key (K151 🔒: anyone with a debug key
 could sign an "update"), and it wasn't shrunk (K152). And a release build has
-no relay, so each friend would have to type the Pi's address.
+no relay, so each friend would have to type a relay address.
 
 ## Decision
 1. **The release key never enters the repository.** Gradle signs a release
@@ -35,8 +35,11 @@ no relay, so each friend would have to type the Pi's address.
    checked at build time and by a test): new phones start on it and the
    person can still change it under **You** > **Relay**. An ordinary release
    build still has none (the public test relay stays dev only, ADR 0040).
-   The friends workflow takes it from the repository variable
-   `FIRL_FRIENDS_RELAY` (the Pi, `deploy/pi`).
+   **The friends build starts on n0's public European relay**, the one dev
+   builds use (ADR 0040): ant chose this on 2026-12-18 over running a relay
+   on the Pi from home or on a rented server. This extends ADR 0040's
+   "dev only" to the friends build (not to store releases). A repository
+   variable `FIRL_FRIENDS_RELAY` replaces it with an own relay later (K161).
 
 ## Alternatives considered
 - **Play App Signing now:** needs a Play Console account and the store;
@@ -45,17 +48,23 @@ no relay, so each friend would have to type the Pi's address.
   change in a pull request.
 - **Obfuscation too:** no secrecy gained (open source), harder bug reports,
   and the release check would need a mapping file.
-- **Shipping the Pi's address in the source:** it's personal (a home
-  address); a variable keeps it out of the repository.
+- **The Pi as the relay, reachable from the internet** (`deploy/pi`, PR #89):
+  ant didn't want the home network forwarding ports to the Pi.
+- **A rented server running the same setup:** a few euros a month and one
+  more thing to look after, for a handful of friends.
+- **No relay:** friends on mobile data or behind strict routers often
+  couldn't reach each other.
 
 ## Consequences
 - Good: friends get an APK only the owner of the key can update; smaller APK;
-  phones start on the Pi with nothing to type.
+  phones start on a relay with nothing to type and nothing to run at home.
 - Bad / costs: losing the key (or its password) means friends must uninstall
   (losing their chats) to get a new build: it needs a backup. A test phone
   with a debug-signed `dev.firl` must uninstall it before the friends build.
-  R8 needs the phone tests run on the shrunk APK (manual F cases).
-- Follow-up: Play App Signing with the stores (K151).
+  R8 needs the phone tests run on the shrunk APK (manual F cases). n0's
+  relay is rate limited, promises no uptime, and sees which phones talk and
+  from which addresses (never what they say): K161.
+- Follow-up: Play App Signing with the stores (K151); firl's own relays before a wider release (K161, PLAN §7).
 
 ## Affected modules, flows and docs
 - Modules: `:app` (`build.gradle.kts`, `proguard-rules.pro`,
@@ -63,4 +72,4 @@ no relay, so each friend would have to type the Pi's address.
   (`friends-build.yml`).
 - Flows: none.
 - Docs: `docs/running.md` §5, `docs/manual-testing.md` (F cases),
-  `docs/known-issues.md` (K151, K152), ADR 0070.
+  `docs/known-issues.md` (K151, K152, K161), `docs/threat-model.md`, ADR 0040, ADR 0070.

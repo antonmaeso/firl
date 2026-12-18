@@ -36,7 +36,7 @@ class HardwareVariantTest {
     @Test
     fun thereIsNoDefaultRelay() = assertNull(Opening(IllegalStateException()).opener.defaultRelay)
 
-    /** A build for friends starts new phones on its relay (the Pi); the person can still change it. */
+    /** A build for friends starts new phones on its relay (n0's public one); the person can still change it. */
     @Test
     fun aBuildsRelayIsTheDefault() {
         val session = PhoneSession(HardwarePhoneOpener({ "/data/firl" }, "https://firl.example.org") { _, _, _ -> error("not opened") })

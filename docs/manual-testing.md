@@ -236,7 +236,7 @@ debug-signed **firl** first (`adb uninstall dev.firl`).
 |---|---|---|
 | F1 🔒 | `apksigner verify --print-certs firl-*.apk` (Android SDK build-tools), and compare with `keytool -list -v -keystore ~/firl-release.jks -alias firl` | One signer; its SHA-256 is your key's; no "Android Debug" |
 | F2 🔒 | With CI's debug-signed release APK installed, `adb install -r firl-*.apk` | Refused (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`): one can't update the other |
-| F3 | Install on two phones; open **firl**; set up | The relay field already holds `https://<your Pi>`; set-up finishes; **You** shows it |
+| F3 | Install on two phones; open **firl**; set up | The relay field already holds `https://euc1-1.relay.n0.iroh.link`; set-up finishes; **You** shows it as the public test relay |
 | F4 | Meet by touch (B-case steps), start a chat, write both ways, one phone on mobile data | Everything works as in the dev build: no crash anywhere (R8 kept what JNA and UniFFI need) |
 | F5 | Close firl on B for 20 minutes, write from A, then open B; also **Settings → Apps → firl → Force stop** on B and reopen | B gets the message (catching up, ADR 0041); no crash after the force stop |
 | F6 | Build again (a new run, same version name), `adb install -r` the new APK over the old | Installs as an update; contacts and chats are still there |

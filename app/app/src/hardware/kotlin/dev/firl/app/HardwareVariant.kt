@@ -26,7 +26,8 @@ internal const val TEST_TAGS_AS_IDS = false
  * Its default relay is the build's ([BuildConfig.DEFAULT_RELAY]): none in an
  * ordinary release build (the public test relay is dev only, ADR 0040), so
  * the person types theirs, or left empty the phone connects only directly;
- * the Pi's in a build for friends (`FIRL_DEFAULT_RELAY`, docs/running.md §5).
+ * n0's public European relay in the build for friends (`FIRL_DEFAULT_RELAY`,
+ * ADR 0080, docs/running.md §5).
  * [openPhone] is `openHardwarePhone` with the app's context and unlock state.
  */
 class HardwarePhoneOpener(
