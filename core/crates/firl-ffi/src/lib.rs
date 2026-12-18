@@ -1036,6 +1036,15 @@ impl FirlNode {
         self.phone.node().made_from_waiting(n).map(|g| hex(&g.0))
     }
 
+    /// How far this phone's clock seems behind, in seconds, or `None`
+    /// (K120): others' new messages are held back as from the future until
+    /// it is right. Seen once two people's messages were held.
+    ///
+    /// Query (in memory), on the caller's thread.
+    pub fn clock_behind_secs(&self) -> Option<u64> {
+        self.phone.node().clock_behind(now())
+    }
+
     /// A chat's messages, in the order every phone shows them, then this
     /// phone's own not sent yet, in the order written.
     ///

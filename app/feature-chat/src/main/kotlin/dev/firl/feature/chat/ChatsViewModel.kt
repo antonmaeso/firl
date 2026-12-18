@@ -22,6 +22,8 @@ data class ChatsState(
     val chats: List<Chat> = emptyList(),
     val contacts: Int = 0,
     val problem: String? = null,
+    /** This phone's clock seems this many minutes behind (K120): others' messages wait. */
+    val clockBehindMinutes: Long? = null,
 )
 
 /** The chats list, read again whenever anything changes. [ownName]: the welcome's name (`Settings.ownName`). */
@@ -56,6 +58,7 @@ class ChatsViewModel(
                     name = ownName() ?: me.name,
                     chats = messenger.chats(),
                     contacts = messenger.contacts().size,
+                    clockBehindMinutes = messenger.clockBehindSecs()?.let { (it + 59) / 60 },
                 )
             }
         } catch (e: Exception) {
