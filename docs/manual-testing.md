@@ -240,6 +240,21 @@ On the dev or release build, with a contact and a chat.
 | D3 | Leave firl closed for 20 minutes (on Wi-Fi), then D1 | `CATCH_UP_DONE` (or `CATCH_UP_TIMED_OUT` / `CATCH_UP_FAILED` with a kind) lines while it was closed |
 | D4 | Dev build only: `adb shell am crash dev.firl.dev`, reopen firl, then D1 | A `CRASH` line with an exception type and `at …` code locations (no message), then `APP_STARTED` |
 | D5 🔒 | `adb logcat -d \| grep -ci firl` before and after D1–D3 | No more lines than before from firl itself (the log goes nowhere but its file) |
+## The build for friends (ADR 0080)
+
+The APK from the **friends-build** workflow (`docs/running.md` §5, "A build
+for friends"), on your own phones before any friend gets it. Uninstall a
+debug-signed **firl** first (`adb uninstall dev.firl`).
+
+| # | Try | Expected |
+|---|---|---|
+| F1 🔒 | `apksigner verify --print-certs firl-*.apk` (Android SDK build-tools), and compare with `keytool -list -v -keystore ~/firl-release.jks -alias firl` | One signer; its SHA-256 is your key's; no "Android Debug" |
+| F2 🔒 | With CI's debug-signed release APK installed, `adb install -r firl-*.apk` | Refused (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`): one can't update the other |
+| F3 | Install on two phones; open **firl**; set up | The relay field already holds `https://euc1-1.relay.n0.iroh.link`; set-up finishes; **You** shows it as the public test relay |
+| F4 | Meet by touch (B-case steps), start a chat, write both ways, one phone on mobile data | Everything works as in the dev build: no crash anywhere (R8 kept what JNA and UniFFI need) |
+| F5 | Close firl on B for 20 minutes, write from A, then open B; also **Settings → Apps → firl → Force stop** on B and reopen | B gets the message (catching up, ADR 0041); no crash after the force stop |
+| F6 | Build again (a new run, same version name), `adb install -r` the new APK over the old | Installs as an update; contacts and chats are still there |
+| F7 | R1–R3 and R7 on this APK | As there |
 
 ## Welcome and recovery in the app (roadmap 3.2, ADR 0062)
 
