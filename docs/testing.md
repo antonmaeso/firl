@@ -137,11 +137,13 @@ View models against a fake phone (`:testing`), the model mapping against a
 fake core, the Flow of events against the real core on this computer
 (`:core-bridge`), and the module rules (Konsist, including "the app logs
 nothing"). `test` runs every flavour's unit tests, `testHardware` included
-(secure screens, no default relay), and `BackupIsOffTest`. The release check
+(secure screens, no default relay unless the build's, which is https), and `BackupIsOffTest`. The release check
 (roadmap 3.3, ADR 0070) fails if the release APK holds a dev-only call, the
 test relay, the dev opener or bindings, or the code screen, or if its merged
 manifest allows backups; it also fails if the dev APK lacks any of these,
-which would mean the check went blind. Instrumented and Maestro
+which would mean the check went blind. In the friends build (ADR 0080) it
+also fails unless the release APK is signed by the release certificate only
+(`--release-cert`), never a debug key. Instrumented and Maestro
 tests come with Phase 3; until then the B cases in `docs/manual-testing.md`.
 
 ## End-to-end
