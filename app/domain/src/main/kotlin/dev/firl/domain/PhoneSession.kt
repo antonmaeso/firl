@@ -15,8 +15,15 @@ fun interface PhoneOpener {
     suspend fun open(relayUrl: String?): Messenger
 }
 
-/** The phone, once opened. Opened once per app run. */
-class PhoneSession(private val opener: PhoneOpener) {
+/**
+ * The phone, once opened. Opened once per app run. [profile] is the owner's
+ * name and photo as the app keeps them: the phone gets them when it opens
+ * and after each [profileChanged], to send at meetings (ADR 0065).
+ */
+class PhoneSession(private val profile: () -> OwnProfile, private val opener: PhoneOpener) {
+    /** A session whose phone sends no name or photo. */
+    constructor(opener: PhoneOpener) : this({ OwnProfile() }, opener)
+
     private val lock = Mutex()
     private val current = MutableStateFlow<Messenger?>(null)
 
@@ -31,7 +38,22 @@ class PhoneSession(private val opener: PhoneOpener) {
 
     /** Opens the phone, unless it's open already. */
     suspend fun open(relayUrl: String?): Messenger = lock.withLock {
-        current.value ?: opener.open(relayUrl).also { current.value = it }
+        current.value ?: opener.open(relayUrl).also {
+            current.value = it
+            sendProfile(it)
+        }
+    }
+
+    /** The owner changed their name or photo: meetings from now on send the new ones. */
+    fun profileChanged() {
+        current.value?.let(::sendProfile)
+    }
+
+    // A photo the core refuses is left out: the name still goes.
+    private fun sendProfile(phone: Messenger) {
+        val own = profile()
+        runCatching { phone.setProfile(own.name, own.photo) }
+            .onFailure { runCatching { phone.setProfile(own.name, null) } }
     }
 
     /** The open phone; only screens after set-up ask. */

@@ -53,6 +53,7 @@ import dev.firl.feature.recovery.WordsScreen
 import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
+import dev.firl.platform.PhotoPicker
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
 import dev.firl.platform.android.UnlockPrompt
@@ -105,7 +106,7 @@ class MainActivity : ComponentActivity() {
             val appearance = koinInject<Settings>().appearance
             FirlTheme(dark = appearance.isDark(isSystemInDarkTheme())) {
                 Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = TEST_TAGS_AS_IDS }) {
-                    FirlFrame { Screens(wanted) }
+                    ProvidePhotos(session) { FirlFrame { Screens(wanted) } }
                 }
             }
         }
@@ -227,6 +228,7 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
             val settings = koinInject<Settings>()
             WelcomeScreen(
                 koinViewModel(),
+                koinInject<PhotoPicker>(),
                 onWords = { nav.navigate(Routes.WORDS) },
                 onRecover = { nav.navigate(Routes.RECOVER) },
                 onLost = { nav.navigate(Routes.LOST) },
@@ -274,6 +276,7 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
             val context = LocalContext.current
             YouScreen(
                 koinViewModel(),
+                koinInject<PhotoPicker>(),
                 onMeet = { nav.navigate(Routes.MEET) },
                 onPeople = { nav.openTab(Routes.PEOPLE) },
                 onRestart = context::restartApp,

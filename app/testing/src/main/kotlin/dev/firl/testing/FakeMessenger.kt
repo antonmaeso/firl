@@ -14,6 +14,7 @@ import dev.firl.domain.Message
 import dev.firl.domain.Messenger
 import dev.firl.domain.Note
 import dev.firl.domain.Person
+import dev.firl.domain.Photo
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
 import dev.firl.domain.RecoveryWords
@@ -69,6 +70,19 @@ class FakeMessenger : Messenger, CodeMeeting {
         contacts[at] = contacts[at].copy(name = kept)
         return kept
     }
+
+    /** The name and photo last given for meetings (ADR 0065). */
+    var profile: Pair<String?, Photo?>? = null
+
+    /** Contacts' photos, by id. */
+    val photos = mutableMapOf<String, Photo>()
+
+    override fun setProfile(name: String?, photo: Photo?) {
+        refuse?.let { throw it }
+        profile = name to photo
+    }
+
+    override fun photo(personId: String): Photo? = photos[personId]
 
     override fun removeContact(id: String) {
         refuse?.let { throw it }

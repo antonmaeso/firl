@@ -36,6 +36,7 @@ import dev.firl.designsystem.dayOf
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
+import dev.firl.platform.PhotoPicker
 import kotlinx.coroutines.Dispatchers
 
 /**
@@ -46,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 @Composable
 fun YouScreen(
     model: YouViewModel,
+    photos: PhotoPicker,
     onMeet: () -> Unit,
     onPeople: () -> Unit,
     onRestart: () -> Unit,
@@ -57,6 +59,7 @@ fun YouScreen(
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(Unit) { model.refresh() }
+    val pick = photos.rememberPick(model::photoPicked, model::photoFailed)
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("You", large = true)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -73,18 +76,25 @@ fun YouScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Avatar(ui.ownName ?: ui.name)
+                    Avatar(ui.ownName ?: ui.name, photo = ui.ownPhoto)
                     Column {
                         Text(ui.ownName ?: ui.name, style = MaterialTheme.typography.titleLarge)
                         Quiet(
                             if (ui.ownName == null) {
-                                "What others see until people have names"
+                                "Give your name: each person you meet gets it"
                             } else {
-                                "On this phone only. Others see ${ui.name} until they name you"
+                                "Each person you meet gets your name and photo"
                             },
                         )
                     }
                 }
+            }
+            Row(Modifier.padding(horizontal = 12.dp)) {
+                TextButton(onClick = pick) { Text(if (ui.ownPhoto == null) "Add a photo" else "Change photo") }
+                if (ui.ownPhoto != null) TextButton(onClick = model::removePhoto) { Text("No photo") }
+            }
+            if (ui.photoProblem) {
+                ProblemText("That photo couldn't be read. Try another one.", Modifier.padding(horizontal = 20.dp))
             }
             Group("Friends") {
                 Entry("Meet someone", "Touch phones with a friend", onMeet)

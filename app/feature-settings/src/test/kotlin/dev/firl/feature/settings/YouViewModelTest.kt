@@ -4,9 +4,11 @@ import dev.firl.domain.Change
 import dev.firl.domain.KeyPlace
 import dev.firl.domain.KeyProtection
 import dev.firl.domain.Messenger
+import dev.firl.domain.OwnProfile
 import dev.firl.domain.Person
 import dev.firl.domain.PhoneOpener
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.Photo
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
@@ -41,6 +43,7 @@ class YouViewModelTest {
         override var appearance = Appearance.SYSTEM
         override var ownName: String? = null
         override var welcomed = true
+        override var ownPhoto: ByteArray? = null
     }
 
     @Test
@@ -135,6 +138,29 @@ class YouViewModelTest {
         phone.emit(Change.ContactAdded(Person("bb", "contact-bb", false)))
         runCurrent()
         assertEquals(RecoveryStatus(RecoveryState.SetUp(1_800_000_000), canRecover = false), model.ui.value.recovery)
+    }
+
+    /** ADR 0065: a new name or photo goes to the phone at once, for the next meetings. */
+    @Test
+    fun theOwnPhotoCanBeChangedAndThePhoneIsTold() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val session = PhoneSession({ OwnProfile(settings.ownName, settings.ownPhoto?.let(::Photo)) }, { phone })
+        session.open(null)
+        val model = YouViewModel(phone, session, settings, main.dispatcher)
+        runCurrent()
+        model.photoPicked(byteArrayOf(4, 5))
+        assertEquals(listOf<Byte>(4, 5), settings.ownPhoto?.toList())
+        assertEquals(Photo(byteArrayOf(4, 5)), phone.profile?.second)
+        model.editName()
+        model.nameChanged("Sam")
+        model.saveName()
+        assertEquals("Sam" to Photo(byteArrayOf(4, 5)), phone.profile)
+        model.photoFailed()
+        assertTrue(model.ui.value.photoProblem)
+        model.removePhoto()
+        assertEquals("Sam" to null, phone.profile)
+        assertNull(model.ui.value.ownPhoto)
+        assertFalse(model.ui.value.photoProblem)
     }
 
     @Test

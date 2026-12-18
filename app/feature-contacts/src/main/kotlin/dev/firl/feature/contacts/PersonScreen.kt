@@ -45,7 +45,7 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (ui.person != null) {
-                Avatar(name)
+                Avatar(name, size = 96.dp, personId = ui.person?.id)
                 Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
                 val key = ui.person?.firstName
                 Text(

@@ -2,6 +2,7 @@ package dev.firl.feature.onboarding
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,14 +16,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
+import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.platform.PhotoPicker
 import kotlinx.coroutines.Dispatchers
 
 /**
@@ -33,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 @Composable
 fun WelcomeScreen(
     model: WelcomeViewModel,
+    photos: PhotoPicker,
     onWords: () -> Unit,
     onRecover: () -> Unit,
     onDone: () -> Unit,
@@ -51,7 +57,7 @@ fun WelcomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (ui.step) {
-                WelcomeStep.NAME -> NameStep(ui.name, model, onRecover, onLost)
+                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover, onLost)
                 WelcomeStep.WORDS -> WordsStep(onWords, model::later)
             }
         }
@@ -59,17 +65,33 @@ fun WelcomeScreen(
 }
 
 @Composable
-private fun NameStep(name: String, model: WelcomeViewModel, onRecover: () -> Unit, onLost: () -> Unit) {
+private fun NameStep(
+    ui: WelcomeState,
+    model: WelcomeViewModel,
+    photos: PhotoPicker,
+    onRecover: () -> Unit,
+    onLost: () -> Unit,
+) {
+    val pick = photos.rememberPick(model::photoPicked, model::photoFailed)
     Text(
         "firl is for people you've met in person: you add friends by touching phones.",
         style = MaterialTheme.typography.bodyLarge,
     )
     Text(
-        "What's your name? It stays on this phone: friends give you their own name for you.",
+        "What's your name? When you meet someone, their phone gets your name and photo, " +
+            "and nobody else's does. They can still call you something else.",
         style = MaterialTheme.typography.bodyLarge,
     )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Avatar(ui.name.ifBlank { "?" }, size = 72.dp, photo = ui.photo)
+        Column {
+            TextButton(onClick = pick) { Text(if (ui.photo == null) "Add a photo" else "Change photo") }
+            if (ui.photo != null) TextButton(onClick = model::removePhoto) { Text("No photo") }
+        }
+    }
+    if (ui.photoProblem) ProblemText("That photo couldn't be read. Try another one.")
     OutlinedTextField(
-        value = name,
+        value = ui.name,
         onValueChange = model::nameChanged,
         label = { Text("Your name") },
         singleLine = true,
