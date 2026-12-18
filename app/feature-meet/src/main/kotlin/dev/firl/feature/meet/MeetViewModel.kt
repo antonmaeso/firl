@@ -281,6 +281,8 @@ class MeetViewModel(
         val text = when (why) {
             TouchProblem.BROKEN -> "Too quick: touch again and hold still"
             TouchProblem.NOT_READY -> "Open “Meet someone” on the other phone too"
+            TouchProblem.TOO_FAR -> "Hold the phones closer together, back to back"
+            TouchProblem.CROWDED -> "More than one phone is close: move the others away and touch again"
         }
         state.update { it.copy(status = null, problem = text) }
     }
