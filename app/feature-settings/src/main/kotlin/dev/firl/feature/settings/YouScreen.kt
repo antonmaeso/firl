@@ -144,6 +144,15 @@ fun YouScreen(
                     Entry("Lost phone? Your friends vouch", "Meet your recovery friends with this phone", onLost)
                 }
             }
+            if (model.canShareDebugLog) {
+                Group("Help") {
+                    Entry(
+                        "Share debug log",
+                        "What firl did lately, for finding bugs. It holds no messages, names or contacts",
+                        model::shareDebugLog,
+                    )
+                }
+            }
         }
     }
     ui.editing?.let { RelayDialog(it, ui.relayProblem, model, onRestart) }
