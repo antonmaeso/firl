@@ -13,7 +13,7 @@ sequenceDiagram
     participant G as Group members (firl-rules)
     K->>K: You → Recovery friends: sign RecoveryCert(K, friends [F1, F2, F3])
     K->>G: post KeyChange::RecoveryUpdate(cert) (counts 48 h after its message)
-    K->>F: Proofs{recovery: [cert]} to every contact (C too); a known list is replaced 48 h after it arrives
+    K->>F: Proofs{recovery: [cert]} to every contact (C too), a known list is replaced 48 h after it arrives
     Note over K: K is lost
     N->>F: meet F1 by touch (MetCert N–F1)
     F->>F: People → N → "Vouch: this is the new phone of…" K (F1 in K's cert, no other phone of K in 30 days)
@@ -26,7 +26,7 @@ sequenceDiagram
     N->>F: Vouched(rotation)
     N->>D: rotation at slot(K, Fi) for each voucher, own card at slot(N)
     F->>D: rotation at slot(K, F) (daily, 30 days)
-    Note over C: K silent ≥ 3 days; ≤ 3 contacts a round, each ≤ once a day, + a random slot per lookup
+    Note over C: K silent ≥ 3 days, ≤ 3 contacts a round, each ≤ once a day, + a random slot per lookup
     C->>D: lookup slot(K, Fi) for K's friends
     D-->>C: rotations (unchecked)
     C->>C: verify: signers ⊆ friends of the cert that counted at created_at, enough of them, 48 h passed, ≤ 30 days, not before the meeting

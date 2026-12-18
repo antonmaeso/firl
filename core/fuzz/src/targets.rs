@@ -13,9 +13,9 @@ use firl_engine::sync::{
 use firl_node::meet::MeetCode;
 use firl_node::Node;
 use firl_protocol::records::{
-    Approval, ApprovalRevocation, ContactRevocation, DeviceKeys, Direct, DirectPlain, EndpointCert,
-    Envelope, GuardianCert, GuardianshipEnd, KeyChangeCancel, KeyRevocation, KeyRotation, MetCert,
-    Packet, PacketFrame, ProofSet, RecoveryCert, RemovalVote, Sealed,
+    Approval, ApprovalRevocation, Authority, ContactRevocation, DeviceKeys, Direct, DirectPlain,
+    EndpointCert, Envelope, GuardianCert, GuardianshipEnd, KeyChangeCancel, KeyRevocation,
+    KeyRotation, MetCert, Packet, PacketFrame, ProofSet, RecoveryCert, RemovalVote, Sealed,
 };
 use firl_protocol::{
     decode_canonical, encode, from_frame, read_header, to_frame, ProtocolVersion, Record,
@@ -123,6 +123,19 @@ pub fn packet(data: &[u8]) {
             let _ = device_keys.verify();
             let _ = cert.verify();
         }
+        Packet::LostCert(c) => drop(c.verify()),
+        Packet::VouchAsk(body) => drop(body.signing_bytes()),
+        Packet::Vouch { body, sig } => {
+            // As `firl-node`'s `on_vouch`: the signer must be one of the
+            // friends named in the body.
+            let bytes = body.signing_bytes();
+            if let Authority::Friends(ks) = &body.authority {
+                for k in ks {
+                    let _ = firl_crypto::verify(k, &bytes, &sig);
+                }
+            }
+        }
+        Packet::Vouched(r) => drop(r.verify()),
         Packet::Direct(_)
         | Packet::Reply { .. }
         | Packet::Poke { .. }
