@@ -45,7 +45,7 @@ class HardwareVariantTest {
         assertEquals("https://other.example.org", session.relayFor("https://other.example.org"))
     }
 
-    /** 🔒 The build's relay, if any, is an https address (checked by the build too): never a test relay. */
+    /** 🔒 The build's relay, if any, is an https address (checked by the build too), never plain http. */
     @Test
     fun theBuildsRelayIsHttpsOrNone() {
         val relay = BuildConfig.DEFAULT_RELAY

@@ -44,6 +44,13 @@ jobs:
       - run: scripts/build-android.sh
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      # The version is typed by whoever runs this: only digits and dots get
+      # through, and it reaches scripts as an environment variable only.
+      - name: Version
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          [[ "$VERSION_NAME" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]] || { echo "::error::version_name must look like 0.1.1"; exit 1; }
       # The key only exists in this job's temporary folder, and only while
       # it runs.
       - name: Release key
@@ -75,9 +82,12 @@ jobs:
       # debug key.
       - run: scripts/check-release-apk.sh --release-cert "${{ vars.FIRL_RELEASE_CERT_SHA256 }}" app/app/build/outputs/apk/hardware/release/*.apk app/app/build/outputs/apk/dev/debug/*.apk
       - name: Name the APK
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          RUN: ${{ github.run_number }}
         run: |
           mkdir out
-          cp app/app/build/outputs/apk/hardware/release/*.apk "out/firl-${{ inputs.version_name }}-${{ github.run_number }}.apk"
+          cp app/app/build/outputs/apk/hardware/release/*.apk "out/firl-$VERSION_NAME-$RUN.apk"
           sha256sum out/*.apk | tee out/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
