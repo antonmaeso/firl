@@ -3,7 +3,9 @@ package dev.firl.app
 import dev.firl.domain.Announcer
 import dev.firl.domain.DebugLog
 import dev.firl.domain.Messenger
+import dev.firl.domain.OwnProfile
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.Photo
 import dev.firl.feature.chat.ChatViewModel
 import dev.firl.feature.chat.ChatsViewModel
 import dev.firl.feature.contacts.PeopleViewModel
@@ -20,11 +22,13 @@ import dev.firl.platform.AppFolder
 import dev.firl.platform.KeyUnlock
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
+import dev.firl.platform.PhotoPicker
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
 import dev.firl.platform.TextSharer
 import dev.firl.platform.android.AndroidTextSharer
 import dev.firl.platform.android.AndroidNotifier
+import dev.firl.platform.android.AndroidPhotoPicker
 import dev.firl.platform.android.FilesFolder
 import dev.firl.platform.android.NfcTouch
 import dev.firl.platform.android.PrefsSettings
@@ -40,6 +44,7 @@ val appModule = module {
     single<AppFolder> { FilesFolder(androidContext()) }
     single<QrScanner> { ZxingQrScanner() }
     single<PhoneTouch> { NfcTouch() }
+    single<PhotoPicker> { AndroidPhotoPicker() }
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.
     single { UnlockState() }
@@ -47,12 +52,16 @@ val appModule = module {
     // What happened, for the person to share (ADR 0081: no content).
     single { debugLogFor(androidContext()) }
     single<TextSharer> { AndroidTextSharer(androidContext()) }
-    single { PhoneSession(NotedOpener(get(), get<DebugLog>())) }
+    // The owner's name and photo go to the phone when it opens (ADR 0065).
+    single {
+        val settings = get<Settings>()
+        PhoneSession({ OwnProfile(settings.ownName, settings.ownPhoto?.let(::Photo)) }, NotedOpener(get(), get<DebugLog>()))
+    }
     single { Announcer(get()) }
     // Screens after set-up only: the phone is open by then.
     factory<Messenger> { UnlockingMessenger(get<PhoneSession>().require(), get()) }
     viewModel { SetupViewModel(get(), get()) }
-    viewModel { WelcomeViewModel(get()) }
+    viewModel { WelcomeViewModel(get(), get<PhoneSession>()::profileChanged) }
     viewModel { WordsViewModel(get()) }
     viewModel { RecoverViewModel(get()) }
     viewModel { ChatsViewModel(get(), { get<Settings>().ownName }) }

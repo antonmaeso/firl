@@ -8,7 +8,7 @@
 The You tab (roadmap 3.2, screen 8). Notifications and deleting the identity come later in Phase 3.
 
 ## Responsibilities
-- `YouScreen` + `YouViewModel`: the name given at the welcome (kept on this phone only, can be changed; the name others see is shown with it), how many people were met, **Security → Your key** (where the identity key lives and whether its attestation passes the release check, or why not; ADR 0060), and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts. **Help → Share debug log** (only when the app gives a `DebugLog` and a `TextSharer`, ADR 0081) offers the log to an app the person picks; a changed relay is noted there (without its address).
+- `YouScreen` + `YouViewModel`: the name and photo given at the welcome (can be changed; sent to each person met from then on, ADR 0065), how many people were met, **Security → Your key** (where the identity key lives and whether its attestation passes the release check, or why not; ADR 0060), and the relay, which can be changed (empty: the build's own, ADR 0040); reads again on every change. **Look**: System (default), Light or Dark, saved at once and kept across restarts. **Help → Share debug log** (only when the app gives a `DebugLog` and a `TextSharer`, ADR 0081) offers the log to an app the person picks; a changed relay is noted there (without its address).
 - **Recovery** (ADR 0062): set up the words if not yet; once set up, that they can't be shown again (firl doesn't keep them), and **Make new words** while nobody has met this phone; while recovering, since when and how many friends found it, and **Type your words again** if needed; **Lost phone? Recover** on a phone nobody knows (else it says to use a new phone); a warning when there is no directory.
 
 **Not responsible for:**
@@ -16,13 +16,13 @@ The You tab (roadmap 3.2, screen 8). Notifications and deleting the identity com
 - Meeting, the list of people, moving between screens (`:app`).
 
 ## Public API
-`YouScreen(model, onMeet, onPeople, onRestart, onRecoveryWords, onRecover)`, `YouViewModel(messenger, session, settings, io, debugLog, sharer)` (`shareDebugLog`, `canShareDebugLog`, `chooseAppearance(choice)`, `editName`, `nameChanged`, `saveName`, `keepName`), `YouState` (with `ownName`, `recovery`).
+`YouScreen(model, photos, onMeet, onPeople, onRestart, onRecoveryWords, onRecover)`, `YouViewModel(messenger, session, settings)` (`chooseAppearance(choice)`, `editName`, `nameChanged`, `saveName`, `keepName`, `photoPicked`, `photoFailed`, `removePhoto`), `YouState` (with `ownName`, `ownPhoto`, `recovery`). **Help → Share debug log** (only when the app gives a `DebugLog` and a `TextSharer`, ADR 0081) offers the log to an app the person picks; a changed relay is noted there (without its address).
 
 ## Commands / events
 Query: `Messenger.recovery()`. Commands: none in the core (the name and relay are settings). Listens to every `Change`.
 
 ## Ports
-- **Uses:** `Messenger`, `PhoneSession` (`:domain`), `Settings` (`:platform-api`).
+- **Uses:** `Messenger`, `PhoneSession` (`:domain`; `profileChanged`), `Settings`, `PhotoPicker` (`:platform-api`).
 - **Implements:** none.
 
 ## Depends on / used by

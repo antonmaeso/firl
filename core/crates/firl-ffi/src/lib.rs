@@ -207,8 +207,8 @@ pub struct Person {
     /// secret: the same on every phone.
     pub id: String,
     /// The name this phone shows for them: chosen here
-    /// ([`FirlNode::rename_contact`]) or made from their key. Never sent to
-    /// anyone.
+    /// ([`FirlNode::rename_contact`]), the one they sent when you met (ADR
+    /// 0065), or made from their key. Never sent to anyone.
     pub name: String,
     /// Is it this phone's owner?
     pub is_me: bool,
@@ -430,8 +430,13 @@ pub enum MeetingState {
 pub struct Meeting {
     /// Changes with every touch (to tell meetings apart).
     pub id: u64,
-    /// The other person (their name on this phone, or one from their key).
+    /// The other person: their name on this phone, else the one they sent
+    /// (ADR 0065), else one from their key.
     pub person: Person,
+    /// The photo they sent, a JPEG of at most 32 KiB; empty if none. Only
+    /// its size and first and last bytes are checked: decode it with the
+    /// platform's image decoder, bounded.
+    pub photo: Vec<u8>,
     /// The emoji to compare, in order (4).
     pub emoji: Vec<Emoji>,
     /// How far it is.
@@ -512,12 +517,11 @@ pub fn check_recovery_words(words: String) -> WordsCheck {
 fn meeting(node: &Node, v: MeetingView) -> Meeting {
     use firl_node::meeting::MeetingState as S;
     let mut person = person(node, &v.who);
-    if node.name_of(v.who).is_none() {
-        person.name = v.name;
-    }
+    person.name = v.name;
     Meeting {
         id: v.id,
         person,
+        photo: v.photo,
         emoji: firl_node::meeting::emoji::show(&v.emoji)
             .iter()
             .map(|(symbol, name)| Emoji {
@@ -999,6 +1003,36 @@ impl FirlNode {
     pub fn rename_contact(&self, contact_id: String, name: String) -> Result<String, FirlError> {
         let contact = self.contact(&contact_id)?;
         Ok(self.phone.node().rename(contact, &name)?)
+    }
+
+    /// The photo a contact sent when you last met (ADR 0065): a JPEG of at
+    /// most 32 KiB, or none. Read it again after [`Event::ContactAdded`]
+    /// and [`Event::MetAgain`].
+    ///
+    /// Query, in memory, on the caller's thread. Errors: `NotFound` (not a
+    /// contact).
+    pub fn photo(&self, contact_id: String) -> Result<Option<Vec<u8>>, FirlError> {
+        let contact = self.contact(&contact_id)?;
+        Ok(self.phone.node().photo_of(contact).map(<[u8]>::to_vec))
+    }
+
+    /// The owner's name and photo, sent to the other person at every
+    /// meeting from now on (ADR 0065): they're what the other screen shows
+    /// next to the emoji, and the new contact's name there. Blank `name`
+    /// sends none; `photo` is a JPEG of at most 32 KiB, or empty. Kept in
+    /// memory only: set them each time the phone opens, and when they
+    /// change.
+    ///
+    /// Local command, in memory, on the caller's thread. Errors:
+    /// `NotAllowed` (the photo is larger than 32 KiB or not a JPEG).
+    pub fn set_profile(&self, name: String, photo: Vec<u8>) -> Result<(), FirlError> {
+        self.phone
+            .node()
+            .set_profile(&name, photo)
+            .map_err(|e| match e {
+                NodeError::Meet(why) => FirlError::NotAllowed { reason: why.into() },
+                other => other.into(),
+            })
     }
 
     /// Removes a contact and leaves every chat shared with them (ADR 0005).

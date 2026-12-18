@@ -35,8 +35,12 @@ data class YouState(
     val relayProblem: String? = null,
     /** Light, dark, or as the phone is set. */
     val appearance: Appearance = Appearance.SYSTEM,
-    /** The name given at the welcome, kept on this phone only; null if none. */
+    /** The name given at the welcome; sent to each person met (ADR 0065). Null if none. */
     val ownName: String? = null,
+    /** The owner's photo (a small JPEG), sent with the name; null if none. */
+    val ownPhoto: ByteArray? = null,
+    /** A chosen photo couldn't be read. */
+    val photoProblem: Boolean = false,
     /** Recovery on this phone; null until read. */
     val recovery: RecoveryStatus? = null,
     /** The name field while it's being changed. */
@@ -88,6 +92,7 @@ class YouViewModel(
                 relay = chosen ?: session.defaultRelay,
                 relayIsDefault = chosen == null,
                 ownName = settings.ownName,
+                ownPhoto = settings.ownPhoto,
                 recovery = recovery,
                 problem = null,
             )
@@ -108,11 +113,29 @@ class YouViewModel(
     /** The name field changed. */
     fun nameChanged(text: String) = state.update { it.copy(editingName = text.take(MAX_NAME)) }
 
-    /** Keeps the typed name (blank: none). It stays on this phone. */
+    /** Keeps the typed name (blank: none): meetings from now on send it. */
     fun saveName() {
         val name = state.value.editingName?.trim()?.ifEmpty { null }
         settings.ownName = name
+        session.profileChanged()
         state.update { it.copy(ownName = name, editingName = null) }
+    }
+
+    /** A photo was chosen (already made small): meetings from now on send it. */
+    fun photoPicked(jpeg: ByteArray) {
+        settings.ownPhoto = jpeg
+        session.profileChanged()
+        state.update { it.copy(ownPhoto = jpeg, photoProblem = false) }
+    }
+
+    /** The chosen photo couldn't be read. */
+    fun photoFailed() = state.update { it.copy(photoProblem = true) }
+
+    /** No photo: meetings from now on send none. */
+    fun removePhoto() {
+        settings.ownPhoto = null
+        session.profileChanged()
+        state.update { it.copy(ownPhoto = null, photoProblem = false) }
     }
 
     /** Leaves the name as it is. */
