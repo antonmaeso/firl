@@ -51,7 +51,7 @@ pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
 pub use node::{
     ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS,
-    MAX_MESSAGE_CHARS,
+    MAX_MESSAGE_CHARS, MAX_MESSAGE_WORDS,
 };
 pub use persist::LoadError;
 pub use recovery::{check_recovery_words, WordsCheck};
