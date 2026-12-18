@@ -221,7 +221,7 @@ both who is online, and Bob picks it up when he comes back.
   are short text, so a few MB is enough, set in the app):
   - **only text is held**: messages, acks and key shares; no photos or
     files. A message is at most **150 words** (and 1,500 characters; the
-    user, 2026-12-18), so it fits a 1 or 4 KB padding size;
+    user, 2026-12-18), so it usually fits the 1 or 4 KB padding size;
   - **the holder sets the total in Settings** (default 5 MB, from 1 to
     50 MB); each friend gets at most 1 MB of it (about 1,000 short texts);
   - one sender (or go-between) may use at most half of a friend's slot, so
