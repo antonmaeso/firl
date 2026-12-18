@@ -127,6 +127,14 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T16 | After T15: B renames A to "Mum"; A changes her photo; meet again | B still calls her "Mum", with the **new** photo. A's new name only shows on B after a meeting (K147) |
 | T17 🔒 | A picks a large photo (a panorama, or one from the camera with location on); then meet B | A sees a square cut from the middle; B shows the same square. The photo is made anew on A (256 × 256), so no place or camera details are sent |
 | T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
+| T20 | Two phones with NFC off (or without NFC), both on **Meet someone**; hold them 30 cm apart and keep still | Both say "Hold the phones together" and "Bluetooth is on"; the next step asks "Is this contact-…?" on both; the same 4 emoji. Note how many seconds it took (ADR 0068) |
+| T21 🔒 | Like T20, with the phones across the room (about 3 m) | Neither asks; the screen says "Hold the phones closer together, back to back" (or nothing); nobody is added |
+| T22 🔒 | Like T20, with three phones (A, B, C) held together | Nobody asks; A says "More than one phone is close…" (or nothing); nobody is added |
+| T23 🔒 | Like T20; on B, when the emoji show, **Not them** (or leave A's screen first) | "… said it isn't you, or the emoji differed. Nothing was kept." on the other phone; nobody is added |
+| T24 | Turn Bluetooth off on A, then on, without closing firl | A says "Bluetooth is off", then "Hold the phones together"; a touch works again |
+| T25 | First run on a phone with NFC off: refuse the Bluetooth permission, then tap **Start touch** and allow it | "Allow Bluetooth" first; after allowing, the phones can meet |
+| T26 | Leave **Meet someone** on A during a Bluetooth meeting; open it again | Nothing is shown as met; A's Bluetooth stops (the phone doesn't stay advertising in the background) |
+| T27 | Meet by Bluetooth (T20), then by NFC on a phone with NFC (T1), in the same session | Both meetings work; the second uses NFC and says so ("NFC is on") |
 
 ## Hardware keys (roadmap 3.1, ADR 0060)
 Only a real phone can show these: StrongBox or not, the unlock prompt, a

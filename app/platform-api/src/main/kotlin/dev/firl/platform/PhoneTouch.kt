@@ -2,8 +2,11 @@ package dev.firl.platform
 
 import androidx.compose.runtime.Composable
 
-/** Swaps a few hundred bytes with a phone held against this one (NFC, ADR 0037). */
+/** Swaps a few hundred bytes with a phone held against this one (NFC, ADR 0037; or Bluetooth, [NearbyTouch]). */
 interface PhoneTouch {
+    /** Whether the touch goes over Bluetooth (no NFC here), so the screen can say so (ADR 0068). */
+    val byBluetooth: Boolean get() = false
+
     /**
      * While the calling screen is shown, gives [mine] to a phone that touches
      * this one and [onTheirs] what it gave. Nothing is offered or accepted
@@ -24,8 +27,22 @@ interface PhoneTouch {
     ): TouchState
 }
 
+/**
+ * The same swap over Bluetooth LE, with phones held together (ADR 0068): for
+ * phones without NFC, and later iPhones. Only phones that are close are
+ * met, but Bluetooth can't prove who is at the other end: the emoji can.
+ */
+interface NearbyTouch : PhoneTouch
+
 /** Can this phone be touched now? */
-enum class TouchState { READY, SWITCHED_OFF, MISSING }
+enum class TouchState {
+    READY,
+    SWITCHED_OFF,
+    MISSING,
+
+    /** The person hasn't allowed it yet (Bluetooth permissions): a new attempt asks again. */
+    NEEDS_PERMISSION,
+}
 
 /** Why a touch gave nothing. */
 enum class TouchProblem {
@@ -34,4 +51,10 @@ enum class TouchProblem {
 
     /** The other phone isn't showing the same screen, or isn't firl. */
     NOT_READY,
+
+    /** Bluetooth: a firl phone is in range, but not held close enough. */
+    TOO_FAR,
+
+    /** Bluetooth: more than one firl phone is close, so it can't tell which to meet. */
+    CROWDED,
 }

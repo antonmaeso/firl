@@ -78,7 +78,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
                 model, scanner, onDone,
                 onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
             )
-            else -> Touch(ui, touch, model::startTouch, onCodes = { codes = true }.takeIf { ui.byCode }, onDone)
+            else -> Touch(ui, touch, phoneTouch.byBluetooth, model::startTouch, onCodes = { codes = true }.takeIf { ui.byCode }, onDone)
         }
     }
 }
@@ -87,6 +87,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
 internal fun Touch(
     ui: MeetState,
     touch: TouchState,
+    byBluetooth: Boolean,
     onStart: () -> Unit,
     onCodes: (() -> Unit)?,
     onDone: () -> Unit,
@@ -94,10 +95,17 @@ internal fun Touch(
     ui.step,
     content = {
         TouchPicture(Modifier.fillMaxWidth().height(210.dp))
-        if (touch == TouchState.READY) {
+        if (touch == TouchState.READY && byBluetooth) {
+            Title("Hold the phones together")
+            Explain("No NFC here, so firl uses Bluetooth: both open Meet someone, hold the phones close and keep still until both phones ask. Bluetooth can't tell who is there, so compare all four emoji before you confirm.")
+            StatusChip("Bluetooth is on", FirlIcons.Touch)
+        } else if (touch == TouchState.READY) {
             Title("Touch phones to meet")
             Explain("Both open Meet someone. Hold the phones back to back and keep still until both phones ask.")
             StatusChip("NFC is on", FirlIcons.Touch)
+        } else if (touch == TouchState.NEEDS_PERMISSION) {
+            Title("Allow Bluetooth")
+            Explain("firl needs Bluetooth to meet here. Allow it when Android asks, then tap Start touch.")
         } else if (touch == TouchState.MISSING) {
             // Only in release builds: dev builds show the codes instead.
             Title("This phone has no NFC")
@@ -118,7 +126,7 @@ internal fun Touch(
         )
         // NFC already listens while this screen is shown: this starts it again
         // by hand, e.g. when a touch did nothing.
-        if (touch == TouchState.READY) WideButton("Start touch", onStart, icon = FirlIcons.Touch)
+        if (touch == TouchState.READY || touch == TouchState.NEEDS_PERMISSION) WideButton("Start touch", onStart, icon = FirlIcons.Touch)
         WideOutlinedButton("Done", onDone)
         // Dev builds only (ADR 0070): release builds meet by touch alone.
         if (onCodes != null) {

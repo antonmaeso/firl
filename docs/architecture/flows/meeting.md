@@ -36,8 +36,9 @@ sequenceDiagram
 ```
 
 ## Steps
-1. While **Meet someone** is open, `:platform-android` (`NfcTouch`, port
-   `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
+1. While **Meet someone** is open, `:platform-android` (`CarrierTouch`: NFC
+   (`NfcTouch`) where the phone has it, else Bluetooth held close (`BleTouch`,
+   ADR 0068); both are the port `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
    (`Messenger.touchOffer` → `Node::touch_offer`: fresh one-time keys; refused
    while emoji are being compared) and hands over the other's.
 2. `Messenger.touched` → `Driver::touched` → `Node::touched`: the phone with

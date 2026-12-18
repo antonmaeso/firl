@@ -30,7 +30,7 @@ import dev.firl.platform.android.AndroidTextSharer
 import dev.firl.platform.android.AndroidNotifier
 import dev.firl.platform.android.AndroidPhotoPicker
 import dev.firl.platform.android.FilesFolder
-import dev.firl.platform.android.NfcTouch
+import dev.firl.platform.android.CarrierTouch
 import dev.firl.platform.android.PrefsSettings
 import dev.firl.platform.android.UnlockState
 import dev.firl.platform.android.ZxingQrScanner
@@ -43,7 +43,8 @@ val appModule = module {
     single<Settings> { PrefsSettings(androidContext()) }
     single<AppFolder> { FilesFolder(androidContext()) }
     single<QrScanner> { ZxingQrScanner() }
-    single<PhoneTouch> { NfcTouch() }
+    // NFC where the phone has it, else Bluetooth held close (ADR 0068).
+    single<PhoneTouch> { CarrierTouch(androidContext()) }
     single<PhotoPicker> { AndroidPhotoPicker() }
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.

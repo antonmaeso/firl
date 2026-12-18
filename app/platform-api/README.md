@@ -9,7 +9,8 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 
 ## Responsibilities
 - `QrScanner`: open the camera and get a code back.
-- `PhoneTouch`: swap a few hundred bytes with a phone held against this one.
+- `PhoneTouch`: swap a few hundred bytes with a phone held against this one (NFC).
+- `NearbyTouch`: the same swap over Bluetooth LE with phones held close together, where there is no NFC (ADR 0068).
 - `PhotoPicker`: the owner picks their photo; it comes back as a small square JPEG (ADR 0065).
 - `Settings`: the relay address, light/dark/system (`Appearance`), the owner's own name and photo (sent only to each person met, ADR 0065) and whether the welcome was done.
 - `Notifier`: tells the person about messages while they look elsewhere.
@@ -25,7 +26,8 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
-- `PhoneTouch.rememberTouch(attempt, mine, onTheirs, onProblem)` (composable) gives a `TouchState`; a new `attempt` starts listening again from scratch; `TouchProblem`.
+- `PhoneTouch.rememberTouch(attempt, mine, onTheirs, onProblem)` (composable) gives a `TouchState` (`READY`, `SWITCHED_OFF`, `MISSING`, `NEEDS_PERMISSION`); a new `attempt` starts listening again from scratch (and asks again for a permission refused); `TouchProblem` (`BROKEN`, `NOT_READY`, and over Bluetooth `TOO_FAR`, `CROWDED`).
+- `NearbyTouch`: a `PhoneTouch` (ADR 0068).
 - `PhotoPicker.rememberPick(onPhoto, onProblem)` (composable).
 - `Settings.relayUrl`, `Settings.appearance`, `Settings.ownName`, `Settings.ownPhoto`, `Settings.welcomed`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).
 - `Notifier.show(chatId, title, text)`, `clear(chatId)`.
@@ -58,4 +60,4 @@ None.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `app-restart.md`.
-- ADRs: 0033, 0035, 0036, 0037, 0041, 0060, 0081.
+- ADRs: 0033, 0035, 0036, 0037, 0041, 0060, 0068, 0081.
