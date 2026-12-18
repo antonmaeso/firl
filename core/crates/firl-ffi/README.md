@@ -44,6 +44,7 @@ threads to the end, even if the coroutine is cancelled).
 | `renameContact(contactId, name)` → kept name | C | `NotFound`, `Failed` | all |
 | `removeContact(contactId)` (ADR 0005, 0039) | C | `NotFound`, `NotAllowed`, `Failed` | all |
 | `chats()` (waiting chats too, ids `waiting-N`, ADR 0064) | Q | none (see K62) | all |
+| `clockBehindSecs()` → `ULong?` (K120: this phone's clock seems behind; others' messages wait) | Q | none | all |
 | `messages(chatId)` | Q | `NotFound`, `Failed` | all |
 | `notes(chatId)` | Q | `NotFound`, `Failed` | all |
 | `markRead(chatId)` | C | `NotFound`, `Failed` | all |

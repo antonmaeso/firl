@@ -206,4 +206,23 @@ class ChatViewModelsTest {
         model.draftChanged("a".repeat(MAX_MESSAGE_LENGTH + 5))
         assertEquals(MAX_MESSAGE_LENGTH, model.ui.value.draft.length)
     }
+
+    /** K120: the list says when the clock is behind, and why messages wait. */
+    @Test
+    fun aClockBehindIsShown() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = ChatsViewModel(phone, io = main.dispatcher)
+        runCurrent()
+        assertEquals(null, model.ui.value.clockBehindMinutes)
+        phone.clockBehind = 3_601
+        model.refresh()
+        runCurrent()
+        assertEquals(61, model.ui.value.clockBehindMinutes)
+        assertEquals(
+            "This phone's clock seems 61 minutes behind, so new messages wait until it's right. " +
+                "Turn on automatic date and time in the phone's settings.",
+            clockBehindText(61),
+        )
+        assertTrue(clockBehindText(180).contains("3 hours"))
+    }
 }
