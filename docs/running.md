@@ -598,6 +598,19 @@ firl itself writes nothing there (ADR 0070). Its own debug log (no
 messages, names or contacts, ADR 0081) is under **You** → **Help** → **Share
 debug log**: friends can send it to you that way when something goes wrong.
 
+## 6. Three Amigos recovery in one command (ADR 0063)
+
+```bash
+scripts/three-amigos.sh            # no phone: in-memory phones, then six phones over real connections and a local DHT
+scripts/three-amigos.sh --phone    # the main test phone, with terminal phones as the three friends (DELETES firl dev's data on it)
+```
+
+```bash
+scripts/three-amigos.sh --phone --one   # the same with ONE friend: "Friends needed to vouch" set to 1
+```
+
+Days pass in seconds: every phone's clock moves on together (dev builds: **You** > **Move the clock on**; the CLI's `later <hours>`); a move still counts only 48 hours after it is made. Dev builds can lower how many friends must vouch to 1 or 2 (**You** > **Friends needed to vouch**; the CLI's `needed <n>`; ADR 0066), every phone in a test the same; release builds always need a majority of the chosen friends, at least 3. Other friends can be terminal phones (`firl`: `friends`, `vouch`, `lost`, `vouchers`, `ask`, `later`, `needed`).
+
 ## Troubleshooting
 
 | Symptom | Fix |

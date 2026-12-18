@@ -14,6 +14,8 @@ The You tab (roadmap 3.2, screen 8). Notifications and deleting the identity com
 **Not responsible for:**
 - Opening the phone with the relay (`:feature-onboarding`), restarting the app (`:app`).
 - Meeting, the list of people, moving between screens (`:app`).
+- You → Recovery: "Recovery friends" (who, or none yet), "Lost phone? Your friends vouch" / "Your friends are vouching" (ADR 0063). Dev builds: "Move the clock on" (a day per tap, for trying Three Amigos recovery; `Messenger.devClock`).
+- Dev builds: "Friends needed to vouch" (3 → 2 → 1, ADR 0066; `YouViewModel.nextVouchesNeeded`, tested in `theDevVouchCountGoesDownThenBackTo3`, 🔒 `aReleaseBuildCantLowerTheVouchCount`).
 
 ## Public API
 `YouScreen(model, photos, onMeet, onPeople, onRestart, onRecoveryWords, onRecover)`, `YouViewModel(messenger, session, settings)` (`chooseAppearance(choice)`, `editName`, `nameChanged`, `saveName`, `keepName`, `photoPicked`, `photoFailed`, `removePhoto`), `YouState` (with `ownName`, `ownPhoto`, `recovery`). **Help → Share debug log** (only when the app gives a `DebugLog` and a `TextSharer`, ADR 0081) offers the log to an app the person picks; a changed relay is noted there (without its address).
@@ -42,7 +44,8 @@ Errors are shown with `forPeople()`; what was read before stays.
 ## Testing
 - `src/test`: `YouViewModelTest` against `FakeMessenger` (`:testing`).
 - Run: `cd app && ./gradlew :feature-settings:test`.
+- `YouViewModelTest`: the dev clock moves a day at a time; 🔒 a release build has none; the recovery friends are shown.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `onboarding.md`, `recovery-qr.md`.
-- ADRs: 0033, 0036, 0040, 0060, 0062, 0081.
+- ADRs: 0033, 0036, 0040, 0060, 0062, 0063, 0066, 0081.

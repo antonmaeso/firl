@@ -48,6 +48,14 @@ data class YouState(
     val problem: String? = null,
     /** Where this phone's key lives and whether its attestation passes (ADR 0060). */
     val key: String? = null,
+    /** The recovery friends chosen (Three Amigos, ADR 0063). */
+    val friends: List<String> = emptyList(),
+    /** A Three Amigos recovery is under way on this phone. */
+    val lostPhone: Boolean = false,
+    /** Dev builds: how many hours the clock was moved on; null in release builds. */
+    val clockAheadHours: Int? = null,
+    /** Dev builds: how many friends must vouch (ADR 0066); null in release builds. */
+    val vouchesNeeded: Int? = null,
 )
 
 /**
@@ -85,6 +93,8 @@ class YouViewModel(
                 Triple(messenger.me().firstName, messenger.contacts().size, settings.relayUrl?.ifEmpty { null })
             }
             val recovery = withContext(io) { messenger.recovery() }
+            val friends = withContext(io) { messenger.recoveryFriends().map { it.name } }
+            val lostPhone = withContext(io) { messenger.lostPhone() != null }
             state.value.copy(
                 key = messenger.keyProtection().forPeople(),
                 name = name,
@@ -94,11 +104,36 @@ class YouViewModel(
                 ownName = settings.ownName,
                 ownPhoto = settings.ownPhoto,
                 recovery = recovery,
+                friends = friends,
+                lostPhone = lostPhone,
+                clockAheadHours = messenger.devClock?.aheadHours(),
+                vouchesNeeded = messenger.devClock?.vouchesNeeded(),
                 problem = null,
             )
         } catch (e: Exception) {
             state.value.copy(problem = e.forPeople())
         }
+    }
+
+    /**
+     * Dev builds: moves the clock on a day (ADR 0063 part 8). Every phone in
+     * a test must be moved on together.
+     */
+    fun moveClockOn() {
+        val clock = messenger.devClock ?: return
+        clock.moveOn(HOURS_A_DAY)
+        state.update { it.copy(clockAheadHours = clock.aheadHours()) }
+    }
+
+    /**
+     * Dev builds: how many friends must vouch, 3 → 2 → 1 → 3 (ADR 0066).
+     * Every phone in a test must use the same number.
+     */
+    fun nextVouchesNeeded() {
+        val clock = messenger.devClock ?: return
+        val now = clock.vouchesNeeded()
+        clock.setVouchesNeeded(if (now <= 1) 3 else now - 1)
+        state.update { it.copy(vouchesNeeded = clock.vouchesNeeded()) }
     }
 
     /** Keeps [choice] as how the app looks; the theme follows at once. */
@@ -177,5 +212,8 @@ class YouViewModel(
     private companion object {
         /** As long as the core keeps names (`firl_node::MAX_NAME_CHARS`). */
         const val MAX_NAME = 40
+
+        /** What one tap on "Move the clock on" adds. */
+        const val HOURS_A_DAY = 24
     }
 }

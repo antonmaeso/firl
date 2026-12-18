@@ -62,6 +62,8 @@ pub enum Reject {
     /// Dated before something it had seen, or carries a vote dated after
     /// itself (ADR 0027).
     Backdated,
+    /// A recovery cert no newer than the group's (ADR 0063).
+    StaleRecoveryCert,
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
     /// Written under a protocol version this phone can't handle.
@@ -95,6 +97,7 @@ impl From<firl_rules::Reject> for Reject {
             R::NotYetEffective => Reject::NotYetEffective,
             R::Cancelled => Reject::Cancelled,
             R::Backdated => Reject::Backdated,
+            R::StaleRecoveryCert => Reject::StaleRecoveryCert,
         }
     }
 }

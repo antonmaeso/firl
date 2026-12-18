@@ -10,11 +10,12 @@ pub struct ProtocolVersion(pub u16);
 
 impl ProtocolVersion {
     /// The version this build writes.
-    pub const CURRENT: ProtocolVersion = ProtocolVersion(1);
+    pub const CURRENT: ProtocolVersion = ProtocolVersion(2);
 
     /// The oldest version this build still reads. Apps support the current
     /// version and the previous one, so a breaking change takes two releases.
-    /// Version 1 is the first, so for now this equals [`Self::CURRENT`].
+    /// Version 2 (ADR 0063) adds `KeyChange::RecoveryUpdate`; version 1
+    /// records are still read.
     pub const OLDEST_SUPPORTED: ProtocolVersion = ProtocolVersion(1);
 
     /// Can this build read and check records of this version?

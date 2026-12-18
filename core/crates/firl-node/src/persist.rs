@@ -17,6 +17,9 @@
 //! | `wake` | identity key | the sealed token a contact gave to wake them |
 //! | `me` | `recovery` / `moves` / `recovering` | own recovery cert (frame), own moves, when a recovery began (ADR 0047) |
 //! | `contact_recovery` | identity key | a contact's recovery cert (frame) |
+//! | `contact_recovery_next` | identity key | a contact's newer recovery cert (frame) and when it arrived: counts 48 h later (ADR 0063) |
+//! | `me` | `amigos` | Three Amigos recovery: rotations signed and to publish, a recovery under way, when contacts were last heard from and looked up (ADR 0063) |
+//! | `me` | `cert_owed` | contacts not yet handed this phone's latest recovery cert (ADR 0063) |
 //! | `contact_moves` | identity key | a contact's moves from old keys |
 //! | `waiting` | identity key | someone who handed over this phone's old key, until their card is found |
 //! | `waiting_chats` | number (big-endian) | a [`WaitingChat`]: a chat to make once a member's phone answers (ADR 0064) |
@@ -75,6 +78,12 @@ pub(crate) struct Changes {
     pub recovery: bool,
     /// Contacts whose recovery cert or moves changed.
     pub contact_recovery: BTreeSet<PublicKey>,
+    /// Contacts' newer recovery certs added or settled (ADR 0063).
+    pub contact_recovery_next: BTreeSet<PublicKey>,
+    /// The contacts still owed this phone's recovery cert changed.
+    pub cert_owed: bool,
+    /// Three Amigos recovery state changed (ADR 0063).
+    pub amigos: bool,
     /// Hand-overs added or completed.
     pub waiting: BTreeSet<PublicKey>,
     /// Waiting chats added, changed or gone (ADR 0064).
@@ -323,6 +332,19 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
             b = b.put("me", *b"recovering", t.to_be_bytes().to_vec());
         }
     }
+    for id in &changes.contact_recovery_next {
+        let key = id.as_bytes().to_vec();
+        b = match node.contact_recovery_next.get(id) {
+            Some((c, seen)) => b.put("contact_recovery_next", key, encode(&(to_frame(c), *seen))),
+            None => b.delete("contact_recovery_next", key),
+        };
+    }
+    if changes.amigos {
+        b = b.put("me", *b"amigos", encode(&node.amigos));
+    }
+    if changes.cert_owed {
+        b = b.put("me", *b"cert_owed", encode(&node.cert_owed));
+    }
     for id in &changes.contact_recovery {
         let key = id.as_bytes().to_vec();
         b = match node.contact_recovery.get(id) {
@@ -473,6 +495,22 @@ pub(crate) fn load(
             from_frame(&v).map_err(|_| LoadError::Damaged("contact recovery cert"))?;
         contact_recovery.insert(key_of(&k)?, c);
     }
+    let mut contact_recovery_next = BTreeMap::new();
+    for (k, v) in store.scan("contact_recovery_next", b"")? {
+        let (frame, seen): (Vec<u8>, u64) =
+            decode_canonical(&v).map_err(|_| LoadError::Damaged("contact recovery cert"))?;
+        let c: RecoveryCert =
+            from_frame(&frame).map_err(|_| LoadError::Damaged("contact recovery cert"))?;
+        contact_recovery_next.insert(key_of(&k)?, (c, seen));
+    }
+    let cert_owed: BTreeSet<PublicKey> = match store.get("me", b"cert_owed")? {
+        Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("cert owed"))?,
+        None => BTreeSet::new(),
+    };
+    let amigos: crate::vouch::Amigos = match store.get("me", b"amigos")? {
+        Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("three amigos"))?,
+        None => crate::vouch::Amigos::default(),
+    };
     let mut contact_moves = BTreeMap::new();
     for (k, v) in store.scan("contact_moves", b"")? {
         let m: Vec<CarriedMove> =
@@ -550,6 +588,11 @@ pub(crate) fn load(
         recovering_since,
         recovery_secret: None,
         contact_recovery,
+        contact_recovery_next,
+        cert_owed,
+        amigos,
+        vouch_open: BTreeMap::new(),
+        vouch_found: BTreeMap::new(),
         contact_moves,
         waiting,
         found: BTreeMap::new(),

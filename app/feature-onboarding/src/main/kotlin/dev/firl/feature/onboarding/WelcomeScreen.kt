@@ -36,7 +36,14 @@ import kotlinx.coroutines.Dispatchers
  * the chats (words later).
  */
 @Composable
-fun WelcomeScreen(model: WelcomeViewModel, photos: PhotoPicker, onWords: () -> Unit, onRecover: () -> Unit, onDone: () -> Unit) {
+fun WelcomeScreen(
+    model: WelcomeViewModel,
+    photos: PhotoPicker,
+    onWords: () -> Unit,
+    onRecover: () -> Unit,
+    onDone: () -> Unit,
+    onLost: () -> Unit = {},
+) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(ui.done) { if (ui.done) onDone() }
@@ -50,7 +57,7 @@ fun WelcomeScreen(model: WelcomeViewModel, photos: PhotoPicker, onWords: () -> U
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (ui.step) {
-                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover)
+                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover, onLost)
                 WelcomeStep.WORDS -> WordsStep(onWords, model::later)
             }
         }
@@ -58,7 +65,13 @@ fun WelcomeScreen(model: WelcomeViewModel, photos: PhotoPicker, onWords: () -> U
 }
 
 @Composable
-private fun NameStep(ui: WelcomeState, model: WelcomeViewModel, photos: PhotoPicker, onRecover: () -> Unit) {
+private fun NameStep(
+    ui: WelcomeState,
+    model: WelcomeViewModel,
+    photos: PhotoPicker,
+    onRecover: () -> Unit,
+    onLost: () -> Unit,
+) {
     val pick = photos.rememberPick(model::photoPicked, model::photoFailed)
     Text(
         "firl is for people you've met in person: you add friends by touching phones.",
@@ -87,7 +100,8 @@ private fun NameStep(ui: WelcomeState, model: WelcomeViewModel, photos: PhotoPic
     )
     WideButton("Next", model::next)
     WideOutlinedButton("Skip", model::skipName)
-    TextButton(onClick = onRecover) { Text("Had firl on a phone you lost? Recover") }
+    TextButton(onClick = onLost) { Text("Lost your phone? Your recovery friends bring you back") }
+    TextButton(onClick = onRecover) { Text("Recover with your 24 words") }
 }
 
 @Composable
