@@ -13,6 +13,7 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 - `AndroidPhotoPicker`: `PhotoPicker` over Android's photo picker (no permission); `Photos.square` makes the picked image a 256 × 256 JPEG of ≤ 32 KiB without its metadata, `Photos.decode` reads a sent JPEG for the screen, scaled down (ADR 0065).
 - `PrefsSettings`: private shared preferences (the own photo as Base64) (never recovery words: they aren't kept anywhere); the appearance is also Compose state, so the theme changes at once; `welcomed` is written at once.
 - `AndroidNotifier`: one notification per chat; tapping it starts the app with the chat's id.
+- `AndroidTextSharer`: Android's share sheet (`ACTION_SEND`, plain text); nothing leaves unless the person picks an app.
 - `FilesFolder`: the app's private `files/phone` folder.
 - `KeystoreSigner` (`DeviceSigner`, ADR 0060): the identity key `firl.identity.1`, P-256 in StrongBox if the phone has it, else the TEE, made with the attestation challenge `firl/identity/1`; usable for `KeyPolicy.unlockWindowSeconds` (300) after the person unlocks (strong biometrics or the screen lock); a software-backed key is deleted and refused unless the policy allows it (dev). `UserNotAuthenticatedException` → `NEEDS_AUTH` (and asks `UnlockState`), `KeyPermanentlyInvalidatedException` → `KEY_INVALIDATED`.
 - `KeystoreDbKey` (`DbKeyProvider`, K26): 32 random bytes in `noBackupFilesDir/storage.key`, wrapped by the AES-256-GCM key `firl.storage.1` (StrongBox, else TEE; no unlock needed, so catching up works in the background); format in `WrappedKey`.
@@ -23,14 +24,14 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 - Checking attestations (the core's `firl-attest`); deciding which `KeyPolicy` a build uses (`:app`'s variant).
 
 ## Public API
-`ZxingQrScanner()`, `NfcTouch()`, `AndroidPhotoPicker()`, `Photos`, `PrefsSettings(context)`, `AndroidNotifier(context)`, `FilesFolder(context)`, `KeystoreSigner.open(context, policy, unlock)`, `KeystoreDbKey(context, policy)`, `UnlockState()`, `UnlockPrompt.show(activity, unlock)`, `KeyPolicy`, `hasScreenLock(context)`, `ATTESTATION_CHALLENGE`, `sec1Uncompressed`, `WrappedKey`.
+`ZxingQrScanner()`, `NfcTouch()`, `AndroidPhotoPicker()`, `Photos`, `PrefsSettings(context)`, `AndroidNotifier(context)`, `AndroidTextSharer(context)`, `FilesFolder(context)`, `KeystoreSigner.open(context, policy, unlock)`, `KeystoreDbKey(context, policy)`, `UnlockState()`, `UnlockPrompt.show(activity, unlock)`, `KeyPolicy`, `hasScreenLock(context)`, `ATTESTATION_CHALLENGE`, `sec1Uncompressed`, `WrappedKey`.
 
 ## Commands / events
 None.
 
 ## Ports
 - **Uses:** none.
-- **Implements:** `QrScanner`, `PhoneTouch`, `PhotoPicker`, `Settings`, `Notifier`, `AppFolder`, `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`.
+- **Implements:** `QrScanner`, `PhoneTouch`, `PhotoPicker`, `TextSharer`, `Settings`, `Notifier`, `AppFolder`, `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`.
 
 ## Depends on / used by
 - **Depends on:** `:platform-api` (external: activity-compose, zxing-android-embedded).

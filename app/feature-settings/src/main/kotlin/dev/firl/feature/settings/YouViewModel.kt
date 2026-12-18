@@ -2,6 +2,8 @@ package dev.firl.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.firl.domain.DebugEvent
+import dev.firl.domain.DebugLog
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.domain.RecoveryStatus
@@ -9,6 +11,7 @@ import dev.firl.domain.forPeople
 import dev.firl.domain.relayProblem
 import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
+import dev.firl.platform.TextSharer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +59,8 @@ class YouViewModel(
     private val session: PhoneSession,
     private val settings: Settings,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val debugLog: DebugLog? = null,
+    private val sharer: TextSharer? = null,
 ) : ViewModel() {
     private val state = MutableStateFlow(YouState(appearance = settings.appearance))
 
@@ -155,7 +160,18 @@ class YouViewModel(
         val before = state.value.relay
         settings.relayUrl = chosen.takeIf { it != session.defaultRelay }
         keepRelay()
-        return (chosen ?: session.defaultRelay) != before
+        val changed = (chosen ?: session.defaultRelay) != before
+        if (changed) debugLog?.note(DebugEvent.RELAY_CHANGED)
+        return changed
+    }
+
+    /** Can the debug log be shared from here? */
+    val canShareDebugLog: Boolean get() = debugLog != null && sharer != null
+
+    /** Offers the debug log (ADR 0081: no messages, names or contacts) to the app the person picks. */
+    fun shareDebugLog() {
+        val log = debugLog ?: return
+        sharer?.share("firl debug log", log.export())
     }
 
     private companion object {

@@ -229,6 +229,17 @@ a screen lock.
 
 ---
 
+## The debug log (ADR 0081)
+
+On the dev or release build, with a contact and a chat.
+
+| # | Try | Expected |
+|---|---|---|
+| D1 | **You** → **Help** → **Share debug log**, pick a notes or mail app | The share sheet opens; the text starts "firl debug log (no messages, names or contacts)", then the app id, version, Android version and phone model, then lines like `… APP_STARTED 1`, `… PHONE_OPENED` |
+| D2 🔒 | Write a unique word (e.g. `zebrafish42`) in a chat, give a contact a name, change the relay to another address and back; then D1 | The log has `RELAY_CHANGED` lines but no `zebrafish42`, no contact's name or id, no relay address |
+| D3 | Leave firl closed for 20 minutes (on Wi-Fi), then D1 | `CATCH_UP_DONE` (or `CATCH_UP_TIMED_OUT` / `CATCH_UP_FAILED` with a kind) lines while it was closed |
+| D4 | Dev build only: `adb shell am crash dev.firl.dev`, reopen firl, then D1 | A `CRASH` line with an exception type and `at …` code locations (no message), then `APP_STARTED` |
+| D5 🔒 | `adb logcat -d \| grep -ci firl` before and after D1–D3 | No more lines than before from firl itself (the log goes nowhere but its file) |
 ## The build for friends (ADR 0080)
 
 The APK from the **friends-build** workflow (`docs/running.md` §5, "A build
