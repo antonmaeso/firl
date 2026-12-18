@@ -1,0 +1,96 @@
+# A build for friends (docs/running.md §5): the release APK signed with the
+# release key (K151), shrunk (K152), starting on n0's public European relay (ADR 0040, 0080). Run it by
+# hand: Actions → friends-build → Run workflow. It only runs in the
+# `friends` environment, whose secrets hold the key; ordinary CI never sees
+# them.
+name: friends-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version shown to friends, e.g. 0.1.1"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Signed release APK for friends
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: friends
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Nothing from a signed build goes into the shared Gradle cache.
+          cache-read-only: true
+      - run: scripts/build-android.sh
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      # The version is typed by whoever runs this: only digits and dots get
+      # through, and it reaches scripts as an environment variable only.
+      - name: Version
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          [[ "$VERSION_NAME" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]] || { echo "::error::version_name must look like 0.1.1"; exit 1; }
+      # The key only exists in this job's temporary folder, and only while
+      # it runs.
+      - name: Release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.FIRL_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::No FIRL_RELEASE_KEYSTORE_BASE64 secret in the friends environment"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Build (release key, R8, n0's public relay)
+        working-directory: app
+        env:
+          FIRL_REQUIRE_RELEASE_KEY: "1"
+          FIRL_RELEASE_KEYSTORE: ${{ runner.temp }}/release.jks
+          FIRL_RELEASE_STORE_PASSWORD: ${{ secrets.FIRL_RELEASE_STORE_PASSWORD }}
+          FIRL_RELEASE_KEY_ALIAS: ${{ secrets.FIRL_RELEASE_KEY_ALIAS }}
+          FIRL_RELEASE_KEY_PASSWORD: ${{ secrets.FIRL_RELEASE_KEY_PASSWORD }}
+          # n0's European public relay, the dev builds' too (ADR 0040); a
+          # FIRL_FRIENDS_RELAY repository variable replaces it (own relay, K161).
+          FIRL_DEFAULT_RELAY: ${{ vars.FIRL_FRIENDS_RELAY || 'https://euc1-1.relay.n0.iroh.link' }}
+          # Each run installs over the last one.
+          FIRL_VERSION_CODE: ${{ github.run_number }}
+          FIRL_VERSION_NAME: ${{ inputs.version_name }}
+        run: ../scripts/with-download-retry.sh ./gradlew --console=plain --no-configuration-cache testHardwareReleaseUnitTest assembleHardwareRelease assembleDevDebug
+      - run: rm -f "$RUNNER_TEMP/release.jks"
+        if: always()
+      # Nothing dev-only, backups off, and signed with the release key whose
+      # certificate is in the FIRL_RELEASE_CERT_SHA256 variable, never the
+      # debug key.
+      - run: scripts/check-release-apk.sh --release-cert "${{ vars.FIRL_RELEASE_CERT_SHA256 }}" app/app/build/outputs/apk/hardware/release/*.apk app/app/build/outputs/apk/dev/debug/*.apk
+      - name: Name the APK
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          RUN: ${{ github.run_number }}
+        run: |
+          mkdir out
+          cp app/app/build/outputs/apk/hardware/release/*.apk "out/firl-$VERSION_NAME-$RUN.apk"
+          sha256sum out/*.apk | tee out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firl-friends-apk
+          path: out/
+          retention-days: 30

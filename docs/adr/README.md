@@ -64,3 +64,4 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0065](0065-names-and-photos-at-the-meeting.md) | Names and photos are swapped at the meeting, inside the card (proposed) | no |
 | [0090](0090-background-work-wakes-on-change.md) | The core's background work sleeps until something changes or comes due; decrypted texts kept in memory (K39; proposed, number may change) | no |
 | [0070](0070-release-variant-and-release-safety.md) | A release flavour built against the core without `dev`, checked in CI for dev parts; `FLAG_SECURE`, no backups, no logging (proposed; number may change) | no |
+| [0080](0080-a-build-for-friends.md) | A build for friends: the release key only in a hand-run CI environment, R8 without renaming, n0's public relay as the build's default (proposed; number may change) | no |

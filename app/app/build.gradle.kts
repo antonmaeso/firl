@@ -4,9 +4,28 @@
 // core without `dev`. Each gets its own bindings and jniLibs, written by
 // scripts/build-android.sh and not committed. Release APKs are
 // `hardwareRelease`; scripts/check-release-apk.sh checks them for dev parts.
+//
+// A build for friends (docs/running.md §5) sets, in the environment:
+//  FIRL_RELEASE_KEYSTORE, FIRL_RELEASE_STORE_PASSWORD, FIRL_RELEASE_KEY_ALIAS,
+//  FIRL_RELEASE_KEY_PASSWORD  the release key (K151), never in the repository;
+//  FIRL_REQUIRE_RELEASE_KEY=1  fail rather than sign with the debug key;
+//  FIRL_DEFAULT_RELAY          the relay a new phone starts on (https://…);
+//  FIRL_VERSION_CODE, FIRL_VERSION_NAME  so a new APK installs over the last.
+// Without them a release APK is signed with the debug key, as before.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+fun env(name: String): String? = providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
+
+val releaseKeystore = env("FIRL_RELEASE_KEYSTORE")
+if (releaseKeystore == null && env("FIRL_REQUIRE_RELEASE_KEY") == "1") {
+    throw GradleException("FIRL_REQUIRE_RELEASE_KEY=1 but FIRL_RELEASE_KEYSTORE isn't set: no release key to sign with")
+}
+val defaultRelay = env("FIRL_DEFAULT_RELAY")
+if (defaultRelay != null && !Regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$").matches(defaultRelay)) {
+    throw GradleException("FIRL_DEFAULT_RELAY must be https://<host>[:port], like https://firl.example.org")
 }
 
 android {
@@ -19,8 +38,19 @@ android {
         applicationId = "dev.firl"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = env("FIRL_VERSION_CODE")?.toInt() ?: 1
+        versionName = env("FIRL_VERSION_NAME") ?: "0.1.0"
+    }
+    buildFeatures { buildConfig = true }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = env("FIRL_RELEASE_STORE_PASSWORD") ?: throw GradleException("FIRL_RELEASE_STORE_PASSWORD isn't set")
+                keyAlias = env("FIRL_RELEASE_KEY_ALIAS") ?: throw GradleException("FIRL_RELEASE_KEY_ALIAS isn't set")
+                keyPassword = env("FIRL_RELEASE_KEY_PASSWORD") ?: throw GradleException("FIRL_RELEASE_KEY_PASSWORD isn't set")
+            }
+        }
     }
     flavorDimensions += "keys"
     productFlavors {
@@ -33,13 +63,19 @@ android {
         create("hardware") {
             dimension = "keys"
             manifestPlaceholders["appLabel"] = "firl"
+            // The relay a new phone starts on; null = none (the person types one).
+            buildConfigField("String", "DEFAULT_RELAY", defaultRelay?.let { "\"${it.trimEnd('/')}\"" } ?: "null")
         }
     }
     buildTypes {
         getByName("release") {
-            // Signed with the debug key until there is a release key (Phase 4,
-            // K151), so it can be installed on test phones. Not shrunk yet (K152).
-            signingConfig = signingConfigs.getByName("debug")
+            // The release key when one is given (a build for friends), else the
+            // debug key, so CI's release APK installs on test phones (K151).
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Shrunk with R8, names kept (K152; proguard-rules.pro).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     // The Kotlin bindings of each flavour's core (ADR 0070): :core-bridge and
