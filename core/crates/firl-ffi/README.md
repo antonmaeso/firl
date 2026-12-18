@@ -45,6 +45,8 @@ threads to the end, even if the coroutine is cancelled).
 | `me()` | Q | none | all |
 | `contacts()` | Q | none | all |
 | `renameContact(contactId, name)` → kept name | C | `NotFound`, `Failed` | all |
+| `photo(contactId)` → the JPEG they sent when last met, or none (ADR 0065) | Q | `NotFound` | all |
+| `setProfile(name, photo)` (the owner's name and photo for meetings; in memory, set at every start) | C | `NotAllowed` (not a JPEG of ≤ 32 KiB) | all |
 | `removeContact(contactId)` (ADR 0005, 0039) | C | `NotFound`, `NotAllowed`, `Failed` | all |
 | `chats()` (waiting chats too, ids `waiting-N`, ADR 0064) | Q | none (see K62) | all |
 | `clockBehindSecs()` → `ULong?` (K120: this phone's clock seems behind; others' messages wait) | Q | none | all |
@@ -62,7 +64,7 @@ threads to the end, even if the coroutine is cancelled).
 | `stop()` | N | none | all |
 | `touchOffer()` → bytes for the NFC touch (ADR 0045) | C (in memory) | `MeetingFailed` | all |
 | `touched(theirs)` → `Meeting` to show, or none | N | `MeetingFailed`, `Failed` | all |
-| `meeting()` → the meeting by touch, if any | Q | none | all |
+| `meeting()` → the meeting by touch, if any (`Meeting.photo`: theirs as sent, ADR 0065) | Q | none | all |
 | `confirmMeeting()` → new contact, or none while the other still has to | N | `MeetingFailed`, `Failed` | all |
 | `cancelMeeting()` ("Not them", leaving the screen) | N | none | all |
 | `setUpRecovery()` → the 24 words (once; new ones replace unused ones until the first meeting) | C | `RecoveryFailed`, `Failed` | all |

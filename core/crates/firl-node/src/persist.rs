@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | `me` | `device` / `sessions` / `endpoint` / `next_out` | frames, the sessions' encrypted pickle, a number |
 //! | `contacts` | identity key | [`SavedContact`] |
+//! | `photos` | identity key | a contact's photo (a JPEG) from their last meeting (ADR 0065) |
 //! | `removed` | identity key | [`SavedRemoved`]: a former contact |
 //! | `farewells` | group ‖ peer | nothing: the peer must hear this phone left |
 //! | `read` | group ‖ author | the last of their messages the owner has read |
@@ -51,6 +52,8 @@ pub(crate) struct Changes {
     pub endpoint: bool,
     /// Added, changed or removed contacts.
     pub contacts: BTreeSet<PublicKey>,
+    /// Contacts whose photo came, changed or went.
+    pub photos: BTreeSet<PublicKey>,
     /// Farewells that came up or were heard.
     pub farewells: BTreeSet<(GroupId, PublicKey)>,
     /// Members who said they hold more.
@@ -282,6 +285,13 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
             None => b.delete("me", *b"push"),
         };
     }
+    for id in &changes.photos {
+        let key = id.as_bytes().to_vec();
+        b = match node.photos.get(id) {
+            Some(p) => b.put("photos", key, p.clone()),
+            None => b.delete("photos", key),
+        };
+    }
     for id in &changes.wake_tokens {
         let key = id.as_bytes().to_vec();
         b = match node.wake_tokens.get(id) {
@@ -505,6 +515,10 @@ pub(crate) fn load(
     for (k, v) in store.scan("wake", b"")? {
         wake_tokens.insert(key_of(&k)?, v);
     }
+    let mut photos = BTreeMap::new();
+    for (k, v) in store.scan("photos", b"")? {
+        photos.insert(key_of(&k)?, v);
+    }
     Ok(Node {
         identity,
         store,
@@ -546,5 +560,7 @@ pub(crate) fn load(
         touch_meeting: None,
         meetings: 0,
         attestation: crate::meeting::default_attestation(),
+        profile: firl_meet::Profile::default(),
+        photos,
     })
 }

@@ -1,5 +1,6 @@
 package dev.firl.designsystem
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -7,9 +8,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -29,9 +36,38 @@ private val DarkTints = LightTints.map { (bg, fg) -> fg to bg }
 /** Which tint a name gets: the same name, the same colour, every time. */
 fun avatarTint(name: String): Int = name.hashCode().mod(LightTints.size)
 
-/** A person's or chat's first letter in a coloured circle. Decorative: screen readers skip it. */
+/**
+ * Turns photo bytes (a JPEG) into a picture for the screen; null if they
+ * aren't one. The app provides it (decoding needs Android); without it,
+ * avatars show the first letter.
+ */
+val LocalPhotoDecoder = staticCompositionLocalOf<(ByteArray) -> ImageBitmap?> { { null } }
+
+/**
+ * The photo a person sent when met (ADR 0065), by their id; null if none.
+ * The app provides it, and provides a new one when photos change.
+ */
+val LocalPersonPhoto = compositionLocalOf<(String) -> ByteArray?> { { null } }
+
+/**
+ * A person's or chat's photo, or their first letter in a coloured circle.
+ * [photo] is shown if given; else the photo of [personId] ([LocalPersonPhoto]).
+ * Decorative: screen readers skip it.
+ */
 @Composable
-fun Avatar(name: String, modifier: Modifier = Modifier, size: Dp = 48.dp) {
+fun Avatar(name: String, modifier: Modifier = Modifier, size: Dp = 48.dp, personId: String? = null, photo: ByteArray? = null) {
+    val bytes = photo ?: personId?.let(LocalPersonPhoto.current)
+    val decode = LocalPhotoDecoder.current
+    val picture = remember(bytes) { bytes?.let { runCatching { decode(it) }.getOrNull() } }
+    if (picture != null) {
+        Image(
+            picture,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape).clearAndSetSemantics { },
+        )
+        return
+    }
     val dark = FirlTheme.colors == DarkFirlColors
     val (bg, fg) = (if (dark) DarkTints else LightTints)[avatarTint(name)]
     Box(

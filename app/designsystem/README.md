@@ -17,7 +17,7 @@ One look for every screen, and components more than one feature needs.
   pill action for it.
 - `FirlTabs`: the navy bar at the bottom: Chats, People, You.
 - `MessageBubble`: one message, maroon when mine, paper when theirs; `BubbleTone` colours mine by how far it got (gold: no other phone has it yet; gold edge: only some; red edge: not sent), and it can be tapped.
-- `Avatar`: a first letter in a circle, the same tint for the same name.
+- `Avatar`: a person's photo (given, or by `personId` through `LocalPersonPhoto`, decoded by `LocalPhotoDecoder`, both provided by `:app`; ADR 0065), else a first letter in a circle, the same tint for the same name.
 - `QrCode`: a code drawn as a QR, black on white.
 - `TouchPicture`: two phones held together.
 - `Steps`: how far someone is, e.g. touch, confirm, finish.
@@ -33,7 +33,7 @@ One look for every screen, and components more than one feature needs.
 ## Public API
 `FirlTheme { }`, `FirlTheme.colors`, `FirlFrame { }`, `FirlTopBar(title, …)`,
 `FirlTabs(selected, onSelect)`, `FirlTab`,
-`BarAction(text, onClick)`, `MessageBubble(text, mine, author, footer, tone, onClick)`, `BubbleTone`, `Avatar(name)`,
+`BarAction(text, onClick)`, `MessageBubble(text, mine, author, footer, tone, onClick)`, `BubbleTone`, `Avatar(name, modifier, size, personId, photo)`, `LocalPersonPhoto`, `LocalPhotoDecoder`,
 `QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `Steps(names, at)`,
 `NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `WideButton(…)`,
 `WideOutlinedButton(…)`, `FirlIcons`, `ProblemText(problem)`, `shortWhen(atSecs)`, `dayOf(atSecs)`, `timeOf(atSecs)`; the

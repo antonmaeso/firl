@@ -14,7 +14,7 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 - Two flavours, as `:app`'s (ADR 0070): `src/dev` holds the code screen (`Codes`); `src/hardware`, the release one, an empty `Codes`, so a release APK holds none of it. A release phone without NFC says it can't meet.
 - Shows the three steps of meeting by touch (`MeetStep`), as in the mockups (`docs/design/`): touch, confirm, and finish, with who still has to confirm.
 - **Start touch** starts NFC listening again by hand (`touchAttempt`), with a fresh touch unless a meeting is under way. NFC also listens without it, while the screen is shown.
-- By touch: gives a fresh touch (`Messenger.touchOffer`) for every touch, hands theirs to `Messenger.touched`, shows the four emoji with "Is this …?", and only **Confirm** on both phones makes them contacts (`confirmMeeting`); **Not them** cancels on both (`cancelMeeting`). Follows the core's meeting on `MeetingChanged` and every tick.
+- By touch: gives a fresh touch (`Messenger.touchOffer`) for every touch, hands theirs to `Messenger.touched`, shows the four emoji with the name and photo their phone sent (ADR 0065) and "Is this …?", and only **Confirm** on both phones makes them contacts (`confirmMeeting`); **Not them** cancels on both (`cancelMeeting`). Follows the core's meeting on `MeetingChanged` and every tick.
 
 **Not responsible for:**
 - NFC itself (`PhoneTouch`, `:platform-api`).

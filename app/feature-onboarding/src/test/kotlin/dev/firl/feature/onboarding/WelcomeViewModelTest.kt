@@ -27,6 +27,30 @@ class WelcomeViewModelTest {
         assertEquals(40, model.ui.value.name.length)
     }
 
+    /** ADR 0065: the name and photo are kept, and the phone is told each time. */
+    @Test
+    fun theNameAndPhotoGoToThePhone() {
+        val settings = MemorySettings()
+        var told = 0
+        val model = WelcomeViewModel(settings) { told++ }
+        model.photoPicked(byteArrayOf(1, 2))
+        assertEquals(listOf<Byte>(1, 2), settings.ownPhoto?.toList())
+        assertEquals(listOf<Byte>(1, 2), model.ui.value.photo?.toList())
+        model.photoFailed()
+        assertTrue(model.ui.value.photoProblem)
+        assertEquals(listOf<Byte>(1, 2), settings.ownPhoto?.toList(), "a failed pick keeps the photo")
+        model.nameChanged("Sam")
+        model.next()
+        model.back()
+        model.removePhoto()
+        assertNull(settings.ownPhoto)
+        assertFalse(model.ui.value.photoProblem)
+        assertEquals(3, told)
+        assertNull(WelcomeViewModel(settings).ui.value.photo)
+        settings.ownPhoto = byteArrayOf(3)
+        assertEquals(listOf<Byte>(3), WelcomeViewModel(settings).ui.value.photo?.toList(), "shown again")
+    }
+
     @Test
     fun theNameCanBeSkippedAndTheWordsLeftForLater() {
         val settings = MemorySettings(ownName = "Ana")

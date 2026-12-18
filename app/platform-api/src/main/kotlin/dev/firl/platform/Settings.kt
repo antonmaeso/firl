@@ -11,8 +11,20 @@ interface Settings {
      */
     var appearance: Appearance
 
-    /** The name the owner gave at the welcome; null if none. Kept on this phone only, never sent. */
+    /**
+     * The name the owner gave at the welcome; null if none. Kept here, and
+     * sent only to the person they meet, at the meeting (ADR 0065).
+     */
     var ownName: String?
+
+    /**
+     * The owner's photo: a square JPEG of at most 32 KiB ([PhotoPicker]);
+     * null if none. Kept here, and sent only to the person they meet, at the
+     * meeting (ADR 0065).
+     */
+    var ownPhoto: ByteArray?
+        get() = null
+        set(value) = Unit
 
     /** Was the welcome done or skipped? Then it isn't shown again. */
     var welcomed: Boolean

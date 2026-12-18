@@ -123,6 +123,9 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T12 🔒 | Touch, then wait 6 minutes without confirming; then **Confirm** | "Time ran out: start again on both phones"; nobody is added |
 | T13 | After T2, A at once makes a chat with B and writes "hi" | B sees "hi" readable (not locked) at once (K40) |
 | T14 🔒 | Touch with B's mobile data and Wi-Fi off | A says it couldn't reach the other phone ("touch again"); nothing is shown as met; with B back online the next touch works |
+| T15 | Before meeting: A gives the name "Ana" and a photo (Welcome, or **You** > **Add a photo**), B the name "Bo" and no photo. Touch, compare, **Confirm** on both (ADR 0065) | A asks "Is this Bo?" with B's letter; B asks "Is this Ana?" with A's photo, large, above the emoji. After both confirm: People, chats and the person screen show "Ana" with her photo on B, "Bo" on A |
+| T16 | After T15: B renames A to "Mum"; A changes her photo; meet again | B still calls her "Mum", with the **new** photo. A's new name only shows on B after a meeting (K147) |
+| T17 🔒 | A picks a large photo (a panorama, or one from the camera with location on); then meet B | A sees a square cut from the middle; B shows the same square. The photo is made anew on A (256 × 256), so no place or camera details are sent |
 | T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
 
 ## Hardware keys (roadmap 3.1, ADR 0060)
