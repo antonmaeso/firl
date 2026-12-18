@@ -385,6 +385,14 @@ async fn names_for_people_stay_on_the_phone() {
 async fn two_phones_meet_by_touch_and_chat() {
     let (a, b) = (phone().await, phone().await);
     connect(&a.node, &b.node);
+    // Names and photos travel in the meeting (ADR 0065).
+    let photo = [&[0xFF, 0xD8, 0xFF][..], &[7; 500], &[0xFF, 0xD9]].concat();
+    a.node.set_profile("Alice".into(), photo.clone()).unwrap();
+    b.node.set_profile(" Bob ".into(), Vec::new()).unwrap();
+    assert!(matches!(
+        b.node.set_profile("Bob".into(), b"\x89PNG...".to_vec()),
+        Err(FirlError::NotAllowed { .. })
+    ));
     let (ta, tb) = (a.node.touch_offer().unwrap(), b.node.touch_offer().unwrap());
     let (ma, mb) = (
         a.node.touched(tb).await.unwrap(),
@@ -406,6 +414,8 @@ async fn two_phones_meet_by_touch_and_chat() {
         (b.node.me().id, a.node.me().id)
     );
     assert_eq!(ma.state, MeetingState::Comparing);
+    assert_eq!((ma.person.name.as_str(), ma.photo.len()), ("Bob", 0));
+    assert_eq!((mb.person.name.as_str(), &mb.photo), ("Alice", &photo));
     assert!(
         !format!("{ma:?}").contains(&ma.emoji[0].name),
         "no emoji in logs"
@@ -422,6 +432,8 @@ async fn two_phones_meet_by_touch_and_chat() {
     );
     let alice = b.node.confirm_meeting().await.unwrap().expect("met");
     assert_eq!(alice.id, a.node.me().id);
+    assert_eq!(alice.name, "Alice");
+    assert_eq!(b.node.photo(alice.id.clone()).unwrap(), Some(photo));
     let bob = a
         .log
         .wait("contact", |e| match e {
@@ -430,6 +442,8 @@ async fn two_phones_meet_by_touch_and_chat() {
         })
         .await;
     assert_eq!(bob.id, b.node.me().id);
+    assert_eq!(bob.name, "Bob");
+    assert_eq!(a.node.photo(bob.id.clone()).unwrap(), None);
     assert_eq!(a.node.meeting().unwrap().state, MeetingState::Met);
     let chat = b
         .node

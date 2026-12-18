@@ -11,7 +11,7 @@
 //! starts it (the smaller key) sends its Hello in the encrypted channel,
 //! so both phones have a session the moment the meeting is done (K40).
 
-use crate::names::first_name;
+use crate::names::met_name;
 use crate::node::{Contact, Node, NodeError, Outgoing};
 use crate::persist::Changes;
 use firl_meet::{
@@ -24,6 +24,8 @@ use firl_ports::Address;
 pub use firl_meet::emoji;
 /// How long a touch and a confirmation last.
 pub use firl_meet::{CONFIRM_LIFETIME_SECS, TOUCH_LIFETIME_SECS};
+/// The largest photo a meeting carries, and the longest name (ADR 0065).
+pub use firl_meet::{MAX_PHOTO, MAX_PROFILE_NAME};
 use firl_protocol::records::{Direct, MetCert};
 use firl_types::{PublicKey, Signature};
 
@@ -92,8 +94,12 @@ pub struct MeetingView {
     pub id: u64,
     /// The other phone's identity key.
     pub who: PublicKey,
-    /// The name they'd get (or have) on this phone.
+    /// The name they'd get (or have) on this phone: the one chosen here, or
+    /// the one they sent (ADR 0065), or one from their key.
     pub name: String,
+    /// The photo they sent (a JPEG checked only for its size and first and
+    /// last bytes); empty if none.
+    pub photo: Vec<u8>,
     /// Indices into [`firl_meet::emoji::TABLE`].
     pub emoji: [u8; firl_meet::emoji::COUNT],
     /// How far it is.
@@ -158,6 +164,7 @@ impl Node {
                 .ok_or(NodeError::Meet("no endpoint yet"))?,
             device_keys: self.device_keys.clone(),
             attestation: self.identity.attestation().to_vec(),
+            profile: self.profile.clone(),
         })
     }
 
@@ -264,9 +271,8 @@ impl Node {
         Some(MeetingView {
             id: s.id,
             who,
-            name: self
-                .name_of(who)
-                .map_or_else(|| first_name(&who), str::to_string),
+            name: met_name(self.name_of(who), &who, &s.met.card.profile),
+            photo: s.met.card.profile.photo.clone(),
             emoji: s.met.emoji,
             state,
         })
@@ -534,9 +540,7 @@ impl Node {
         let card = s.met.card.clone();
         let olm = s.olm.take();
         let contact = Contact {
-            name: self
-                .name_of(peer)
-                .map_or_else(|| first_name(&peer), str::to_string),
+            name: met_name(self.name_of(peer), &peer, &card.profile),
             cert: met,
             keys: card.device_keys.clone(),
             endpoint: Some(card.cert.clone()),
@@ -547,6 +551,12 @@ impl Node {
         self.contacts.insert(peer, contact.clone());
         self.removed.remove(&peer);
         c.contacts.insert(peer);
+        // Their photo as they sent it now: a new one, or none any more.
+        match card.profile.photo {
+            p if p.is_empty() => self.photos.remove(&peer),
+            p => self.photos.insert(peer, p),
+        };
+        c.photos.insert(peer);
         c.sessions = true;
         let hello = self.pair(peer, &mut c, out);
         if let Some(d) = olm {

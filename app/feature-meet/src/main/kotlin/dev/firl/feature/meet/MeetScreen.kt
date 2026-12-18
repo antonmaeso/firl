@@ -73,7 +73,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
         val other = ui.waitingFor ?: ui.met
         when {
             asked != null -> Confirm(asked, ui, model::confirm, model::notThem)
-            other != null -> Finish(other.name, ui, onDone)
+            other != null -> Finish(other, ui, onDone)
             ui.byCode && (codes || touch == TouchState.MISSING) -> Codes(
                 model, scanner, onDone,
                 onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
@@ -146,6 +146,10 @@ internal fun Confirm(asked: Person, ui: MeetState, onConfirm: () -> Unit, onNotT
         } else {
             EmojiRow(emoji)
         }
+        if (emoji.isNotEmpty()) {
+            // Their name and photo, as their phone sent them (ADR 0065).
+            Avatar(asked.name, Modifier.padding(top = 16.dp), size = 96.dp, photo = ui.meeting?.photo?.jpeg)
+        }
         Title("Is this ${asked.name}?")
         if (emoji.isNotEmpty()) {
             Explain(
@@ -183,7 +187,8 @@ private fun EmojiRow(emoji: List<Emoji>) = Row(
 
 /** This side confirmed: what is done, and what the other person still has to do. */
 @Composable
-internal fun Finish(name: String, ui: MeetState, onDone: () -> Unit) {
+internal fun Finish(other: Person, ui: MeetState, onDone: () -> Unit) {
+    val name = other.name
     val met = ui.met != null
     Step(
         ui.step,
@@ -193,7 +198,7 @@ internal fun Finish(name: String, ui: MeetState, onDone: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(name, size = 56.dp)
+                Avatar(name, size = 56.dp, personId = other.id, photo = ui.meeting?.photo?.jpeg)
                 Column {
                     Text(
                         if (met) "Met $name" else "Waiting for $name",

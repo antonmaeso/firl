@@ -10,7 +10,8 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 ## Responsibilities
 - `QrScanner`: open the camera and get a code back.
 - `PhoneTouch`: swap a few hundred bytes with a phone held against this one.
-- `Settings`: the relay address, light/dark/system (`Appearance`), the owner's own name (this phone only) and whether the welcome was done.
+- `PhotoPicker`: the owner picks their photo; it comes back as a small square JPEG (ADR 0065).
+- `Settings`: the relay address, light/dark/system (`Appearance`), the owner's own name and photo (sent only to each person met, ADR 0065) and whether the welcome was done.
 - `Notifier`: tells the person about messages while they look elsewhere.
 - `AppFolder`: where the phone's data lives.
 - `DeviceSigner` (ADR 0060): the identity key in secure hardware: its public key, attestation chain, where it lives (`KeyProtectionLevel`), and DER signatures; `SignerException` (`NEEDS_AUTH`, `CANCELLED`, `KEY_INVALIDATED`, `UNAVAILABLE`), `UnsupportedPhoneException`.
@@ -24,7 +25,8 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
 - `PhoneTouch.rememberTouch(attempt, mine, onTheirs, onProblem)` (composable) gives a `TouchState`; a new `attempt` starts listening again from scratch; `TouchProblem`.
-- `Settings.relayUrl`, `Settings.appearance`, `Settings.ownName`, `Settings.welcomed`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).
+- `PhotoPicker.rememberPick(onPhoto, onProblem)` (composable).
+- `Settings.relayUrl`, `Settings.appearance`, `Settings.ownName`, `Settings.ownPhoto`, `Settings.welcomed`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).
 - `Notifier.show(chatId, title, text)`, `clear(chatId)`.
 - `AppFolder.path()`.
 - `DeviceSigner.publicKey`, `attestationChain`, `protection`, `sign(message)`; `KeyProtectionLevel` (`STRONGBOX`, `TRUSTED_ENVIRONMENT`, `SOFTWARE`).

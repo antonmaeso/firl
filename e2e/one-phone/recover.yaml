@@ -8,6 +8,10 @@ name: recover
 - extendedWaitUntil:
     visible: "Welcome"
     timeout: 60000
+# Below the name and photo (ADR 0065): on a small screen, scroll to it.
+- scrollUntilVisible:
+    element: "Had firl on a phone you lost? Recover"
+    direction: DOWN
 - tapOn: "Had firl on a phone you lost? Recover"
 - assertVisible: "Type your 24 recovery words in order.*"
 # An unknown word stays in the field.

@@ -9,6 +9,46 @@ use std::sync::Arc;
 /// Longest attestation read, in bytes.
 const MAX_ATTESTATION: usize = 16 * 1024;
 
+/// Longest name read, in bytes (40 characters of up to 4 bytes each).
+pub const MAX_PROFILE_NAME: usize = 160;
+
+/// Largest photo read, in bytes: a small JPEG (the app sends 256 × 256).
+/// With the attestation it keeps a card inside one Noise message.
+pub const MAX_PHOTO: usize = 32 * 1024;
+
+/// What someone calls themselves, and their photo, as their phone sends them
+/// at a meeting (ADR 0065). Only the person met sees it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    /// The name they chose; empty if none. The receiver cleans it before
+    /// showing it.
+    pub name: String,
+    /// A JPEG; empty if none.
+    pub photo: Vec<u8>,
+}
+
+impl std::fmt::Debug for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Profile(..)")
+    }
+}
+
+impl Profile {
+    /// Is it within the limits: a name of at most [`MAX_PROFILE_NAME`]
+    /// bytes, and no photo or a JPEG of at most [`MAX_PHOTO`] bytes? Only
+    /// JPEG is accepted, so a phone decodes nothing else from a stranger.
+    pub fn is_valid(&self) -> bool {
+        self.name.len() <= MAX_PROFILE_NAME
+            && (self.photo.is_empty() || (self.photo.len() <= MAX_PHOTO && is_jpeg(&self.photo)))
+    }
+}
+
+/// Does `bytes` start and end like a JPEG (SOI marker, EOI marker)? Not a
+/// full check: the phone's decoder reads the rest.
+pub fn is_jpeg(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && bytes.ends_with(&[0xFF, 0xD9])
+}
+
 /// Who a phone is: sent encrypted, in Noise messages 2 and 3.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
@@ -20,6 +60,9 @@ pub struct Card {
     /// an Android Key Attestation chain in `firl-attest`'s format (ADR
     /// 0060); empty from dev phones with software keys.
     pub attestation: Vec<u8>,
+    /// Their name and photo (ADR 0065): shown next to the emoji, and kept
+    /// with the contact once both confirm.
+    pub profile: Profile,
 }
 
 impl std::fmt::Debug for Card {
@@ -42,6 +85,7 @@ impl Card {
             || self.cert.verify().is_err()
             || self.device_keys.verify().is_err()
             || self.attestation.len() > MAX_ATTESTATION
+            || !self.profile.is_valid()
         {
             return Err(MeetError::BadCard);
         }

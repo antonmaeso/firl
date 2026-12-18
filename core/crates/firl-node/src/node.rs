@@ -33,7 +33,8 @@ pub const ACK_DELAY_SECS: u64 = 60;
 /// Someone this phone has met.
 #[derive(Clone, Debug)]
 pub struct Contact {
-    /// A local name for them (never sent anywhere).
+    /// What this phone calls them: the name they sent at the meeting, or
+    /// one chosen here (ADR 0065). Never sent anywhere.
     pub name: String,
     /// The MetCert both signed.
     pub cert: MetCert,
@@ -327,6 +328,11 @@ pub struct Node {
     /// How the other phone's key attestation is checked at a meeting
     /// (ADR 0060). Not saved: set each time the phone opens.
     pub(crate) attestation: firl_meet::Attestation,
+    /// The owner's name and photo, sent at meetings (ADR 0065). Not saved:
+    /// the app keeps them and sets them each time the phone opens.
+    pub(crate) profile: firl_meet::Profile,
+    /// Contacts' photos, as they sent them at their last meeting (ADR 0065).
+    pub(crate) photos: BTreeMap<PublicKey, Vec<u8>>,
 }
 
 impl Node {
@@ -380,6 +386,8 @@ impl Node {
             touch_meeting: None,
             meetings: 0,
             attestation: crate::meeting::default_attestation(),
+            profile: firl_meet::Profile::default(),
+            photos: BTreeMap::new(),
         };
         let c = Changes {
             device: true,

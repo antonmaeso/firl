@@ -17,9 +17,11 @@ pub const MAGIC: &[u8] = b"firl-meet/1";
 /// The cert frame sent before a meeting message.
 pub const CALLING: &[u8] = MAGIC;
 
-/// Largest meeting frame read, in bytes (a card is under 1 KiB; an
-/// attestation chain a few KiB).
-pub const MAX_MEET_FRAME: usize = 32 * 1024;
+/// Largest meeting frame read, in bytes: one Noise message (at most 65,535
+/// bytes, ADR 0045) and its framing. A card is under 1 KiB, plus an
+/// attestation chain (a few KiB, at most 16) and a photo (at most 32 KiB,
+/// ADR 0065).
+pub const MAX_MEET_FRAME: usize = 66 * 1024;
 
 /// One handshake message.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

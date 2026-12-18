@@ -42,7 +42,7 @@ byte pipe later).
   `into_offer`, `touch`.
 - `Met` (`their_key`, `card`, `their_touch`, `emoji`, `channel`,
   `initiator`, `met_at`, `cert_body(me)`); `Channel::seal` / `open`; `Inner`.
-- `Card` (`cert`, `device_keys`, `attestation`; `check`), `Attestation`
+- `Card` (`cert`, `device_keys`, `attestation`, `profile`; `check`), `Profile` (`name`, `photo`; `is_valid`), `is_jpeg`, `MAX_PROFILE_NAME` (160 bytes), `MAX_PHOTO` (32 KiB, a JPEG; ADR 0065), `Attestation`
   (`required()` refuses every card; `with(check)` runs a handed-in check on
   the card's identity key and attestation bytes, ADR 0060; `off()` with
   feature `dev` only).

@@ -1825,6 +1825,82 @@ fn two_phones_meet_by_touch_and_chat() {
     assert_eq!(sim.texts(1, g), vec!["hi", "hello"]);
 }
 
+/// A JPEG-shaped photo (only its first and last bytes are checked).
+fn jpeg(fill: u8) -> Vec<u8> {
+    let mut photo = vec![fill; 2_000];
+    photo[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+    photo[1_998..].copy_from_slice(&[0xFF, 0xD9]);
+    photo
+}
+
+/// `i` and `j` touch phones and both confirm.
+fn touch_both(sim: &Sim, i: usize, j: usize) -> (MeetingView, MeetingView) {
+    let views = sim.touch(i, j);
+    assert!(block_on(sim.d(i).confirm_meeting()).unwrap().is_none());
+    assert!(block_on(sim.d(j).confirm_meeting()).unwrap().is_some());
+    views
+}
+
+/// K143 fixed (ADR 0065): names and photos are swapped at the meeting.
+/// Each screen shows the other's next to the emoji; the new contact keeps
+/// them, also after a restart; a name chosen here wins over the one sent,
+/// and the photo is the one from the last meeting.
+#[test]
+fn names_and_photos_are_swapped_at_the_meeting() {
+    let mut sim = Sim::new(2);
+    let (ana, bo) = (sim.id(0), sim.id(1));
+    sim.d(0)
+        .node()
+        .set_profile(" Ana\u{202E} ", jpeg(1))
+        .unwrap();
+    sim.d(1).node().set_profile("Bo", Vec::new()).unwrap();
+    let (v0, v1) = touch_both(&sim, 0, 1);
+    assert_eq!((v0.name.as_str(), v0.photo.len()), ("Bo", 0));
+    assert_eq!((v1.name.as_str(), &v1.photo), ("Ana", &jpeg(1)));
+    assert_eq!(sim.d(0).node().name_of(bo), Some("Bo"));
+    assert_eq!(sim.d(0).node().photo_of(bo), None);
+    sim.restart(1);
+    assert_eq!(sim.d(1).node().name_of(ana), Some("Ana"));
+    assert_eq!(sim.d(1).node().photo_of(ana), Some(&jpeg(1)[..]));
+    // Bo calls her Mum; she changes her name and photo and they meet again.
+    sim.d(1).node().rename(ana, "Mum").unwrap();
+    sim.d(0).node().set_profile("Anna", jpeg(2)).unwrap();
+    sim.later(10);
+    let (_, v1) = touch_both(&sim, 0, 1);
+    assert_eq!((v1.name.as_str(), &v1.photo), ("Mum", &jpeg(2)));
+    assert_eq!(sim.d(1).node().name_of(ana), Some("Mum"));
+    assert_eq!(sim.d(1).node().photo_of(ana), Some(&jpeg(2)[..]));
+    // She drops her photo: it goes at the next meeting.
+    sim.d(0).node().set_profile("Anna", Vec::new()).unwrap();
+    sim.later(10);
+    touch_both(&sim, 0, 1);
+    sim.restart(1);
+    assert_eq!(sim.d(1).node().photo_of(ana), None);
+    // A name given back to the one from her key takes what she sends next.
+    sim.d(1).node().rename(ana, " ").unwrap();
+    sim.later(10);
+    touch_both(&sim, 0, 1);
+    assert_eq!(sim.d(1).node().name_of(ana), Some("Anna"));
+}
+
+/// 🔒 A phone sends only a small JPEG as its photo: anything else is
+/// refused before a meeting (the other phone would refuse the card).
+#[test]
+fn only_a_small_jpeg_can_be_the_photo() {
+    let sim = Sim::new(1);
+    let mut node = sim.d(0).node();
+    let mut big = jpeg(3);
+    big.splice(10..10, vec![0; firl_node::meeting::MAX_PHOTO]);
+    assert!(node.set_profile("Ana", big).is_err());
+    let mut png = jpeg(3);
+    png[..4].copy_from_slice(b"\x89PNG");
+    assert!(node.set_profile("Ana", png).is_err());
+    assert!(
+        node.set_profile(&"a".repeat(500), jpeg(3)).is_ok(),
+        "names are cut"
+    );
+}
+
 /// K40 fixed: the pairwise session is set up inside the meeting, so a
 /// message written right after meeting is readable, whoever says Hello and
 /// whoever confirms first.
