@@ -1,0 +1,30 @@
+# Caddy on the Pi for firl (written by deploy/pi/install.sh from
+# Caddyfile.in). It puts TLS in front of the wake-up server (K103) and
+# passes port 80 to the relay's captive-portal probe. Caddy keeps no access
+# log unless a `log` line asks for one: don't add one (ADR 0046).
+{
+	# iroh-relay has 443; the wake-up server is on 8443.
+	https_port 8443
+	http_port 80
+	email @EMAIL@
+}
+
+# The wake-up server, https://@DOMAIN@:8443. Caddy gets its certificate
+# over port 80 (HTTP-01) and adds X-Forwarded-For, which the server trusts
+# (FIRL_WAKE_TRUST_PROXY=1) to rate-limit per sender.
+@DOMAIN@:8443 {
+	tls {
+		issuer acme {
+			email @EMAIL@
+			# 443 is the relay's, so only the HTTP-01 check can reach Caddy.
+			disable_tlsalpn_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:8470
+}
+
+# Port 80: Let's Encrypt's checks for the certificate above (Caddy answers
+# those itself), everything else to the relay's captive-portal probe.
+http://@DOMAIN@ {
+	reverse_proxy 127.0.0.1:3340
+}

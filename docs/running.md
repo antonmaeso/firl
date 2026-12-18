@@ -308,11 +308,15 @@ No relay at all (same network): start each with `--bind <its-ip>:47001`,
 type `id` on each, and give the other `direct <endpoint> <ip>:47001`
 before `meet`.
 
-### Later: from anywhere (phones on mobile data)
-The Pi must be reachable from the internet: a domain name pointing at your
-home address, ports 80 and 443 forwarded to the Pi, and a TLS config
-instead of `--dev` (`[tls] cert_mode = "LetsEncrypt"` with your hostname,
-see `iroh-relay --help`). Then use `--relay https://<your-domain>`.
+### From anywhere (phones on mobile data): `deploy/pi`
+For the friends build, the Pi runs the relay and the wake-up server as
+services, with TLS, reachable from the internet. `deploy/pi/README.md` has
+the steps (a dynamic-DNS name, four port forwards, then
+`deploy/pi/install.sh --domain <name> --email <you>`), and
+`deploy/pi/install.sh check <name>` checks them from outside. Then use
+`--relay https://<name>` (or **You** > **Relay** on a phone). The `--dev`
+relay above can stay for tests on your own network; stop it first if it uses
+the same ports.
 
 ### On the Pi: the wake-up server (roadmap 2.4, ADR 0046)
 Next to the relay. It stores nothing and prints nothing while it runs;
@@ -358,10 +362,11 @@ curl -i --data-binary @/tmp/token http://192.168.1.50:8470/wake   # 204; the wat
 A ntfy reached from the internet (`ntfy.sh` or your own with TLS) needs no
 `FIRL_WAKE_ALLOW_LOCAL`.
 
-To keep it running, a systemd service with `Environment=` lines for the
-settings and nothing that captures output to a file. From the internet,
-put it behind a TLS proxy (e.g. Caddy: `reverse_proxy 127.0.0.1:8470`) with
-**its access log off**, and set `FIRL_WAKE_TRUST_PROXY=1` (K103).
+To keep it running, and reach it from the internet: `deploy/pi/install.sh`
+installs it as a systemd service (`firl-wake`, output to nowhere, the key
+read through systemd's credentials) behind Caddy on port 8443 with no access
+log, and `FIRL_WAKE_TRUST_PROXY=1` (K103). Extra settings from the table
+go in `/etc/firl-wake/env`.
 
 **A new key:** make one, start with `FIRL_WAKE_KEY=<new>` and
 `FIRL_WAKE_OLD_KEYS=<old>`, ship the new public key with an app update, and

@@ -267,6 +267,21 @@ On the Pi or any computer, from `core/`. W2 needs a ntfy (see
 | W6 🔒 | Start it without `FIRL_WAKE_ALLOW_LOCAL` and repeat W2 | `422`: an endpoint in a private network is refused |
 | W7 | Stop the server (`Ctrl-C` or `kill -9`) and start it again; repeat W2 with the same token | `204` again: nothing was lost |
 
+## The Pi from the internet (`deploy/pi`, friends build)
+
+After `deploy/pi/install.sh` on the Pi (`deploy/pi/README.md`). "Outside"
+means a laptop or phone not on your home network (mobile data).
+
+| # | Try | Expected |
+|---|---|---|
+| P1 | Outside: `deploy/pi/install.sh check <domain>` | Three ✓: relay answers, wake-up server shows its key, a bad token gets `400` |
+| P2 | Two phones on mobile data, both with **You** > **Relay** `https://<domain>`; write both ways | Messages arrive within seconds |
+| P3 | Same as P2 with one phone on home Wi-Fi | Messages arrive; **You** > **Relay** shows it connected |
+| P4 | On the Pi: `sudo reboot`; when it's back, repeat P1 and P2 | All three services come back by themselves; messages arrive |
+| P5 🔒 | On the Pi, after P2: `journalctl -u firl-relay -u firl-wake -u caddy --since today`, and `ls /var/lib/caddy/.local/share/caddy /var/log/caddy 2>/dev/null` | No phone addresses, endpoint ids or requests logged (start-up and certificate lines only); no access log file |
+| P6 🔒 | On the Pi: `sudo ls -l /etc/firl-wake/key`; `systemctl show firl-wake -p User -p DynamicUser` | `-rw------- root`; the service runs as a dynamic user, not root |
+| P7 | Run `install.sh` again with the same arguments, then P1 | Same public key as before (the key is kept); all ✓ |
+
 ## Later phases (to be filled in when they land)
 
 Each phase adds its own section here with the same table format. Planned
