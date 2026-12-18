@@ -981,6 +981,65 @@ fn a_stuck_phone_doesnt_delay_retries_to_the_others() {
     }
 }
 
+/// K38: a sync asks the members side by side. One who never answers
+/// (stuck, as if waiting for a timeout) doesn't hold up the messages of
+/// another, whichever of them is asked first.
+#[test]
+fn a_stuck_member_doesnt_hold_up_the_others_k38() {
+    for (stuck, writer) in [(1, 2), (2, 1)] {
+        let (sim, g) = group_of_three();
+        block_on(sim.d(writer).send(g, "news")).unwrap();
+        sim.net
+            .world
+            .lock()
+            .unwrap()
+            .stuck
+            .insert(sim.phones[stuck].endpoint);
+        let mut sync = std::pin::pin!(sim.d(0).sync(g, None));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(sync.as_mut().poll(&mut cx).is_pending(), "still waiting");
+        assert_eq!(sim.texts(0, g), vec!["news"], "stuck: {stuck}");
+    }
+}
+
+/// K38: the same for `step`. A poker that never answers doesn't hold up
+/// another poker's group.
+#[test]
+fn a_stuck_poker_doesnt_hold_up_another_group_k38() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    let with_1 = block_on(sim.d(0).create_group("one", &[sim.id(1)])).unwrap();
+    let with_2 = block_on(sim.d(0).create_group("two", &[sim.id(2)])).unwrap();
+    sim.settle();
+    for stuck in [1, 2] {
+        let writer = 3 - stuck;
+        let (g, other) = if writer == 1 {
+            (with_1, with_2)
+        } else {
+            (with_2, with_1)
+        };
+        let text = format!("from {writer}");
+        // Both poke phone 0; the stuck one first, the writer then.
+        sim.hand_over(stuck, 0, Packet::Poke { group: other });
+        block_on(sim.d(writer).send(g, &text)).unwrap();
+        sim.net
+            .world
+            .lock()
+            .unwrap()
+            .stuck
+            .insert(sim.phones[stuck].endpoint);
+        {
+            let mut step = std::pin::pin!(sim.d(0).step());
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(step.as_mut().poll(&mut cx).is_pending(), "still waiting");
+            assert_eq!(sim.texts(0, g).last(), Some(&text), "stuck: {stuck}");
+        }
+        sim.net.world.lock().unwrap().stuck.clear();
+        sim.settle();
+    }
+}
+
 /// Review of K36, 5: two contacts poke about a group this phone doesn't
 /// have yet, and the first can't be reached. The second must be asked.
 #[test]
