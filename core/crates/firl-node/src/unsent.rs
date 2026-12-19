@@ -156,6 +156,21 @@ mod tests {
         assert_eq!(texts, vec![Some("one".into()), Some("two".into())]);
     }
 
+    /// A message queued before the limit got shorter (an app update) still
+    /// goes out: it mustn't hold up the messages queued after it.
+    #[test]
+    fn a_queued_message_over_a_newer_limit_still_goes_out() {
+        let (mut a, g, _) = node_in_a_group();
+        let n = a.queue_send(g, "old", NOW).unwrap();
+        a.queue_send(g, "new", NOW).unwrap();
+        let long = "a".repeat(crate::MAX_MESSAGE_CHARS + 1);
+        a.unsent.get_mut(&g).unwrap().get_mut(&n).unwrap().text = long.clone();
+        a.send_next(g, NOW).unwrap().unwrap();
+        a.send_next(g, NOW).unwrap().unwrap();
+        let texts: Vec<_> = a.messages(g).unwrap().into_iter().map(|l| l.text).collect();
+        assert_eq!(texts, vec![Some(long), Some("new".into())]);
+    }
+
     #[test]
     fn a_chat_this_phone_left_refuses_at_once() {
         let (mut a, g, _) = node_in_a_group();

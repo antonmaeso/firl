@@ -2654,6 +2654,31 @@ fn a_message_longer_than_the_limit_is_refused_k63() {
     assert_eq!(sim.texts(1, g), vec![longest], "and it travels");
 }
 
+/// The user (2026-12-18): a message is at most 150 words. The most words
+/// are kept and travel; one more is refused, however the words are spaced.
+#[test]
+fn a_message_with_more_than_150_words_is_refused() {
+    use firl_node::{MAX_MESSAGE_CHARS, MAX_MESSAGE_WORDS};
+    assert_eq!(MAX_MESSAGE_WORDS, 150);
+    let (sim, g) = group_of_three();
+    let most = vec!["hi"; MAX_MESSAGE_WORDS].join(" ");
+    sim.d(0).queue(g, &most).unwrap();
+    for gap in [" ", "\n", "\t", "\u{a0}"] {
+        let one_more = vec!["hi"; MAX_MESSAGE_WORDS + 1].join(gap);
+        assert!(one_more.chars().count() <= MAX_MESSAGE_CHARS);
+        assert_eq!(
+            sim.d(0).queue(g, &one_more),
+            Err(firl_node::NodeError::TooLong),
+            "{gap:?}"
+        );
+    }
+    let spaced = format!("  {most}  \n");
+    sim.d(0).queue(g, &spaced).unwrap();
+    assert_eq!(sim.d(0).node().unsent(g).len(), 2, "only the two that fit");
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec![most, spaced], "and they travel");
+}
+
 /// A chat's name is one visible line of at most `MAX_NAME_CHARS`, like a
 /// contact's name.
 #[test]

@@ -21,7 +21,24 @@ import kotlinx.coroutines.withContext
  * The longest message the field takes, in UTF-16 units: never more
  * characters than the core's `MAX_MESSAGE_CHARS` (K63), which refuses longer.
  */
-const val MAX_MESSAGE_LENGTH = 10_000
+const val MAX_MESSAGE_LENGTH = 1_500
+
+/** The most words in a message, as the core's `MAX_MESSAGE_WORDS` (the user, 2026-12-18). */
+const val MAX_MESSAGE_WORDS = 150
+
+/**
+ * [text] cut to what the core takes: at most [MAX_MESSAGE_LENGTH] units, and
+ * nothing from the word after the [MAX_MESSAGE_WORDS]th on.
+ */
+fun limitDraft(text: String): String {
+    val short = text.take(MAX_MESSAGE_LENGTH)
+    var words = 0
+    for (i in short.indices) {
+        val startsWord = !short[i].isWhitespace() && (i == 0 || short[i - 1].isWhitespace())
+        if (startsWord && ++words > MAX_MESSAGE_WORDS) return short.substring(0, i)
+    }
+    return short
+}
 
 /** What one chat shows. */
 data class ChatState(
@@ -114,8 +131,8 @@ class ChatViewModel(
         }
     }
 
-    /** The message field changed. It stops at [MAX_MESSAGE_LENGTH]. */
-    fun draftChanged(text: String) = state.update { it.copy(draft = text.take(MAX_MESSAGE_LENGTH), problem = null) }
+    /** The message field changed. It stops at [MAX_MESSAGE_WORDS] words or [MAX_MESSAGE_LENGTH] units. */
+    fun draftChanged(text: String) = state.update { it.copy(draft = limitDraft(text), problem = null) }
 
     /** Shows who has one of one's own messages. */
     fun open(messageId: String) = state.update { s ->

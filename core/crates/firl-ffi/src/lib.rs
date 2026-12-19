@@ -1240,8 +1240,8 @@ impl FirlNode {
     ///
     /// Local command: writes the database on the caller's thread, then
     /// sending starts on this library's threads. Errors (nothing is kept):
-    /// `NotFound`, `NotAllowed` (e.g. left the chat, or longer than 10,000
-    /// characters: K63), `Failed`. A refusal
+    /// `NotFound`, `NotAllowed` (e.g. left the chat, or longer than 150
+    /// words or 1,500 characters: K63), `Failed`. A refusal
     /// found later shows as [`Unsent::Refused`].
     pub fn send(&self, chat_id: String, text: String) -> Result<(), FirlError> {
         let group = self.group(&chat_id)?;
