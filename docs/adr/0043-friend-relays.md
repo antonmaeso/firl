@@ -1,6 +1,6 @@
 # ADR 0043: Friends relay and hold mail for each other, by request and opt-in
 
-- **Status:** proposed (2026-12-14; needs the user's explicit acceptance; changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded: friends' devices may hold mail, firl's servers still hold nothing) and ADR 0033 point 4 once accepted)
+- **Status:** proposed (2026-12-14; revised 2026-12-18 after the user's answers to Q1, Q3, Q5 and Q6: phones only, no home relays; needs the user's explicit acceptance; changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded: friends' devices may hold mail, firl's servers still hold nothing) and ADR 0033 point 4 once accepted)
 - **Date:** 2026-12-14
 - **Consensus-critical:** no. It adds `Direct` bodies, a list of relays in `EndpointCert` and mailbox packets (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version stays 1 until something ships.
 
@@ -23,8 +23,10 @@ agreed in the chat on 2026-12-14:
 - **Only people you met in person, always.** The user confirmed this.
 - **Phones run on battery**, so a phone relays in short windows, and all the
   time only while charging on Wi-Fi.
-- **Always-on devices at home** (a PC, a Pi, an old phone on a charger) make
-  much better relays. firl's relays stay as the last fallback.
+- **Always-on devices at home** (a PC, a Pi, an old phone on a charger) would
+  make better relays, but the user doesn't want to run one (2026-12-18, Q3):
+  friends' phones do the job, and iroh's public relays or firl's
+  stay as the fallback for connecting.
 
 Limits that shape the design:
 
@@ -71,42 +73,37 @@ have to store too much (section 8).
 A relay forwards only between people its owner accepted. If Carol relays for
 both Alice and Bob, Alice and Bob can reach each other through Carol. If
 Carol relays only for Bob, Alice can't use Carol to reach Bob, and tries the
-next relay. So everyone on a relay met its owner in person. (Open question
-Q1 asks whether Bob's other contacts should be let through with a ticket from
-Bob instead.)
+next relay. So everyone on a relay met its owner in person. (The user
+chose this over tickets from Bob for his other contacts, Q1, 2026-12-18.)
 
-### 3. Two kinds of friend relay
-- **Home relay (built first).** An always-on device the owner sets up: a PC,
-  a Pi, a home server. It runs `firl-relay`, which is `iroh-relay` with an
-  access check that lets in only the endpoint ids its owner accepted (iroh's
-  relay server can restrict who connects:
-  [`Access`](https://docs.rs/iroh-relay/latest/iroh_relay/server/enum.Access.html)). The owner's phone pairs with it
-  once and sends it the list when it changes. It holds no keys of the owner
-  and no messages, can't send as anyone, and isn't a "device" of the person,
-  so it is not the "home node" of PLAN.md §7 and needs no exception to one
-  device per person.
-- **Phone relay (later, after the home relay is measured).** A phone that
-  agreed to relay keeps its iroh endpoint open for its friends:
-  - in **wake windows**: a short window (about a minute) at each of ADR
-    0041's catch-up turns, so friends' phones can line their tries up with
-    them;
-  - **all the time while charging and on Wi-Fi** (Android foreground service
-    with its notification);
-  - **never on iPhone in the background**, only while the app is open.
+### 3. Friends' phones relay; no home relays
+Decided by the user on 2026-12-18 (Q3): **phones only.** Messages are short
+text, so a phone's mailbox only needs a few MB, and nobody has to run a Pi
+or a PC at home as a router. A phone that agreed to relay keeps its iroh
+endpoint open for its friends:
+- in **wake windows**: a short window (about a minute) at each of ADR
+  0041's catch-up turns, so friends' phones can line their tries up with
+  them;
+- **all the time while charging and on Wi-Fi** (Android foreground service
+  with its notification);
+- **never on iPhone in the background**, only while the app is open.
 
-  A phone relay forwards live packets between two friends that can both
-  reach it but not each other. Because it's behind NAT too, it still needs a
-  reachable relay (a home relay or firl's) to be found; it only takes load
-  off them. Whether a phone relay may also **hold** sealed packets until the
-  receiver wakes (store and forward) is open question Q2: that would change
-  decision 7.
+A phone relay forwards live packets between two friends that can both reach
+it but not each other. Because it's behind NAT too, it is found through the
+public relay it uses (iroh's or firl's); it only takes load off them. Its
+main job is holding mail (section 8).
+
+**Home relays are not planned.** An always-on `firl-relay` at home (a PC or
+Pi, iroh-relay letting in only the endpoint ids its owner accepted) would be
+online all the time and would reach phones without any public relay, but it
+needs a port forward or IPv6 and someone willing to run it. It stays a later
+idea (ROADMAP §14), and Q6 (pairing one with its owner's phone) falls away
+with it.
 
 ### 4. Which relay is tried
 1. **Direct**, as now.
-2. **Friend home relays** the phone may use, in the order the owner of the
-   receiving phone put them.
-3. **Friend phone relays** that are in a window or charging.
-4. **firl's relays**, always last, always there.
+2. **Friend phone relays** that are in a window or charging.
+3. **The public relay** (iroh's or firl's), always last, always there.
 
 To make this work, **`EndpointCert` carries a short list of relays** (say up
 to 4) instead of one, in order. The phone keeps a connection to the first
@@ -129,7 +126,6 @@ changes (ADR 0033 already allows that).
   failed, so a relay sees a small part of it. No padding or cover traffic.
 
 ### 6. Costs and limits for the person relaying
-- Home relay: a port forward (or IPv6) and a few MB a day.
 - Phone relay: wake windows on mobile data, the rest on Wi-Fi only. A daily
   cap (open question Q5) after which it stops for the day. Battery use is
   measured before phone relays ship (with K39).
@@ -172,8 +168,7 @@ both who is online, and Bob picks it up when he comes back.
 - **Who holds Bob's mail.** The same friends who agreed to relay for Bob
   (section 1): one ask covers both, so there is no second prompt (the user
   chose this, Q7). Bob's
-  phone picks up to 3 of them, home relays first, then phones that are
-  often online, and tells his contacts over Olm (`MailboxList`). A phone
+  phone picks up to 3 of them, phones that are often online first, and tells his contacts over Olm (`MailboxList`). A phone
   only accepts connections from people its owner met (ADR 0033), so **a
   holder has always met Bob and whoever hands it the mail**.
 - **What is left there.** The message as it would have been sent (an Olm
@@ -220,13 +215,15 @@ both who is online, and Bob picks it up when he comes back.
 - **The holder doesn't see it in the app.** No list, no names, no count, no
   notification; the stock app keeps no log of deposits or pick-ups. The only
   thing shown is the relay setting itself and its storage limit. Held mail
-  lives in the encrypted database (SQLCipher) on a phone, or in
-  `firl-relay`'s own file on a home relay, and is deleted when picked up or
+  lives in the encrypted database (SQLCipher) on the phone, and is deleted when picked up or
   expired.
-- **Limits, so nobody stores too much** (defaults; Q5):
-  - per friend held for: 1 MB on a phone (about 1,000 text messages at
-    1 KB), 10 MB on a home relay;
-  - in total: 20 MB on a phone, 500 MB on a home relay;
+- **Limits, so nobody stores too much** (the user, 2026-12-18, Q5: messages
+  are short text, so a few MB is enough, set in the app):
+  - **only text is held**: messages, acks and key shares; no photos or
+    files. A message is at most **150 words** (and 1,500 characters; the
+    user, 2026-12-18), so it usually fits the 1 or 4 KB padding size;
+  - **the holder sets the total in Settings** (default 5 MB, from 1 to
+    50 MB); each friend gets at most 1 MB of it (about 1,000 short texts);
   - one sender (or go-between) may use at most half of a friend's slot, so
     one chatty friend can't fill it;
   - **14 days**, then it's deleted;
@@ -281,38 +278,36 @@ go-between instead, when one is online.
   - Friends who relay see metadata about you (section 5).
   - Phone relays use battery and data, and are only reachable part of the
     time; they help less than they seem to (they're behind NAT too).
-  - A home relay needs a port forward or IPv6, which many people can't set up.
-  - More code: `firl-relay`, pairing it with a phone, the relay list in the
-    cert, choosing relays, the ask/accept screens.
+  - With no home relays, mail only moves when phones' windows meet, so it
+    is slower than with an always-on holder.
+  - More code: the relay list in the cert, choosing relays, the ask/accept screens.
   - An unreliable friend relay slows connections, so tries must time out
     fast and fall through to the next.
   - Holders see who writes to whom and when (section 8), and phones give up
     some storage (capped).
   - Phone holders are only online in windows; mail only moves when the
-    sender's, holder's and receiver's windows meet. Home relays are much
-    better holders.
+    sender's, holder's and receiver's windows meet (best when a holder is
+    charging on Wi-Fi).
   - ADR 0007's "no mailbox" changes for friends' devices; firl's servers
     still hold nothing.
-- Follow-up work: the independence ADR (section 7); spike S8; ROADMAP 2.9 (home relays), 2.10 (mail on home
-  relays), 5.9 (phone relays and mail); threat model row; manual test cases when built.
+- Follow-up work: the independence ADR (section 7); spike S8; ROADMAP 5.9 (phone relays and mail); threat model row; manual test cases when built.
 
 ## Open questions for the user
-- **Q1. Who may pass through a relay?** (a) Only people its owner accepted
-  (recommended: everyone on it met the owner). (b) Also anyone the requester
-  gives a signed ticket to: more useful, but strangers to the owner use their
-  connection.
+- **Q1. Who may pass through a relay? Answered (a) by the user
+  (2026-12-18):** only people its owner accepted, so everyone on it met the
+  owner. No tickets.
 - **Q2. Mailboxes among friends: answered yes by the user (2026-12-14),**
   designed in section 8. Still to accept with the rest of this ADR.
-- **Q3. Order of building.** Recommended: home relays first (2.9), phone
-  relays after battery is measured (5.9). Or both together.
+- **Q3. Order of building. Answered by the user (2026-12-18): phones only,**
+  no home (Pi) relays (section 3).
 - **Q4. Is censorship resistance a goal? Settled by the project's goal
   (2026-12-14): yes.** Section 7; the rest goes in a follow-up ADR.
-- **Q5. Limits:** recommended defaults of 10 friends per phone relay, 50 per
-  home relay, 100 MB a day on a phone; mail as in section 8 (1 MB per friend
-  and 20 MB in total on a phone, 10 MB and 500 MB on a home relay, 14 days).
-- **Q6. Pairing a home relay with its owner's phone.** A Pi has no NFC.
-  Recommended: `firl-relay` shows a one-time code (QR in the terminal, or
-  typed), checked inside an encrypted handshake, like ADR 0038's one-way QR.
+- **Q5. Limits. Answered by the user (2026-12-18):** text only, a few MB,
+  set in the app (section 8: default 5 MB in total, 1 MB per friend, 14
+  days). Friend and data caps for phone relays: 10 friends per phone, 100 MB
+  a day, measured in spike S8.
+- **Q6. Pairing a home relay with its owner's phone: not needed,** since
+  there are no home relays (the user, 2026-12-18).
 - **Q7. One ask for relaying and holding mail: answered yes by the user
   (2026-12-14).** "Help Bob reach people while he's away" covers both.
 - **Q8. When Alice met none of Bob's holders: answered by the user
@@ -326,7 +321,7 @@ go-between instead, when one is online.
 ## Affected modules, flows and docs
 - Modules: `firl-protocol` (`EndpointCert` relay list, `DirectPlain` relay
   and mailbox-list bodies, `Packet` deposit/pick-up/receipt), `firl-ports` and `firl-store-sqlcipher` (held mail), `firl-net-iroh` (relay list, trying relays in order),
-  `firl-node` (relay grants), new `firl-relay` binary, `firl-ffi`,
+  `firl-node` (relay grants), `firl-ffi`,
   `:domain`, `:feature-settings`, `:feature-contacts`, `:platform-android`
   (foreground service while charging).
 - Flows: new `docs/architecture/flows/relay-for-a-friend.md` and
@@ -334,4 +329,4 @@ go-between instead, when one is online.
   `docs/architecture/flows/send-message.md` (the "held" state).
 - Protocol docs: `docs/protocol/records.md`, `docs/protocol/wire-format.md`
   when built.
-- Also: PLAN.md §7 and §15, ROADMAP.md (S8, 2.9, 2.10, 5.9), `docs/threat-model.md`.
+- Also: PLAN.md §7 and §15, ROADMAP.md (S8, 5.9), `docs/threat-model.md`.
