@@ -40,7 +40,7 @@ Commands: send, mark read, discard unsent. Listens to every `Change`.
 Errors are shown with `forPeople()`; nothing is thrown to the screen.
 
 ## Testing
-- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); waiting chats (shown, made, cancelled, refused); the field stops at `MAX_MESSAGE_LENGTH` (K63); the clock warning (K120); `ChatItemsTest`: days, titles, delivery, notes, colours and what a tap shows.
+- `src/test`: `ChatViewModelsTest` against `FakeMessenger` (`:testing`); waiting chats (shown, made, cancelled, refused); the field stops at `MAX_MESSAGE_LENGTH` (1,500) or after `MAX_MESSAGE_WORDS` (150) words (K63); the clock warning (K120); `ChatItemsTest`: days, titles, delivery, notes, colours and what a tap shows.
 - Run: `cd app && ./gradlew :feature-chat:test`.
 
 ## Related flows & ADRs

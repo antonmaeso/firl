@@ -13,7 +13,10 @@ B.2, ADR 0035).
 - `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events, recovery (set up the words, recover from them, status) and the directory it is found through (ADR 0047, ADR 0062).
 - Runs the background work (catching up, receiving, retrying, the directory
   10 s after starting and then every minute) on its own threads, and
-  commands to the end even if the waiting coroutine is cancelled.
+  commands to the end even if the waiting coroutine is cancelled. Nothing
+  runs on a timer (K39, ADR 0090): receiving, retrying and events sleep
+  until the core says something changed or a try comes due
+  (`Driver::changes`, `step_due`, `retry_due`), at most once per 2 s each.
 - Turns keys and group ids into hex text, errors into `FirlException`s.
 
 **Not responsible for:** any rule, encryption or sync (`firl-node` and below);
@@ -56,7 +59,7 @@ threads to the end, even if the coroutine is cancelled).
 | `madeChat(chatId)` → `String?` (the chat a `waiting-` one became) | Q | none | all |
 | `addMember(chatId, contactId)` | N | same as `createChat` | all |
 | `leaveChat(chatId)` (a `waiting-` id: cancels it) | C | `NotFound`, `NotAllowed`, `Failed` | all |
-| `send(chatId, text)` (queues, ADR 0042; at most 10,000 characters, K63) | C | `NotFound`, `NotAllowed` (also: too long), `Failed` | all |
+| `send(chatId, text)` (queues, ADR 0042; at most 150 words and 1,500 characters, K63) | C | `NotFound`, `NotAllowed` (also: too long), `Failed` | all |
 | `discardUnsent(chatId, messageId)` | C | `NotFound`, `Failed` | all |
 | `start(listener)` | returns at once; starts background work | none | all |
 | `catchUp()` | N | `Failed` | all |

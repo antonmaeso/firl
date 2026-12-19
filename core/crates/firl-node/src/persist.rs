@@ -580,6 +580,8 @@ pub(crate) fn load(
         next_waiting_chat,
         made_chats: BTreeMap::new(),
         ack_owed: BTreeMap::new(),
+        opened: Default::default(),
+        revision: 0,
         held_ahead: BTreeMap::new(),
         push,
         wake_tokens,

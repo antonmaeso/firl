@@ -207,6 +207,17 @@ class ChatViewModelsTest {
         assertEquals(MAX_MESSAGE_LENGTH, model.ui.value.draft.length)
     }
 
+    /** The user (2026-12-18): the field stops after the 150th word. */
+    @Test
+    fun theDraftStopsAfter150Words() = runTest(main.dispatcher) {
+        val model = ChatViewModel(phoneWithAChat(), "c1", main.dispatcher)
+        val most = List(MAX_MESSAGE_WORDS) { "hi" }.joinToString(" ")
+        model.draftChanged("$most there")
+        assertEquals("$most ", model.ui.value.draft)
+        model.draftChanged("  $most\n")
+        assertEquals("  $most\n", model.ui.value.draft, "spaces alone don't count")
+    }
+
     /** K120: the list says when the clock is behind, and why messages wait. */
     @Test
     fun aClockBehindIsShown() = runTest(main.dispatcher) {
