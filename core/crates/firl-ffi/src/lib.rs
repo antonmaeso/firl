@@ -1562,13 +1562,14 @@ impl FirlNode {
             task.abort();
         }
         // Nothing runs on a timer (K39): each loop sleeps until the driver
-        // says something changed or a try comes due.
+        // says something changed or a try comes due. The count is taken
+        // before each round, so a change during it or the gap isn't missed.
         let stepping = self.phone.clone();
         background.push(self.runtime.spawn(async move {
             loop {
+                let seen = stepping.changes().seen();
                 stepping.step().await;
                 tokio::time::sleep(LEAST_GAP).await;
-                let seen = stepping.changes().seen();
                 let due = stepping.step_due();
                 until(&stepping, seen, due).await;
             }
@@ -1579,9 +1580,9 @@ impl FirlNode {
         let retrying = self.phone.clone();
         background.push(self.runtime.spawn(async move {
             loop {
+                let seen = retrying.changes().seen();
                 retrying.retry().await;
                 tokio::time::sleep(LEAST_GAP).await;
-                let seen = retrying.changes().seen();
                 let due = retrying.retry_due();
                 until(&retrying, seen, due).await;
             }

@@ -576,9 +576,11 @@ impl<T: Transport> Driver<T> {
     }
 
     /// Told whenever something changed on this phone (a change saved, the
-    /// meeting on the screen) or a contact poked: wait on it, together with
-    /// [`Driver::step_due`] and [`Driver::retry_due`], instead of looking
-    /// every few seconds (K39).
+    /// meeting on the screen), a contact poked, or something was left to
+    /// [`Driver::retry`]: wait on it, together with [`Driver::step_due`] and
+    /// [`Driver::retry_due`], instead of looking every few seconds (K39).
+    /// Take [`Signal::seen`] before a round of work, not after it: a change
+    /// made during the round then isn't missed.
     pub fn changes(&self) -> &Signal {
         &self.changes
     }
@@ -667,6 +669,8 @@ impl<T: Transport> Driver<T> {
                     retry.pokes.insert(group);
                     retry.backoff.failed(now);
                 }
+                // Nothing was saved, so `retry`'s loop must be told (K39).
+                self.changes.notify();
                 // News for someone out of reach: wake their phone, which
                 // then fetches it (ADR 0046). Retries never wake anyone, so
                 // a restart doesn't wake every contact.
@@ -1336,6 +1340,7 @@ impl<T: Transport> Driver<T> {
             });
             if waiting {
                 self.sync_later(group, via, now);
+                self.changes.notify();
                 continue;
             }
             let asked = lock(reports)
@@ -1369,6 +1374,8 @@ impl<T: Transport> Driver<T> {
         if let Some(r) = lock(&self.retries).get_mut(&peer) {
             r.backoff.failed(now);
         }
+        // Nothing was saved, so `retry`'s loop must be told (K39).
+        self.changes.notify();
     }
 
     /// Syncs every group this phone has (e.g. at start-up).

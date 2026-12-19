@@ -17,8 +17,10 @@ when `firl-node` and `firl-ffi` do their work.
    counter with the wakers waiting on it, runtime-free. It is told when
    the node is let go after a change was saved (`Node::revision`, counted
    in `commit`) or the meeting on the screen changed (`NodeGuard`, what
-   `Driver::node` now returns), and when a contact pokes or fetches
-   (`Inbound::answer`). Reads never tell it.
+   `Driver::node` now returns), when a contact pokes or fetches
+   (`Inbound::answer`), and when something is left to `Driver::retry` (a
+   poke or sync that failed: nothing is saved then). Reads, and rounds of
+   work that find nothing new, never tell it.
 2. **Due times instead of a timer.** `Driver::step_due` (pokes waiting:
    now; acknowledgements: when owed, `Node::tick_due`; pairwise messages
    still waiting for someone: every 30 s) and `Driver::retry_due` (each
@@ -26,7 +28,8 @@ when `firl-node` and `firl-ffi` do their work.
    when there is work without news; `None` means nothing until a change.
 3. **`firl-ffi` sleeps.** Each background loop runs, waits at least 2 s
    (so work due again at once can't spin), then sleeps until the signal
-   moves or its due time comes. The event watcher sleeps until the signal
+   moves or its due time comes. It waits for a change since before the
+   round, so one made meanwhile isn't missed. The event watcher sleeps until the signal
    moves, then waits 250 ms so a sync storing messages one by one is
    reported in one go. The directory loop (60 s) and the start-up catch-up
    are unchanged.

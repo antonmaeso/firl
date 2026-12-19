@@ -779,6 +779,66 @@ fn a_missed_poke_comes_due_later_k39() {
     assert_eq!(sim.texts(1, g), vec!["later"]);
 }
 
+/// K39: whatever makes `retry` due while its loop sleeps must wake it. A
+/// poker who is gone again when `step` syncs is left to `retry` (K36), and
+/// nothing is saved then, so the signal has to say so itself.
+#[test]
+fn a_sync_left_to_retry_wakes_it_k39() {
+    let (sim, g) = quiet_pair();
+    sim.hand_over(0, 1, Packet::Poke { group: g });
+    sim.set_online(0, false);
+    assert_eq!(sim.d(1).retry_due(), None, "its loop sleeps");
+    let seen = sim.d(1).changes().seen();
+    block_on(sim.d(1).step());
+    assert!(sim.d(1).retry_due().is_some());
+    assert_ne!(sim.d(1).changes().seen(), seen, "woken");
+
+    // They poke again: `retry` is due now, not when its wait is over.
+    assert!(sim.d(1).retry_due().unwrap() > sim.now());
+    sim.hand_over(0, 1, Packet::Poke { group: g });
+    let seen = sim.d(1).changes().seen();
+    block_on(sim.d(1).step());
+    assert_eq!(sim.d(1).retry_due(), Some(sim.now()));
+    assert_ne!(sim.d(1).changes().seen(), seen, "woken again");
+}
+
+/// K39: the same for a poke that fails after its news was saved (a command
+/// running apart from the retry loop, which may be asleep again by then).
+#[test]
+fn a_failed_poke_wakes_retry_k39() {
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    let now = sim.now();
+    let out = sim.d(0).node().send(g, "later", now).unwrap();
+    let seen = sim.d(0).changes().seen();
+    block_on(sim.d(0).flush(out));
+    assert!(sim.d(0).retry_due().is_some());
+    assert_ne!(sim.d(0).changes().seen(), seen, "woken");
+}
+
+/// K39: the app's loops wait for a change since *before* their last round,
+/// so a round with nothing new to do must not count as a change, also
+/// while someone is away: otherwise they'd wake themselves forever.
+#[test]
+fn idle_rounds_wake_nobody_k39() {
+    let (sim, g) = quiet_pair();
+    let idle = |i: usize| {
+        let seen = sim.d(i).changes().seen();
+        block_on(sim.d(i).step());
+        block_on(sim.d(i).retry());
+        assert_eq!(sim.d(i).changes().seen(), seen, "phone {i}");
+    };
+    idle(0);
+    idle(1);
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "later")).unwrap();
+    block_on(sim.d(0).step());
+    for _ in 0..3 {
+        sim.later(40);
+        idle(0);
+    }
+}
+
 /// K36: the poke failed because the other phone was out of reach. It must
 /// get the message once it's back, without anyone doing anything.
 #[test]
