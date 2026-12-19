@@ -5,6 +5,11 @@ edition.workspace = true
 publish.workspace = true
 description = "firl's wire format and signed records: versions, frames, canonical encoding, signing bytes"
 
+[features]
+# Dev builds only (ADR 0066): fewer friends than 3 may vouch, set at run
+# time with `records::dev_vouches`. Never in release builds.
+dev = []
+
 [dependencies]
 firl-types = { path = "../firl-types" }
 firl-crypto = { path = "../firl-crypto" }

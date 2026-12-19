@@ -318,7 +318,7 @@ fn an_excused_revocation_is_never_void_by_its_own_effect_k31() {
     // void because its author had already left by that very effect.
     let (a, b, c, d) = keys();
     let mut orders = BTreeSet::new();
-    for at in 100..140 {
+    for at in 100..200 {
         let (g, create) = create(&a, &[&a, &b, &c], "Pizza");
         let add = Body::Add {
             member: d.pk,
@@ -357,9 +357,13 @@ fn an_excused_revocation_is_never_void_by_its_own_effect_k31() {
         assert!(group.matches_full_replay());
         let order = group.order();
         let pos = |k| order.iter().position(|x| *x == k).unwrap();
-        // The add always comes first among the concurrent messages here;
-        // the stale unfriend lands either among the acknowledgements or last.
-        assert!(pos((c.pk, 1)) < pos((a.pk, 2)));
+        // Entry ids (which depend on the protocol version) decide where the
+        // stale unfriend lands. Dates where it comes before the add were
+        // checked above all the same; the places tracked here are the two
+        // after it: among the acknowledgements, or last.
+        if pos((c.pk, 1)) > pos((a.pk, 2)) {
+            continue;
+        }
         orders.insert(pos((a.pk, 2)) == order.len() - 1);
     }
     // Both places were tried.

@@ -61,4 +61,27 @@ class UnlockingMessengerTest {
         assertEquals(ana, UnlockingMessenger(phone, unlock).confirmMeeting())
         assertEquals(1, phone.confirms)
     }
+
+    /** Vouching signs with the identity key too (ADR 0063): it waits for the unlock the same way. */
+    @Test
+    fun vouchingWaitsForTheUnlockThenGoesOn() = runBlocking {
+        val unlock = UnlockState()
+        var unlocked = false
+        var tries = 0
+        val phone = object : Messenger by FakeMessenger() {
+            override suspend fun vouchFor(newId: String, lostId: String) {
+                tries++
+                if (!unlocked) {
+                    unlock.ask()
+                    throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "the device key didn't sign")
+                }
+            }
+        }
+        val vouching = async { UnlockingMessenger(phone, unlock).vouchFor("n", "k") }
+        while (!unlock.needed.value) yield()
+        unlocked = true
+        unlock.unlocked()
+        vouching.await()
+        assertEquals(2, tries)
+    }
 }

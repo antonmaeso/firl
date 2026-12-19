@@ -8,6 +8,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import dev.firl.domain.DebugEvent
+import dev.firl.domain.DebugLog
+import dev.firl.domain.FirlProblem
 import dev.firl.domain.PhoneSession
 import dev.firl.platform.Settings
 import java.util.concurrent.TimeUnit
@@ -25,18 +28,21 @@ import org.koin.core.component.inject
 class CatchUp(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), KoinComponent {
     private val session: PhoneSession by inject()
     private val settings: Settings by inject()
+    private val log: DebugLog by inject()
 
     override suspend fun doWork(): Result {
         try {
             val phone = session.open(session.relayFor(settings.relayUrl))
             // Opening it just now asks everyone too, but this process may
             // have been asleep with the phone open: then nobody was asked.
-            withTimeoutOrNull(AT_MOST) { phone.catchUp() }
+            val done = withTimeoutOrNull(AT_MOST) { phone.catchUp() } != null
+            log.note(if (done) DebugEvent.CATCH_UP_DONE else DebugEvent.CATCH_UP_TIMED_OUT)
             delay(FOR_THE_REST)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // Set-up says why once the person opens the app; the next turn tries again.
+            log.note(DebugEvent.CATCH_UP_FAILED, detail = (e as? FirlProblem)?.kind, error = e)
         }
         return Result.success()
     }

@@ -264,12 +264,34 @@ impl Node {
         now: u64,
     ) -> Result<Packet, NodeError> {
         let me = self.id();
-        let Some(r) = self.my_recovery.as_ref().and_then(|c| c.body.recovery) else {
-            return Ok(Packet::Refused);
-        };
         if !self.recovering(now) {
             return Ok(Packet::Refused);
         }
+        // A move the friends vouched for (ADR 0063): to anyone who proves
+        // they met the old key.
+        let vouched = self.my_moves.iter().find_map(|m| {
+            let old = m.rotation.body.old;
+            let friends = matches!(m.rotation.body.authority, Authority::Friends(_));
+            let met = p.certs.iter().find(|x| {
+                let pair = (x.body.a, x.body.b);
+                (pair == (old, from) || pair == (from, old)) && x.verify()
+            });
+            friends.then_some(())?;
+            Some((m.clone(), met?.clone()))
+        });
+        if let Some((carried, met)) = vouched {
+            let mut c = Changes::default();
+            self.wait_for_card(from, met, p, &mut c);
+            self.commit(c)?;
+            return Ok(Packet::Proofs(ProofSet {
+                recovery: self.my_recovery.iter().cloned().collect(),
+                moves: vec![carried],
+                ..ProofSet::default()
+            }));
+        }
+        let Some(r) = self.my_recovery.as_ref().and_then(|c| c.body.recovery) else {
+            return Ok(Packet::Refused);
+        };
         // The old key's cert, signed by this phone's recovery key.
         let Some(old_cert) = p
             .recovery
@@ -317,27 +339,34 @@ impl Node {
                 m
             }
         };
-        if !self.contacts.contains_key(&from) {
-            let theirs = p
-                .recovery
-                .iter()
-                .find(|x| x.body.key == from && x.verify().is_ok())
-                .cloned();
-            self.waiting.insert(
-                from,
-                Waiting {
-                    cert: met.clone(),
-                    recovery: theirs,
-                },
-            );
-            c.waiting.insert(from);
-        }
+        self.wait_for_card(from, met.clone(), p, &mut c);
         self.commit(c)?;
         Ok(Packet::Proofs(ProofSet {
             recovery: self.my_recovery.iter().cloned().collect(),
             moves: vec![carried],
             ..ProofSet::default()
         }))
+    }
+
+    /// `from` handed over the old key: unless already a contact, it waits
+    /// until its own card is found.
+    fn wait_for_card(&mut self, from: PublicKey, met: MetCert, p: &ProofSet, c: &mut Changes) {
+        if self.contacts.contains_key(&from) {
+            return;
+        }
+        let theirs = p
+            .recovery
+            .iter()
+            .find(|x| x.body.key == from && x.verify().is_ok())
+            .cloned();
+        self.waiting.insert(
+            from,
+            Waiting {
+                cert: met,
+                recovery: theirs,
+            },
+        );
+        c.waiting.insert(from);
     }
 
     /// People who handed over an old key, and the slot of their card.
@@ -440,7 +469,6 @@ impl Node {
         answer: Packet,
         now: u64,
     ) -> Result<Outgoing, NodeError> {
-        let mut out = Outgoing::default();
         let refused = Err(NodeError::Recovery("their move doesn't check out"));
         let Some(card) = self.found.get(&old).cloned() else {
             return refused;
@@ -464,24 +492,47 @@ impl Node {
         }) else {
             return refused;
         };
-        let Some(new_cert) = card.recovery.clone() else {
-            return refused;
-        };
-        if self.crypto.add_peer(card.keys.clone()).is_err() {
+        if card.recovery.is_none() {
             return refused;
         }
         let carried = CarriedMove {
             rotation: m.rotation,
             old_cert: Some(old_cert),
         };
+        self.take_move(old, card, carried, now)
+    }
+
+    /// Contact `old` moved to the key of `card` (their move checked):
+    /// `card`'s key replaces `old` as a contact, the move is posted into
+    /// every group where `old` is active, and a pairwise session starts.
+    pub(crate) fn take_move(
+        &mut self,
+        old: PublicKey,
+        card: Card,
+        carried: CarriedMove,
+        now: u64,
+    ) -> Result<Outgoing, NodeError> {
+        let mut out = Outgoing::default();
+        let new = card.id();
+        let new_cert = card.recovery.clone();
+        if self.crypto.add_peer(card.keys.clone()).is_err() {
+            return Err(NodeError::Recovery("their move doesn't check out"));
+        }
         // The contact, under the new key; the MetCert with the old key
         // counts for it wherever the move is known.
         let mut contact = self.contacts.remove(&old).ok_or(NodeError::NotAContact)?;
-        contact.keys = card.keys.clone();
-        contact.endpoint = Some(card.endpoint.clone());
-        self.contacts.insert(new, contact);
+        // Met in person already (a friend who vouched, ADR 0063): that
+        // meeting stays.
+        if let std::collections::btree_map::Entry::Vacant(e) = self.contacts.entry(new) {
+            contact.keys = card.keys.clone();
+            contact.endpoint = Some(card.endpoint.clone());
+            e.insert(contact);
+        }
         self.contact_recovery.remove(&old);
-        self.contact_recovery.insert(new, new_cert.clone());
+        self.contact_recovery_next.remove(&old);
+        if let Some(c) = &new_cert {
+            self.contact_recovery.insert(new, c.clone());
+        }
         let mut moves = self.contact_moves.remove(&old).unwrap_or_default();
         moves.push(carried.clone());
         self.contact_moves.insert(new, moves);
@@ -493,6 +544,7 @@ impl Node {
         for k in [old, new] {
             c.contacts.insert(k);
             c.contact_recovery.insert(k);
+            c.contact_recovery_next.insert(k);
             c.photos.insert(k);
         }
         // What waited for the old phone can't reach it any more.
@@ -513,30 +565,13 @@ impl Node {
         for group in groups {
             let change = KeyChange::Rotation {
                 rotation: carried.rotation.clone(),
-                recovery: Some(new_cert.clone()),
+                recovery: new_cert.clone(),
             };
             if self.post(group, Body::KeyChange(change), now).is_ok() {
                 out.pokes.extend(self.poke_all(group).pokes);
             }
         }
         Ok(out)
-    }
-
-    /// Recovery certs a contact sent along with proofs (kept if it's
-    /// theirs and this phone has none for them yet).
-    pub fn learn_recovery(&mut self, from: PublicKey, certs: &[RecoveryCert]) {
-        if !self.contacts.contains_key(&from) || self.contact_recovery.contains_key(&from) {
-            return;
-        }
-        if let Some(cert) = certs
-            .iter()
-            .find(|c| c.body.key == from && c.body.recovery.is_some() && c.verify().is_ok())
-        {
-            self.contact_recovery.insert(from, cert.clone());
-            let mut c = Changes::default();
-            c.contact_recovery.insert(from);
-            let _ = self.commit(c);
-        }
     }
 
     /// The recovery cert of a contact, if known.

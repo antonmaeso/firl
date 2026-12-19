@@ -127,6 +127,14 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T16 | After T15: B renames A to "Mum"; A changes her photo; meet again | B still calls her "Mum", with the **new** photo. A's new name only shows on B after a meeting (K147) |
 | T17 🔒 | A picks a large photo (a panorama, or one from the camera with location on); then meet B | A sees a square cut from the middle; B shows the same square. The photo is made anew on A (256 × 256), so no place or camera details are sent |
 | T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
+| T20 | Two phones with NFC off (or without NFC), both on **Meet someone**; hold them 30 cm apart and keep still | Both say "Hold the phones together" and "Bluetooth is on"; the next step asks "Is this contact-…?" on both; the same 4 emoji. Note how many seconds it took (ADR 0068) |
+| T21 🔒 | Like T20, with the phones across the room (about 3 m) | Neither asks; the screen says "Hold the phones closer together, back to back" (or nothing); nobody is added |
+| T22 🔒 | Like T20, with three phones (A, B, C) held together | Nobody asks; A says "More than one phone is close…" (or nothing); nobody is added |
+| T23 🔒 | Like T20; on B, when the emoji show, **Not them** (or leave A's screen first) | "… said it isn't you, or the emoji differed. Nothing was kept." on the other phone; nobody is added |
+| T24 | Turn Bluetooth off on A, then on, without closing firl | A says "Bluetooth is off", then "Hold the phones together"; a touch works again |
+| T25 | First run on a phone with NFC off: refuse the Bluetooth permission, then tap **Start touch** and allow it | "Allow Bluetooth" first; after allowing, the phones can meet |
+| T26 | Leave **Meet someone** on A during a Bluetooth meeting; open it again | Nothing is shown as met; A's Bluetooth stops (the phone doesn't stay advertising in the background) |
+| T27 | Meet by Bluetooth (T20), then by NFC on a phone with NFC (T1), in the same session | Both meetings work; the second uses NFC and says so ("NFC is on") |
 
 ## Hardware keys (roadmap 3.1, ADR 0060)
 Only a real phone can show these: StrongBox or not, the unlock prompt, a
@@ -229,6 +237,33 @@ a screen lock.
 
 ---
 
+## The debug log (ADR 0081)
+
+On the dev or release build, with a contact and a chat.
+
+| # | Try | Expected |
+|---|---|---|
+| D1 | **You** → **Help** → **Share debug log**, pick a notes or mail app | The share sheet opens; the text starts "firl debug log (no messages, names or contacts)", then the app id, version, Android version and phone model, then lines like `… APP_STARTED 1`, `… PHONE_OPENED` |
+| D2 🔒 | Write a unique word (e.g. `zebrafish42`) in a chat, give a contact a name, change the relay to another address and back; then D1 | The log has `RELAY_CHANGED` lines but no `zebrafish42`, no contact's name or id, no relay address |
+| D3 | Leave firl closed for 20 minutes (on Wi-Fi), then D1 | `CATCH_UP_DONE` (or `CATCH_UP_TIMED_OUT` / `CATCH_UP_FAILED` with a kind) lines while it was closed |
+| D4 | Dev build only: `adb shell am crash dev.firl.dev`, reopen firl, then D1 | A `CRASH` line with an exception type and `at …` code locations (no message), then `APP_STARTED` |
+| D5 🔒 | `adb logcat -d \| grep -ci firl` before and after D1–D3 | No more lines than before from firl itself (the log goes nowhere but its file) |
+## The build for friends (ADR 0080)
+
+The APK from the **friends-build** workflow (`docs/running.md` §5, "A build
+for friends"), on your own phones before any friend gets it. Uninstall a
+debug-signed **firl** first (`adb uninstall dev.firl`).
+
+| # | Try | Expected |
+|---|---|---|
+| F1 🔒 | `apksigner verify --print-certs firl-*.apk` (Android SDK build-tools), and compare with `keytool -list -v -keystore ~/firl-release.jks -alias firl` | One signer; its SHA-256 is your key's; no "Android Debug" |
+| F2 🔒 | With CI's debug-signed release APK installed, `adb install -r firl-*.apk` | Refused (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`): one can't update the other |
+| F3 | Install on two phones; open **firl**; set up | The relay field already holds `https://euc1-1.relay.n0.iroh.link`; set-up finishes; **You** shows it as the public test relay |
+| F4 | Meet by touch (B-case steps), start a chat, write both ways, one phone on mobile data | Everything works as in the dev build: no crash anywhere (R8 kept what JNA and UniFFI need) |
+| F5 | Close firl on B for 20 minutes, write from A, then open B; also **Settings → Apps → firl → Force stop** on B and reopen | B gets the message (catching up, ADR 0041); no crash after the force stop |
+| F6 | Build again (a new run, same version name), `adb install -r` the new APK over the old | Installs as an update; contacts and chats are still there |
+| F7 | R1–R3 and R7 on this APK | As there |
+
 ## Welcome and recovery in the app (roadmap 3.2, ADR 0062)
 
 Dev build on real phones (`docs/running.md` §5), A and B online. "Fresh" means
@@ -243,7 +278,7 @@ the internet (UDP); write down which network each case ran on.
 | O3 | Continue O2: write the words down, **I wrote them down**; answer the first word wrongly; **See the words again**; **I wrote them down**; answer all three | "That isn't word N. Look at your paper again"; the same words again; the check starts over with the same three numbers; then "Recovery is set up", **Done** goes to the chats. **You**: "Recovery words: Set up today …" and **Make new words** (nobody met yet) |
 | O4 | Fresh A: **Skip**, **Show my words**, then swipe firl away before **I wrote them down**; open it again | The welcome again; **Show my words** gives **other** words (the first ones were never checked, nobody has them) |
 | O5 🔒 | After O3, meet B (T1, T2). Look at **You** > **Recovery** | No **Make new words** any more; "Lost phone? Recover: On a new phone: this one has friends or chats of its own", which opens nothing |
-| O6 🔒 | A with words set up (O3) **before** meeting B, a chat with B with messages. Uninstall firl on A and install it again (or use a third phone). On the welcome tap **Had firl on a phone you lost? Recover**; type the 24 words; **Start recovering**, **Done**. Open firl on B | Each word goes into the numbered list as you type a space; "All 24 words add up"; "Recovering". Within about 2 minutes with both online: A's chats screen says 1 contact, B keeps A's name and still has 1 contact, the old chat comes back on A with the old messages locked, and new messages go both ways |
+| O6 🔒 | A with words set up (O3) **before** meeting B, a chat with B with messages. Uninstall firl on A and install it again (or use a third phone). On the welcome tap **Recover with your 24 words**; type the 24 words; **Start recovering**, **Done**. Open firl on B | Each word goes into the numbered list as you type a space; "All 24 words add up"; "Recovering". Within about 2 minutes with both online: A's chats screen says 1 contact, B keeps A's name and still has 1 contact, the old chat comes back on A with the old messages locked, and new messages go both ways |
 | O7 🔒 | On the Recover screen: type a word with a typo, then swap two words of a correct list | "Word N isn't a recovery word: check its spelling" and the word stays in the field; with all 24 typed "The words don't add up: …" and no **Start recovering**; tapping a word puts it back in the field to change it |
 | O8 | As O6, but B in airplane mode. After **Done** on A, swipe firl away on A and open it again; then B back online | A opens on the Recover screen: "firl was closed before any friend found this phone. Type your 24 words again …"; after typing them, B finds A as in O6. **You** on A said "Recovering … Type your words again" before |
 | O9 | As O6, but with firl swiped away on B the whole time (don't open it) | B finds A within about 15 minutes, in the background (catch-up, ADR 0041); B gets a notification once A writes |
@@ -252,6 +287,13 @@ the internet (UDP); write down which network each case ran on.
 | O12 🔒 | On the words and Recover screens, look at the keyboard while typing; then in a notes app type the first letters of one of the words | No suggestions on firl's word fields; the notes app doesn't suggest the word (the keyboard didn't learn it) |
 | O13 | **You**: tap the name card, change the name, **Save**; then empty it and **Save** | The new name at once and after a restart; empty shows "contact-…" and "What others see until people have names" again |
 | O14 | Repeat O6 with both phones on mobile data only (Wi-Fi off) | Same as O6 (some mobile networks block UDP: then note it, it's K142) |
+| O15 | A has met at least 3 people. **You** > **Recovery friends**: tick 2, then a third; **Save 3 friends** | The button says "Choose 1 more" until 3 are ticked; after saving, **You** lists their names: "… they vouch for you if you lose this phone" |
+| O16 | Three Amigos with one phone (dev build): `scripts/three-amigos.sh --phone` (ADR 0063; the computer plays Carol, Dave and Erin) | The flow passes: the chat "amigos" comes back on the phone after it was "lost", all vouched, and every clock moved on 4 days |
+| O17 🔒 | Three Amigos with two phones A and B plus terminal friends: A chooses B and two terminal phones as friends; reinstall A; A meets B; on B open A's new contact: **Vouch: this is the new phone of…**, choose A's old name. On the new A: **You** > **Your friends are vouching**, tick the three, meet the terminal friends and let them `vouch last 1`; **Ask again**; **Move the clock on** 4 times on both phones and `later 96` in each terminal | "Your friends vouched for you."; within a few minutes B shows A's chats again and A's contacts come back one by one. B can't vouch for a **second** new phone of A (another reinstall) within 30 days: "you vouched for another phone of theirs less than 30 days ago" |
+| O18 🔒 | On B, open a contact who did **not** choose B as a recovery friend: **Vouch: this is the new phone of…** and pick them | "they didn't choose you as a recovery friend"; nothing changes on either phone |
+| O19 🔒 | Release build: **You** | No "Move the clock on" and no "Friends needed to vouch" anywhere |
+| O20 | Dev builds, two phones A and B (ADR 0066): on both, **You** > **Friends needed to vouch** until it says 1. A chooses B as its one recovery friend; reinstall A, set 1 again, meet B; B vouches (as O17); **Move the clock on** 4 times on both | "Your friends vouched for you." at once; B follows A's new phone and the chats come back. Or with one phone: `scripts/three-amigos.sh --phone --one` |
+| O21 🔒 | As O20, but leave B at 3 | A can't choose B alone on B's side of the rules: the move never counts on B. Phones with different settings don't accept the move |
 
 ---
 
