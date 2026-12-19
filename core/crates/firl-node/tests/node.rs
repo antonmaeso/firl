@@ -902,6 +902,65 @@ fn a_stuck_phone_doesnt_delay_retries_to_the_others() {
     }
 }
 
+/// K38: a sync asks the members side by side. One who never answers
+/// (stuck, as if waiting for a timeout) doesn't hold up the messages of
+/// another, whichever of them is asked first.
+#[test]
+fn a_stuck_member_doesnt_hold_up_the_others_k38() {
+    for (stuck, writer) in [(1, 2), (2, 1)] {
+        let (sim, g) = group_of_three();
+        block_on(sim.d(writer).send(g, "news")).unwrap();
+        sim.net
+            .world
+            .lock()
+            .unwrap()
+            .stuck
+            .insert(sim.phones[stuck].endpoint);
+        let mut sync = std::pin::pin!(sim.d(0).sync(g, None));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(sync.as_mut().poll(&mut cx).is_pending(), "still waiting");
+        assert_eq!(sim.texts(0, g), vec!["news"], "stuck: {stuck}");
+    }
+}
+
+/// K38: the same for `step`. A poker that never answers doesn't hold up
+/// another poker's group.
+#[test]
+fn a_stuck_poker_doesnt_hold_up_another_group_k38() {
+    let sim = Sim::new(3);
+    sim.meet(0, 1);
+    sim.meet(0, 2);
+    let with_1 = block_on(sim.d(0).create_group("one", &[sim.id(1)])).unwrap();
+    let with_2 = block_on(sim.d(0).create_group("two", &[sim.id(2)])).unwrap();
+    sim.settle();
+    for stuck in [1, 2] {
+        let writer = 3 - stuck;
+        let (g, other) = if writer == 1 {
+            (with_1, with_2)
+        } else {
+            (with_2, with_1)
+        };
+        let text = format!("from {writer}");
+        // Both poke phone 0; the stuck one first, the writer then.
+        sim.hand_over(stuck, 0, Packet::Poke { group: other });
+        block_on(sim.d(writer).send(g, &text)).unwrap();
+        sim.net
+            .world
+            .lock()
+            .unwrap()
+            .stuck
+            .insert(sim.phones[stuck].endpoint);
+        {
+            let mut step = std::pin::pin!(sim.d(0).step());
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(step.as_mut().poll(&mut cx).is_pending(), "still waiting");
+            assert_eq!(sim.texts(0, g).last(), Some(&text), "stuck: {stuck}");
+        }
+        sim.net.world.lock().unwrap().stuck.clear();
+        sim.settle();
+    }
+}
+
 /// Review of K36, 5: two contacts poke about a group this phone doesn't
 /// have yet, and the first can't be reached. The second must be asked.
 #[test]
@@ -2586,4 +2645,141 @@ fn a_clock_far_behind_is_noticed_k120() {
     );
     sim.later(3700); // the clock is put right
     assert_eq!(behind(&sim), None);
+}
+
+// ---------- Three Amigos: choosing recovery friends (ADR 0063) ----------
+
+/// Five who all met; 0 is in a group with 1 and 2.
+fn five_who_met() -> (Sim, GroupId) {
+    let sim = Sim::new(5);
+    for a in 0..5 {
+        for b in a + 1..5 {
+            sim.meet(a, b);
+        }
+    }
+    let g = block_on(sim.d(0).create_group("friends", &[sim.id(1), sim.id(2)])).unwrap();
+    sim.settle();
+    (sim, g)
+}
+
+#[test]
+fn chosen_friends_reach_the_groups_and_every_contact() {
+    let (sim, g) = five_who_met();
+    let friends = [sim.id(2), sim.id(3), sim.id(4)];
+    block_on(sim.d(0).choose_recovery_friends(&friends, None)).unwrap();
+    sim.settle();
+    let mut sorted = friends.to_vec();
+    sorted.sort();
+    assert_eq!(sim.d(0).node().recovery_friends(), sorted);
+    let now = sim.now();
+    for i in 1..5 {
+        let cert = sim.d(i).node().contact_recovery_at(sim.id(0), now).cloned();
+        assert_eq!(
+            cert.map(|c| c.body.friends),
+            Some(sorted.clone()),
+            "phone {i}"
+        );
+    }
+    assert!(sim.d(0).node().recovery_cert_owed().is_empty());
+    // In the group it counts 48 hours after it was posted.
+    let me = sim.id(0);
+    let in_group = |t| {
+        sim.d(1)
+            .node()
+            .group(g)
+            .unwrap()
+            .recovery_cert_at(me, t)
+            .map(|c| c.body.friends.clone())
+    };
+    assert_eq!(in_group(now), None);
+    assert_eq!(in_group(now + 48 * 3600 + 60), Some(sorted));
+}
+
+#[test]
+fn friends_must_be_three_people_met() {
+    let (sim, _) = five_who_met();
+    let stranger = firl_node::Identity::new(Arc::new(SoftwareSigner::generate())).id();
+    let two = [sim.id(1), sim.id(2)];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&two, None)).is_err());
+    let with_stranger = [sim.id(1), sim.id(2), stranger];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&with_stranger, None)).is_err());
+    let with_me = [sim.id(1), sim.id(2), sim.id(0)];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&with_me, None)).is_err());
+    assert!(sim.d(0).node().recovery_friends().is_empty());
+}
+
+/// With words set up, choosing friends keeps them working: it needs them.
+#[test]
+fn choosing_friends_keeps_the_words() {
+    let sim = Sim::new(4);
+    let now = sim.now();
+    let words = sim.d(0).node().set_up_recovery(now).unwrap().to_string();
+    for b in 1..4 {
+        sim.meet(0, b);
+    }
+    let friends = [sim.id(1), sim.id(2), sim.id(3)];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&friends, None)).is_err());
+    let other = sim.d(1).node().set_up_recovery(now).unwrap().to_string();
+    assert!(block_on(sim.d(0).choose_recovery_friends(&friends, Some(&other))).is_err());
+    block_on(sim.d(0).choose_recovery_friends(&friends, Some(&words))).unwrap();
+    let cert = sim.d(0).node().recovery_cert().cloned().unwrap();
+    assert!(cert.body.recovery.is_some(), "the words still count");
+    assert_eq!(cert.body.friends.len(), 3);
+}
+
+/// 🔒 A contact that had a cert counts a changed list only 48 hours after
+/// it arrived, also across a restart.
+#[test]
+fn a_changed_list_counts_for_contacts_after_48_hours() {
+    let (mut sim, _) = five_who_met();
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    sim.settle();
+    sim.later(60);
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(2), sim.id(3), sim.id(4)], None),
+    )
+    .unwrap();
+    sim.settle();
+    let friends_seen_by_4 = |sim: &Sim, t: u64| {
+        let node = sim.d(4).node();
+        node.contact_recovery_at(sim.id(0), t)
+            .unwrap()
+            .body
+            .friends
+            .contains(&sim.id(1))
+    };
+    let now = sim.now();
+    assert!(friends_seen_by_4(&sim, now), "the old list still counts");
+    sim.restart(4);
+    assert!(friends_seen_by_4(&sim, now + 48 * 3600 - 1));
+    assert!(
+        !friends_seen_by_4(&sim, now + 48 * 3600),
+        "then the new one"
+    );
+}
+
+/// A contact out of reach gets the cert at the next catch-up.
+#[test]
+fn a_contact_away_gets_the_cert_later() {
+    let (sim, _) = five_who_met();
+    sim.set_online(4, false);
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    assert_eq!(sim.d(0).node().recovery_cert_owed(), vec![sim.id(4)]);
+    sim.set_online(4, true);
+    block_on(sim.d(0).catch_up());
+    assert!(sim.d(0).node().recovery_cert_owed().is_empty());
+    assert!(sim
+        .d(4)
+        .node()
+        .contact_recovery_at(sim.id(0), sim.now())
+        .is_some());
 }

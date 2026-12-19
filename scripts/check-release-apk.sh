@@ -10,10 +10,20 @@
 #  - its merged manifest: backups off, data-extraction rules set, not debuggable.
 # Each dev marker must be found in the dev APK, so the check can't go blind
 # when something is renamed.
-# Usage: scripts/check-release-apk.sh RELEASE_APK DEV_APK
-# Needs: unzip, and aapt2 (Android SDK build-tools; ANDROID_HOME).
+# With --release-cert SHA256 (a build for friends, K151), also: the release
+# APK is signed with that certificate only (apksigner's SHA-256 digest, hex),
+# and not with a debug key.
+# Usage: scripts/check-release-apk.sh [--release-cert SHA256] RELEASE_APK DEV_APK
+# Needs: unzip, and aapt2 (Android SDK build-tools; ANDROID_HOME); apksigner
+# too with --release-cert.
 set -euo pipefail
-release=${1:?usage: $0 RELEASE_APK DEV_APK}
+want_cert=
+if [ "${1:-}" = --release-cert ]; then
+  want_cert=$(tr 'A-F' 'a-f' <<<"${2:-}" | tr -d ': ')
+  [[ "$want_cert" =~ ^[0-9a-f]{64}$ ]] || { echo "✗ --release-cert needs the certificate's SHA-256, 64 hex digits (got '${2:-}')"; exit 1; }
+  shift 2
+fi
+release=${1:?usage: $0 [--release-cert SHA256] RELEASE_APK DEV_APK}
 dev=${2:?usage: $0 RELEASE_APK DEV_APK}
 for apk in "$release" "$dev"; do [ -f "$apk" ] || { echo "✗ no APK at $apk"; exit 1; }; done
 
@@ -24,7 +34,7 @@ bad() { echo "✗ $*"; fail=1; }
 # the dev-only calls, and the call that gives the test relay (ADR 0040).
 # Not the relays' host names: iroh's own list of them is data in every
 # build's library, never used (see check-test-codes.sh).
-lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay'
+lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|dev_clock|dev_vouches'
 # Always in a release library: its one way to open a phone (ADR 0060).
 lib_release='fn_constructor_firlnode_open([^a-z_]|$)'
 # Never in a release library; the dev one may not hold it either, once optimised.
@@ -89,5 +99,21 @@ attr() { grep -E "android:$1\(" <<<"$manifest" || true; }
 [ -n "$(attr dataExtractionRules)" ] || bad "release manifest: no dataExtractionRules"
 if [[ "$(attr debuggable)" =~ =(true|0xffffffff)$|\(type\ 0x12\)0xffffffff$ ]]; then bad "release manifest: debuggable"; fi
 
+# The signature (a build for friends).
+if [ -n "$want_cert" ]; then
+  apksigner=${APKSIGNER:-}
+  if [ -z "$apksigner" ]; then
+    sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+    [ -n "$sdk" ] && apksigner=$(ls "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+  fi
+  [ -n "$apksigner" ] && [ -x "$apksigner" ] || { echo "✗ no apksigner: set ANDROID_HOME or APKSIGNER"; exit 1; }
+  if ! signers=$("$apksigner" verify --print-certs "$release" 2>&1); then
+    bad "release APK: the signature doesn't verify"
+  fi
+  certs=$(grep -E 'certificate SHA-256 digest:' <<<"$signers" | awk '{print $NF}' | sort -u)
+  [ "$certs" = "$want_cert" ] || bad "release APK: signed by '${certs//$'\n'/, }', not only by the release certificate $want_cert"
+  if grep -qi 'CN=Android Debug' <<<"$signers"; then bad "release APK: signed with a debug key"; fi
+fi
+
 if [ "$fail" = 1 ]; then exit 1; fi
-echo "✓ $release: no dev-only calls, code or screens; backups off"
+echo "✓ $release: no dev-only calls, code or screens; backups off${want_cert:+; signed with the release key}"

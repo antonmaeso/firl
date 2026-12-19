@@ -138,6 +138,43 @@ interface Messenger {
      */
     suspend fun recover(words: String)
 
+    /** The friends chosen to vouch for this phone's owner if they lose it (ADR 0063). */
+    fun recoveryFriends(): List<Person> = emptyList()
+
+    /**
+     * Chooses at least 3 contacts to vouch for this phone's owner if they
+     * lose it (Three Amigos, ADR 0063). [words]: the 24 recovery words if
+     * set up (they stay valid), else null. Throws [FirlProblem]
+     * (`RECOVERY_FAILED`: fewer than 3, wrong words).
+     */
+    suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
+        throw UnsupportedOperationException()
+    }
+
+    /**
+     * [newId], met just now, is the new phone of contact [lostId], who lost
+     * theirs: vouch for it (ADR 0063). Throws [FirlProblem]
+     * (`RECOVERY_FAILED`: not one of their friends, vouched for another of
+     * their phones within 30 days, or their phone can't be reached).
+     */
+    suspend fun vouchFor(newId: String, lostId: String) {
+        throw UnsupportedOperationException()
+    }
+
+    /** On a new phone: the Three Amigos recovery under way, or null. */
+    fun lostPhone(): LostPhone? = null
+
+    /** On a new phone: which of the lost phone's friends will vouch; those met are asked. */
+    suspend fun chooseVouchers(friendIds: List<String>) {
+        throw UnsupportedOperationException()
+    }
+
+    /** On a new phone: asks the vouchers met so far to sign (after meeting one). */
+    suspend fun askVouches() {}
+
+    /** Moving the clock on, or null: only dev builds have it (ADR 0063 part 8). */
+    val devClock: DevClock? get() = null
+
     /**
      * Meeting by a code shown as QR or pasted, or null: only dev builds have
      * it (ADR 0033, 0070). Release builds meet by touch only.
@@ -163,4 +200,31 @@ interface CodeMeeting {
      * [Change.ContactAdded] follows, or [Change.MetAgain].
      */
     suspend fun meet(code: String): Person?
+}
+
+/**
+ * **Dev builds only** (ADR 0063 part 8, 0066): moves this phone's clock on,
+ * and lowers how many friends must vouch, to try Three Amigos recovery
+ * without waiting days or needing three friends' phones. Move every phone in a test on
+ * together; the 48-hour rule never changes. A restart puts it back.
+ */
+interface DevClock {
+    /** Moves the clock on by [hours]. */
+    fun moveOn(hours: Int)
+
+    /** How many hours it was moved on. */
+    fun aheadHours(): Int
+
+    /**
+     * How many friends must vouch for a new phone: 3 (the rules), or fewer
+     * if set with [setVouchesNeeded] (ADR 0066).
+     */
+    fun vouchesNeeded(): Int = 3
+
+    /**
+     * From now on [n] friends (1 to 3) must vouch, and that many can be
+     * chosen (ADR 0066). Every phone in a test must use the same number; kept
+     * across restarts.
+     */
+    fun setVouchesNeeded(n: Int) {}
 }

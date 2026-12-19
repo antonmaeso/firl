@@ -12,6 +12,7 @@ Joins the modules into an app: which implementation serves which interface, whic
 - `TEST_TAGS_AS_IDS` (per flavour): dev shows Compose test tags as view ids for the Maestro flows (`e2e/`); release doesn't (`HardwareVariantTest`).
 - `SecureScreens`: `FLAG_SECURE` on every activity's window (the scanner's too; Compose dialogs inherit it), when the flavour's `SECURE_SCREENS` says so: always in `hardware`, never in `dev`, whose screenshots the phone tests read.
 - `FirlApp` also shows the `Announcer`'s news with the `Notifier`, and schedules `CatchUp` once a phone is open.
+- `DebugNotes.kt` (ADR 0081): the `DebugLog` in the no-backup folder (`debugLogFor`, its first line the build, Android version and phone model), `noteCrashes` (a crash's types and code locations, then Android's handler as before), `NotedOpener` (whether the phone opened, or the problem's kind). `FirlApp` notes each start, `CatchUp` each turn's outcome.
 - `CatchUp`: opens the phone every 15 minutes and asks everyone for news (WorkManager, ADR 0041); the core's background work also looks in the directory then (10 s after opening, ADR 0047, ADR 0062).
 - `UnlockingMessenger`: the `Messenger` the screens get. **Confirm** of a meeting waits for the unlock prompt and goes on by itself once unlocked (K134, with `withUnlock`). After an unlock, `MainActivity` catches up, which sends messages that waited for the key at once.
 - `Notices.kt`: asks to show notifications; which chat a tapped one opens.
@@ -22,8 +23,8 @@ Joins the modules into an app: which implementation serves which interface, whic
 - `ProvidePhotos`: gives every `Avatar` contacts' photos (`Messenger.photo`, read again on `ContactAdded`, `MetAgain`, `ContactRemoved`) and the decoder (`Photos.decode`); `AppModule` builds `PhoneSession` with the owner's name and photo from `Settings` (ADR 0065).
 - `MainActivity` shows the phone's unlock prompt (`UnlockPrompt`) whenever `UnlockState.needed`.
 - `src/dev`: `DevPhoneOpener` opens a new install with Keystore keys under `KeyPolicy.dev` (software allowed for emulators; an unlock asked only with a screen lock), and an install from before ADR 0060 (it has a `secrets` file) with its software keys (`FirlNode.openDev`, K135), as it does a folder where the phone tests put `e2e-software-keys` (`usesSoftwareKeys`, `DevVariantTest`); it passes the dev library's meeting by code to `FirlMessenger` (`DevCodeCalls`). Its bindings are `core/target/kotlin`, its core for phones `src/dev/jniLibs`.
-- `src/hardware` (release): `HardwarePhoneOpener` opens the phone with Keystore keys under `KeyPolicy.RELEASE` (hardware only, a screen lock required; ADR 0060) and has no default relay (left empty, the phone connects only directly, without a relay). Its bindings are `core/target/kotlin-release`, its core `src/hardware/jniLibs` (without `dev`). Bindings and cores are written by `scripts/build-android.sh`, not committed.
-- Release build type: signed with the debug key for now (K151), not shrunk (K152).
+- `src/hardware` (release): `HardwarePhoneOpener` opens the phone with Keystore keys under `KeyPolicy.RELEASE` (hardware only, a screen lock required; ADR 0060) and has no default relay (left empty, the phone connects only directly, without a relay) unless the build carries one (`BuildConfig.DEFAULT_RELAY` from `FIRL_DEFAULT_RELAY`: n0's public European relay in the friends build, ADR 0080). Its bindings are `core/target/kotlin-release`, its core `src/hardware/jniLibs` (without `dev`). Bindings and cores are written by `scripts/build-android.sh`, not committed.
+- Release build type: shrunk by R8 without renaming (`proguard-rules.pro`: JNA and UniFFI kept whole); signed with the release key when `FIRL_RELEASE_KEYSTORE` and its passwords are in the environment (the friends build, ADR 0080), else with the debug key (K151). `FIRL_VERSION_CODE`/`FIRL_VERSION_NAME` set the version.
 - Launcher icon: an adaptive icon (`res/mipmap-anydpi-v26/ic_launcher*.xml`) with a navy ground, the "Lean in" mark as vector foreground (`res/drawable/ic_launcher_foreground.xml`: two phones leaning in to touch, the shared corner gold) and a one-colour layer for themed icons. Colours are `FirlPalette`'s.
 
 **Not responsible for:**
@@ -58,9 +59,9 @@ None of its own.
 Opening fails with `CANNOT_START` and is shown on the set-up screen.
 
 ## Testing
-- `src/test`: `RoutesTest` (also where a phone just opened goes, and which screens are secure), `NoticesTest`, `SignerKeyTest`, `BackupIsOffTest`, `WithUnlockTest`, `UnlockingMessengerTest`. `src/testHardware`: `HardwareVariantTest` (secure screens, no default relay, the release key policy).
+- `src/test`: `RoutesTest` (also where a phone just opened goes, and which screens are secure), `NoticesTest`, `NotedOpenerTest`, `SignerKeyTest`, `BackupIsOffTest`, `WithUnlockTest`, `UnlockingMessengerTest`. `src/testHardware`: `HardwareVariantTest` (secure screens, no default relay, the release key policy).
 - Whole app: `cd app && ./gradlew assembleDevDebug assembleHardwareRelease`, then `scripts/check-release-apk.sh`; on two real phones: `scripts/phone-tests.py` (`docs/testing.md`) and the B and H cases and O1–O14 in `docs/manual-testing.md`; the release build: the R cases.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `app-restart.md`, `onboarding.md`, `recovery-qr.md`.
-- ADRs: 0033, 0035, 0036, 0041, 0060, 0062, 0070.
+- ADRs: 0033, 0035, 0036, 0041, 0060, 0062, 0070, 0081.

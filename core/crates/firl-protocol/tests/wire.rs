@@ -35,9 +35,11 @@ impl Record for Other {
     }
 }
 
+/// A version-1 note: the byte layouts below are pinned at version 1, which
+/// is still read (`OLDEST_SUPPORTED`); version 2 is pinned on its own.
 fn note() -> Note {
     Note {
-        version: ProtocolVersion::CURRENT,
+        version: ProtocolVersion(1),
         n: 300,
         text: "hi".into(),
         tags: [(1, true), (2, false)].into(),
@@ -71,6 +73,17 @@ fn frame_layout_is_pinned() {
             kind: 4
         })
     );
+}
+
+#[test]
+fn version_2_frame_layout_is_pinned() {
+    // Only the two version bytes differ from version 1 (ADR 0063).
+    let mut n = note();
+    n.version = ProtocolVersion(2);
+    let expected = [2, 4, 2, 0xac, 0x02, 2, b'h', b'i', 2, 1, 1, 2, 0, 0];
+    assert_eq!(to_frame(&n), expected);
+    assert_eq!(from_frame::<Note>(&expected), Ok(n));
+    assert_eq!(ProtocolVersion::CURRENT, ProtocolVersion(2));
 }
 
 #[test]

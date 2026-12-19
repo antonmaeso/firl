@@ -39,6 +39,7 @@ revoke at the same time while offline (PLAN.md §4, ADR 0015, ADR 0022).
   does it in `Replica`).
 - Fetching messages (sync: `firl-engine`), storing them (`Store` port, 1.7),
   encryption (1.6).
+- A later recovery cert a key posts (`KeyChange::RecoveryUpdate`, ADR 0063) counts 48 hours after its message unless the key cancels; a key change's authority is judged by the cert that counted at the change's `created_at` (`Group::recovery_cert_at`). A cert not newer than the known one: `Reject::StaleRecoveryCert`.
 
 ## Public API
 - `Group::new(group_id)`, `insert(envelope) -> Result<(), Reject>`.
@@ -137,8 +138,9 @@ would be void.
 - Fuzzing (roadmap 1.11): `core/fuzz` feeds decoded messages to `insert`
   (targets `frame`, `sync`, `node_packet`); `docs/testing.md`, "Fuzzing".
 - Run: `cd core && cargo test -p firl-rules`.
+- `tests/recovery_update.rs` (ADR 0063): later certs count after 48 hours, cancelled ones never, stale and backdated ones are refused, and a property test: the outcome is the same in any delivery order (`cert_updates_agree_in_any_order`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/group-membership-change.md`, `sync-catch-up.md`, `send-message.md`
-- ADRs: 0005, 0008, 0009, 0010, 0014, 0015, 0021, 0022, 0023, 0026, 0027
+- ADRs: 0063, 0005, 0008, 0009, 0010, 0014, 0015, 0021, 0022, 0023, 0026, 0027
 - Flows also: `recovery-qr.md`

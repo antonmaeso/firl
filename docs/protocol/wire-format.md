@@ -87,6 +87,10 @@ the QUIC-authenticated remote endpoint id.
 | `Poke { group }` | `Ack` | "sync this group with me" |
 | `ProofsAsk { members }` | `Proofs(ProofSet)` / `Refused` | MetCerts and links with those people only |
 | `Meet { sig, device_keys, cert }` | `Meet { … }` / `Refused` | dev-only second half of a pasted-code meeting |
+| `LostCert(RecoveryCert)` | `Ack` / `Refused` | v2, ADR 0063: a friend gives the new phone the lost key's recovery cert, after meeting it in person |
+| `VouchAsk(RotationBody)` | `Ack` / `Refused` | v2: the new phone asks a chosen friend to sign; answered later with `Vouch` once the friend's owner confirmed |
+| `Vouch { body, sig }` | `Ack` / `Refused` | v2: a friend's signature over the rotation body |
+| `Vouched(KeyRotation)` | `Ack` / `Refused` | v2: the complete rotation, for the friend to publish |
 
 ### Wake-up tokens (ADR 0046; not consensus-critical)
 Only a phone and the wake-up server read these; no group depends on them.

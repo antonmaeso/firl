@@ -143,6 +143,11 @@ pub enum KeyChange {
     Revocation(KeyRevocation),
     /// The old key stops a pending friends-signed change.
     Cancel(KeyChangeCancel),
+    /// The author's newer recovery cert (protocol version 2, ADR 0063): who
+    /// may recover the key from now on. Counts 48 hours
+    /// ([`SOCIAL_RECOVERY_DELAY_SECS`]) after its message's `sent_at`,
+    /// unless the key cancels in between ([`KeyChangeCancel`]).
+    RecoveryUpdate(RecoveryCert),
 }
 
 /// The revocations that matter to a group (ADR 0022).

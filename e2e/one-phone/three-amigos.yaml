@@ -1,0 +1,117 @@
+# Three Amigos recovery (ADR 0063) with one phone: the terminal phones Carol,
+# Dave and Erin are its recovery friends. The phone is "lost" (its data
+# cleared: a new identity), meets each friend again, and they vouch for it.
+# Every clock moves on four days together (the 48-hour rule itself never
+# changes), the friends find the new phone, and the chat comes back.
+# Run it alone: scripts/three-amigos.sh --phone
+appId: dev.firl.dev
+name: three-amigos
+tags: [two-people]
+---
+- runFlow: common/start.yaml
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Carol
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Dave
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Erin
+- evalScript: ${output.met = http.get(PEER + '/meet_each_other?a=Carol&b=Dave').status}
+- assertTrue: ${output.met == 200}
+# The three are its recovery friends.
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Recovery friends"
+    direction: DOWN
+- tapOn: "Recovery friends"
+- tapOn: ${output.Carol}
+- tapOn: ${output.Dave}
+- tapOn: ${output.Erin}
+- tapOn: "Save 3 friends"
+- scrollUntilVisible:
+    element: ".*they vouch for you if you lose this phone"
+    direction: DOWN
+# A chat with Carol and Dave, to come back after.
+- tapOn: "Chats"
+- tapOn: "New chat"
+- tapOn: ${output.Carol}
+- tapOn: ${output.Dave}
+- tapOn: "Name (optional)"
+- inputText: "amigos"
+- tapOn: "Start chat"
+- tapOn: "Message"
+- inputText: "before I lost it"
+- tapOn: "Send"
+- evalScript: ${output.got = http.get(PEER + '/wait?name=Carol&group=amigos&text=' + encodeURIComponent('before I lost it')).status}
+- assertTrue: ${output.got == 200}
+# Lost: a new phone with a new key.
+- evalScript: ${output.lost = http.get(PEER + '/lose').status}
+- assertTrue: ${output.lost == 200}
+- runFlow: common/start.yaml
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Carol
+# Carol says whose new phone this is (her first contact: the lost one).
+- evalScript: ${output.v = http.get(PEER + '/vouch?name=Carol&lost=1'); console.log('vouch ' + output.v.body)}
+- assertTrue: ${output.v.status == 200}
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Your friends are vouching"
+    direction: DOWN
+- tapOn: "Your friends are vouching"
+- assertVisible: "Your friends: 3 of them must vouch for you.*"
+# Carol is ticked (met); Dave and Erin aren't met yet: no names.
+- tapOn:
+    text: "unknown-.*"
+    index: 0
+- tapOn:
+    text: "unknown-.*"
+    index: 1
+- tapOn: "These 3 will vouch"
+- assertVisible: "1 of 3 vouched"
+- back
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Dave
+- evalScript: ${output.v = http.get(PEER + '/vouch?name=Dave&lost=1').status}
+- assertTrue: ${output.v == 200}
+- runFlow:
+    file: common/meet.yaml
+    env:
+      NAME: Erin
+- evalScript: ${output.v = http.get(PEER + '/vouch?name=Erin&lost=1').status}
+- assertTrue: ${output.v == 200}
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Your friends are vouching"
+    direction: DOWN
+- tapOn: "Your friends are vouching"
+- tapOn: "Ask again"
+- extendedWaitUntil:
+    visible: "Your friends vouched for you."
+    timeout: 60000
+# Four days on, on every phone together.
+- back
+- scrollUntilVisible:
+    element: "Move the clock on"
+    direction: UP
+- repeat:
+    times: 4
+    commands:
+      - tapOn: "Move the clock on"
+- assertVisible: ".*Now 96h ahead.*"
+- evalScript: ${output.later = http.get(PEER + '/later?hours=96').status}
+- assertTrue: ${output.later == 200}
+# The friends find the new phone; the chat comes back.
+- evalScript: ${http.get(PEER + '/find?name=Carol'); http.get(PEER + '/find?name=Dave'); http.get(PEER + '/find?name=Erin')}
+- tapOn: "Chats"
+- extendedWaitUntil:
+    visible: "amigos"
+    timeout: 240000

@@ -478,13 +478,74 @@ Rebuild with `scripts/build-android.sh` after any change in `core/`.
 The **release build** (`hardwareRelease`, app id `dev.firl`, called "firl")
 installs next to the dev one. It opens a phone only with hardware keys
 (StrongBox or the TEE, and a screen lock: ADR 0060), so not on an emulator;
-it has no default relay, blocks screenshots, and is signed with the debug
-key for now (K151):
+it has no default relay, blocks screenshots, is shrunk by R8, and is signed
+with the debug key unless the release key is given (K151, below):
 ```bash
 cd app && ./gradlew installHardwareRelease
 ```
 CI keeps it as **firl-release-apk** (`app-hardware-release.apk`), next to
 the dev APK below.
+
+### A build for friends (ADR 0080)
+The release build, signed with your own release key, starting on n0's public
+European relay, as dev builds do (ADR 0040, 0080; nothing to run at home). Built by GitHub, by hand; the key lives only in a GitHub
+environment's secrets, never in the repository.
+
+**Once: the release key** (on your Mac, which has `keytool` with Android
+Studio's Java, §5 step 2):
+```bash
+keytool -genkeypair -v -keystore ~/firl-release.jks -alias firl \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=firl"
+keytool -list -v -keystore ~/firl-release.jks -alias firl | grep 'SHA256:'
+```
+It asks for one password (use a long one from a password manager). Keep
+`firl-release.jks` and the password in two safe places (the password
+manager, and a backup off the laptop): **if either is lost, friends can't
+get updates** without uninstalling, which deletes their chats. Never commit
+it or put it in project files.
+
+**Once: GitHub** (the `gh` CLI, signed in; `brew install gh`, `gh auth login`):
+```bash
+R=antonmaeso/firl
+gh api -X PUT repos/$R/environments/friends >/dev/null
+base64 -i ~/firl-release.jks | gh secret set FIRL_RELEASE_KEYSTORE_BASE64 -e friends -R $R
+gh secret set FIRL_RELEASE_STORE_PASSWORD -e friends -R $R     # paste the password
+gh secret set FIRL_RELEASE_KEY_PASSWORD -e friends -R $R       # the same password
+gh secret set FIRL_RELEASE_KEY_ALIAS -e friends -R $R --body firl
+gh variable set FIRL_RELEASE_CERT_SHA256 -R $R --body '<the SHA256 line from keytool, colons and all>'
+```
+To use your own relay later instead of n0's (K161), add
+`gh variable set FIRL_FRIENDS_RELAY -R $R --body 'https://<your relay>'`.
+Optionally, in GitHub → **Settings → Environments → friends**: **Required
+reviewers** (you) and **Deployment branches** "main" only.
+
+**Each build:** GitHub → **Actions** → **friends-build** → **Run workflow**,
+with a version (e.g. `0.1.1`); or `gh workflow run friends-build.yml -R $R -f
+version_name=0.1.1`. About 25 minutes. It fails if the APK isn't signed by
+that certificate only, or holds anything dev-only. Download
+**firl-friends-apk** (`firl-<version>-<run>.apk` and `SHA256SUMS`):
+```bash
+RUN=$(gh run list -R $R -w friends-build -s success -L 1 --json databaseId -q '.[0].databaseId')
+gh run download "$RUN" -R $R -n firl-friends-apk -D ~/firl-friends
+```
+Run the F cases in `docs/manual-testing.md` on your own phones first.
+
+**Friends install it** by opening the APK on their phone (from a message or
+a download), allowing "install unknown apps" for that app when asked. Their
+phone needs Android 9 or newer and a screen lock (PIN, pattern or password).
+A later APK installs over the earlier one and keeps their chats. A phone of
+yours that has a debug-signed **firl** (CI's release APK) must uninstall it
+first (`adb uninstall dev.firl`; deletes its chats).
+
+**Without GitHub** (a local build): the same, with the key's settings in
+the environment instead of secrets, after `scripts/build-android.sh`:
+```bash
+cd app && FIRL_REQUIRE_RELEASE_KEY=1 FIRL_RELEASE_KEYSTORE=~/firl-release.jks \
+  FIRL_RELEASE_KEY_ALIAS=firl FIRL_RELEASE_STORE_PASSWORD=… FIRL_RELEASE_KEY_PASSWORD=… \
+  FIRL_DEFAULT_RELAY=https://euc1-1.relay.n0.iroh.link FIRL_VERSION_CODE=2 ./gradlew assembleHardwareRelease
+```
+(Type the passwords with a leading space so the shell keeps them out of its
+history, or `read -s` them into variables first.)
 
 ### Without building: the APK from CI
 Every CI run (each push to any branch, `main` included, and each pull
@@ -533,6 +594,22 @@ and whether a release build would accept it (manual cases H1–H12).
    does most of them by itself (`docs/testing.md`).
 
 Logs: Android Studio **Logcat**, or `adb logcat --pid=$(adb shell pidof dev.firl.dev)`.
+firl itself writes nothing there (ADR 0070). Its own debug log (no
+messages, names or contacts, ADR 0081) is under **You** → **Help** → **Share
+debug log**: friends can send it to you that way when something goes wrong.
+
+## 6. Three Amigos recovery in one command (ADR 0063)
+
+```bash
+scripts/three-amigos.sh            # no phone: in-memory phones, then six phones over real connections and a local DHT
+scripts/three-amigos.sh --phone    # the main test phone, with terminal phones as the three friends (DELETES firl dev's data on it)
+```
+
+```bash
+scripts/three-amigos.sh --phone --one   # the same with ONE friend: "Friends needed to vouch" set to 1
+```
+
+Days pass in seconds: every phone's clock moves on together (dev builds: **You** > **Move the clock on**; the CLI's `later <hours>`); a move still counts only 48 hours after it is made. Dev builds can lower how many friends must vouch to 1 or 2 (**You** > **Friends needed to vouch**; the CLI's `needed <n>`; ADR 0066), every phone in a test the same; release builds always need a majority of the chosen friends, at least 3. Other friends can be terminal phones (`firl`: `friends`, `vouch`, `lost`, `vouchers`, `ask`, `later`, `needed`).
 
 ## Troubleshooting
 
