@@ -20,6 +20,8 @@ or behind (ADR 0020, `docs/protocol/wire-format.md`).
 **Not responsible for:**
 - Signature maths (`firl-crypto`).
 - Whether a record is allowed in context (membership, guardianship, revocations): the rules (`firl-rules`, later; the prototype for now).
+- Protocol version 2 (ADR 0063): `KeyChange::RecoveryUpdate(RecoveryCert)` and the vouching packets `LostCert`, `VouchAsk`, `Vouch`, `Vouched`; version 1 is still read (`OLDEST_SUPPORTED`).
+- Feature `dev` (dev builds only, ADR 0066): `records::dev_vouches` lowers how many friends must vouch (and can be chosen) to 1 or 2; `min_recovery_friends()` and `recovery_friends_needed()` follow it. Off at start; release builds don't have it.
 
 ## Public API
 - `ProtocolVersion` (`CURRENT`, `OLDEST_SUPPORTED`, `check`, `is_supported`), `VersionError`.
@@ -64,7 +66,8 @@ None.
 - Prototype-level: `core/crates/firl-prototype/tests/wire.rs`.
 - Fuzzing (roadmap 1.11): `core/fuzz` targets `frame` (every record's frame, then its self-check; accepted bytes must be canonical) and `packet` (packet frames as the driver reads them); `docs/testing.md`, "Fuzzing".
 - Run: `cd core && cargo nextest run -p firl-protocol`.
+- `tests/wire.rs`: frames pinned at version 1 and at version 2 (`version_2_frame_layout_is_pinned`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`.
-- ADRs: 0005, 0008, 0009, 0010 (what the records are for), 0015 (event-sourced core), 0019 (key/signature encoding), 0020 (wire format), 0021 (revocation, key-change and vote records), 0033 (endpoint certs, packets).
+- ADRs: 0063, 0066, 0005, 0008, 0009, 0010 (what the records are for), 0015 (event-sourced core), 0019 (key/signature encoding), 0020 (wire format), 0021 (revocation, key-change and vote records), 0033 (endpoint certs, packets).

@@ -22,6 +22,8 @@ B.2, ADR 0035).
 **Not responsible for:** any rule, encryption or sync (`firl-node` and below);
 what counts as new (`firl_node::watch`); the app's screens and Flows
 (`:core-bridge`, B.3).
+- Three Amigos recovery (ADR 0063): `recovery_friends`, `choose_recovery_friends(contact_ids, words)`, `vouch_for(new_id, lost_id)`, `lost_phone() -> LostPhone`, `choose_vouchers(friend_ids)`, `ask_vouches()`; dev only: `move_clock_on(hours)`, `clock_ahead_hours()` (ADR 0063 part 8: every phone in a test moves together; the rules never change).
+- Dev only (ADR 0066): `set_vouches_needed(n)`, `vouches_needed()`.
 
 ## Public API
 Kotlin sees exactly the items below (package `uniffi.firl_ffi`; Kotlin names
@@ -127,10 +129,11 @@ again; they are not a log to rebuild state from.
 - `tests/two_phones.rs` (feature `dev`): two phones meet (by code, and by touch with emoji: `two_phones_meet_by_touch_and_chat`), chat, restart; 🔒 "Not them" keeps nothing on either phone (`not_them_keeps_nothing`); mistakes are errors (including leaving twice); a phone opened with the app's key (DER signatures, no attestation in dev) meets, chats and reopens (`a_phone_with_the_apps_key_meets_chats_and_reopens`).
 - `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, a key held in Kotlin (`HardwareKeyTest`: a JVM P-256 key with DER signatures, a locked key at Confirm), and, with `FIRL_TEST_RELAY` set, through a real relay; `RecoveryTest`: words, the word check, recovering only with valid words and a directory, the words needed again after a reopen, a known phone can't recover.
 - Run: `cd core && cargo nextest run -p firl-ffi --features dev`, and `scripts/test-ffi.sh` (needs Gradle and Java 17+).
+- `tests/` and the Kotlin `FirlMessengerTest`: the Three Amigos calls map to the core and refusals come back as `RecoveryFailed`; the core behaviour is tested in `firl-node` (`tests/amigos.rs`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`, `recovery-qr.md`, `onboarding.md`.
-- ADRs: 0033, 0035, 0037, 0041, 0045, 0047, 0060, 0062.
+- ADRs: 0063, 0066, 0033, 0035, 0037, 0041, 0045, 0047, 0060, 0062.
 
 ## Review (1.12)
 Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`

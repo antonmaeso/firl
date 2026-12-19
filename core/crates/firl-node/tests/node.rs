@@ -2700,3 +2700,140 @@ fn a_clock_far_behind_is_noticed_k120() {
     sim.later(3700); // the clock is put right
     assert_eq!(behind(&sim), None);
 }
+
+// ---------- Three Amigos: choosing recovery friends (ADR 0063) ----------
+
+/// Five who all met; 0 is in a group with 1 and 2.
+fn five_who_met() -> (Sim, GroupId) {
+    let sim = Sim::new(5);
+    for a in 0..5 {
+        for b in a + 1..5 {
+            sim.meet(a, b);
+        }
+    }
+    let g = block_on(sim.d(0).create_group("friends", &[sim.id(1), sim.id(2)])).unwrap();
+    sim.settle();
+    (sim, g)
+}
+
+#[test]
+fn chosen_friends_reach_the_groups_and_every_contact() {
+    let (sim, g) = five_who_met();
+    let friends = [sim.id(2), sim.id(3), sim.id(4)];
+    block_on(sim.d(0).choose_recovery_friends(&friends, None)).unwrap();
+    sim.settle();
+    let mut sorted = friends.to_vec();
+    sorted.sort();
+    assert_eq!(sim.d(0).node().recovery_friends(), sorted);
+    let now = sim.now();
+    for i in 1..5 {
+        let cert = sim.d(i).node().contact_recovery_at(sim.id(0), now).cloned();
+        assert_eq!(
+            cert.map(|c| c.body.friends),
+            Some(sorted.clone()),
+            "phone {i}"
+        );
+    }
+    assert!(sim.d(0).node().recovery_cert_owed().is_empty());
+    // In the group it counts 48 hours after it was posted.
+    let me = sim.id(0);
+    let in_group = |t| {
+        sim.d(1)
+            .node()
+            .group(g)
+            .unwrap()
+            .recovery_cert_at(me, t)
+            .map(|c| c.body.friends.clone())
+    };
+    assert_eq!(in_group(now), None);
+    assert_eq!(in_group(now + 48 * 3600 + 60), Some(sorted));
+}
+
+#[test]
+fn friends_must_be_three_people_met() {
+    let (sim, _) = five_who_met();
+    let stranger = firl_node::Identity::new(Arc::new(SoftwareSigner::generate())).id();
+    let two = [sim.id(1), sim.id(2)];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&two, None)).is_err());
+    let with_stranger = [sim.id(1), sim.id(2), stranger];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&with_stranger, None)).is_err());
+    let with_me = [sim.id(1), sim.id(2), sim.id(0)];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&with_me, None)).is_err());
+    assert!(sim.d(0).node().recovery_friends().is_empty());
+}
+
+/// With words set up, choosing friends keeps them working: it needs them.
+#[test]
+fn choosing_friends_keeps_the_words() {
+    let sim = Sim::new(4);
+    let now = sim.now();
+    let words = sim.d(0).node().set_up_recovery(now).unwrap().to_string();
+    for b in 1..4 {
+        sim.meet(0, b);
+    }
+    let friends = [sim.id(1), sim.id(2), sim.id(3)];
+    assert!(block_on(sim.d(0).choose_recovery_friends(&friends, None)).is_err());
+    let other = sim.d(1).node().set_up_recovery(now).unwrap().to_string();
+    assert!(block_on(sim.d(0).choose_recovery_friends(&friends, Some(&other))).is_err());
+    block_on(sim.d(0).choose_recovery_friends(&friends, Some(&words))).unwrap();
+    let cert = sim.d(0).node().recovery_cert().cloned().unwrap();
+    assert!(cert.body.recovery.is_some(), "the words still count");
+    assert_eq!(cert.body.friends.len(), 3);
+}
+
+/// 🔒 A contact that had a cert counts a changed list only 48 hours after
+/// it arrived, also across a restart.
+#[test]
+fn a_changed_list_counts_for_contacts_after_48_hours() {
+    let (mut sim, _) = five_who_met();
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    sim.settle();
+    sim.later(60);
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(2), sim.id(3), sim.id(4)], None),
+    )
+    .unwrap();
+    sim.settle();
+    let friends_seen_by_4 = |sim: &Sim, t: u64| {
+        let node = sim.d(4).node();
+        node.contact_recovery_at(sim.id(0), t)
+            .unwrap()
+            .body
+            .friends
+            .contains(&sim.id(1))
+    };
+    let now = sim.now();
+    assert!(friends_seen_by_4(&sim, now), "the old list still counts");
+    sim.restart(4);
+    assert!(friends_seen_by_4(&sim, now + 48 * 3600 - 1));
+    assert!(
+        !friends_seen_by_4(&sim, now + 48 * 3600),
+        "then the new one"
+    );
+}
+
+/// A contact out of reach gets the cert at the next catch-up.
+#[test]
+fn a_contact_away_gets_the_cert_later() {
+    let (sim, _) = five_who_met();
+    sim.set_online(4, false);
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    assert_eq!(sim.d(0).node().recovery_cert_owed(), vec![sim.id(4)]);
+    sim.set_online(4, true);
+    block_on(sim.d(0).catch_up());
+    assert!(sim.d(0).node().recovery_cert_owed().is_empty());
+    assert!(sim
+        .d(4)
+        .node()
+        .contact_recovery_at(sim.id(0), sim.now())
+        .is_some());
+}

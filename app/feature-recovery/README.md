@@ -19,6 +19,8 @@ and never kept or shown again by the app (ADR 0062).
 - Keeping the screens out of screenshots (`FLAG_SECURE`): `:app` does that for these routes (`Routes.secure`), as features don't use Android.
 - The directory and finding friends: the core (`firl-node`, `firl-ffi`), in the background.
 - QR codes (K144).
+- `FriendsScreen` + `FriendsViewModel` (ADR 0063): choose at least 3 recovery friends; with words set up, they are typed so they stay valid (never kept, never in the state's text; the route is `FLAG_SECURE`). `LostPhoneScreen` + `LostPhoneViewModel`: on a new phone, once a friend vouched at a meeting: tick who will vouch (as many as needed), see who vouched, ask again; read again every 3 seconds while shown.
+- `FriendsState.fewest`: 3, or the dev setting (ADR 0066; `aDevBuildSetToOneSavesOneFriend`).
 
 ## Public API
 `WordsScreen(model, onBack, onDone)`, `WordsViewModel(messenger, io, pick)`, `WordsState`, `WordsStep`; `RecoverScreen(model, onBack, onDone)`, `RecoverViewModel(messenger, io)`, `RecoverState`.
@@ -48,7 +50,8 @@ Errors are shown with `forPeople()` (e.g. "Those words don't add up…", "This p
 - `src/test`: `WordsViewModelTest`, `RecoverViewModelTest` against `FakeMessenger` (`:testing`).
 - Run: `cd app && ./gradlew :feature-recovery:test`.
 - On phones: cases O2–O12 in `docs/manual-testing.md`; `python3 scripts/phone-tests.py --only recovery` (O3, O6).
+- `FriendsViewModelTest`, `LostPhoneViewModelTest`.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/onboarding.md`, `recovery-qr.md`.
-- ADRs: 0008, 0023, 0047, 0062.
+- ADRs: 0063, 0066, 0008, 0023, 0047, 0062.

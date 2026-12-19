@@ -22,7 +22,7 @@ use crate::identity::random_bytes;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use firl_ports::{Slot, MAX_DIRECTORY_VALUE};
-use firl_protocol::records::{DeviceKeys, EndpointCert, RecoveryCert};
+use firl_protocol::records::{DeviceKeys, EndpointCert, KeyRotation, RecoveryCert};
 use firl_protocol::{decode_canonical, encode, ProtocolVersion};
 use firl_types::PublicKey;
 use serde::{Deserialize, Serialize};
@@ -117,20 +117,92 @@ fn cipher(kind: Kind, key: &PublicKey) -> ChaCha20Poly1305 {
 /// it is too large for the directory (a very long relay URL).
 pub fn seal(kind: Kind, key: &PublicKey, card: &Card) -> Option<(Slot, Vec<u8>)> {
     let slot = slot(kind, key);
+    let value = seal_raw(&cipher(kind, key), &slot, &encode(card))?;
+    Some((slot, value))
+}
+
+/// The vouched slot of lost key `lost` and recovery friend `friend`
+/// (ADR 0063): where the rotation the friends signed is left.
+pub fn vouched_slot(lost: &PublicKey, friend: &PublicKey) -> Slot {
+    firl_crypto::hash(&[
+        b"firl/directory/vouched/v1",
+        lost.as_bytes(),
+        friend.as_bytes(),
+    ])
+}
+
+fn vouched_cipher(lost: &PublicKey) -> ChaCha20Poly1305 {
+    let k = firl_crypto::hash(&[b"firl/directory/vouched-seal/v1", lost.as_bytes()]);
+    ChaCha20Poly1305::new(&k.into())
+}
+
+/// A vouched card (ADR 0063): only the rotation; the new phone's own card
+/// gives its keys and endpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct VouchedCard {
+    version: ProtocolVersion,
+    rotation: KeyRotation,
+}
+
+/// `rotation` sealed for the vouched slot of its old key and `friend`.
+pub fn seal_vouched(friend: &PublicKey, rotation: &KeyRotation) -> Option<(Slot, Vec<u8>)> {
+    let lost = rotation.body.old;
+    let slot = vouched_slot(&lost, friend);
+    let card = VouchedCard {
+        version: ProtocolVersion::CURRENT,
+        rotation: rotation.clone(),
+    };
+    let value = seal_raw(&vouched_cipher(&lost), &slot, &encode(&card))?;
+    Some((slot, value))
+}
+
+/// The rotations of `lost` found in `slot` (one of its vouched slots) that
+/// open and verify on their own. Whether they count is the caller's check.
+pub fn open_vouched(lost: &PublicKey, slot: &Slot, values: &[Vec<u8>]) -> Vec<KeyRotation> {
+    open_raw(&vouched_cipher(lost), slot, values)
+        .filter_map(|plain| decode_canonical::<VouchedCard>(&plain).ok())
+        .filter(|c| c.version.check().is_ok())
+        .map(|c| c.rotation)
+        .filter(|r| r.body.old == *lost && r.verify().is_ok())
+        .collect()
+}
+
+fn seal_raw(c: &ChaCha20Poly1305, slot: &Slot, plain: &[u8]) -> Option<Vec<u8>> {
     let nonce: [u8; NONCE_LEN] = random_bytes();
-    let plain = encode(card);
-    let sealed = cipher(kind, key)
+    let sealed = c
         .encrypt(
             &Nonce::from(nonce),
             Payload {
-                msg: &plain,
-                aad: &slot,
+                msg: plain,
+                aad: slot,
             },
         )
         .ok()?;
     let mut out = nonce.to_vec();
     out.extend(sealed);
-    (out.len() <= MAX_DIRECTORY_VALUE).then_some((slot, out))
+    (out.len() <= MAX_DIRECTORY_VALUE).then_some(out)
+}
+
+fn open_raw<'a>(
+    c: &'a ChaCha20Poly1305,
+    slot: &'a Slot,
+    values: &'a [Vec<u8>],
+) -> impl Iterator<Item = Vec<u8>> + 'a {
+    values
+        .iter()
+        .filter(|v| v.len() > NONCE_LEN && v.len() <= MAX_DIRECTORY_VALUE)
+        .filter_map(move |v| {
+            let (nonce, sealed) = v.split_at(NONCE_LEN);
+            let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
+            c.decrypt(
+                &Nonce::from(nonce),
+                Payload {
+                    msg: sealed,
+                    aad: slot,
+                },
+            )
+            .ok()
+        })
 }
 
 /// The cards among `values` (found in `kind`'s slot of `key`) that open and
@@ -138,23 +210,8 @@ pub fn seal(kind: Kind, key: &PublicKey, card: &Card) -> Option<(Slot, Vec<u8>)>
 pub fn open(kind: Kind, key: &PublicKey, values: &[Vec<u8>]) -> Vec<Card> {
     let slot = slot(kind, key);
     let c = cipher(kind, key);
-    values
-        .iter()
-        .filter(|v| v.len() > NONCE_LEN && v.len() <= MAX_DIRECTORY_VALUE)
-        .filter_map(|v| {
-            let (nonce, sealed) = v.split_at(NONCE_LEN);
-            let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
-            let plain = c
-                .decrypt(
-                    &Nonce::from(nonce),
-                    Payload {
-                        msg: sealed,
-                        aad: &slot,
-                    },
-                )
-                .ok()?;
-            decode_canonical::<Card>(&plain).ok()
-        })
+    open_raw(&c, &slot, values)
+        .filter_map(|plain| decode_canonical::<Card>(&plain).ok())
         .filter(Card::holds_together)
         .collect()
 }

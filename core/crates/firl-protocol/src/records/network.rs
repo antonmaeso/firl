@@ -10,7 +10,7 @@
 //!   needs.
 
 use super::{Approval, CarriedMove, DeviceKeys, Direct, GroupId, GuardianCert, MetCert};
-use super::{RecordError, RecoveryCert};
+use super::{KeyRotation, RecordError, RecoveryCert, RotationBody};
 use crate::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
@@ -150,6 +150,24 @@ pub enum Packet {
         /// The sender's endpoint cert.
         cert: EndpointCert,
     },
+    /// Three Amigos recovery (protocol version 2, ADR 0063), friend `F` to
+    /// the new phone `N` after meeting it in person: the recovery cert of
+    /// the lost key as `F` registered it, so `N` learns who its friends are.
+    LostCert(RecoveryCert),
+    /// `N` to a chosen friend: please sign this rotation (old key → `N`,
+    /// `Authority::Friends`). The friend's owner must confirm in person.
+    VouchAsk(RotationBody),
+    /// A friend to `N`: its signature over `body` (the answer to
+    /// [`Packet::VouchAsk`], sent once its owner confirmed).
+    Vouch {
+        /// The body signed.
+        body: RotationBody,
+        /// The friend's signature over the body's signing bytes.
+        sig: Signature,
+    },
+    /// `N` to each friend who signed: the complete rotation, to publish
+    /// in the directory ("vouched" card).
+    Vouched(KeyRotation),
     /// Nothing to say (an answer to a poke or an Olm message).
     Ack,
     /// The other side won't answer this (not a contact, not a member).
@@ -168,6 +186,10 @@ impl std::fmt::Debug for Packet {
             Packet::ProofsAsk { members } => write!(f, "ProofsAsk({} people)", members.len()),
             Packet::Proofs(p) => write!(f, "Proofs({} certs)", p.certs.len()),
             Packet::Meet { .. } => f.write_str("Meet(..)"),
+            Packet::LostCert(_) => f.write_str("LostCert(..)"),
+            Packet::VouchAsk(_) => f.write_str("VouchAsk(..)"),
+            Packet::Vouch { .. } => f.write_str("Vouch(..)"),
+            Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
             Packet::Refused => f.write_str("Refused"),
         }

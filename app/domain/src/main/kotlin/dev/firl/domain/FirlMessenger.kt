@@ -38,6 +38,7 @@ class FirlMessenger(
     private val node: FirlNodeInterface,
     devCodes: DevCodeCalls? = null,
     directory: List<String>? = emptyList(),
+    override val devClock: DevClock? = null,
     private val checkWords: (String) -> CoreWordsCheck = ::checkRecoveryWords,
 ) : Messenger {
     init {
@@ -116,6 +117,28 @@ class FirlMessenger(
     }
 
     override suspend fun recover(words: String) = translate { node.recover(words) }
+
+    override fun recoveryFriends(): List<Person> = node.recoveryFriends().map { it.toDomain() }
+
+    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) =
+        translate { node.chooseRecoveryFriends(contactIds, words) }
+
+    override suspend fun vouchFor(newId: String, lostId: String) = translate { node.vouchFor(newId, lostId) }
+
+    override fun lostPhone(): LostPhone? = node.lostPhone()?.let { l ->
+        LostPhone(
+            lost = l.lost.toDomain(),
+            friends = l.friends.map { it.toDomain() },
+            needed = l.needed.toInt(),
+            vouchers = l.vouchers,
+            signed = l.signed,
+            done = l.done,
+        )
+    }
+
+    override suspend fun chooseVouchers(friendIds: List<String>) = translate { node.chooseVouchers(friendIds) }
+
+    override suspend fun askVouches() = node.askVouches()
 
     override val byCode: CodeMeeting? = devCodes?.let(::FirlCodeMeeting)
 }

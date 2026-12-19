@@ -1,6 +1,8 @@
 package dev.firl.feature.settings
 
 import dev.firl.domain.Change
+import dev.firl.domain.DebugEvent
+import dev.firl.domain.DebugLog
 import dev.firl.domain.KeyPlace
 import dev.firl.domain.KeyProtection
 import dev.firl.domain.Messenger
@@ -184,5 +186,90 @@ class YouViewModelTest {
         model.nameChanged("x")
         model.keepName()
         assertNull(settings.ownName)
+    }
+
+    /** Dev builds only (ADR 0063 part 8): the clock moves on a day per tap. */
+    @Test
+    fun theDevClockMovesOnADayATime() = runTest(main.dispatcher) {
+        val phone = FakeMessenger().apply { hasDevClock = true }
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(0, model.ui.value.clockAheadHours)
+        model.moveClockOn()
+        model.moveClockOn()
+        assertEquals(48, model.ui.value.clockAheadHours)
+        assertEquals(48, phone.aheadHours)
+    }
+
+    /** Dev builds only (ADR 0066): how many friends must vouch, 3 → 2 → 1 → 3. */
+    @Test
+    fun theDevVouchCountGoesDownThenBackTo3() = runTest(main.dispatcher) {
+        val phone = FakeMessenger().apply { hasDevClock = true }
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(3, model.ui.value.vouchesNeeded)
+        model.nextVouchesNeeded()
+        assertEquals(2, model.ui.value.vouchesNeeded)
+        model.nextVouchesNeeded()
+        assertEquals(1, phone.vouchesNeeded)
+        model.nextVouchesNeeded()
+        assertEquals(3, model.ui.value.vouchesNeeded)
+    }
+
+    /** 🔒 A release build has no vouch count to lower. */
+    @Test
+    fun aReleaseBuildCantLowerTheVouchCount() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertNull(model.ui.value.vouchesNeeded)
+        model.nextVouchesNeeded()
+        assertEquals(3, phone.vouchesNeeded)
+    }
+
+    /** 🔒 A release build has no clock to move. */
+    @Test
+    fun aReleaseBuildHasNoClockToMove() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertNull(model.ui.value.clockAheadHours)
+        model.moveClockOn()
+        assertEquals(0, phone.aheadHours)
+    }
+
+    @Test
+    fun showsTheRecoveryFriends() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        phone.friends += listOf(Person("bb", "Ana", false), Person("cc", "Bo", false))
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(listOf("Ana", "Bo"), model.ui.value.friends)
+    }
+
+    /** The debug log goes to the app the person picks, and notes a changed relay without its address (ADR 0081). */
+    @Test
+    fun theDebugLogCanBeShared() = runTest(main.dispatcher) {
+        val log = DebugLog(null)
+        log.note(DebugEvent.APP_STARTED, count = 7)
+        val shared = mutableListOf<Pair<String, String>>()
+        val model = YouViewModel(FakeMessenger(), PhoneSession(Opener), settings, main.dispatcher, log) { t, x -> shared += t to x }
+        runCurrent()
+        assertTrue(model.canShareDebugLog)
+        model.editRelay()
+        model.relayChanged("https://firl.example.org")
+        assertTrue(model.saveRelay())
+        model.shareDebugLog()
+        val (title, text) = shared.single()
+        assertEquals("firl debug log", title)
+        assertTrue("APP_STARTED 7" in text && "RELAY_CHANGED" in text, text)
+        assertFalse("example.org" in text || "192.168" in text, text)
+    }
+
+    @Test
+    fun withoutALogThereIsNothingToShare() = runTest(main.dispatcher) {
+        val model = YouViewModel(FakeMessenger(), PhoneSession(Opener), settings, main.dispatcher)
+        assertFalse(model.canShareDebugLog)
+        model.shareDebugLog()
     }
 }

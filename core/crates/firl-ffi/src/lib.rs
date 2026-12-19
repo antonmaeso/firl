@@ -493,6 +493,24 @@ pub enum RecoveryState {
     },
 }
 
+/// Three Amigos recovery on a new phone (ADR 0063): [`FirlNode::lost_phone`].
+/// Holds no key or secret: people and their ids.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LostPhone {
+    /// The identity lost (the phone being replaced).
+    pub lost: Person,
+    /// Its chosen recovery friends (those not met yet have no name here).
+    pub friends: Vec<Person>,
+    /// How many of them must vouch.
+    pub needed: u32,
+    /// The ids of those chosen to vouch ([`FirlNode::choose_vouchers`]).
+    pub vouchers: Vec<String>,
+    /// The ids of those who vouched.
+    pub signed: Vec<String>,
+    /// Every voucher signed: contacts follow this phone after 48 hours.
+    pub done: bool,
+}
+
 /// Recovery on this phone: [`FirlNode::recovery`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct RecoveryStatus {
@@ -1365,6 +1383,122 @@ impl FirlNode {
         run(async move { Ok(phone.recover(&words).await?) }).await
     }
 
+    /// The friends this phone's owner chose to vouch for them if they lose
+    /// it (Three Amigos recovery, ADR 0063). Empty if none.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn recovery_friends(&self) -> Vec<Person> {
+        let node = self.phone.node();
+        node.recovery_friends()
+            .iter()
+            .map(|k| person(&node, k))
+            .collect()
+    }
+
+    /// Chooses at least 3 contacts to vouch for this phone's owner if they
+    /// lose it (ADR 0063). Shared with every group and contact; where a
+    /// list was known before, the new one counts 48 hours later, so a thief
+    /// can't swap in their own friends at once. `words`: this phone's 24
+    /// recovery words if it has them (they stay valid), else none.
+    ///
+    /// Network command (`suspend`), on this library's threads. Errors:
+    /// `NotFound` (not a contact), `RecoveryFailed` (fewer than 3, or the
+    /// words are wrong or missing), `Failed`. The words are never kept.
+    pub async fn choose_recovery_friends(
+        &self,
+        contact_ids: Vec<String>,
+        words: Option<String>,
+    ) -> Result<(), FirlError> {
+        let friends = contact_ids
+            .iter()
+            .map(|id| self.contact(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let phone = self.phone.clone();
+        run(async move {
+            Ok(phone
+                .choose_recovery_friends(&friends, words.as_deref())
+                .await?)
+        })
+        .await
+    }
+
+    /// The owner says that `new_id`, a phone met just now, is the new phone
+    /// of contact `lost_id`, who lost theirs (ADR 0063). It gets the lost
+    /// phone's recovery cert and asks this phone to vouch; this phone signs
+    /// only for that pair.
+    ///
+    /// Network command (`suspend`). Errors: `NotFound` (either isn't a
+    /// contact), `RecoveryFailed` (this phone isn't one of their recovery
+    /// friends, it vouched for another new phone of theirs in the last 30
+    /// days, or the new phone can't be reached), `Failed`.
+    pub async fn vouch_for(&self, new_id: String, lost_id: String) -> Result<(), FirlError> {
+        let new = self.contact(&new_id)?;
+        let lost = self.contact(&lost_id)?;
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.vouch_for(new, lost).await?) }).await
+    }
+
+    /// On a new phone: the Three Amigos recovery under way, once a friend
+    /// of the lost phone met it and said whose it is. `None` before.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn lost_phone(&self) -> Option<LostPhone> {
+        let node = self.phone.node();
+        let l = node.lost_key()?;
+        let ids = |ks: &[PublicKey]| ks.iter().map(|k| hex(k.as_bytes())).collect();
+        Some(LostPhone {
+            lost: person(&node, &l.key),
+            friends: l.friends.iter().map(|k| person(&node, k)).collect(),
+            needed: l.needed as u32,
+            vouchers: ids(&l.vouchers),
+            signed: ids(&l.signed),
+            done: l.done,
+        })
+    }
+
+    /// On a new phone: which of the lost phone's friends will vouch (at
+    /// least [`LostPhone::needed`]); those met are asked at once, the
+    /// others when met ([`FirlNode::ask_vouches`]).
+    ///
+    /// Network command (`suspend`). Errors: `NotFound` (not one of the
+    /// lost phone's friends), `RecoveryFailed` (too few, or no recovery
+    /// under way), `Failed`.
+    pub async fn choose_vouchers(&self, friend_ids: Vec<String>) -> Result<(), FirlError> {
+        let friends = {
+            let node = self.phone.node();
+            let l = node.lost_key().ok_or(FirlError::RecoveryFailed {
+                reason: "meet one of their friends first".into(),
+            })?;
+            friend_ids
+                .iter()
+                .map(|id| {
+                    l.friends
+                        .iter()
+                        .find(|k| hex(k.as_bytes()) == *id)
+                        .copied()
+                        .ok_or(FirlError::NotFound)
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.choose_vouchers(&friends).await?) }).await
+    }
+
+    /// On a new phone: asks the chosen vouchers met so far to sign (call
+    /// it after meeting one). Once all did, contacts of the lost phone
+    /// find this one through the directory 48 hours later.
+    ///
+    /// Network command (`suspend`). Can't fail: who didn't answer is asked
+    /// again at the next catch-up.
+    pub async fn ask_vouches(&self) {
+        let phone = self.phone.clone();
+        let _ = run(async move {
+            phone.ask_vouches().await;
+            Ok(())
+        })
+        .await;
+    }
+
     /// Recovery on this phone: set up or not, recovering, and whether it
     /// could still recover.
     ///
@@ -1563,6 +1697,43 @@ pub fn public_test_relay() -> String {
 #[cfg(feature = "dev")]
 #[uniffi::export]
 impl FirlNode {
+    /// **Dev only**: moves this phone's clock on by `hours` (ADR 0063 part
+    /// 8), to try Three Amigos recovery without waiting days. Move every
+    /// phone in the test on together; the 48-hour rule itself never
+    /// changes. In memory: restarting the app puts the clock back.
+    ///
+    /// Local command. Can't fail.
+    pub fn move_clock_on(&self, hours: u32) {
+        firl_node::driver::dev_clock::move_on(u64::from(hours) * 3600);
+    }
+
+    /// **Dev only**: how many hours [`FirlNode::move_clock_on`] moved the
+    /// clock on.
+    ///
+    /// Query. Can't fail.
+    pub fn clock_ahead_hours(&self) -> u32 {
+        (firl_node::driver::dev_clock::ahead() / 3600) as u32
+    }
+
+    /// **Dev only** (ADR 0066): from now on `n` friends (1 to 3) must vouch
+    /// for a new phone, and that many can be chosen; 3 or anything else goes
+    /// back to the rules (a majority of the chosen friends, at least 3).
+    /// Every phone in a test must set the same number. In memory: the app
+    /// sets it again at each start.
+    ///
+    /// Local command. Can't fail.
+    pub fn set_vouches_needed(&self, n: u32) {
+        firl_node::dev_vouches::set(n as usize);
+    }
+
+    /// **Dev only** (ADR 0066): how many friends must vouch, if
+    /// [`FirlNode::set_vouches_needed`] lowered it; 3 (the rules) otherwise.
+    ///
+    /// Query. Can't fail.
+    pub fn vouches_needed(&self) -> u32 {
+        firl_node::dev_vouches::needed().unwrap_or(3) as u32
+    }
+
     /// Opens (or creates) the phone kept in `folder`. The keys sit in a
     /// plain file there (K26). `relay`: a relay URL, or none for iroh's
     /// default. With `relay_only` it never connects directly.
