@@ -33,7 +33,8 @@ Protocol version stays as it is: nothing has shipped (as in ADR 0021, 0022,
 
 ## Consequences
 - Good: an unfriend always separates the two people if both are ever active
-  members together after it; the random runs pass again.
+  members together after it; the seeds that failed for this reason pass
+  again (seed 2920 fails for another one, K157).
 - Bad / costs: one membership comparison per excused revocation.
 - Follow-up work: none.
 
