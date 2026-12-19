@@ -1,8 +1,21 @@
 # ADR 0043: Friends relay and hold mail for each other, by request and opt-in
 
-- **Status:** proposed (2026-12-14; revised 2026-12-18 after the user's answers to Q1, Q3, Q5 and Q6: phones only, no home relays; needs the user's explicit acceptance; changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded: friends' devices may hold mail, firl's servers still hold nothing) and ADR 0033 point 4 once accepted)
-- **Date:** 2026-12-14
+- **Status:** proposed (2026-12-14), updated 2026-12-19 (see the update below). Changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded) and ADR 0033 point 4 once accepted.
+- **Date:** 2026-12-14; updated 2026-12-19
 - **Consensus-critical:** no. It adds `Direct` bodies, a list of relays in `EndpointCert` and mailbox packets (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version stays 1 until something ships.
+
+## Update 2026-12-19 (supersedes parts of this ADR)
+
+The user's answers of 2026-12-18 and 2026-12-19 change four points below. Where this update and the rest of the ADR disagree, this update wins.
+
+1. **Relays and mailboxes are a separate, standalone app** (working name `firl-mailbox`), not only phones and a `firl-relay` binary. It runs on an always-on device: a Raspberry Pi, a Windows PC, a Mac, or a phone on a charger. Its design is in the mailbox app spec.
+2. **Home relays are in scope again**, including a Raspberry Pi. Section 3's "phones only" answer is replaced. The device dials out to a relay, so no port forwarding is needed (see the spec, section 7). Section 3's Q6 (pairing) is answered by a one-time code shown on the device, checked in an encrypted handshake.
+3. **Strangers may use a mailbox, but only with a ticket from its owner.** Section 1's "only people you met" and section 2's "a friend's relay forwards only for people its owner accepted" are replaced. Tickets are signed by the owner only, bound to one person's device, not transferable, and revocable. A friend can vouch for someone, but the vouch only shows as a label. A guest can leave mail and use the relay, but can't pass access on.
+4. **Mailboxes are not discoverable.** Owners share the mailbox with the people they choose, through a MailboxList over Olm. Nothing is published.
+
+Still true: firl's servers hold nothing; the holder can't read mail; mail is sealed and padded; the sender sees a signed receipt; a full mailbox refuses rather than drops; the sender is hidden behind a go-between when one is online (section 8).
+
+Open questions for the user (mailbox spec section 14) are still open. Q1 (who may pass through a relay) is answered by point 3 above. Q3 and Q5 are answered by the mailbox spec's defaults until the user changes them.
 
 ## Context
 Phones talk directly whenever they can (iroh hole punching). When they can't,
