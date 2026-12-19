@@ -88,20 +88,30 @@ pub enum NodeError {
     BadToken,
     /// A recovery step failed (see the message; ADR 0047).
     Recovery(&'static str),
-    /// The message is longer than [`MAX_MESSAGE_CHARS`] (K63).
+    /// The message has more than [`MAX_MESSAGE_WORDS`] words or
+    /// [`MAX_MESSAGE_CHARS`] characters (K63).
     TooLong,
 }
 
-/// The longest chat message, in characters (K63). Even at 4 bytes each it
-/// travels in one network frame, with room to spare.
-pub const MAX_MESSAGE_CHARS: usize = 10_000;
+/// The most words in a chat message (the user, 2026-12-18): messages are
+/// short text, so a friend's mailbox only needs a few MB (ADR 0043 §8).
+/// Words are separated by Unicode white space.
+pub const MAX_MESSAGE_WORDS: usize = 150;
 
-/// Refuses a message longer than [`MAX_MESSAGE_CHARS`].
+/// The most characters in a chat message (K63), so very long words can't
+/// get round [`MAX_MESSAGE_WORDS`]: 150 words average well under 10
+/// characters each. Even at 4 bytes each it fits a 16 KB mailbox slot.
+pub const MAX_MESSAGE_CHARS: usize = 1_500;
+
+/// Refuses a message with more than [`MAX_MESSAGE_WORDS`] words or
+/// [`MAX_MESSAGE_CHARS`] characters.
 pub(crate) fn check_length(text: &str) -> Result<(), NodeError> {
-    match text.chars().nth(MAX_MESSAGE_CHARS) {
-        Some(_) => Err(NodeError::TooLong),
-        None => Ok(()),
+    if text.chars().nth(MAX_MESSAGE_CHARS).is_some()
+        || text.split_whitespace().nth(MAX_MESSAGE_WORDS).is_some()
+    {
+        return Err(NodeError::TooLong);
     }
+    Ok(())
 }
 
 impl From<firl_ports::StoreError> for NodeError {
@@ -129,7 +139,10 @@ impl std::fmt::Display for NodeError {
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
             NodeError::BadToken => f.write_str("not a push address or wake-up token"),
             NodeError::Recovery(why) => write!(f, "recovery: {why}"),
-            NodeError::TooLong => write!(f, "too long: at most {MAX_MESSAGE_CHARS} characters"),
+            NodeError::TooLong => write!(
+                f,
+                "too long: at most {MAX_MESSAGE_WORDS} words and {MAX_MESSAGE_CHARS} characters"
+            ),
         }
     }
 }
@@ -920,11 +933,14 @@ impl Node {
     /// Posts a chat message: encrypted for the group's active members, new
     /// session keys queued over Olm. Sync first (the driver does, K21).
     pub fn send(&mut self, group: GroupId, text: &str, now: u64) -> Result<Outgoing, NodeError> {
+        check_length(text)?;
         self.send_with(group, text, now, Changes::default())
     }
 
     /// [`Node::send`], also writing `extra` with the message itself, so both
-    /// are saved or neither is.
+    /// are saved or neither is. The length is checked before, by whoever
+    /// takes the text: a message queued under an older, longer limit must
+    /// still go out, not hold up those after it.
     pub(crate) fn send_with(
         &mut self,
         group: GroupId,
@@ -932,7 +948,6 @@ impl Node {
         now: u64,
         extra: Changes,
     ) -> Result<Outgoing, NodeError> {
-        check_length(text)?;
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         if !g.is_active(self.id()) {
             return Err(NodeError::Compose(ComposeError::Rules(

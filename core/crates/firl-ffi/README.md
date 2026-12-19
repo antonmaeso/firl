@@ -56,7 +56,7 @@ threads to the end, even if the coroutine is cancelled).
 | `madeChat(chatId)` → `String?` (the chat a `waiting-` one became) | Q | none | all |
 | `addMember(chatId, contactId)` | N | same as `createChat` | all |
 | `leaveChat(chatId)` (a `waiting-` id: cancels it) | C | `NotFound`, `NotAllowed`, `Failed` | all |
-| `send(chatId, text)` (queues, ADR 0042; at most 10,000 characters, K63) | C | `NotFound`, `NotAllowed` (also: too long), `Failed` | all |
+| `send(chatId, text)` (queues, ADR 0042; at most 150 words and 1,500 characters, K63) | C | `NotFound`, `NotAllowed` (also: too long), `Failed` | all |
 | `discardUnsent(chatId, messageId)` | C | `NotFound`, `Failed` | all |
 | `start(listener)` | returns at once; starts background work | none | all |
 | `catchUp()` | N | `Failed` | all |
