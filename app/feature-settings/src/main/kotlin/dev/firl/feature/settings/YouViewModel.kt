@@ -2,6 +2,8 @@ package dev.firl.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.firl.domain.DebugEvent
+import dev.firl.domain.DebugLog
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.domain.RecoveryStatus
@@ -9,6 +11,7 @@ import dev.firl.domain.forPeople
 import dev.firl.domain.relayProblem
 import dev.firl.platform.Appearance
 import dev.firl.platform.Settings
+import dev.firl.platform.TextSharer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,8 +35,12 @@ data class YouState(
     val relayProblem: String? = null,
     /** Light, dark, or as the phone is set. */
     val appearance: Appearance = Appearance.SYSTEM,
-    /** The name given at the welcome, kept on this phone only; null if none. */
+    /** The name given at the welcome; sent to each person met (ADR 0065). Null if none. */
     val ownName: String? = null,
+    /** The owner's photo (a small JPEG), sent with the name; null if none. */
+    val ownPhoto: ByteArray? = null,
+    /** A chosen photo couldn't be read. */
+    val photoProblem: Boolean = false,
     /** Recovery on this phone; null until read. */
     val recovery: RecoveryStatus? = null,
     /** The name field while it's being changed. */
@@ -41,6 +48,14 @@ data class YouState(
     val problem: String? = null,
     /** Where this phone's key lives and whether its attestation passes (ADR 0060). */
     val key: String? = null,
+    /** The recovery friends chosen (Three Amigos, ADR 0063). */
+    val friends: List<String> = emptyList(),
+    /** A Three Amigos recovery is under way on this phone. */
+    val lostPhone: Boolean = false,
+    /** Dev builds: how many hours the clock was moved on; null in release builds. */
+    val clockAheadHours: Int? = null,
+    /** Dev builds: how many friends must vouch (ADR 0066); null in release builds. */
+    val vouchesNeeded: Int? = null,
 )
 
 /**
@@ -52,6 +67,8 @@ class YouViewModel(
     private val session: PhoneSession,
     private val settings: Settings,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val debugLog: DebugLog? = null,
+    private val sharer: TextSharer? = null,
 ) : ViewModel() {
     private val state = MutableStateFlow(YouState(appearance = settings.appearance))
 
@@ -76,6 +93,8 @@ class YouViewModel(
                 Triple(messenger.me().firstName, messenger.contacts().size, settings.relayUrl?.ifEmpty { null })
             }
             val recovery = withContext(io) { messenger.recovery() }
+            val friends = withContext(io) { messenger.recoveryFriends().map { it.name } }
+            val lostPhone = withContext(io) { messenger.lostPhone() != null }
             state.value.copy(
                 key = messenger.keyProtection().forPeople(),
                 name = name,
@@ -83,12 +102,38 @@ class YouViewModel(
                 relay = chosen ?: session.defaultRelay,
                 relayIsDefault = chosen == null,
                 ownName = settings.ownName,
+                ownPhoto = settings.ownPhoto,
                 recovery = recovery,
+                friends = friends,
+                lostPhone = lostPhone,
+                clockAheadHours = messenger.devClock?.aheadHours(),
+                vouchesNeeded = messenger.devClock?.vouchesNeeded(),
                 problem = null,
             )
         } catch (e: Exception) {
             state.value.copy(problem = e.forPeople())
         }
+    }
+
+    /**
+     * Dev builds: moves the clock on a day (ADR 0063 part 8). Every phone in
+     * a test must be moved on together.
+     */
+    fun moveClockOn() {
+        val clock = messenger.devClock ?: return
+        clock.moveOn(HOURS_A_DAY)
+        state.update { it.copy(clockAheadHours = clock.aheadHours()) }
+    }
+
+    /**
+     * Dev builds: how many friends must vouch, 3 → 2 → 1 → 3 (ADR 0066).
+     * Every phone in a test must use the same number.
+     */
+    fun nextVouchesNeeded() {
+        val clock = messenger.devClock ?: return
+        val now = clock.vouchesNeeded()
+        clock.setVouchesNeeded(if (now <= 1) 3 else now - 1)
+        state.update { it.copy(vouchesNeeded = clock.vouchesNeeded()) }
     }
 
     /** Keeps [choice] as how the app looks; the theme follows at once. */
@@ -103,11 +148,29 @@ class YouViewModel(
     /** The name field changed. */
     fun nameChanged(text: String) = state.update { it.copy(editingName = text.take(MAX_NAME)) }
 
-    /** Keeps the typed name (blank: none). It stays on this phone. */
+    /** Keeps the typed name (blank: none): meetings from now on send it. */
     fun saveName() {
         val name = state.value.editingName?.trim()?.ifEmpty { null }
         settings.ownName = name
+        session.profileChanged()
         state.update { it.copy(ownName = name, editingName = null) }
+    }
+
+    /** A photo was chosen (already made small): meetings from now on send it. */
+    fun photoPicked(jpeg: ByteArray) {
+        settings.ownPhoto = jpeg
+        session.profileChanged()
+        state.update { it.copy(ownPhoto = jpeg, photoProblem = false) }
+    }
+
+    /** The chosen photo couldn't be read. */
+    fun photoFailed() = state.update { it.copy(photoProblem = true) }
+
+    /** No photo: meetings from now on send none. */
+    fun removePhoto() {
+        settings.ownPhoto = null
+        session.profileChanged()
+        state.update { it.copy(ownPhoto = null, photoProblem = false) }
     }
 
     /** Leaves the name as it is. */
@@ -132,11 +195,25 @@ class YouViewModel(
         val before = state.value.relay
         settings.relayUrl = chosen.takeIf { it != session.defaultRelay }
         keepRelay()
-        return (chosen ?: session.defaultRelay) != before
+        val changed = (chosen ?: session.defaultRelay) != before
+        if (changed) debugLog?.note(DebugEvent.RELAY_CHANGED)
+        return changed
+    }
+
+    /** Can the debug log be shared from here? */
+    val canShareDebugLog: Boolean get() = debugLog != null && sharer != null
+
+    /** Offers the debug log (ADR 0081: no messages, names or contacts) to the app the person picks. */
+    fun shareDebugLog() {
+        val log = debugLog ?: return
+        sharer?.share("firl debug log", log.export())
     }
 
     private companion object {
         /** As long as the core keeps names (`firl_node::MAX_NAME_CHARS`). */
         const val MAX_NAME = 40
+
+        /** What one tap on "Move the clock on" adds. */
+        const val HOURS_A_DAY = 24
     }
 }

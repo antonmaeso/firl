@@ -22,7 +22,7 @@ if grep -qaE "testcode|TEST BUILD" "$target/release/firl"; then
 fi
 
 # The app's library without `dev`: no software-key phones, no pasted codes,
-# no test relay or direct addresses (ADR 0035; every dev-only item of
+# no test relay or direct addresses, no clock moved on (ADR 0035, 0063; every dev-only item of
 # firl-ffi's API, as UniFFI names its symbols).
 cargo build --release -p firl-ffi
 # The dev-only test relay (ADR 0040) and the software signer too; the app's
@@ -31,7 +31,7 @@ cargo build --release -p firl-ffi
 # library that sets a relay (`RelayMode::relay_map`), never used, since
 # firl-net-iroh only ever passes its own relay or none.
 release_open='fn_constructor_firlnode_open([^a-z_]|$)'
-dev_only='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly)([^a-z_]|$)|func_public_test_relay|SoftwareSigner'
+dev_only='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|SoftwareSigner|dev_clock|dev_vouches'
 found=0
 for lib in "$target/release/libfirl_ffi.so" "$target/release/libfirl_ffi.dylib"; do
   [ -f "$lib" ] || continue

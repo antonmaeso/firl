@@ -70,7 +70,7 @@ words (roadmap 2.5, ADR 0047), but:
     (K140).
   - The 6-hour lookup limit is in memory, so each new process may look up
     an away contact again (K141).
-- Follow-up: QR (K144), photo (K143), choosing the DHT bootstrap in the app
+- Follow-up: QR (K144), photo (K143, done by ADR 0065, which also sends the name at meetings), choosing the DHT bootstrap in the app
   (K142), replacing words after meetings (K145).
 
 ## Affected modules, flows and docs

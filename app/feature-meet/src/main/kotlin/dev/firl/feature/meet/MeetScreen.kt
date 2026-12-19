@@ -73,12 +73,12 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
         val other = ui.waitingFor ?: ui.met
         when {
             asked != null -> Confirm(asked, ui, model::confirm, model::notThem)
-            other != null -> Finish(other.name, ui, onDone)
+            other != null -> Finish(other, ui, onDone)
             ui.byCode && (codes || touch == TouchState.MISSING) -> Codes(
                 model, scanner, onDone,
                 onTouch = { codes = false }.takeIf { touch != TouchState.MISSING },
             )
-            else -> Touch(ui, touch, model::startTouch, onCodes = { codes = true }.takeIf { ui.byCode }, onDone)
+            else -> Touch(ui, touch, phoneTouch.byBluetooth, model::startTouch, onCodes = { codes = true }.takeIf { ui.byCode }, onDone)
         }
     }
 }
@@ -87,6 +87,7 @@ fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch,
 internal fun Touch(
     ui: MeetState,
     touch: TouchState,
+    byBluetooth: Boolean,
     onStart: () -> Unit,
     onCodes: (() -> Unit)?,
     onDone: () -> Unit,
@@ -94,10 +95,17 @@ internal fun Touch(
     ui.step,
     content = {
         TouchPicture(Modifier.fillMaxWidth().height(210.dp))
-        if (touch == TouchState.READY) {
+        if (touch == TouchState.READY && byBluetooth) {
+            Title("Hold the phones together")
+            Explain("No NFC here, so firl uses Bluetooth: both open Meet someone, hold the phones close and keep still until both phones ask. Bluetooth can't tell who is there, so compare all four emoji before you confirm.")
+            StatusChip("Bluetooth is on", FirlIcons.Touch)
+        } else if (touch == TouchState.READY) {
             Title("Touch phones to meet")
             Explain("Both open Meet someone. Hold the phones back to back and keep still until both phones ask.")
             StatusChip("NFC is on", FirlIcons.Touch)
+        } else if (touch == TouchState.NEEDS_PERMISSION) {
+            Title("Allow Bluetooth")
+            Explain("firl needs Bluetooth to meet here. Allow it when Android asks, then tap Start touch.")
         } else if (touch == TouchState.MISSING) {
             // Only in release builds: dev builds show the codes instead.
             Title("This phone has no NFC")
@@ -118,7 +126,7 @@ internal fun Touch(
         )
         // NFC already listens while this screen is shown: this starts it again
         // by hand, e.g. when a touch did nothing.
-        if (touch == TouchState.READY) WideButton("Start touch", onStart, icon = FirlIcons.Touch)
+        if (touch == TouchState.READY || touch == TouchState.NEEDS_PERMISSION) WideButton("Start touch", onStart, icon = FirlIcons.Touch)
         WideOutlinedButton("Done", onDone)
         // Dev builds only (ADR 0070): release builds meet by touch alone.
         if (onCodes != null) {
@@ -145,6 +153,10 @@ internal fun Confirm(asked: Person, ui: MeetState, onConfirm: () -> Unit, onNotT
             }
         } else {
             EmojiRow(emoji)
+        }
+        if (emoji.isNotEmpty()) {
+            // Their name and photo, as their phone sent them (ADR 0065).
+            Avatar(asked.name, Modifier.padding(top = 16.dp), size = 96.dp, photo = ui.meeting?.photo?.jpeg)
         }
         Title("Is this ${asked.name}?")
         if (emoji.isNotEmpty()) {
@@ -183,7 +195,8 @@ private fun EmojiRow(emoji: List<Emoji>) = Row(
 
 /** This side confirmed: what is done, and what the other person still has to do. */
 @Composable
-internal fun Finish(name: String, ui: MeetState, onDone: () -> Unit) {
+internal fun Finish(other: Person, ui: MeetState, onDone: () -> Unit) {
+    val name = other.name
     val met = ui.met != null
     Step(
         ui.step,
@@ -193,7 +206,7 @@ internal fun Finish(name: String, ui: MeetState, onDone: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Avatar(name, size = 56.dp)
+                Avatar(name, size = 56.dp, personId = other.id, photo = ui.meeting?.photo?.jpeg)
                 Column {
                     Text(
                         if (met) "Met $name" else "Waiting for $name",

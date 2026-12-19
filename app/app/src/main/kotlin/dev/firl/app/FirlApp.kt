@@ -2,6 +2,8 @@ package dev.firl.app
 
 import android.app.Application
 import dev.firl.domain.Announcer
+import dev.firl.domain.DebugEvent
+import dev.firl.domain.DebugLog
 import dev.firl.domain.PhoneSession
 import dev.firl.platform.Notifier
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +27,9 @@ class FirlApp : Application() {
             androidContext(this@FirlApp)
             modules(appModule, variantModule)
         }.koin
+        val log = koin.get<DebugLog>()
+        noteCrashes(log)
+        log.note(DebugEvent.APP_STARTED, count = versionCode(this))
         val notifier = koin.get<Notifier>()
         scope.launch { koin.get<Announcer>().tell { notifier.show(it.chatId, it.title, it.text) } }
         // Only once there is a phone: before that there is nothing to catch up with.

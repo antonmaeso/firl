@@ -19,12 +19,60 @@ pub const MIN_RECOVERY_FRIENDS: usize = 3;
 /// [`MIN_RECOVERY_FRIENDS`] (K70, ADR 0050). 3 of 3, 4 or 5; 4 of 6 or 7;
 /// 5 of 8 or 9; and so on. The rules apply it with the friends list of the
 /// key's recovery cert, which the record itself doesn't carry.
-pub const fn recovery_friends_needed(chosen: usize) -> usize {
+///
+/// Dev builds only: a number set with [`dev_vouches::set`] replaces this
+/// (ADR 0066); release builds don't have it.
+pub fn recovery_friends_needed(chosen: usize) -> usize {
+    #[cfg(feature = "dev")]
+    if let Some(n) = dev_vouches::needed() {
+        return n;
+    }
     let majority = chosen / 2 + 1;
     if majority > MIN_RECOVERY_FRIENDS {
         majority
     } else {
         MIN_RECOVERY_FRIENDS
+    }
+}
+
+/// The fewest recovery friends a person can choose and a key change needs:
+/// [`MIN_RECOVERY_FRIENDS`], or in a dev build the number set with
+/// [`dev_vouches::set`] (ADR 0066).
+pub fn min_recovery_friends() -> usize {
+    #[cfg(feature = "dev")]
+    if let Some(n) = dev_vouches::needed() {
+        return n;
+    }
+    MIN_RECOVERY_FRIENDS
+}
+
+/// Dev builds only (ADR 0066): fewer friends than the rules' 3 vouch for a
+/// new phone, so Three Amigos recovery can be tried with one or two phones.
+/// Every phone in a test must set the same number: a phone that didn't
+/// refuses the move. Release builds never contain this.
+#[cfg(feature = "dev")]
+pub mod dev_vouches {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEEDED: AtomicUsize = AtomicUsize::new(0);
+
+    /// How many friends must vouch from now on: 1 to 3; anything else goes
+    /// back to the rules (a majority of the chosen friends, at least 3).
+    pub fn set(n: usize) {
+        let n = if (1..super::MIN_RECOVERY_FRIENDS).contains(&n) {
+            n
+        } else {
+            0
+        };
+        NEEDED.store(n, Ordering::Relaxed);
+    }
+
+    /// The number set, if fewer than the rules need.
+    pub fn needed() -> Option<usize> {
+        match NEEDED.load(Ordering::Relaxed) {
+            0 => None,
+            n => Some(n),
+        }
     }
 }
 
@@ -73,7 +121,7 @@ impl Authority {
             Authority::Device => return Ok(()),
             Authority::RecoveryKey(k) | Authority::Parent(k) => std::slice::from_ref(k),
             Authority::Friends(ks) => {
-                if ks.len() < MIN_RECOVERY_FRIENDS {
+                if ks.len() < min_recovery_friends() {
                     return Err(RecordError::Malformed("too few recovery friends"));
                 }
                 if !ks.windows(2).all(|w| w[0] < w[1]) {

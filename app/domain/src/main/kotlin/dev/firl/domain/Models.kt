@@ -110,8 +110,38 @@ enum class MeetingState {
  * A meeting by touch after the handshake: who, and the [emoji] both screens
  * must show. [id] changes with every touch. Never log the emoji.
  */
-data class Meeting(val id: Long, val person: Person, val emoji: List<Emoji>, val state: MeetingState) {
+data class Meeting(
+    val id: Long,
+    val person: Person,
+    val emoji: List<Emoji>,
+    val state: MeetingState,
+    /** The photo they sent with their name (ADR 0065); null if none. */
+    val photo: Photo? = null,
+) {
     override fun toString() = "Meeting($id, $state)"
+}
+
+/** The owner's own name and photo, as the app keeps them; sent at meetings (ADR 0065). */
+data class OwnProfile(val name: String? = null, val photo: Photo? = null)
+
+/**
+ * A person's photo (ADR 0065): a square JPEG of at most [MAX_BYTES], as it
+ * travels at a meeting. Two are equal when their bytes are.
+ */
+class Photo(val jpeg: ByteArray) {
+    override fun equals(other: Any?) = other is Photo && other.jpeg.contentEquals(jpeg)
+
+    override fun hashCode() = jpeg.contentHashCode()
+
+    override fun toString() = "Photo(${jpeg.size} bytes)"
+
+    companion object {
+        /** The largest photo a meeting carries (the core's `MAX_PHOTO`). */
+        const val MAX_BYTES = 32 * 1024
+
+        /** The side, in pixels, of the square photo the app makes. */
+        const val SIDE = 256
+    }
 }
 
 /** Where this phone is with recovery (ADR 0008, ADR 0047). */
@@ -237,3 +267,21 @@ data class KeyProtection(val place: KeyPlace, val attested: Boolean, val problem
         else -> "Not checked: ${problem ?: "unknown"}"
     }
 }
+
+/**
+ * Three Amigos recovery on a new phone (ADR 0063): a friend of the lost
+ * phone met this one and said whose it is. [friends] not met yet have no
+ * name here; [vouchers] and [signed] are ids.
+ */
+data class LostPhone(
+    val lost: Person,
+    val friends: List<Person>,
+    /** How many of [friends] must vouch. */
+    val needed: Int,
+    /** Those chosen to vouch. */
+    val vouchers: List<String>,
+    /** Those who vouched. */
+    val signed: List<String>,
+    /** All vouched: contacts follow this phone after 48 hours. */
+    val done: Boolean,
+)

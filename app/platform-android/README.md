@@ -10,8 +10,12 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 ## Responsibilities
 - `ZxingQrScanner`: the ZXing camera screen (asks for the camera itself).
 - `NfcTouch`: `PhoneTouch` over NFC. Whichever phone sees the other first reads, the other answers as a card (`TouchCardService`). `TouchSwap.kt` is the exchange, without Android.
-- `PrefsSettings`: private shared preferences (never recovery words: they aren't kept anywhere); the appearance is also Compose state, so the theme changes at once; `welcomed` is written at once.
+- `CarrierTouch`: the `PhoneTouch` the app uses: NFC when the phone has it, else `BleTouch` (chosen by the hardware, never on a setting; ADR 0068).
+- `BleTouch`: `NearbyTouch` over Bluetooth LE for phones without NFC (ADR 0068). Each phone advertises a random tag (16-bit service data `0xF1A7`, at the lowest power) and scans; the phone with the smaller tag dials the one that is close (`BleSwap.kt`: the advert, the frames, the chunks, and which phones are close: a path loss of at most 42 dB over 3 seconds). The dialled phone's GATT service has two characteristics, `SEND` and `GET`, for chunks of 180 bytes. Asks for Bluetooth permissions when the screen opens (`NEEDS_PERMISSION`).
+- `AndroidPhotoPicker`: `PhotoPicker` over Android's photo picker (no permission); `Photos.square` makes the picked image a 256 × 256 JPEG of ≤ 32 KiB without its metadata, `Photos.decode` reads a sent JPEG for the screen, scaled down (ADR 0065).
+- `PrefsSettings`: private shared preferences (the own photo as Base64) (never recovery words: they aren't kept anywhere); the appearance is also Compose state, so the theme changes at once; `welcomed` is written at once.
 - `AndroidNotifier`: one notification per chat; tapping it starts the app with the chat's id.
+- `AndroidTextSharer`: Android's share sheet (`ACTION_SEND`, plain text); nothing leaves unless the person picks an app.
 - `FilesFolder`: the app's private `files/phone` folder.
 - `KeystoreSigner` (`DeviceSigner`, ADR 0060): the identity key `firl.identity.1`, P-256 in StrongBox if the phone has it, else the TEE, made with the attestation challenge `firl/identity/1`; usable for `KeyPolicy.unlockWindowSeconds` (300) after the person unlocks (strong biometrics or the screen lock); a software-backed key is deleted and refused unless the policy allows it (dev). `UserNotAuthenticatedException` → `NEEDS_AUTH` (and asks `UnlockState`), `KeyPermanentlyInvalidatedException` → `KEY_INVALIDATED`.
 - `KeystoreDbKey` (`DbKeyProvider`, K26): 32 random bytes in `noBackupFilesDir/storage.key`, wrapped by the AES-256-GCM key `firl.storage.1` (StrongBox, else TEE; no unlock needed, so catching up works in the background); format in `WrappedKey`.
@@ -22,14 +26,14 @@ The one place (with `:app`) where Android classes are used, so the rest can move
 - Checking attestations (the core's `firl-attest`); deciding which `KeyPolicy` a build uses (`:app`'s variant).
 
 ## Public API
-`ZxingQrScanner()`, `NfcTouch()`, `PrefsSettings(context)`, `AndroidNotifier(context)`, `FilesFolder(context)`, `KeystoreSigner.open(context, policy, unlock)`, `KeystoreDbKey(context, policy)`, `UnlockState()`, `UnlockPrompt.show(activity, unlock)`, `KeyPolicy`, `hasScreenLock(context)`, `ATTESTATION_CHALLENGE`, `sec1Uncompressed`, `WrappedKey`.
+`ZxingQrScanner()`, `NfcTouch()`, `AndroidPhotoPicker()`, `Photos`, `PrefsSettings(context)`, `AndroidNotifier(context)`, `AndroidTextSharer(context)`, `FilesFolder(context)`, `KeystoreSigner.open(context, policy, unlock)`, `KeystoreDbKey(context, policy)`, `UnlockState()`, `UnlockPrompt.show(activity, unlock)`, `KeyPolicy`, `hasScreenLock(context)`, `ATTESTATION_CHALLENGE`, `sec1Uncompressed`, `WrappedKey`.
 
 ## Commands / events
 None.
 
 ## Ports
 - **Uses:** none.
-- **Implements:** `QrScanner`, `PhoneTouch`, `Settings`, `Notifier`, `AppFolder`, `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`.
+- **Implements:** `QrScanner`, `PhoneTouch`, `PhotoPicker`, `TextSharer`, `Settings`, `Notifier`, `AppFolder`, `DeviceSigner`, `DbKeyProvider`, `KeyUnlock`.
 
 ## Depends on / used by
 - **Depends on:** `:platform-api` (external: activity-compose, zxing-android-embedded).
@@ -37,6 +41,7 @@ None.
 
 ## Invariants & security guarantees
 - 🔒 Nothing is offered or accepted by NFC unless the calling screen is in front, and only Android's NFC service can reach `TouchCardService`.
+- 🔒 Bluetooth: nothing is advertised or scanned unless **Meet someone** is in front; a phone is met only when it was seen close (path loss ≤ 42 dB over 3 s, from at least 2 readings) and it is the only close firl phone; a chunk out of order or a frame that doesn't check is refused (`BleSwapTest`). Closeness is a guard, not a proof: the emoji are the check (K200).
 - 🔒 A touch gives both phones exactly what the other sent, or nothing; a stranger's commands are refused and at most 4 KB is kept (`TouchSwapTest`). It says nothing about who sent it: that is the core's to check.
 - Reader mode is never switched on and off: that hung a phone's NFC service (spike S6).
 - 🔒 Where private content is hidden on the lock screen, a notification only says "New message" (case B29).
@@ -48,9 +53,9 @@ None.
 A scan the person cancels gives `null`. A touch that didn't work gives a `TouchProblem`. Keys: `UnsupportedPhoneException` (no secure hardware or no screen lock, as the policy asks; the set-up screen shows it), `SignerException`.
 
 ## Testing
-- `src/test`: `TouchSwapTest` (the exchange, damaged, cut short, hostile), `KeyRulesTest` (key policy, encodings, unlock state).
+- `src/test`: `TouchSwapTest` (the exchange, damaged, cut short, hostile), `BleSwapTest` (adverts, frames, chunks in order, closeness), `KeyRulesTest` (key policy, encodings, unlock state). `BleTouch`'s GATT calls are checked on phones (T20–T27, K201).
 - The rest are thin wrappers over Android, checked by hand (`docs/manual-testing.md`, B1–B2, the T cases and the H cases for the Keystore). Instrumented tests come with Phase 3.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `app-restart.md`.
-- ADRs: 0033, 0035, 0036, 0037, 0041, 0060.
+- ADRs: 0033, 0035, 0036, 0037, 0041, 0060, 0068.

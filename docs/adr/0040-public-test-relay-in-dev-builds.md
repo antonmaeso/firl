@@ -19,6 +19,9 @@ limited, with no promise of uptime. ADR 0033 had them off everywhere.
   moves between relays by itself and the cert would go out of date.
 - **Dev only.** The address comes from `public_test_relay`, behind the Rust
   feature `dev`. Release builds use firl's own relays (PLAN.md, networking).
+  Since ADR 0080 (ant, 2026-12-18) the build for friends starts on the same
+  relay too, given as the build's default address (the release core still
+  has no `public_test_relay`); store releases still don't.
 - n0's address lookup stays off everywhere.
 
 This changes point 4 of ADR 0033 for dev builds only.

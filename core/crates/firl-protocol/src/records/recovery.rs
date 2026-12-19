@@ -9,7 +9,7 @@
 //! - [`KeyChangeCancel`]: the old key cancels a pending friends-signed
 //!   rotation or revocation during its 48-hour wait.
 
-use super::{RecordError, MIN_RECOVERY_FRIENDS};
+use super::{min_recovery_friends, RecordError};
 use crate::{signing_bytes, Domain, ProtocolVersion, Record, RecordKind};
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,7 @@ impl RecoveryCert {
         if b.recovery.is_none() && b.friends.is_empty() {
             return Err(RecordError::Malformed("no way to recover"));
         }
-        if !b.friends.is_empty() && b.friends.len() < MIN_RECOVERY_FRIENDS {
+        if !b.friends.is_empty() && b.friends.len() < min_recovery_friends() {
             return Err(RecordError::Malformed("too few recovery friends"));
         }
         if !b.friends.windows(2).all(|w| w[0] < w[1]) {

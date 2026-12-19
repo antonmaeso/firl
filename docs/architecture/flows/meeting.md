@@ -20,7 +20,7 @@ sequenceDiagram
     CB-->>CA: Commit (Bob's commitment)
     CA->>CB: Noise XX 1: e (checked against Alice's commitment)
     CB-->>CA: Noise XX 2: e, ee, s, es, Bob's card (e checked against Bob's commitment)
-    Note over CA: Bob's card: records, endpoint, attestation chain (firl-attest, release builds)
+    Note over CA: Bob's card: records, endpoint, attestation chain (firl-attest, release builds), name and photo (ADR 0065)
     CA->>CB: Noise XX 3: s, se, Alice's card
     CB-->>CA: Shown
     CA-->>UA: Meeting(Bob, 4 emoji)
@@ -36,8 +36,9 @@ sequenceDiagram
 ```
 
 ## Steps
-1. While **Meet someone** is open, `:platform-android` (`NfcTouch`, port
-   `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
+1. While **Meet someone** is open, `:platform-android` (`CarrierTouch`: NFC
+   (`NfcTouch`) where the phone has it, else Bluetooth held close (`BleTouch`,
+   ADR 0068); both are the port `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
    (`Messenger.touchOffer` → `Node::touch_offer`: fresh one-time keys; refused
    while emoji are being compared) and hands over the other's.
 2. `Messenger.touched` → `Driver::touched` → `Node::touched`: the phone with
@@ -46,10 +47,12 @@ sequenceDiagram
    `Inbound` (`Node::answer_meeting`, `firl_meet::Responder`). Each checks
    the other's one-time key against its commitment (no ground keys), the
    touches (in the prologue), freshness (60 s), single use, and the other's
-   card (endpoint cert naming the endpoint talking, device keys, and the
+   card (endpoint cert naming the endpoint talking, device keys, the
    key attestation: in release builds `firl_attest::verify` with Google's
-   roots and this phone's own app id, ADR 0060; none needed in dev builds).
-3. Both screens show the other person and the same **4 emoji**
+   roots and this phone's own app id, ADR 0060; none needed in dev builds;
+   and the name and photo within their limits, ADR 0065).
+3. Both screens show the other person (the name and photo they sent, ADR
+   0065, unless named on this phone) and the same **4 emoji**
    (`Meeting`; the responder's app hears `MeetingChanged`). Nothing is signed
    or stored yet.
 4. Each person compares and taps **Confirm** (`confirmMeeting`): the phone

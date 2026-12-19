@@ -3,6 +3,7 @@ package dev.firl.domain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -22,6 +23,7 @@ import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
 import uniffi.firl_ffi.Note as CoreNote
+import uniffi.firl_ffi.LostPhone as CoreLostPhone
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
@@ -113,6 +115,16 @@ private class FakeNode : FirlNodeInterface {
         if (contactId != ANA.id) throw FirlException.NotFound()
         removed += contactId
     }
+    var profile: Pair<String, ByteArray>? = null
+    override fun setProfile(name: String, photo: ByteArray) {
+        if (photo.size > 4) throw FirlException.NotAllowed("the photo must be a JPEG of at most 32 KiB")
+        profile = name to photo
+    }
+    override fun photo(contactId: String): ByteArray? = when (contactId) {
+        ANA.id -> byteArrayOf(1, 2, 3)
+        "cc" -> byteArrayOf()
+        else -> throw FirlException.NotFound()
+    }
     override fun send(chatId: String, text: String) {
         sent += chatId to text
     }
@@ -135,6 +147,26 @@ private class FakeNode : FirlNodeInterface {
         recovery = recovery.copy(hasDirectory = true)
     }
     override fun recovery() = recovery
+
+    // Three Amigos (ADR 0063)
+    override fun recoveryFriends() = listOf(ANA)
+    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
+        refuse?.let { throw it }
+        calls += "friends ${contactIds.joinToString()} words=${words != null}"
+    }
+    override suspend fun vouchFor(newId: String, lostId: String) {
+        refuse?.let { throw it }
+        calls += "vouch $newId for $lostId"
+    }
+    var lost: CoreLostPhone? = null
+    override fun lostPhone() = lost
+    override suspend fun chooseVouchers(friendIds: List<String>) {
+        refuse?.let { throw it }
+        calls += "vouchers ${friendIds.joinToString()}"
+    }
+    override suspend fun askVouches() {
+        calls += "ask vouches"
+    }
     override fun setUpRecovery(): List<String> {
         if (recovery.state != CoreRecoveryState.NotSetUp) throw FirlException.RecoveryFailed("recovery is already set up")
         recovery = recovery.copy(state = CoreRecoveryState.SetUp(5uL))
@@ -148,6 +180,30 @@ private class FakeNode : FirlNodeInterface {
 }
 
 class FirlMessengerTest {
+    /** Three Amigos (ADR 0063): commands reach the core, refusals come back as problems. */
+    @Test
+    fun recoveryFriendsAndVouchingReachTheCore() = runTest {
+        val node = FakeNode()
+        val phone = FirlMessenger(node)
+        assertEquals(listOf(ANA.id), phone.recoveryFriends().map { it.id })
+        phone.chooseRecoveryFriends(listOf("a", "b", "c"), null)
+        phone.vouchFor("n", "k")
+        phone.chooseVouchers(listOf("a", "b", "c"))
+        phone.askVouches()
+        assertEquals(
+            listOf("friends a, b, c words=false", "vouch n for k", "vouchers a, b, c", "ask vouches"),
+            node.calls,
+        )
+        assertNull(phone.lostPhone())
+        node.lost = CoreLostPhone(ME, listOf(ANA), 3u, listOf(ANA.id), emptyList(), false)
+        assertEquals(3, phone.lostPhone()?.needed)
+        assertEquals(listOf(ANA.id), phone.lostPhone()?.vouchers)
+        node.refuse = FirlException.RecoveryFailed("they didn't choose you as a recovery friend")
+        val e = assertFailsWith<FirlProblem> { phone.vouchFor("n", "k") }
+        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, e.kind)
+        assertNull(phone.devClock, "🔒 no dev clock unless the dev build passes one in")
+    }
+
     @Test
     fun recordsBecomePlainModels() {
         val m = FirlMessenger(FakeNode())
@@ -270,7 +326,7 @@ class FirlMessengerTest {
         val node = FakeNode()
         val m = FirlMessenger(node)
         val emoji = listOf(CoreEmoji("🐶", "Dog"), CoreEmoji("🔑", "Key"), CoreEmoji("🌙", "Moon"), CoreEmoji("🚀", "Rocket"))
-        node.shown = CoreMeeting(7uL, ANA, emoji, CoreMeetingState.COMPARING)
+        node.shown = CoreMeeting(7uL, ANA, ByteArray(0), emoji, CoreMeetingState.COMPARING)
         val shown = m.touched(byteArrayOf(9, 9, 9))
         val bb = Person("bb", "contact-bb", false)
         assertEquals(Meeting(7, bb, listOf(Emoji("🐶", "Dog"), Emoji("🔑", "Key"), Emoji("🌙", "Moon"), Emoji("🚀", "Rocket")), MeetingState.COMPARING), shown)
@@ -282,13 +338,33 @@ class FirlMessengerTest {
         // 🔒 The emoji stay out of logs.
         assertEquals("Meeting(7, COMPARING)", shown.toString())
         for ((core, domain) in CoreMeetingState.entries.zip(MeetingState.entries)) {
-            node.shown = CoreMeeting(1uL, ANA, emoji, core)
+            node.shown = CoreMeeting(1uL, ANA, byteArrayOf(5), emoji, core)
             assertEquals(domain, m.meeting()?.state)
+            assertEquals(Photo(byteArrayOf(5)), m.meeting()?.photo)
         }
         assertEquals(Change.MeetingChanged, Event.MeetingChanged.toChange())
         node.refuse = FirlException.MeetingFailed("touch again")
         assertEquals(FirlProblem.Kind.MEETING_FAILED, assertFailsWith<FirlProblem> { m.touchOffer() }.kind)
         assertEquals(FirlProblem.Kind.MEETING_FAILED, assertFailsWith<FirlProblem> { m.touched(byteArrayOf()) }.kind)
+    }
+
+    /** Names and photos for meetings (ADR 0065): sent as given, refused ones become problems. */
+    @Test
+    fun theOwnersNameAndPhotoGoToTheCore() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        m.setProfile("Ana", Photo(byteArrayOf(1, 2)))
+        assertEquals("Ana", node.profile?.first)
+        assertEquals(listOf<Byte>(1, 2), node.profile?.second?.toList())
+        m.setProfile(null, null)
+        assertEquals("", node.profile?.first)
+        assertEquals(0, node.profile?.second?.size)
+        val big = assertFailsWith<FirlProblem> { m.setProfile("Ana", Photo(ByteArray(9))) }
+        assertEquals(FirlProblem.Kind.NOT_ALLOWED, big.kind)
+        assertEquals(Photo(byteArrayOf(1, 2, 3)), m.photo("bb"))
+        assertEquals(null, m.photo("cc"), "none sent")
+        assertEquals(null, m.photo("zz"), "not a contact")
+        assertEquals("Photo(3 bytes)", m.photo("bb").toString())
     }
 
     /** As `firl-node` names a new contact (checked in firl-ffi's two_phones.rs). */

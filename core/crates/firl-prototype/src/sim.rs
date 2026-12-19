@@ -872,7 +872,7 @@ impl Sim {
             let key = match &change {
                 KeyChange::Rotation { rotation, .. } => rotation.body.old,
                 KeyChange::Revocation(r) => r.body.key,
-                KeyChange::Cancel(_) => continue,
+                KeyChange::Cancel(_) | KeyChange::RecoveryUpdate(_) => continue,
             };
             for g in &groups {
                 let rep = &self.phones[wi].groups[g];

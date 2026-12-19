@@ -9,6 +9,11 @@ guardian? is this the registered recovery key?) is a rule.
 
 Times are unix seconds, claimed by the signer.
 
+**Protocol version 2** (ADR 0063, Three Amigos recovery) adds
+`KeyChange::RecoveryUpdate` and the vouching packets below. Version 1 records
+are still read (`OLDEST_SUPPORTED`); phones on version 1 refuse version 2
+records, so every phone in a test must be updated together.
+
 | Kind | Record | Fields (signed) | Signed by | Self-check also requires | Time behaviour |
 |---|---|---|---|---|---|
 | 1 | `MetCert` | `CertBody { version, a, b, nonce_a, nonce_b, met_at }` | both people | `a < b` | — |
@@ -21,12 +26,12 @@ Times are unix seconds, claimed by the signer.
 | 8 | `ApprovalRevocation` | `version, parent, child, contact, created_at` | parent | `child ≠ contact` | cancels approvals of that child+contact (from **any** parent) with `created_at ≤` its own |
 | 9 | `GuardianshipEnd` | `version, parent, child, created_at` | parent | `parent ≠ child` | ends that parent's links to the child created at or before it |
 | 10 | `RemovalVote` | `version, group, voter, target, created_at` | voter | `voter ≠ target` (to leave, just leave) | live from `created_at` for 7 days (`is_live_at`); in a group, judged at the completing message's `sent_at`, and void if dated after its own message (ADR 0027) |
-| 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts (ADR 0023) |
+| 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts at once (ADR 0023); a newer one the key posts (`KeyChange::RecoveryUpdate`, v2) counts 48 h after its message, unless the key cancels in between (ADR 0063) |
 | 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
 | 13 | `DeviceKeys` | `version, key, curve25519, prekey, created_at` | `key` | — | the phone's Olm keys; a newer one replaces an older (ADR 0024) |
 | 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } \| Sync { group, payload } }` (`Sync`: a sync reply sealed to the member who asked, ADR 0030) | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
 | 15 | `EndpointCert` | `version, identity, endpoint, relay?, created_at` | `identity` | `relay` ≤ 256 bytes | "this iroh endpoint is mine"; exchanged at meeting; a newer one replaces an older (ADR 0033) |
-| 16 | `PacketFrame` | `version, packet` | — (the connection is authenticated by a contact's `EndpointCert`) | `Packet::{Cert, Direct, Ask, Reply, Poke, ProofsAsk, Proofs, Meet, Ack, Refused}` | between two phones only, never stored (ADR 0033, `wire-format.md`) |
+| 16 | `PacketFrame` | `version, packet` | — (the connection is authenticated by a contact's `EndpointCert`) | `Packet::{Cert, Direct, Ask, Reply, Poke, ProofsAsk, Proofs, Meet, LostCert, VouchAsk, Vouch, Vouched, Ack, Refused}` (the four vouching packets: v2) | between two phones only, never stored (ADR 0033, `wire-format.md`) |
 
 ## Group messages (`Body`)
 A message's `seq` counts from 1 per author per group. `deps` is what the
@@ -42,7 +47,7 @@ author's own `seq - 1` it fixes the message's place in causal order
 | `Leave` | author leaves | author active |
 | `Seen` | no content: acknowledges what the author has seen (`deps`), so membership changes can become final | author active |
 | `Vote(RemovalVote)` | vote to remove `target` | author active and is the voter, right group, target active; removes when votes live at this message's `sent_at` > half the other active members; void if the vote is dated after the message (ADR 0027) |
-| `KeyChange(KeyChange)` | `Rotation { rotation, recovery? }`, `Revocation`, or `Cancel` of a key | rotation/revocation: the authority has power over the key in this group (registered recovery key; a majority (≥ 3) of the chosen friends after 48 h, not cancelled; guardian; or the key itself), ranked `Device` < `Friends` < `RecoveryKey` = `Parent`; posted by an active member or the new key (ADR 0023) |
+| `KeyChange(KeyChange)` | `Rotation { rotation, recovery? }`, `Revocation`, `Cancel` of a key, or (v2) `RecoveryUpdate(RecoveryCert)`: the author's newer cert, which must be its own, not dated after its message and newer than the group's (`StaleRecoveryCert`); a change's authority is judged by the cert that counted at the change's `created_at` | rotation/revocation: the authority has power over the key in this group (registered recovery key; a majority (≥ 3) of the chosen friends after 48 h, not cancelled; guardian; or the key itself), ranked `Device` < `Friends` < `RecoveryKey` = `Parent`; posted by an active member or the new key (ADR 0023) |
 | `Revoke(GroupRevocation)` | carries a `ContactRevocation`, `ApprovalRevocation` or `GuardianshipEnd` into the group | record valid; parent records only from a guardian of the child (`GuardianCert` anywhere in the log) |
 
 ## Authority (key rotation and revocation)

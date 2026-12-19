@@ -33,7 +33,8 @@ pub const ACK_DELAY_SECS: u64 = 60;
 /// Someone this phone has met.
 #[derive(Clone, Debug)]
 pub struct Contact {
-    /// A local name for them (never sent anywhere).
+    /// What this phone calls them: the name they sent at the meeting, or
+    /// one chosen here (ADR 0065). Never sent anywhere.
     pub name: String,
     /// The MetCert both signed.
     pub cert: MetCert,
@@ -156,16 +157,34 @@ pub struct SyncReport {
     pub out: bool,
 }
 
-/// One sync of one group in progress: ask [`SyncRun::next_request`] what to send,
-/// send it, hand the answer to [`Node::on_sync_reply`].
+/// One sync of one group in progress. Either one request at a time: ask
+/// [`SyncRun::next_request`] what to send, send it, hand the answer to
+/// [`Node::on_sync_reply`]; or side by side (K38): take every request
+/// [`SyncRun::start`] gives, send them all, and hand each answer to
+/// [`Node::on_answer`] as it comes, until `start` gives none and
+/// [`SyncRun::waiting`] is 0.
 pub struct SyncRun {
     group: GroupId,
     planner: Planner,
     to_ask: VecDeque<PublicKey>,
     queue: VecDeque<Fetch>,
-    in_flight: Option<(PublicKey, Option<Fetch>)>,
+    /// Requests sent and not answered yet, by ticket.
+    in_flight: BTreeMap<u64, (PublicKey, Option<Fetch>)>,
+    next_ticket: u64,
     /// What happened so far.
     pub report: SyncReport,
+}
+
+/// A request of a [`SyncRun`], to send to `peer`; its answer goes to
+/// [`Node::on_answer`] with `ticket`.
+#[derive(Debug)]
+pub struct Asked {
+    /// Which request this is, within its run.
+    pub ticket: u64,
+    /// Who to ask.
+    pub peer: PublicKey,
+    /// What to send.
+    pub packet: Packet,
 }
 
 impl SyncRun {
@@ -175,14 +194,26 @@ impl SyncRun {
     }
 
     /// The next request to send, and to whom; `None` when the sync is done.
+    /// One at a time: answer it ([`Node::on_sync_reply`]) before asking again.
     pub fn next_request(&mut self) -> Option<(PublicKey, Packet)> {
-        assert!(self.in_flight.is_none(), "answer the last request first");
-        if self.queue.is_empty() && self.to_ask.is_empty() {
+        assert!(self.in_flight.is_empty(), "answer the last request first");
+        self.start().map(|a| (a.peer, a.packet))
+    }
+
+    /// A request that can go now, side by side with those already sent
+    /// (K38): every member's summary at once, and fetches from members
+    /// that have nothing on the way (one request per member at a time).
+    /// `None`: nothing can go until an answer comes; once nothing is
+    /// [`waiting`](Self::waiting) either, the sync is done.
+    pub fn start(&mut self) -> Option<Asked> {
+        if self.in_flight.is_empty() && self.queue.is_empty() && self.to_ask.is_empty() {
             // Everyone was asked and every fetch answered: plan what the
             // summaries claimed beyond the last window (K47, ADR 0052).
             self.queue.extend(self.planner.next_window());
         }
-        let (peer, req, fetch) = if let Some(f) = self.queue.pop_front() {
+        let busy = |p: &PublicKey| self.in_flight.values().any(|(q, _)| q == p);
+        let (peer, req, fetch) = if let Some(i) = self.queue.iter().position(|f| !busy(&f.peer)) {
+            let f = self.queue.remove(i).expect("found");
             let req = Request::Fetch {
                 author: f.author,
                 from: f.from,
@@ -190,16 +221,26 @@ impl SyncRun {
             };
             (f.peer, req, Some(f))
         } else {
-            (self.to_ask.pop_front()?, Request::Summary, None)
+            let i = self.to_ask.iter().position(|p| !busy(p))?;
+            let peer = self.to_ask.remove(i).expect("found");
+            (peer, Request::Summary, None)
         };
-        self.in_flight = Some((peer, fetch));
-        Some((
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.in_flight.insert(ticket, (peer, fetch));
+        Some(Asked {
+            ticket,
             peer,
-            Packet::Ask {
+            packet: Packet::Ask {
                 group: self.group,
                 request: encode(&req),
             },
-        ))
+        })
+    }
+
+    /// How many requests were sent and not answered yet.
+    pub fn waiting(&self) -> usize {
+        self.in_flight.len()
     }
 }
 
@@ -270,6 +311,19 @@ pub struct Node {
     pub(crate) recovery_secret: Option<firl_crypto::recovery::RecoverySecret>,
     /// Contacts' recovery certs (from meetings and proofs).
     pub(crate) contact_recovery: BTreeMap<PublicKey, RecoveryCert>,
+    /// A contact's newer recovery cert and when it arrived: it replaces the
+    /// one above 48 hours later (ADR 0063).
+    pub(crate) contact_recovery_next: BTreeMap<PublicKey, (RecoveryCert, u64)>,
+    /// Contacts not yet handed this phone's latest recovery cert (ADR 0063).
+    pub(crate) cert_owed: BTreeSet<PublicKey>,
+    /// Three Amigos recovery, saved (ADR 0063).
+    pub(crate) amigos: crate::vouch::Amigos,
+    /// As a friend: new phones met whose owner said whose they are (new →
+    /// lost key). In memory: a restart needs another word from the owner.
+    pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
+    /// As a contact: a vouched move found (lost key → its rotation), until
+    /// the new phone answers.
+    pub(crate) vouch_found: BTreeMap<PublicKey, firl_protocol::records::KeyRotation>,
     /// Contacts' moves from old keys, to carry into new groups.
     pub(crate) contact_moves: BTreeMap<PublicKey, Vec<CarriedMove>>,
     /// People who handed this recovered phone its old key, until their
@@ -287,6 +341,11 @@ pub struct Node {
     /// How the other phone's key attestation is checked at a meeting
     /// (ADR 0060). Not saved: set each time the phone opens.
     pub(crate) attestation: firl_meet::Attestation,
+    /// The owner's name and photo, sent at meetings (ADR 0065). Not saved:
+    /// the app keeps them and sets them each time the phone opens.
+    pub(crate) profile: firl_meet::Profile,
+    /// Contacts' photos, as they sent them at their last meeting (ADR 0065).
+    pub(crate) photos: BTreeMap<PublicKey, Vec<u8>>,
 }
 
 impl Node {
@@ -332,6 +391,11 @@ impl Node {
             recovering_since: None,
             recovery_secret: None,
             contact_recovery: BTreeMap::new(),
+            contact_recovery_next: BTreeMap::new(),
+            cert_owed: BTreeSet::new(),
+            amigos: crate::vouch::Amigos::default(),
+            vouch_open: BTreeMap::new(),
+            vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
@@ -340,6 +404,8 @@ impl Node {
             touch_meeting: None,
             meetings: 0,
             attestation: crate::meeting::default_attestation(),
+            profile: firl_meet::Profile::default(),
+            photos: BTreeMap::new(),
         };
         let c = Changes {
             device: true,
@@ -608,6 +674,11 @@ impl Node {
         // A hand-over of this recovered phone's old key (ADR 0047), from
         // anyone who can prove they met it.
         if let Packet::Proofs(p) = &packet {
+            // A contact's newer recovery cert (ADR 0063), outside a recovery.
+            if !self.welcomes_handovers() && self.contacts.contains_key(&from) {
+                self.learn_recovery(from, &p.recovery, now);
+                return Ok((Packet::Ack, out));
+            }
             return Ok((self.on_handover(from, p, now)?, out));
         }
         #[cfg(feature = "dev")]
@@ -626,6 +697,7 @@ impl Node {
         if !contact && (!self.knows(from) || matches!(packet, Packet::ProofsAsk { .. })) {
             return Ok((Packet::Refused, out));
         }
+        self.heard_from(from, now);
         let answer = match packet {
             Packet::Direct(d) if d.from == from => {
                 let mut c = Changes::default();
@@ -679,6 +751,10 @@ impl Node {
                 Packet::Ack
             }
             Packet::ProofsAsk { members } => Packet::Proofs(self.proofs_for(&members)),
+            // Three Amigos recovery (ADR 0063), between people who met.
+            Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
+            Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
+            Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             _ => Packet::Refused,
         };
         Ok((answer, out))
@@ -940,7 +1016,8 @@ impl Node {
             planner: Planner::new(firl_engine::sync::VersionVector(g.version_vector())),
             to_ask: peers.into(),
             queue: VecDeque::new(),
-            in_flight: None,
+            in_flight: BTreeMap::new(),
+            next_ticket: 0,
             report: SyncReport::default(),
         }
     }
@@ -953,7 +1030,23 @@ impl Node {
         answer: Option<Packet>,
         now: u64,
     ) -> Result<(), NodeError> {
-        let (peer, fetch) = run.in_flight.take().expect("a request was sent");
+        let ticket = *run.in_flight.keys().next().expect("a request was sent");
+        self.on_answer(run, ticket, answer, now)
+    }
+
+    /// Handles the answer to request `ticket` of [`SyncRun::start`] (`None`:
+    /// the peer couldn't be reached), in the order answers arrive. Saves
+    /// what arrived before returning. An unknown ticket changes nothing.
+    pub fn on_answer(
+        &mut self,
+        run: &mut SyncRun,
+        ticket: u64,
+        answer: Option<Packet>,
+        now: u64,
+    ) -> Result<(), NodeError> {
+        let Some((peer, fetch)) = run.in_flight.remove(&ticket) else {
+            return Ok(());
+        };
         let group = run.group;
         let sealed = match answer {
             Some(Packet::Reply { group: g, sealed }) if g == group => sealed,

@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import android.content.Context
+import dev.firl.domain.DevClock
 import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.FirlMessenger
 import dev.firl.domain.Messenger
@@ -56,7 +57,9 @@ class DevPhoneOpener(
                 openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
             }
         }
-        return FirlMessenger(node, NodeCodes(node))
+        val clock = NodeClock(node, context)
+        clock.restore()
+        return FirlMessenger(node, NodeCodes(node), devClock = clock)
     }
 }
 
@@ -74,6 +77,32 @@ private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
     override fun whoseCode(code: String): Person = node.whoseCode(code)
 
     override suspend fun meet(code: String): Person? = node.meet(code)
+}
+
+/**
+ * The dev library's clock moved on (ADR 0063 part 8), and how many friends
+ * must vouch (ADR 0066), which is kept in the app's preferences and set
+ * again at each start.
+ */
+private class NodeClock(private val node: FirlNode, context: Context) : DevClock {
+    private val prefs = context.getSharedPreferences("dev-recovery", Context.MODE_PRIVATE)
+
+    fun restore() = node.setVouchesNeeded(prefs.getInt(VOUCHES, 3).toUInt())
+
+    override fun moveOn(hours: Int) = node.moveClockOn(hours.toUInt())
+
+    override fun aheadHours(): Int = node.clockAheadHours().toInt()
+
+    override fun vouchesNeeded(): Int = node.vouchesNeeded().toInt()
+
+    override fun setVouchesNeeded(n: Int) {
+        node.setVouchesNeeded(n.toUInt())
+        prefs.edit().putInt(VOUCHES, vouchesNeeded()).apply()
+    }
+
+    private companion object {
+        const val VOUCHES = "vouches-needed"
+    }
 }
 
 /** This variant's part of the wiring. */

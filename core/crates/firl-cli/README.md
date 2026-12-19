@@ -28,6 +28,8 @@ full CLI (unfriend, guardians) comes later.
 **Not responsible for:** anything a release build needs. It is dev-only
 throughout (software keys in a file, pasted codes instead of meeting in
 person).
+- Three Amigos (ADR 0063): `friends <contact#>...`, `vouch <new#|last> <lost#>`, `lost`, `vouchers <friend#>...`, `ask`; dev only `later <hours>` (moves this phone's clock on). `scripts/maestro-peer.py` drives these for `e2e/one-phone/three-amigos.yaml`.
+- Dev: `needed <1|2|3>` (ADR 0066): how many friends must vouch on this terminal phone.
 
 ## Public API
 The `firl` binary: `firl --dir <folder> [--relay <url>] [--relay-only] [--bind <ip:port>] [--dht <host:port,...> | --no-directory]`.
@@ -54,8 +56,9 @@ Each failed command prints `! <reason>` (from `NodeError`) and the prompt contin
 ## Testing
 - Manual: `docs/manual-testing.md` cases N1–N9 (two computers), R1–R5 (recovery and discovery).
 - The node underneath is tested in `firl-node/tests` (in-memory and iroh).
+- By hand, or through `scripts/three-amigos.sh --phone` (terminal friends for a real phone).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`.
 - Flows: `docs/architecture/flows/recovery-qr.md`.
-- ADRs: 0033, 0047.
+- ADRs: 0063, 0066, 0033, 0047.

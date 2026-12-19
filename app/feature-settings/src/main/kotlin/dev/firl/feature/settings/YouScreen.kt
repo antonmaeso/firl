@@ -36,6 +36,7 @@ import dev.firl.designsystem.dayOf
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
+import dev.firl.platform.PhotoPicker
 import kotlinx.coroutines.Dispatchers
 
 /**
@@ -46,15 +47,19 @@ import kotlinx.coroutines.Dispatchers
 @Composable
 fun YouScreen(
     model: YouViewModel,
+    photos: PhotoPicker,
     onMeet: () -> Unit,
     onPeople: () -> Unit,
     onRestart: () -> Unit,
     onRecoveryWords: () -> Unit = {},
     onRecover: () -> Unit = {},
+    onFriends: () -> Unit = {},
+    onLost: () -> Unit = {},
 ) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     LaunchedEffect(Unit) { model.refresh() }
+    val pick = photos.rememberPick(model::photoPicked, model::photoFailed)
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("You", large = true)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -71,18 +76,25 @@ fun YouScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Avatar(ui.ownName ?: ui.name)
+                    Avatar(ui.ownName ?: ui.name, photo = ui.ownPhoto)
                     Column {
                         Text(ui.ownName ?: ui.name, style = MaterialTheme.typography.titleLarge)
                         Quiet(
                             if (ui.ownName == null) {
-                                "What others see until people have names"
+                                "Give your name: each person you meet gets it"
                             } else {
-                                "On this phone only. Others see ${ui.name} until they name you"
+                                "Each person you meet gets your name and photo"
                             },
                         )
                     }
                 }
+            }
+            Row(Modifier.padding(horizontal = 12.dp)) {
+                TextButton(onClick = pick) { Text(if (ui.ownPhoto == null) "Add a photo" else "Change photo") }
+                if (ui.ownPhoto != null) TextButton(onClick = model::removePhoto) { Text("No photo") }
+            }
+            if (ui.photoProblem) {
+                ProblemText("That photo couldn't be read. Try another one.", Modifier.padding(horizontal = 20.dp))
             }
             Group("Friends") {
                 Entry("Meet someone", "Touch phones with a friend", onMeet)
@@ -97,10 +109,49 @@ fun YouScreen(
             Group("Dev build") {
                 val kind = if (ui.relayIsDefault) "public test relay" else "your own"
                 Entry("Relay", "${ui.relay ?: "none"} · $kind", model::editRelay)
+                ui.clockAheadHours?.let { h ->
+                    Entry(
+                        "Move the clock on",
+                        "A day per tap, to try recovery friends without waiting. Now ${h}h ahead. " +
+                            "Move every phone in the test on together; restarting puts it back",
+                        model::moveClockOn,
+                    )
+                }
+                ui.vouchesNeeded?.let { n ->
+                    Entry(
+                        "Friends needed to vouch: $n",
+                        "Tap to change (3, 2, 1). Fewer than 3 is for trying recovery with one or two " +
+                            "phones only; every phone in the test must use the same number",
+                        model::nextVouchesNeeded,
+                    )
+                }
             }
             // Last, so the entries above stay where scripts/phone-tests.py finds them.
             Group("Recovery") {
+                Entry(
+                    "Recovery friends",
+                    if (ui.friends.isEmpty()) {
+                        "None yet: choose at least 3 friends who'd vouch for you in person if you lose this phone"
+                    } else {
+                        ui.friends.joinToString(", ") + ": they vouch for you if you lose this phone"
+                    },
+                    onFriends,
+                )
                 ui.recovery?.let { RecoveryEntries(it, ui.met, onRecoveryWords, onRecover) }
+                if (ui.lostPhone) {
+                    Entry("Your friends are vouching", "See who vouched for you so far", onLost)
+                } else if (ui.recovery?.canRecover == true) {
+                    Entry("Lost phone? Your friends vouch", "Meet your recovery friends with this phone", onLost)
+                }
+            }
+            if (model.canShareDebugLog) {
+                Group("Help") {
+                    Entry(
+                        "Share debug log",
+                        "What firl did lately, for finding bugs. It holds no messages, names or contacts",
+                        model::shareDebugLog,
+                    )
+                }
             }
         }
     }

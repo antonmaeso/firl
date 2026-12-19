@@ -4,12 +4,13 @@
 //! so two phones asking each other at once can't deadlock. Every command
 //! saves before its packets leave (see [`crate::node`]).
 
+use crate::identity::random_bytes;
 use crate::meeting::{MeetStep, MeetingView};
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
 use crate::waiting_chat::WaitProblem;
-use firl_ports::{Address, BoxFuture, Directory, Inbound, Transport, WakeError, WakeSender};
-use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame};
+use firl_ports::{Address, BoxFuture, Directory, Inbound, Slot, Transport, WakeError, WakeSender};
+use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame, ProofSet};
 use firl_protocol::{from_frame, to_frame};
 use firl_rules::Reject;
 use firl_types::PublicKey;
@@ -24,11 +25,35 @@ pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// The system clock.
 pub fn system_clock() -> Clock {
     Arc::new(|| {
-        std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0)
+            .unwrap_or(0);
+        #[cfg(feature = "dev")]
+        let now = now + dev_clock::ahead();
+        now
     })
+}
+
+/// **Dev only**: moves this phone's clock on, to try what takes days
+/// (Three Amigos recovery waits 48 hours, ADR 0063) in minutes. Every
+/// phone in such a test must be moved on together: the rules themselves
+/// are never shortened. In memory: a restart puts the clock back.
+#[cfg(feature = "dev")]
+pub mod dev_clock {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static AHEAD: AtomicU64 = AtomicU64::new(0);
+
+    /// Moves the clock on by `secs`.
+    pub fn move_on(secs: u64) {
+        AHEAD.fetch_add(secs, Ordering::SeqCst);
+    }
+
+    /// How far the clock was moved on, in seconds.
+    pub fn ahead() -> u64 {
+        AHEAD.load(Ordering::SeqCst)
+    }
 }
 
 /// Shortest and longest wait between two tries to reach a phone.
@@ -116,6 +141,8 @@ pub struct Driver<T: Transport> {
     looked_up: Mutex<BTreeMap<PublicKey, u64>>,
     /// When this phone's moved card was last published.
     published: Mutex<Option<u64>>,
+    /// When the vouched cards were last published (ADR 0063).
+    vouched_published: Mutex<Option<u64>>,
     /// When each waiting chat is due another try (ADR 0064). Not saved: a
     /// restarted phone tries them all at once.
     waiting_chats: Mutex<BTreeMap<u64, (u64, u64)>>,
@@ -134,6 +161,21 @@ async fn join_all(mut all: Vec<BoxFuture<'_, ()>>) {
         } else {
             Poll::Pending
         }
+    })
+    .await
+}
+
+/// Waits for the first of `all` to finish, takes it out and returns what
+/// it gave. `all` must not be empty.
+async fn first_done<X>(all: &mut Vec<BoxFuture<'_, X>>) -> X {
+    std::future::poll_fn(|cx| {
+        for i in 0..all.len() {
+            if let Poll::Ready(x) = all[i].as_mut().poll(cx) {
+                drop(all.swap_remove(i));
+                return Poll::Ready(x);
+            }
+        }
+        Poll::Pending
     })
     .await
 }
@@ -190,6 +232,7 @@ impl<T: Transport> Driver<T> {
             directory: Mutex::new(None),
             looked_up: Mutex::new(BTreeMap::new()),
             published: Mutex::new(None),
+            vouched_published: Mutex::new(None),
             waiting_chats: Mutex::new(BTreeMap::new()),
         }
     }
@@ -270,6 +313,114 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// The owner says `new`, met just now, is the new phone of contact
+    /// `lost` (Three Amigos recovery, ADR 0063): `new` gets `lost`'s
+    /// recovery cert and may then ask this phone to vouch.
+    pub async fn vouch_for(&self, new: PublicKey, lost: PublicKey) -> Result<(), NodeError> {
+        let now = self.now();
+        let packet = self.node().vouch_for(new, lost, now)?;
+        match self.ask(new, packet).await {
+            Some(Packet::Ack) => Ok(()),
+            Some(_) => Err(NodeError::Recovery("their phone refused")),
+            None => Err(NodeError::Recovery("their phone can't be reached")),
+        }
+    }
+
+    /// On the new phone: the lost key's friends who will vouch
+    /// ([`Node::choose_vouchers`]); those met are asked at once.
+    pub async fn choose_vouchers(&self, vouchers: &[PublicKey]) -> Result<(), NodeError> {
+        let now = self.now();
+        self.node().choose_vouchers(vouchers, now)?;
+        self.ask_vouches().await;
+        Ok(())
+    }
+
+    /// On the new phone: asks the chosen vouchers met so far to sign. Once
+    /// all did, sends each the complete rotation and leaves it in the
+    /// directory. Call it after meeting one of them.
+    pub async fn ask_vouches(&self) {
+        let asks = self.node().vouches_to_ask();
+        for (friend, ask) in asks {
+            let Some(answer) = self.ask(friend, ask).await else {
+                continue;
+            };
+            let now = self.now();
+            let done = self.node().on_vouch(friend, answer, now);
+            if let Ok(Some((rotation, vouchers))) = done {
+                for v in vouchers {
+                    let _ = self.ask(v, Packet::Vouched(rotation.clone())).await;
+                }
+                self.publish_vouched(true).await;
+            }
+        }
+    }
+
+    async fn publish_vouched(&self, force: bool) {
+        let now = self.now();
+        let due = force
+            || lock(&self.vouched_published)
+                .is_none_or(|t| now >= t + crate::vouch::LOOKUP_EVERY_SECS);
+        let Some(dir) = self.dir() else { return };
+        if !due {
+            return;
+        }
+        let cards = self.node().vouched_cards(now);
+        if cards.is_empty() {
+            return;
+        }
+        let mut all = true;
+        for (slot, value) in cards {
+            all &= dir.publish(slot, value).await.is_ok();
+        }
+        if all {
+            *lock(&self.vouched_published) = Some(now);
+        }
+    }
+
+    /// Looks for contacts silent for days in their vouched slots (ADR
+    /// 0063), with one random slot looked up alongside each, and follows a
+    /// move that counts.
+    async fn vouched_lookups(&self, dir: &Arc<dyn Directory>) {
+        let now = self.now();
+        let due = self.node().vouch_lookups(now);
+        for (lost, slots) in due {
+            let mut found = Vec::new();
+            for slot in slots {
+                let decoy: Slot = random_bytes();
+                let _ = dir.lookup(decoy).await;
+                if let Ok(values) = dir.lookup(slot).await {
+                    found.push((slot, values));
+                }
+            }
+            let now = self.now();
+            let Some(new) = self.node().on_vouched_lookup(lost, &found, now) else {
+                continue;
+            };
+            let own_slot = crate::directory::slot(crate::directory::Kind::Own, &new);
+            let Ok(values) = dir.lookup(own_slot).await else {
+                continue;
+            };
+            let Some((their_endpoint, handover)) = self.node().on_vouched_card(lost, &values)
+            else {
+                continue;
+            };
+            let own = self.node().own_card();
+            if let Some((slot, value)) = own {
+                let _ = dir.publish(slot, value).await;
+            }
+            let Some(answer) = self.exchange(&their_endpoint, handover).await else {
+                continue;
+            };
+            let now = self.now();
+            let done = self.node().on_vouched_answer(lost, answer, now);
+            if let Ok(out) = done {
+                lock(&self.retries).remove(&lost);
+                lock(&self.looked_up).remove(&lost);
+                self.flush(out).await;
+            }
+        }
+    }
+
     /// The directory's part of background work (ADR 0047); call it every
     /// minute or so, apart from [`Driver::step`]:
     /// - a recovered phone republishes its moved card while the recovery is
@@ -281,6 +432,8 @@ impl<T: Transport> Driver<T> {
     pub async fn directory_round(&self, all: bool) {
         let Some(dir) = self.dir() else { return };
         self.publish_moved(false).await;
+        self.publish_vouched(false).await;
+        self.vouched_lookups(&dir).await;
         let waiting = self.node().waiting();
         for (who, slot) in waiting {
             let Ok(values) = dir.lookup(slot).await else {
@@ -535,22 +688,40 @@ impl<T: Transport> Driver<T> {
         self.drive(run, Some((peer, until))).await
     }
 
+    /// Runs `run` to the end, its requests side by side (K38): a member
+    /// out of reach costs one timeout, not one each, and doesn't hold up
+    /// what the others send. With `only`, stops once that peer doesn't
+    /// answer or its time is up.
     async fn drive(&self, mut run: SyncRun, only: Option<(PublicKey, u64)>) -> SyncReport {
-        while let Some((peer, packet)) = run.next_request() {
-            if let Some((only, until)) = only {
-                if self.now() > until {
-                    run.report.unreachable.push(only);
+        type Answer = (u64, PublicKey, Option<Packet>);
+        let mut asking: Vec<BoxFuture<'_, Answer>> = Vec::new();
+        loop {
+            while let Some(a) = run.start() {
+                if let Some((only, until)) = only {
+                    // Out of time: what's left counts as not answered.
+                    if self.now() > until && !run.report.unreachable.contains(&only) {
+                        run.report.unreachable.push(only);
+                    }
+                    if run.report.unreachable.contains(&only) {
+                        break;
+                    }
                 }
-                if run.report.unreachable.contains(&only) {
-                    break;
-                }
+                asking.push(Box::pin(async move {
+                    (a.ticket, a.peer, self.ask(a.peer, a.packet).await)
+                }));
             }
-            let answer = self.ask(peer, packet).await;
+            if asking.is_empty() {
+                break;
+            }
+            let (ticket, peer, answer) = first_done(&mut asking).await;
             let now = self.now();
-            if let Err(e) = self.node().on_sync_reply(&mut run, answer, now) {
+            if self
+                .node()
+                .on_answer(&mut run, ticket, answer, now)
+                .is_err()
+            {
                 let mut report = run.report.clone();
                 report.failed.push(peer);
-                let _ = e;
                 return report;
             }
         }
@@ -632,6 +803,8 @@ impl<T: Transport> Driver<T> {
         // What waited (for the network, or for an unlock: K134) goes first.
         *lock(&self.queue_backoff) = Backoff::default();
         self.send_queued().await;
+        self.give_recovery_cert().await;
+        self.ask_vouches().await;
         let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
         {
             let node = self.node();
@@ -772,6 +945,43 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// The owner chooses friends to vouch for them (ADR 0063): signs the
+    /// new recovery cert, posts it into their groups and hands it to every
+    /// contact in reach (the others get it at a later catch-up).
+    pub async fn choose_recovery_friends(
+        &self,
+        friends: &[PublicKey],
+        words: Option<&str>,
+    ) -> Result<(), NodeError> {
+        let now = self.now();
+        let out = self.node().choose_recovery_friends(friends, words, now)?;
+        self.flush(out).await;
+        self.give_recovery_cert().await;
+        Ok(())
+    }
+
+    /// Hands this phone's latest recovery cert to the contacts that don't
+    /// have it yet, side by side.
+    async fn give_recovery_cert(&self) {
+        let (owed, cert) = {
+            let node = self.node();
+            (node.recovery_cert_owed(), node.recovery_cert().cloned())
+        };
+        let Some(cert) = cert else { return };
+        let give = |peer: PublicKey| {
+            let packet = Packet::Proofs(ProofSet {
+                recovery: vec![cert.clone()],
+                ..ProofSet::default()
+            });
+            Box::pin(async move {
+                if matches!(self.ask(peer, packet).await, Some(Packet::Ack)) {
+                    self.node().recovery_cert_given(peer);
+                }
+            }) as BoxFuture<'_, ()>
+        };
+        join_all(owed.into_iter().map(give).collect()).await;
+    }
+
     /// Asks `members` for their proofs and starts a group with them.
     pub async fn create_group(
         &self,
@@ -789,7 +999,8 @@ impl<T: Transport> Driver<T> {
             };
             match self.ask(*m, ask).await {
                 Some(Packet::Proofs(p)) => {
-                    self.node().learn_recovery(*m, &p.recovery);
+                    let now = self.now();
+                    self.node().learn_recovery(*m, &p.recovery, now);
                     proofs.push(p)
                 }
                 _ => {
@@ -922,15 +1133,70 @@ impl<T: Transport> Driver<T> {
     /// Background work, every few seconds: syncs groups contacts poked
     /// about, tries the outbox, posts acknowledgements that came due. A
     /// poker who can't be reached is left to [`Driver::retry`] (K36).
+    /// Groups, delivery checks and outboxes are worked on side by side
+    /// (K38): someone out of reach holds up nothing but their own part, and
+    /// the whole step waits about one timeout at most.
     /// Returns the reports of the syncs it ran.
     pub async fn step(&self) -> Vec<(GroupId, SyncReport)> {
         let poked: Vec<_> = std::mem::take(&mut *lock(&self.poked));
-        let mut reports: Vec<(GroupId, SyncReport)> = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut by_poker: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
         for (group, via) in poked {
-            if !seen.insert((group, via)) {
-                continue;
+            let groups = by_poker.entry(via).or_default();
+            if !groups.contains(&group) {
+                groups.push(group);
             }
+        }
+        let reports: Mutex<Vec<(GroupId, SyncReport)>> = Mutex::new(Vec::new());
+        let mut work: Vec<BoxFuture<'_, ()>> = Vec::new();
+        for (via, groups) in by_poker {
+            let reports = &reports;
+            work.push(Box::pin(self.step_poker(via, groups, reports)));
+        }
+        // Only whoever just fetched is asked: the others may be out of reach,
+        // and every one of those would cost a timeout.
+        let checks = std::mem::take(&mut *lock(&self.checks));
+        for (peer, group) in checks {
+            let reports = &reports;
+            work.push(Box::pin(async move {
+                let now = self.now();
+                let r = self
+                    .sync_from(group, peer, now.saturating_add(RETRY_ROUND_SECS))
+                    .await;
+                if r.unreachable.contains(&peer) {
+                    self.failed_sync(group, peer);
+                }
+                lock(reports).push((group, r));
+            }));
+        }
+        join_all(work).await;
+        let peers = self.node().outbox_peers();
+        join_all(
+            peers
+                .into_iter()
+                .map(|peer| Box::pin(self.deliver_outbox(peer)) as BoxFuture<'_, ()>)
+                .collect(),
+        )
+        .await;
+        let now = self.now();
+        let ticked = self.node().tick(now);
+        if let Ok(out) = ticked {
+            self.flush(out).await;
+        }
+        self.say_farewells();
+        reports.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// [`Driver::step`]'s part for one poker, `via`, and the groups it
+    /// poked about, in order. Pokers are served side by side; one sync
+    /// serves every poker it asked. Once `via` doesn't answer, its other
+    /// groups are left to [`Driver::retry`]: one try, however many groups.
+    async fn step_poker(
+        &self,
+        via: PublicKey,
+        groups: Vec<GroupId>,
+        reports: &Mutex<Vec<(GroupId, SyncReport)>>,
+    ) {
+        for group in groups {
             let now = self.now();
             // Couldn't be reached a moment ago: they poked, so they may be
             // back, but only `retry` waits to find out.
@@ -945,58 +1211,37 @@ impl<T: Transport> Driver<T> {
                 self.sync_later(group, via, now);
                 continue;
             }
-            // One sync serves every poker it asked.
-            let asked = reports.iter().find(|(g, r)| {
-                *g == group && (r.responders.contains(&via) || r.failed.contains(&via))
-            });
+            let asked = lock(reports)
+                .iter()
+                .find(|(g, r)| {
+                    *g == group && (r.responders.contains(&via) || r.failed.contains(&via))
+                })
+                .map(|(_, r)| r.unreachable.contains(&via));
             let unreachable = match asked {
-                Some((_, r)) => r.unreachable.contains(&via),
+                Some(unreachable) => unreachable,
                 None => {
                     // A Hello may be waiting for them: without it they can't
                     // seal their reply, and refuse.
                     self.deliver_outbox(via).await;
                     let r = self.sync(group, Some(via)).await;
                     let unreachable = r.unreachable.contains(&via);
-                    reports.push((group, r));
+                    lock(reports).push((group, r));
                     unreachable
                 }
             };
             if unreachable {
-                let now = self.now();
-                self.sync_later(group, via, now);
-                if let Some(r) = lock(&self.retries).get_mut(&via) {
-                    r.backoff.failed(now);
-                }
+                self.failed_sync(group, via);
             }
         }
-        // Only whoever just fetched is asked: the others may be out of reach,
-        // and every one of those would cost a timeout.
-        let checks = std::mem::take(&mut *lock(&self.checks));
-        for (peer, group) in checks {
-            let now = self.now();
-            let r = self
-                .sync_from(group, peer, now.saturating_add(RETRY_ROUND_SECS))
-                .await;
-            if r.unreachable.contains(&peer) {
-                let now = self.now();
-                self.sync_later(group, peer, now);
-                if let Some(r) = lock(&self.retries).get_mut(&peer) {
-                    r.backoff.failed(now);
-                }
-            }
-            reports.push((group, r));
-        }
-        let peers = self.node().outbox_peers();
-        for peer in peers {
-            self.deliver_outbox(peer).await;
-        }
+    }
+
+    /// `peer` didn't answer a sync of `group`: [`Driver::retry`] tries again.
+    fn failed_sync(&self, group: GroupId, peer: PublicKey) {
         let now = self.now();
-        let ticked = self.node().tick(now);
-        if let Ok(out) = ticked {
-            self.flush(out).await;
+        self.sync_later(group, peer, now);
+        if let Some(r) = lock(&self.retries).get_mut(&peer) {
+            r.backoff.failed(now);
         }
-        self.say_farewells();
-        reports
     }
 
     /// Syncs every group this phone has (e.g. at start-up).

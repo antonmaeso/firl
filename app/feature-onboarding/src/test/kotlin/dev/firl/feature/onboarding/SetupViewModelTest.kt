@@ -22,6 +22,7 @@ internal class MemorySettings(
     override var appearance: Appearance = Appearance.SYSTEM,
     override var ownName: String? = null,
     override var welcomed: Boolean = false,
+    override var ownPhoto: ByteArray? = null,
 ) : Settings
 
 private const val PUBLIC = "https://public.relay.test/"
