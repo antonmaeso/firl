@@ -3,8 +3,23 @@ use super::*;
 const KB: usize = 1 << 10;
 const MB: u64 = 1 << 20;
 
+thread_local! {
+    static SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A blob of `size` bytes, different from every blob made before it, so
+/// the repeat check doesn't merge the blobs these tests count.
 fn blob(size: usize) -> Vec<u8> {
-    vec![0xAB; size]
+    let n = SEQ.with(|c| {
+        let v = c.get();
+        c.set(v + 1);
+        v
+    });
+    let mut out = vec![0xAB; size];
+    if size >= 8 {
+        out[..8].copy_from_slice(&n.to_le_bytes());
+    }
+    out
 }
 
 fn holder() -> Holder<&'static str, &'static str> {
@@ -233,4 +248,44 @@ fn lowering_the_limit_refuses_new_mail_but_keeps_old() {
     h.set_limits(Limits::new(MIN_TOTAL_BYTES, MIN_TOTAL_BYTES).unwrap());
     assert_eq!(h.fetch(1, &"bob").len(), 1);
     assert_eq!(h.limits().total_bytes(), MIN_TOTAL_BYTES);
+}
+
+#[test]
+fn the_same_blob_left_twice_is_kept_once() {
+    let mut h = holder();
+    let sealed = blob(KB);
+    let first = h.deposit(0, "bob", "alice", sealed.clone()).unwrap();
+    let again = h.deposit(5, "bob", "alice", sealed).unwrap();
+    assert_eq!(first, again, "a repeat gets the first receipt");
+    assert_eq!(h.len(), 1);
+    assert_eq!(h.total_used(), KB as u64);
+    // A different blob for the same slot is still kept.
+    h.deposit(5, "bob", "alice", vec![2; KB]).unwrap();
+    assert_eq!(h.len(), 2);
+}
+
+#[test]
+fn dropping_a_slot_deletes_only_its_mail() {
+    let mut h = holder();
+    h.deposit(0, "bob", "alice", blob(KB)).unwrap();
+    h.deposit(0, "bob", "carol", blob(4 * KB)).unwrap();
+    h.deposit(0, "dan", "alice", blob(KB)).unwrap();
+    assert_eq!(h.drop_slot(&"bob"), 2);
+    assert_eq!(h.slot_used(&"bob"), 0);
+    assert_eq!(h.fetch(1, &"dan").len(), 1);
+    assert_eq!(h.total_used(), KB as u64);
+}
+
+#[test]
+fn a_saved_holder_restores_its_mail_and_ids() {
+    let mut h = holder();
+    let a = h.deposit(0, "bob", "alice", blob(KB)).unwrap();
+    h.deposit(0, "bob", "carol", blob(4 * KB)).unwrap();
+    let back = Holder::restore(h.limits(), h.stored());
+    assert_eq!(back.total_used(), h.total_used());
+    assert_eq!(back.slot_used(&"bob"), h.slot_used(&"bob"));
+    assert_eq!(back.len(), 2);
+    let mut back = back;
+    let next = back.deposit(0, "bob", "alice", blob(KB)).unwrap();
+    assert!(next.deposit_id > a.deposit_id, "ids keep counting up");
 }

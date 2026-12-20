@@ -319,6 +319,8 @@ pub struct Node {
     /// Mail this phone holds for friends (ADR 0043 §8). Not saved yet: a
     /// restart drops it (K212).
     pub(crate) mail: firl_mailbox::Holder<PublicKey, PublicKey>,
+    /// Whether the held mail changed since it was last written.
+    pub(crate) mail_dirty: bool,
     /// Counts the changes saved since this phone opened (K39). Not saved.
     pub(crate) revision: u64,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
@@ -409,6 +411,7 @@ impl Node {
             ack_owed: BTreeMap::new(),
             opened: Default::default(),
             mail: firl_mailbox::Holder::new(firl_mailbox::Limits::default()),
+            mail_dirty: false,
             revision: 0,
             held_ahead: BTreeMap::new(),
             push: None,
@@ -454,10 +457,20 @@ impl Node {
 
     /// Writes `changes` in one batch.
     pub(crate) fn commit(&mut self, changes: Changes) -> Result<(), NodeError> {
-        let batch = persist::batch(self, &changes);
+        let mut batch = persist::batch(self, &changes);
+        if self.mail_dirty {
+            batch = persist::with_mail(self, batch);
+        }
         self.store.write(batch)?;
+        self.mail_dirty = false;
         self.revision += 1;
         Ok(())
+    }
+
+    /// Saves the held mail after it changed (ADR 0043 §8, K212).
+    pub(crate) fn save_mail(&mut self) -> Result<(), NodeError> {
+        self.mail_dirty = true;
+        self.commit(Changes::default())
     }
 
     // ---------- queries ----------
@@ -795,8 +808,8 @@ impl Node {
                 if contact && self.contacts.contains_key(&slot) =>
             {
                 match self.mail.deposit(now, slot, from, sealed) {
-                    Ok(_) => Packet::Ack,
-                    Err(_) => Packet::Refused,
+                    Ok(_) if self.save_mail().is_ok() => Packet::Ack,
+                    _ => Packet::Refused,
                 }
             }
             Packet::MailboxFetch { slot } if contact && slot == from => {
@@ -804,7 +817,11 @@ impl Node {
             }
             Packet::MailboxAck { slot, ids } if contact && slot == from => {
                 self.mail.ack(&slot, &ids);
-                Packet::Ack
+                if self.save_mail().is_ok() {
+                    Packet::Ack
+                } else {
+                    Packet::Refused
+                }
             }
             _ => Packet::Refused,
         };

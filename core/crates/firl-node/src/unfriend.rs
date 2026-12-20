@@ -44,6 +44,10 @@ impl Node {
         let Some(contact) = self.contacts.remove(&other) else {
             return Ok(());
         };
+        // Mail this phone held for them goes too (K213).
+        if self.mail.drop_slot(&other) > 0 {
+            self.mail_dirty = true;
+        }
         let back = contact.clone();
         self.removed.insert(other, Removed { contact, unfriend });
         // Someone removed is never woken by this phone again.

@@ -3028,3 +3028,80 @@ fn a_holder_refuses_strangers_unknown_slots_and_unpadded_mail() {
     );
     assert!(matches!(photo, Some(Packet::Refused)));
 }
+
+#[test]
+fn unfriending_drops_the_mail_held_for_them() {
+    let sim = Sim::new(3);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol) = (0, 1, 2);
+    let kept = sim.hand_over(
+        alice,
+        carol,
+        Packet::MailboxDeposit {
+            slot: sim.id(bob),
+            sealed: vec![4; 1024],
+        },
+    );
+    assert!(matches!(kept, Some(Packet::Ack)));
+    // Carol unfriends Bob, then they meet again: the old mail is gone.
+    sim.d(carol).unfriend(sim.id(bob)).unwrap();
+    sim.later(10);
+    sim.meet(1, 2);
+    sim.later(10);
+    let Some(Packet::MailboxBlobs(blobs)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("a friend again should get an answer");
+    };
+    assert!(blobs.is_empty());
+}
+
+#[test]
+fn held_mail_survives_a_restart() {
+    let mut sim = Sim::new(3);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol) = (0, 1, 2);
+    let blob = vec![6u8; 4096];
+    assert!(matches!(
+        sim.hand_over(
+            alice,
+            carol,
+            Packet::MailboxDeposit {
+                slot: sim.id(bob),
+                sealed: blob.clone(),
+            },
+        ),
+        Some(Packet::Ack)
+    ));
+    sim.restart(carol);
+    let Some(Packet::MailboxBlobs(blobs)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("pick-up should be answered after a restart");
+    };
+    assert_eq!(blobs.len(), 1);
+    assert_eq!(blobs[0].sealed, blob);
+    // Acknowledged mail is gone for good, even after another restart.
+    assert!(matches!(
+        sim.hand_over(
+            bob,
+            carol,
+            Packet::MailboxAck {
+                slot: sim.id(bob),
+                ids: vec![blobs[0].id],
+            },
+        ),
+        Some(Packet::Ack)
+    ));
+    sim.restart(carol);
+    let Some(Packet::MailboxBlobs(left)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("pick-up should be answered");
+    };
+    assert!(left.is_empty());
+}

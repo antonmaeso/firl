@@ -208,6 +208,25 @@ fn outbox_key(peer: PublicKey, n: u64) -> Vec<u8> {
 }
 
 /// The batch that writes `changes`.
+/// Bytes before a blob in a saved mail entry: slot, sender, time.
+const MAIL_HEAD: usize = 2 * firl_types::PUBLIC_KEY_LEN + 8;
+
+/// The held mail, written in full: the table is cleared and every blob put
+/// again, so a removed blob can't come back. Each blob is keyed by its id
+/// and holds its slot, sender, time and bytes.
+pub(crate) fn with_mail(node: &Node, mut b: Batch) -> Batch {
+    b = b.clear("mail");
+    for item in node.mail.stored() {
+        let mut value = Vec::with_capacity(MAIL_HEAD + item.sealed.len());
+        value.extend_from_slice(item.slot.as_bytes());
+        value.extend_from_slice(item.sender.as_bytes());
+        value.extend_from_slice(&item.deposited_at.to_be_bytes());
+        value.extend_from_slice(&item.sealed);
+        b = b.put("mail", item.id.to_be_bytes(), value);
+    }
+    b
+}
+
 pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
     let mut b = Batch::new();
     if changes.device {
@@ -421,6 +440,22 @@ pub(crate) fn load(
         let s: SavedContact = decode_canonical(&v).map_err(|_| LoadError::Damaged("contact"))?;
         contacts.insert(s.keys.key, s.into_contact());
     }
+    let mut stored_mail = Vec::new();
+    for (k, v) in store.scan("mail", b"")? {
+        let id = u64::from_be_bytes(*k.first_chunk().ok_or(LoadError::Damaged("mail id"))?);
+        if v.len() < MAIL_HEAD {
+            return Err(LoadError::Damaged("mail"));
+        }
+        let key_len = firl_types::PUBLIC_KEY_LEN;
+        let at = 2 * key_len;
+        stored_mail.push(firl_mailbox::Stored {
+            id,
+            slot: key_of(&v[..key_len])?,
+            sender: key_of(&v[key_len..at])?,
+            deposited_at: u64::from_be_bytes(v[at..at + 8].try_into().unwrap()),
+            sealed: v[at + 8..].to_vec(),
+        });
+    }
     let mut removed = BTreeMap::new();
     for (_, v) in store.scan("removed", b"")? {
         let s: SavedRemoved =
@@ -581,7 +616,8 @@ pub(crate) fn load(
         made_chats: BTreeMap::new(),
         ack_owed: BTreeMap::new(),
         opened: Default::default(),
-        mail: firl_mailbox::Holder::new(firl_mailbox::Limits::default()),
+        mail: firl_mailbox::Holder::restore(firl_mailbox::Limits::default(), stored_mail),
+        mail_dirty: false,
         revision: 0,
         held_ahead: BTreeMap::new(),
         push,

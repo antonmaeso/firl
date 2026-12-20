@@ -156,6 +156,21 @@ pub struct Receipt {
     pub held_until: u64,
 }
 
+/// One blob as it is kept, for saving the holder and restoring it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored<Slot, Sender> {
+    /// The holder's id for the blob.
+    pub id: u64,
+    /// Whose mail it is.
+    pub slot: Slot,
+    /// The sender as the holder saw them.
+    pub sender: Sender,
+    /// When it was kept (seconds).
+    pub deposited_at: u64,
+    /// The padded, sealed blob.
+    pub sealed: Vec<u8>,
+}
+
 #[derive(Debug, Clone)]
 struct Held<Slot, Sender> {
     slot: Slot,
@@ -251,6 +266,17 @@ where
         if self.slot_used(&slot) + size > self.limits.per_friend_bytes {
             return Err(Refusal::FriendFull);
         }
+        // The same blob left again (a retry): kept once, with its first receipt.
+        if let Some((id, held)) = self
+            .entries
+            .iter()
+            .find(|(_, held)| held.slot == slot && held.sealed == sealed)
+        {
+            return Ok(Receipt {
+                deposit_id: *id,
+                held_until: held.deposited_at + EXPIRY_SECS,
+            });
+        }
         let sender_key = (slot.clone(), sender.clone());
         let sender_now = self.sender_used.get(&sender_key).copied().unwrap_or(0);
         if sender_now + size > self.limits.per_friend_bytes / 2 {
@@ -300,6 +326,60 @@ where
             }
         }
         removed
+    }
+
+    /// Every blob kept, oldest first, for saving.
+    pub fn stored(&self) -> Vec<Stored<Slot, Sender>> {
+        self.entries
+            .iter()
+            .map(|(id, held)| Stored {
+                id: *id,
+                slot: held.slot.clone(),
+                sender: held.sender.clone(),
+                deposited_at: held.deposited_at,
+                sealed: held.sealed.clone(),
+            })
+            .collect()
+    }
+
+    /// A holder with the blobs saved earlier. Ids continue after the
+    /// largest one, so an id is never handed out twice.
+    pub fn restore(limits: Limits, stored: Vec<Stored<Slot, Sender>>) -> Self {
+        let mut h = Holder::new(limits);
+        for item in stored {
+            let size = item.sealed.len() as u64;
+            h.next_id = h.next_id.max(item.id + 1);
+            h.total_used += size;
+            *h.slot_used.entry(item.slot.clone()).or_insert(0) += size;
+            *h.sender_used
+                .entry((item.slot.clone(), item.sender.clone()))
+                .or_insert(0) += size;
+            h.entries.insert(
+                item.id,
+                Held {
+                    slot: item.slot,
+                    sender: item.sender,
+                    deposited_at: item.deposited_at,
+                    sealed: item.sealed,
+                },
+            );
+        }
+        h
+    }
+
+    /// Deletes every blob kept for `slot`, for when it stops being a friend.
+    /// Returns how many were deleted.
+    pub fn drop_slot(&mut self, slot: &Slot) -> usize {
+        let ids: Vec<u64> = self
+            .entries
+            .iter()
+            .filter(|(_, held)| &held.slot == slot)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ids {
+            self.remove(*id);
+        }
+        ids.len()
     }
 
     /// Deletes every blob whose time is up.

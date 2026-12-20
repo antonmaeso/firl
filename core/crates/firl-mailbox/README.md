@@ -16,7 +16,9 @@ clock. The phone stores the entries in its encrypted database later.
 - Per-sender limit: one sender may use at most half of a friend's share.
 - Refusals in a fixed order: not padded, too large, total full, friend full, sender full.
 - Expiry after 14 days; mail is deleted only when the receiver acks it.
-- A receipt (id and the time it expires) for each kept blob.
+- A receipt (id and the time it expires) for each kept blob; the same blob left twice gets the first receipt and is kept once.
+- `drop_slot`: deletes everything kept for a slot (when it stops being a friend or its key moves).
+- `stored` and `restore`: save and reload the holder, with ids continuing after the largest.
 
 **Not responsible for:**
 - Signing receipts over the blob's hash (the app, with its device key).
@@ -27,7 +29,7 @@ clock. The phone stores the entries in its encrypted database later.
 ## Public API
 - `padded_size(len)`: the smallest padding bucket that holds `len` bytes.
 - `Limits::new(total, per_friend)`, `Limits::default()`, `with_max_blob(bytes)`: checked limits.
-- `Holder<Slot, Sender>`: `new`, `deposit`, `fetch`, `ack`, `expire`, `set_limits`, `total_used`, `slot_used`, `len`, `is_empty`.
+- `Holder<Slot, Sender>`: `new`, `restore`, `stored`, `deposit`, `fetch`, `ack`, `drop_slot`, `expire`, `set_limits`, `total_used`, `slot_used`, `len`, `is_empty`.
 - `Receipt { deposit_id, held_until }`, `Refusal`, `LimitError`.
 
 ## Commands / events
@@ -46,6 +48,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 - Blobs above the largest blob set (16 KiB by default) are refused, and 64 KiB can't be set, so photos and files aren't held (`photo_sized_blobs_are_refused_text_is_kept`, `the_largest_blob_is_adjustable_in_settings`, `the_largest_blob_must_be_a_text_size`).
 - A slot's total, a friend's share and the sender's half never go over their limits (`a_full_friend_share_refuses_new_mail_and_keeps_old`, `one_sender_can_use_at_most_half_a_friend_share`, `the_total_limit_applies_across_friends`).
 - Full means refused, never dropped: old mail stays (`a_full_friend_share_refuses_new_mail_and_keeps_old`, `lowering_the_limit_refuses_new_mail_but_keeps_old`).
+- The same blob left twice is kept once (`the_same_blob_left_twice_is_kept_once`); dropping a slot deletes only its mail (`dropping_a_slot_deletes_only_its_mail`); a saved holder restores its mail and ids (`a_saved_holder_restores_its_mail_and_ids`).
 - Mail expires at 14 days and frees its space (`mail_expires_after_fourteen_days_and_frees_its_space`).
 - Fetching doesn't delete; only an ack does, and only for the slot it was held for (`fetch_keeps_mail_until_it_is_acknowledged`, `an_ack_only_deletes_mail_held_for_that_slot`).
 - The holder never sees content: it keeps bytes and compares sizes, slots and senders only.
@@ -55,7 +58,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 in Settings, which keeps the old value.
 
 ## Testing
-- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (16 tests).
+- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (19 tests).
 - Run: `cd core && cargo test -p firl-mailbox`.
 
 ## Related flows & ADRs
