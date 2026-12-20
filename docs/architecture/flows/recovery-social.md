@@ -1,6 +1,6 @@
 # Flow: Three Amigos recovery (friends vouch in person)
 
-**Status:** implemented in `firl-node`, `firl-ffi`, the CLI and the Android app (ADR 0063, protocol version 2); tested in memory, over real connections with a local DHT, and on one phone with terminal friends (`scripts/three-amigos.sh`). The old phone cancelling a move is still to come (`docs/known-issues.md`).
+**Status:** implemented in `firl-node`, `firl-ffi`, the CLI and the Android app (ADR 0063, protocol version 2); tested in memory, over real connections with a local DHT, and on one phone with terminal friends (`scripts/three-amigos.sh`). The old phone's cancel is built in `firl-node` (K153: daily look-up, a kept move, cancel in shared groups); publishing the cancel in the vouched slots and the warning on screen are still to come (`docs/known-issues.md`).
 **Modules:** `:feature-recovery` (Recovery friends, Lost your phone?), `:feature-contacts` ("Vouch: this is the new phone of…"), `:feature-settings` (entries, dev "Move the clock on"), `:feature-onboarding` (the welcome's link), `:domain` (`Messenger.chooseRecoveryFriends`, `vouchFor`, `lostPhone`, `chooseVouchers`, `askVouches`, `DevClock`), `:app` (routes, unlock), `firl-ffi`, `firl-cli`, `firl-node` (`amigos.rs`, `vouch.rs`, `directory.rs`), `firl-protocol` (`KeyChange::RecoveryUpdate`, vouching packets), `firl-rules` (`cert_at`, friends authority), `firl-ports` (Directory), `firl-net-iroh` (Mainline DHT).
 
 ```mermaid

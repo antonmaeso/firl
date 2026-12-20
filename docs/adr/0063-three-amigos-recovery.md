@@ -119,6 +119,10 @@ lookups of random slots.
    group and publishes it next to the card in each slot; contacts that see
    it refuse the move. (A thief holding the phone can cancel too, K14:
    the words, which have no wait, are the answer to that.)
+   Built in `firl-node` (`own_move.rs`, K153, 2026-12-20): the look-up runs
+   daily; the person decides (`pending_move`, `keep_move`, `cancel_move`); the
+   cancel goes into every shared group. Still to come: publishing it in the
+   vouched slots for contacts outside those groups, and the warning on screen.
 
 ## Alternatives considered
 - **Email to a trusted address** (the user's first idea): whoever reads the
