@@ -155,6 +155,11 @@
       "deps": [
         "firl-wake"
       ]
+    },
+    "firl-mailbox": {
+      "status": "existing",
+      "consensus": false,
+      "deps": []
     }
   },
   "android_modules": [

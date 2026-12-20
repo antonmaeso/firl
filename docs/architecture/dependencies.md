@@ -9,6 +9,7 @@
 | `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
+| `firl-mailbox` | no | — | — |
 | `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |
 | `firl-net-iroh` | no | firl-ports | futures-lite, iroh, mainline, tokio |
 | `firl-node` | no | firl-attest, firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, serde, tokio |
@@ -28,6 +29,7 @@ graph TD
     firl_crypto["firl-crypto"]
     firl_engine["firl-engine"]
     firl_ffi["firl-ffi"]
+    firl_mailbox["firl-mailbox"]
     firl_meet["firl-meet"]
     firl_net_iroh["firl-net-iroh"]
     firl_node["firl-node"]

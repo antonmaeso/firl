@@ -52,6 +52,7 @@ Servers (no phone runs them)
 | `firl-fuzz` (`core/fuzz`) | existing (roadmap 1.11; own workspace, never shipped) | no | fuzz targets for every decoder |
 | `firl-wake` | existing (roadmap 2.4, ADR 0046) | no | sealed wake-up tokens: a push address sealed to the server's key (HPKE) |
 | `firl-wake-server` | existing (roadmap 2.4, ADR 0046; binary) | no | stateless wake-up server: opens tokens in memory, UnifiedPush and FCM senders, in-memory rate limit, no logs, no storage |
+| `firl-mailbox` | existing (roadmap 5.9, ADR 0043 §8) | no | holder side of friend mailboxes: sealed text kept for a friend within Settings limits, 14-day expiry, text only, sans-IO |
 
 Android modules (`app/`, `docs/PLAN.md` 17.5; a dev and a release flavour, ADR 0036, 0070):
 

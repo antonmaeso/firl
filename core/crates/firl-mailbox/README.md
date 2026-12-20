@@ -1,0 +1,63 @@
+# firl-mailbox
+
+> The holder side of friend mailboxes: sealed text a friend keeps for someone else, within the limits set in Settings.
+
+**Consensus-critical:** no (a holder keeps opaque blobs; nothing in a group depends on it)
+
+## Purpose
+ADR 0043 §8: when Alice can't reach Bob, a friend of both who agreed to hold
+mail keeps Alice's sealed message until Bob picks it up. This crate holds the
+rules a holder applies, so they can be tested without a phone, a network or a
+clock. The phone stores the entries in its encrypted database later.
+
+## Responsibilities
+- Padding sizes (1, 4, 16, 64 KiB) and the largest blob a holder keeps (16 KiB, text only).
+- Limits from Settings: total 1 to 50 MiB (default 5 MiB), one friend's share (default 1 MiB).
+- Per-sender limit: one sender may use at most half of a friend's share.
+- Refusals in a fixed order: not padded, too large, total full, friend full, sender full.
+- Expiry after 14 days; mail is deleted only when the receiver acks it.
+- A receipt (id and the time it expires) for each kept blob.
+
+**Not responsible for:**
+- Signing receipts over the blob's hash (the app, with its device key).
+- Sealing, Olm, the wire format, the go-between path, or deciding who may deposit (`firl-node`, `firl-protocol`).
+- Storage on disk (`firl-store-sqlcipher`, later).
+- Clocks and timers: the caller passes the time in.
+
+## Public API
+- `padded_size(len)`: the smallest padding bucket that holds `len` bytes.
+- `Limits::new(total, per_friend)`, `Limits::default()`: checked limits.
+- `Holder<Slot, Sender>`: `new`, `deposit`, `fetch`, `ack`, `expire`, `set_limits`, `total_used`, `slot_used`, `len`, `is_empty`.
+- `Receipt { deposit_id, held_until }`, `Refusal`, `LimitError`.
+
+## Commands / events
+None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
+
+## Ports
+- **Uses:** none.
+- **Implements:** none.
+
+## Depends on / used by
+- **Depends on:** nothing outside the standard library.
+- **Used by:** `firl-node` (planned, roadmap 5.9).
+
+## Invariants & security guarantees
+- Only sizes that are exactly a padding bucket are kept; anything else is refused (`only_padded_sizes_are_kept`).
+- Blobs above 16 KiB are refused, so photos and files aren't held (`photo_sized_blobs_are_refused_text_is_kept`).
+- A slot's total, a friend's share and the sender's half never go over their limits (`a_full_friend_share_refuses_new_mail_and_keeps_old`, `one_sender_can_use_at_most_half_a_friend_share`, `the_total_limit_applies_across_friends`).
+- Full means refused, never dropped: old mail stays (`a_full_friend_share_refuses_new_mail_and_keeps_old`, `lowering_the_limit_refuses_new_mail_but_keeps_old`).
+- Mail expires at 14 days and frees its space (`mail_expires_after_fourteen_days_and_frees_its_space`).
+- Fetching doesn't delete; only an ack does, and only for the slot it was held for (`fetch_keeps_mail_until_it_is_acknowledged`, `an_ack_only_deletes_mail_held_for_that_slot`).
+- The holder never sees content: it keeps bytes and compares sizes, slots and senders only.
+
+## Errors
+`Refusal` tells the sender to try the next holder; `LimitError` is shown
+in Settings, which keeps the old value.
+
+## Testing
+- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (14 tests above).
+- Run: `cd core && cargo test -p firl-mailbox`.
+
+## Related flows & ADRs
+- Flows: none yet (`flows/friend-mailbox.md` comes with roadmap 5.9).
+- ADRs: `docs/adr/0043-friend-relays.md` (proposed; section 8 and Q5).

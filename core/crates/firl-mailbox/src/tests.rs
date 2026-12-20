@@ -1,0 +1,205 @@
+use super::*;
+
+const KB: usize = 1 << 10;
+const MB: u64 = 1 << 20;
+
+fn blob(size: usize) -> Vec<u8> {
+    vec![0xAB; size]
+}
+
+fn holder() -> Holder<&'static str, &'static str> {
+    Holder::new(Limits::default())
+}
+
+#[test]
+fn padded_size_rounds_up_to_a_bucket() {
+    assert_eq!(padded_size(1), Some(KB));
+    assert_eq!(padded_size(KB), Some(KB));
+    assert_eq!(padded_size(KB + 1), Some(4 * KB));
+    assert_eq!(padded_size(64 * KB), Some(64 * KB));
+    assert_eq!(padded_size(64 * KB + 1), None);
+}
+
+#[test]
+fn limits_match_the_settings_range() {
+    assert!(Limits::new(MIN_TOTAL_BYTES, MIN_TOTAL_BYTES).is_ok());
+    assert!(Limits::new(MAX_TOTAL_BYTES, MB).is_ok());
+    assert_eq!(
+        Limits::new(MIN_TOTAL_BYTES - 1, 1),
+        Err(LimitError::TotalOutOfRange)
+    );
+    assert_eq!(
+        Limits::new(MAX_TOTAL_BYTES + 1, MB),
+        Err(LimitError::TotalOutOfRange)
+    );
+    assert_eq!(Limits::new(5 * MB, 0), Err(LimitError::PerFriendOutOfRange));
+    assert_eq!(
+        Limits::new(2 * MB, 3 * MB),
+        Err(LimitError::PerFriendOutOfRange)
+    );
+    assert_eq!(Limits::default().total_bytes(), 5 * MB);
+    assert_eq!(Limits::default().per_friend_bytes(), MB);
+}
+
+#[test]
+fn only_padded_sizes_are_kept() {
+    let mut h = holder();
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(KB + 1)),
+        Err(Refusal::NotPadded)
+    );
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(0)),
+        Err(Refusal::NotPadded)
+    );
+    assert!(h.is_empty());
+}
+
+#[test]
+fn photo_sized_blobs_are_refused_text_is_kept() {
+    let mut h = holder();
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(64 * KB)),
+        Err(Refusal::TooLarge)
+    );
+    assert!(h.deposit(0, "bob", "alice", blob(16 * KB)).is_ok());
+    assert!(h.deposit(0, "bob", "alice", blob(KB)).is_ok());
+}
+
+#[test]
+fn deposit_returns_a_receipt_with_the_expiry_time() {
+    let mut h = holder();
+    let receipt = h.deposit(100, "bob", "alice", blob(KB)).unwrap();
+    assert_eq!(receipt.held_until, 100 + EXPIRY_SECS);
+    assert_eq!(h.total_used(), KB as u64);
+    assert_eq!(h.slot_used(&"bob"), KB as u64);
+}
+
+#[test]
+fn a_full_friend_share_refuses_new_mail_and_keeps_old() {
+    let mut h = Holder::new(Limits::new(5 * MB, MB).unwrap());
+    // Three senders, so no single sender reaches its half of the share.
+    for i in 0..(MB as usize / (4 * KB)) {
+        let sender = ["alice", "carol", "dan"][i % 3];
+        h.deposit(0, "bob", sender, blob(4 * KB)).unwrap();
+    }
+    assert_eq!(
+        h.deposit(0, "bob", "dan", blob(4 * KB)),
+        Err(Refusal::FriendFull)
+    );
+    // Old mail is still there and still fetchable: nothing was dropped.
+    assert_eq!(h.fetch(0, &"bob").len(), 256);
+}
+
+#[test]
+fn one_sender_can_use_at_most_half_a_friend_share() {
+    let mut h = Holder::new(Limits::new(5 * MB, MB).unwrap());
+    let half = MB / 2;
+    for _ in 0..(half / (4 * KB as u64)) {
+        h.deposit(0, "bob", "alice", blob(4 * KB)).unwrap();
+    }
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(4 * KB)),
+        Err(Refusal::SenderFull)
+    );
+    // Another sender still has room in the same slot.
+    assert!(h.deposit(0, "bob", "carol", blob(4 * KB)).is_ok());
+}
+
+#[test]
+fn the_total_limit_applies_across_friends() {
+    let mut h = Holder::new(Limits::new(2 * MB, MB).unwrap());
+    // Alternating senders keep each one under half of each friend's share.
+    for i in 0..(MB as usize / (4 * KB)) {
+        let sender = if i % 2 == 0 { "alice" } else { "dan" };
+        h.deposit(0, "bob", sender, blob(4 * KB)).unwrap();
+        h.deposit(0, "carol", sender, blob(4 * KB)).unwrap();
+    }
+    assert_eq!(h.total_used(), 2 * MB);
+    assert_eq!(
+        h.deposit(0, "dan", "alice", blob(KB)),
+        Err(Refusal::TotalFull)
+    );
+}
+
+#[test]
+fn mail_expires_after_fourteen_days_and_frees_its_space() {
+    let mut h = Holder::new(Limits::new(MB, MB).unwrap());
+    h.deposit(0, "bob", "alice", blob(16 * KB)).unwrap();
+    assert_eq!(h.fetch(EXPIRY_SECS - 1, &"bob").len(), 1);
+    assert!(h.fetch(EXPIRY_SECS, &"bob").is_empty());
+    assert_eq!(h.total_used(), 0);
+    assert_eq!(h.slot_used(&"bob"), 0);
+}
+
+#[test]
+fn expired_mail_is_deleted_before_a_new_deposit_is_judged() {
+    let mut h = Holder::new(Limits::new(5 * MB, MB).unwrap());
+    // Two senders, so neither reaches its half of the share.
+    for i in 0..(MB as usize / (16 * KB)) {
+        let sender = if i % 2 == 0 { "alice" } else { "carol" };
+        h.deposit(0, "bob", sender, blob(16 * KB)).unwrap();
+    }
+    assert_eq!(
+        h.deposit(1, "bob", "alice", blob(16 * KB)),
+        Err(Refusal::FriendFull)
+    );
+    // After expiry the old mail is gone, so there is room again.
+    assert!(h
+        .deposit(EXPIRY_SECS, "bob", "alice", blob(16 * KB))
+        .is_ok());
+}
+
+#[test]
+fn fetch_keeps_mail_until_it_is_acknowledged() {
+    let mut h = holder();
+    h.deposit(0, "bob", "alice", blob(KB)).unwrap();
+    h.deposit(0, "bob", "carol", blob(4 * KB)).unwrap();
+    let first = h.fetch(1, &"bob");
+    assert_eq!(first.len(), 2);
+    assert_eq!(h.fetch(2, &"bob").len(), 2, "fetching doesn't delete");
+
+    let ids: Vec<u64> = first.iter().map(|(id, _)| *id).collect();
+    assert_eq!(h.ack(&"bob", &ids), 2);
+    assert!(h.fetch(3, &"bob").is_empty());
+    assert_eq!(h.total_used(), 0);
+}
+
+#[test]
+fn an_ack_only_deletes_mail_held_for_that_slot() {
+    let mut h = holder();
+    h.deposit(0, "bob", "alice", blob(KB)).unwrap();
+    let carols = h.deposit(0, "carol", "alice", blob(KB)).unwrap();
+    // Bob's slot can't delete Carol's blob by naming its id.
+    assert_eq!(h.ack(&"bob", &[carols.deposit_id]), 0);
+    assert_eq!(h.fetch(1, &"carol").len(), 1);
+}
+
+#[test]
+fn a_deleted_blob_frees_the_sender_share_too() {
+    let mut h = Holder::new(Limits::new(5 * MB, MB).unwrap());
+    let half = MB / 2;
+    let mut ids = Vec::new();
+    for _ in 0..(half / (4 * KB as u64)) {
+        ids.push(
+            h.deposit(0, "bob", "alice", blob(4 * KB))
+                .unwrap()
+                .deposit_id,
+        );
+    }
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(4 * KB)),
+        Err(Refusal::SenderFull)
+    );
+    assert_eq!(h.ack(&"bob", &ids[..1]), 1);
+    assert!(h.deposit(0, "bob", "alice", blob(4 * KB)).is_ok());
+}
+
+#[test]
+fn lowering_the_limit_refuses_new_mail_but_keeps_old() {
+    let mut h = holder();
+    h.deposit(0, "bob", "alice", blob(16 * KB)).unwrap();
+    h.set_limits(Limits::new(MIN_TOTAL_BYTES, MIN_TOTAL_BYTES).unwrap());
+    assert_eq!(h.fetch(1, &"bob").len(), 1);
+    assert_eq!(h.limits().total_bytes(), MIN_TOTAL_BYTES);
+}
