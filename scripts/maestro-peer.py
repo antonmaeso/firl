@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -114,6 +115,10 @@ class People:
         run("pm", "clear", app)
         run("pm", "grant", app, "android.permission.POST_NOTIFICATIONS")
         run("run-as", app, "sh", "-c", "'mkdir -p files/phone && touch files/phone/e2e-software-keys'")
+        # A second after the clear, Android kills whatever still runs for the
+        # app's removed task: also an app started again meanwhile, which then
+        # never shows a screen. Let that pass first.
+        time.sleep(3)
         return {"lost": True}
 
     def meet_each_other(self, a, b):
