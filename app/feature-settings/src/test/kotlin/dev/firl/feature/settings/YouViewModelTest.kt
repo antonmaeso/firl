@@ -4,6 +4,7 @@ import dev.firl.domain.Change
 import dev.firl.domain.DebugEvent
 import dev.firl.domain.DebugLog
 import dev.firl.domain.KeyPlace
+import dev.firl.domain.MovePending
 import dev.firl.domain.KeyProtection
 import dev.firl.domain.Messenger
 import dev.firl.domain.OwnProfile
@@ -236,6 +237,34 @@ class YouViewModelTest {
         assertNull(model.ui.value.clockAheadHours)
         model.moveClockOn()
         assertEquals(0, phone.aheadHours)
+    }
+
+    /** K153: a move the owner didn't make is shown, and can be cancelled. */
+    @Test
+    fun aMoveTheOwnerDidntMakeCanBeCancelled() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        phone.pending = MovePending(Person("nn", "New", false), listOf(Person("bb", "Ana", false)), 1_000L)
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(listOf("Ana"), model.ui.value.move?.friends)
+        model.cancelMove()
+        runCurrent()
+        assertNull(model.ui.value.move)
+        assertEquals(1, phone.cancelled)
+    }
+
+    /** K153: "It's me" keeps the move and takes the question away. */
+    @Test
+    fun aMoveTheOwnerKeepsIsNotAskedAboutAgain() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        phone.pending = MovePending(Person("nn", "New", false), listOf(Person("bb", "Ana", false)), 1_000L)
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        model.keepMove()
+        runCurrent()
+        assertNull(model.ui.value.move)
+        assertEquals(1, phone.kept)
+        assertEquals(0, phone.cancelled)
     }
 
     @Test

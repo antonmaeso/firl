@@ -544,7 +544,7 @@ impl<T: Transport> Driver<T> {
                     found.push((slot, values));
                 }
             }
-            self.node().on_own_move_found(&found, now);
+            let _ = self.node().on_own_move_found(&found, now);
         }
         let now = self.now();
         let slots = self.node().moved_slots();

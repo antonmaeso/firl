@@ -9,17 +9,29 @@
 //! into every group where `K` is active; the rules honour a cancel while
 //! the move waits (`firl-rules`), so the move never takes effect there.
 //!
-//! Not built yet (K153 stays open for these): publishing the cancel next to
-//! the card in each vouched slot, so contacts outside a shared group refuse
-//! the move, and the warning on screen. The kept move is in memory: after a
-//! restart the next daily look-up finds it again.
+//! The kept move and the cancel are saved (`own_move`, `own_cancel` in the
+//! `me` table), so a restart still shows the move. The warning on screen is
+//! the app's (K153).
 
 use crate::directory::{self, FUTURE_SLACK_SECS};
 use crate::node::{Node, NodeError, Outgoing};
+use crate::persist::Changes;
 use firl_ports::Slot;
 use firl_protocol::records::{
     recovery_friends_needed, Authority, Body, GroupId, KeyChange, KeyChangeCancel, KeyRotation,
 };
+use firl_types::PublicKey;
+
+/// A kept move, for the app ([`Node::pending_move_view`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveView {
+    /// The key the move takes this phone's key to.
+    pub new: PublicKey,
+    /// The friends who signed it.
+    pub friends: Vec<PublicKey>,
+    /// When it takes effect if nothing is cancelled (unix seconds).
+    pub takes_effect_at: u64,
+}
 
 /// How often the old phone looks at its own vouched slots (K153): daily.
 pub const OWN_MOVE_EVERY_SECS: u64 = 24 * 60 * 60;
@@ -44,10 +56,14 @@ impl Node {
     /// and returns whether one is kept. Only moves the recovery friends
     /// really signed count: each signature is checked, and the signers must
     /// be friends of this phone's recovery cert, enough of them.
-    pub fn on_own_move_found(&mut self, found: &[(Slot, Vec<Vec<u8>>)], now: u64) -> bool {
+    pub fn on_own_move_found(
+        &mut self,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> Result<bool, NodeError> {
         let me = self.id();
         let Some(cert) = self.my_recovery.as_ref() else {
-            return false;
+            return Ok(false);
         };
         let friends = cert.body.friends.clone();
         let needed = recovery_friends_needed(friends.len());
@@ -64,9 +80,14 @@ impl Node {
             })
             .max_by_key(|r| r.body.created_at);
         if let Some(best) = best {
+            // Kept across restarts: the person's decision is still open.
             self.own_move = Some(best);
+            self.commit(Changes {
+                own_move: true,
+                ..Changes::default()
+            })?;
         }
-        self.own_move.is_some()
+        Ok(self.own_move.is_some())
     }
 
     fn own_move_counts(
@@ -94,10 +115,29 @@ impl Node {
         self.own_move.as_ref()
     }
 
+    /// The kept move as the app shows it: the new key, the friends who
+    /// signed it, and when it takes effect if nothing is cancelled.
+    pub fn pending_move_view(&self) -> Option<MoveView> {
+        let m = self.own_move.as_ref()?;
+        let friends = match &m.body.authority {
+            Authority::Friends(ks) => ks.clone(),
+            _ => Vec::new(),
+        };
+        Some(MoveView {
+            new: m.body.new,
+            friends,
+            takes_effect_at: m.effective_at(),
+        })
+    }
+
     /// The person says the move is theirs (or doesn't mind): nothing is
     /// cancelled, and the kept move is dropped.
-    pub fn keep_move(&mut self) {
+    pub fn keep_move(&mut self) -> Result<(), NodeError> {
         self.own_move = None;
+        self.commit(Changes {
+            own_move: true,
+            ..Changes::default()
+        })
     }
 
     /// Cancels the kept move: signs `KeyChangeCancel(K)` with this phone's
@@ -135,6 +175,10 @@ impl Node {
         }
         self.own_move = None;
         self.own_cancel = Some(cancel);
+        self.commit(Changes {
+            own_move: true,
+            ..Changes::default()
+        })?;
         Ok((posted, out))
     }
 

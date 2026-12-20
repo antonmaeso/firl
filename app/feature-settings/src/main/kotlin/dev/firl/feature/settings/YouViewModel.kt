@@ -52,11 +52,16 @@ data class YouState(
     val friends: List<String> = emptyList(),
     /** A Three Amigos recovery is under way on this phone. */
     val lostPhone: Boolean = false,
+    /** A move this phone didn't ask for, waiting for the owner (K153), or null. */
+    val move: MoveAsk? = null,
     /** Dev builds: how many hours the clock was moved on; null in release builds. */
     val clockAheadHours: Int? = null,
     /** Dev builds: how many friends must vouch (ADR 0066); null in release builds. */
     val vouchesNeeded: Int? = null,
 )
+
+/** A move from this phone's key that its friends signed (K153): who signed it. */
+data class MoveAsk(val friends: List<String>)
 
 /**
  * About this phone's owner, their recovery (roadmap 3.2, screen 8) and the
@@ -95,6 +100,7 @@ class YouViewModel(
             val recovery = withContext(io) { messenger.recovery() }
             val friends = withContext(io) { messenger.recoveryFriends().map { it.name } }
             val lostPhone = withContext(io) { messenger.lostPhone() != null }
+            val move = withContext(io) { messenger.pendingMove()?.let { MoveAsk(it.friends.map { f -> f.name }) } }
             state.value.copy(
                 key = messenger.keyProtection().forPeople(),
                 name = name,
@@ -106,12 +112,37 @@ class YouViewModel(
                 recovery = recovery,
                 friends = friends,
                 lostPhone = lostPhone,
+                move = move,
                 clockAheadHours = messenger.devClock?.aheadHours(),
                 vouchesNeeded = messenger.devClock?.vouchesNeeded(),
                 problem = null,
             )
         } catch (e: Exception) {
             state.value.copy(problem = e.forPeople())
+        }
+    }
+
+    /** K153: the owner says the move is theirs; nothing is cancelled. */
+    fun keepMove() {
+        viewModelScope.launch {
+            try {
+                withContext(io) { messenger.keepMove() }
+                state.update { it.copy(move = null, problem = null) }
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            }
+        }
+    }
+
+    /** K153: the owner cancels the move: the cancel goes to the groups and the friends' cards. */
+    fun cancelMove() {
+        viewModelScope.launch {
+            try {
+                withContext(io) { messenger.cancelMove() }
+                state.update { it.copy(move = null, problem = null) }
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            }
         }
     }
 

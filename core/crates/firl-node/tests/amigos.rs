@@ -346,7 +346,7 @@ fn a_forged_move_in_the_old_phones_own_slots_is_not_kept() {
         })
         .collect();
     let now = sim.now();
-    assert!(!sim.d(0).node().on_own_move_found(&found, now));
+    assert!(!sim.d(0).node().on_own_move_found(&found, now).unwrap());
     assert!(sim.d(0).node().pending_move().is_none());
 }
 
@@ -382,4 +382,21 @@ fn a_contact_refuses_a_move_the_old_phone_cancelled() {
         Some(sim.id(5))
     );
     assert_eq!(sim.d(4).node().on_vouched_lookup(k, &after, now), None);
+}
+
+/// K153: a kept move, and the cancel after it, survive the old phone
+/// restarting.
+#[test]
+fn the_kept_move_survives_a_restart() {
+    let (mut sim, _) = before_the_loss_alive();
+    vouched(&mut sim);
+    sim.look();
+    assert!(sim.d(0).node().pending_move().is_some());
+    sim.restart(0);
+    assert!(sim.d(0).node().pending_move().is_some());
+    block_on(sim.d(0).cancel_move()).unwrap();
+    sim.restart(0);
+    assert!(sim.d(0).node().pending_move().is_none());
+    // The cancel is still there for the friends' cards to be cancelled again.
+    assert!(!sim.d(0).node().own_cancel_values().is_empty());
 }

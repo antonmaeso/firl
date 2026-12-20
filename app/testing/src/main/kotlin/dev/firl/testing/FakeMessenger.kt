@@ -4,6 +4,7 @@ import dev.firl.domain.Change
 import dev.firl.domain.Chat
 import dev.firl.domain.DevClock
 import dev.firl.domain.LostPhone
+import dev.firl.domain.MovePending
 import dev.firl.domain.CodeMeeting
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.KeyPlace
@@ -297,6 +298,30 @@ class FakeMessenger : Messenger, CodeMeeting {
     }
 
     override fun lostPhone(): LostPhone? = lost
+
+    /** The move the old phone was asked about (K153), or null. */
+    var pending: MovePending? = null
+
+    /** Times [keepMove] was called. */
+    var kept = 0
+
+    /** Times [cancelMove] was called. */
+    var cancelled = 0
+
+    override fun pendingMove(): MovePending? = pending
+
+    override suspend fun keepMove() {
+        refuse?.let { throw it }
+        kept++
+        pending = null
+    }
+
+    override suspend fun cancelMove(): Int {
+        refuse?.let { throw it }
+        cancelled++
+        pending = null
+        return 1
+    }
 
     override suspend fun chooseVouchers(friendIds: List<String>) {
         refuse?.let { throw it }
