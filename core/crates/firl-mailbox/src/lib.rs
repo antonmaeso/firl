@@ -12,8 +12,8 @@
 //! time.
 //!
 //! Rules enforced here:
-//! - only padded sizes are accepted, and only up to [`MAX_HELD_BUCKET`]
-//!   (text only; photos and files are refused);
+//! - only padded sizes are accepted, and only up to the largest blob set in
+//!   Settings (16 KiB by default; photos and files are never held);
 //! - a slot may use at most its share of the total, a sender at most half of
 //!   that share;
 //! - when full, new mail is refused and old mail is never dropped, so a
@@ -33,9 +33,14 @@ use std::collections::BTreeMap;
 /// Sizes a sealed blob may have. Senders pad to one of these (ADR 0043 §8).
 pub const PADDING_BUCKETS: [usize; 4] = [1 << 10, 4 << 10, 16 << 10, 64 << 10];
 
-/// The largest blob a holder keeps. Text fits in 16 KiB with its seal; a
-/// 64 KiB bucket is for files and photos, which mailboxes don't carry.
-pub const MAX_HELD_BUCKET: usize = 16 << 10;
+/// The largest blob a holder keeps by default: 16 KiB, enough for a 150-word
+/// text with its seal. Settings may lower it or raise it to another of the
+/// text sizes in [`HELD_BUCKETS`].
+pub const DEFAULT_MAX_BLOB: usize = 16 << 10;
+
+/// The sizes a holder may be set to keep: text sizes only, never the 64 KiB
+/// bucket that photos and files would need.
+pub const HELD_BUCKETS: [usize; 3] = [1 << 10, 4 << 10, 16 << 10];
 
 /// How long a holder keeps mail: 14 days.
 pub const EXPIRY_SECS: u64 = 14 * 24 * 60 * 60;
@@ -62,6 +67,7 @@ pub fn padded_size(len: usize) -> Option<usize> {
 pub struct Limits {
     total_bytes: u64,
     per_friend_bytes: u64,
+    max_blob: usize,
 }
 
 /// Why a set of limits was refused.
@@ -71,6 +77,8 @@ pub enum LimitError {
     TotalOutOfRange,
     /// A friend's share is zero or more than the total.
     PerFriendOutOfRange,
+    /// The largest blob isn't one of [`HELD_BUCKETS`].
+    MaxBlobNotAHeldSize,
 }
 
 impl Limits {
@@ -85,7 +93,21 @@ impl Limits {
         Ok(Self {
             total_bytes,
             per_friend_bytes,
+            max_blob: DEFAULT_MAX_BLOB,
         })
+    }
+
+    /// The same limits with another largest blob, one of [`HELD_BUCKETS`].
+    pub fn with_max_blob(self, max_blob: usize) -> Result<Self, LimitError> {
+        if !HELD_BUCKETS.contains(&max_blob) {
+            return Err(LimitError::MaxBlobNotAHeldSize);
+        }
+        Ok(Self { max_blob, ..self })
+    }
+
+    /// The largest blob kept, in bytes.
+    pub fn max_blob(&self) -> usize {
+        self.max_blob
     }
 
     /// Total bytes kept across all friends.
@@ -104,6 +126,7 @@ impl Default for Limits {
         Self {
             total_bytes: DEFAULT_TOTAL_BYTES,
             per_friend_bytes: DEFAULT_PER_FRIEND_BYTES,
+            max_blob: DEFAULT_MAX_BLOB,
         }
     }
 }
@@ -113,7 +136,7 @@ impl Default for Limits {
 pub enum Refusal {
     /// The blob isn't exactly one of the padding sizes.
     NotPadded,
-    /// The blob is bigger than text needs ([`MAX_HELD_BUCKET`]).
+    /// The blob is bigger than the largest size Settings allows.
     TooLarge,
     /// The holder's total is used up.
     TotalFull,
@@ -218,7 +241,7 @@ where
         if !PADDING_BUCKETS.contains(&size) {
             return Err(Refusal::NotPadded);
         }
-        if size > MAX_HELD_BUCKET {
+        if size > self.limits.max_blob {
             return Err(Refusal::TooLarge);
         }
         let size = size as u64;

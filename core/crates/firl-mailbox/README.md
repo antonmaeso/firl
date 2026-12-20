@@ -11,7 +11,7 @@ rules a holder applies, so they can be tested without a phone, a network or a
 clock. The phone stores the entries in its encrypted database later.
 
 ## Responsibilities
-- Padding sizes (1, 4, 16, 64 KiB) and the largest blob a holder keeps (16 KiB, text only).
+- Padding sizes (1, 4, 16, 64 KiB). The largest blob a holder keeps is 16 KiB by default and can be set to 1, 4 or 16 KiB in Settings; 64 KiB (photos, files) is never kept.
 - Limits from Settings: total 1 to 50 MiB (default 5 MiB), one friend's share (default 1 MiB).
 - Per-sender limit: one sender may use at most half of a friend's share.
 - Refusals in a fixed order: not padded, too large, total full, friend full, sender full.
@@ -26,7 +26,7 @@ clock. The phone stores the entries in its encrypted database later.
 
 ## Public API
 - `padded_size(len)`: the smallest padding bucket that holds `len` bytes.
-- `Limits::new(total, per_friend)`, `Limits::default()`: checked limits.
+- `Limits::new(total, per_friend)`, `Limits::default()`, `with_max_blob(bytes)`: checked limits.
 - `Holder<Slot, Sender>`: `new`, `deposit`, `fetch`, `ack`, `expire`, `set_limits`, `total_used`, `slot_used`, `len`, `is_empty`.
 - `Receipt { deposit_id, held_until }`, `Refusal`, `LimitError`.
 
@@ -43,7 +43,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 
 ## Invariants & security guarantees
 - Only sizes that are exactly a padding bucket are kept; anything else is refused (`only_padded_sizes_are_kept`).
-- Blobs above 16 KiB are refused, so photos and files aren't held (`photo_sized_blobs_are_refused_text_is_kept`).
+- Blobs above the largest blob set (16 KiB by default) are refused, and 64 KiB can't be set, so photos and files aren't held (`photo_sized_blobs_are_refused_text_is_kept`, `the_largest_blob_is_adjustable_in_settings`, `the_largest_blob_must_be_a_text_size`).
 - A slot's total, a friend's share and the sender's half never go over their limits (`a_full_friend_share_refuses_new_mail_and_keeps_old`, `one_sender_can_use_at_most_half_a_friend_share`, `the_total_limit_applies_across_friends`).
 - Full means refused, never dropped: old mail stays (`a_full_friend_share_refuses_new_mail_and_keeps_old`, `lowering_the_limit_refuses_new_mail_but_keeps_old`).
 - Mail expires at 14 days and frees its space (`mail_expires_after_fourteen_days_and_frees_its_space`).
@@ -55,7 +55,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 in Settings, which keeps the old value.
 
 ## Testing
-- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (14 tests above).
+- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (16 tests).
 - Run: `cd core && cargo test -p firl-mailbox`.
 
 ## Related flows & ADRs

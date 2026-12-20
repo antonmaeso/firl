@@ -67,6 +67,37 @@ fn photo_sized_blobs_are_refused_text_is_kept() {
 }
 
 #[test]
+fn the_largest_blob_is_adjustable_in_settings() {
+    assert_eq!(Limits::default().max_blob(), 16 * KB);
+    let small = Limits::default().with_max_blob(4 * KB).unwrap();
+    let mut h = Holder::new(small);
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(16 * KB)),
+        Err(Refusal::TooLarge)
+    );
+    assert!(h.deposit(0, "bob", "alice", blob(4 * KB)).is_ok());
+
+    let mut h = Holder::new(Limits::default().with_max_blob(KB).unwrap());
+    assert_eq!(
+        h.deposit(0, "bob", "alice", blob(4 * KB)),
+        Err(Refusal::TooLarge)
+    );
+}
+
+#[test]
+fn the_largest_blob_must_be_a_text_size() {
+    assert_eq!(
+        Limits::default().with_max_blob(64 * KB),
+        Err(LimitError::MaxBlobNotAHeldSize)
+    );
+    assert_eq!(
+        Limits::default().with_max_blob(2 * KB),
+        Err(LimitError::MaxBlobNotAHeldSize)
+    );
+    assert!(Limits::default().with_max_blob(16 * KB).is_ok());
+}
+
+#[test]
 fn deposit_returns_a_receipt_with_the_expiry_time() {
     let mut h = holder();
     let receipt = h.deposit(100, "bob", "alice", blob(KB)).unwrap();
