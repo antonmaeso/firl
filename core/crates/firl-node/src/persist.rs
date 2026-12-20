@@ -593,6 +593,7 @@ pub(crate) fn load(
         contact_recovery_next,
         cert_owed,
         amigos,
+        own_move: None,
         vouch_open: BTreeMap::new(),
         vouch_found: BTreeMap::new(),
         contact_moves,
