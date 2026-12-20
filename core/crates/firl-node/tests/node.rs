@@ -2941,7 +2941,14 @@ fn a_friend_holds_mail_for_another_friend_until_they_pick_it_up() {
             sealed: blob.clone(),
         },
     );
-    assert!(matches!(kept, Some(Packet::Ack)));
+    // The holder's receipt is signed by its identity key over the blob.
+    let Some(Packet::MailboxKept { held_until, sig }) = kept else {
+        panic!("a kept deposit should be answered with a receipt");
+    };
+    let msg = firl_mailbox::receipt_message(&blob, held_until);
+    firl_crypto::verify(&sim.id(carol), &msg, &sig).expect("the receipt verifies");
+    let other = firl_mailbox::receipt_message(&blob, held_until + 1);
+    assert!(firl_crypto::verify(&sim.id(carol), &other, &sig).is_err());
 
     // Bob picks it up from Carol, and nobody else can.
     let Some(Packet::MailboxBlobs(blobs)) =
@@ -3044,7 +3051,7 @@ fn unfriending_drops_the_mail_held_for_them() {
             sealed: vec![4; 1024],
         },
     );
-    assert!(matches!(kept, Some(Packet::Ack)));
+    assert!(matches!(kept, Some(Packet::MailboxKept { .. })));
     // Carol unfriends Bob, then they meet again: the old mail is gone.
     sim.d(carol).unfriend(sim.id(bob)).unwrap();
     sim.later(10);
@@ -3075,7 +3082,7 @@ fn held_mail_survives_a_restart() {
                 sealed: blob.clone(),
             },
         ),
-        Some(Packet::Ack)
+        Some(Packet::MailboxKept { .. })
     ));
     sim.restart(carol);
     let Some(Packet::MailboxBlobs(blobs)) =

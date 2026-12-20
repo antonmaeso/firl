@@ -16,12 +16,13 @@ clock. The phone stores the entries in its encrypted database later.
 - Per-sender limit: one sender may use at most half of a friend's share.
 - Refusals in a fixed order: not padded, too large, total full, friend full, sender full.
 - Expiry after 14 days; mail is deleted only when the receiver acks it.
+- `receipt_message`: the bytes the holder signs for a kept blob (label, time it is held until, the blob); the app signs with the identity key.
 - A receipt (id and the time it expires) for each kept blob; the same blob left twice gets the first receipt and is kept once.
 - `drop_slot`: deletes everything kept for a slot (when it stops being a friend or its key moves).
 - `stored` and `restore`: save and reload the holder, with ids continuing after the largest.
 
 **Not responsible for:**
-- Signing receipts over the blob's hash (the app, with its device key).
+- Signing receipts (`firl-node` signs `receipt_message` with the identity key) and checking them (the sender side, not built yet).
 - Sealing, Olm, the wire format, the go-between path, or deciding who may deposit (`firl-node`, `firl-protocol`).
 - Storage on disk (`firl-store-sqlcipher`, later).
 - Clocks and timers: the caller passes the time in.
@@ -58,7 +59,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 in Settings, which keeps the old value.
 
 ## Testing
-- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (19 tests).
+- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (20 tests).
 - Run: `cd core && cargo test -p firl-mailbox`.
 
 ## Related flows & ADRs

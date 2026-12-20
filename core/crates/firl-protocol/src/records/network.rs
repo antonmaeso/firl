@@ -199,6 +199,15 @@ pub enum Packet {
         /// The ids of the blobs taken.
         ids: Vec<u64>,
     },
+    /// The answer to [`Packet::MailboxDeposit`] when the blob is kept: the
+    /// time it's held until, and the holder's signature over
+    /// `firl_mailbox::receipt_message` (ADR 0043 §8).
+    MailboxKept {
+        /// When the holder deletes it if nobody picks it up (seconds).
+        held_until: u64,
+        /// The holder's identity-key signature over the receipt message.
+        sig: Signature,
+    },
 }
 
 /// One blob a holder keeps for a friend (see [`Packet::MailboxBlobs`]).
@@ -242,6 +251,9 @@ impl std::fmt::Debug for Packet {
             Packet::MailboxBlobs(blobs) => write!(f, "MailboxBlobs({} blobs)", blobs.len()),
             Packet::MailboxAck { slot, ids } => {
                 write!(f, "MailboxAck({slot:?}, {} ids)", ids.len())
+            }
+            Packet::MailboxKept { held_until, .. } => {
+                write!(f, "MailboxKept(until {held_until})")
             }
         }
     }

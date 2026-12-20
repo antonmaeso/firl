@@ -289,3 +289,14 @@ fn a_saved_holder_restores_its_mail_and_ids() {
     let next = back.deposit(0, "bob", "alice", blob(KB)).unwrap();
     assert!(next.deposit_id > a.deposit_id, "ids keep counting up");
 }
+
+#[test]
+fn a_receipt_message_covers_the_time_and_the_exact_bytes() {
+    let sealed = vec![3u8; KB];
+    let m = receipt_message(&sealed, 100);
+    assert!(m.starts_with(RECEIPT_LABEL));
+    assert_ne!(m, receipt_message(&sealed, 101), "the time is covered");
+    let mut changed = sealed.clone();
+    changed[0] ^= 1;
+    assert_ne!(m, receipt_message(&changed, 100), "the bytes are covered");
+}

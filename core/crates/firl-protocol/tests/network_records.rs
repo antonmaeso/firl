@@ -103,6 +103,10 @@ fn packets_round_trip_as_frames() {
             slot: a.pk,
             ids: vec![3],
         },
+        Packet::MailboxKept {
+            held_until: 1_000,
+            sig: a.sign(b"receipt").unwrap(),
+        },
     ];
     for p in packets {
         let frame = to_frame(&PacketFrame::new(p.clone()));

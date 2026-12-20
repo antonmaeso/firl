@@ -807,8 +807,18 @@ impl Node {
             Packet::MailboxDeposit { slot, sealed }
                 if contact && self.contacts.contains_key(&slot) =>
             {
-                match self.mail.deposit(now, slot, from, sealed) {
-                    Ok(_) if self.save_mail().is_ok() => Packet::Ack,
+                let receipt = self.mail.deposit(now, slot, from, sealed.clone());
+                match receipt {
+                    Ok(r) if self.save_mail().is_ok() => {
+                        let msg = firl_mailbox::receipt_message(&sealed, r.held_until);
+                        match self.identity.sign(&msg) {
+                            Ok(sig) => Packet::MailboxKept {
+                                held_until: r.held_until,
+                                sig,
+                            },
+                            Err(_) => Packet::Refused,
+                        }
+                    }
                     _ => Packet::Refused,
                 }
             }

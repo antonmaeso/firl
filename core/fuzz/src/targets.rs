@@ -145,7 +145,8 @@ pub fn packet(data: &[u8]) {
         | Packet::MailboxDeposit { .. }
         | Packet::MailboxFetch { .. }
         | Packet::MailboxBlobs(_)
-        | Packet::MailboxAck { .. } => {}
+        | Packet::MailboxAck { .. }
+        | Packet::MailboxKept { .. } => {}
     }
 }
 
