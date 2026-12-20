@@ -407,10 +407,10 @@ online, it waits. This is reduced by:
 ### Friend relays and mailboxes (proposed, ADR 0043, not yet accepted)
 People can relay for friends they met, by request: a friend asks, you accept,
 decline or stop. A relay forwards only between people its owner accepted.
-**Home relays** (a PC or Pi running `firl-relay`) come first; **phone relays**
-later, in short wake windows and all the time while charging on Wi-Fi, never
-in the background on iPhone. Phones try: direct, friend home relays, friend
-phone relays, firl's relays last; so `EndpointCert` carries a short list of
+**Phones only** (the user, 2026-12-18: no home Pi or PC relays): a phone
+relays in short wake windows and all the time while charging on Wi-Fi, never
+in the background on iPhone. Phones try: direct, friend phone relays, the
+public relay last; so `EndpointCert` carries a short list of
 relays. A friend relay can't read anything, but sees who talks to whom and
 when, and knows those people; the app says so when asking and accepting.
 **Friend mailboxes** (the user wants them, 2026-12-14): when Bob is away,
@@ -640,7 +640,7 @@ Android phones, through a Raspberry Pi relay) comes first: `ROADMAP.md` §1a.
 | 15 | Crate granularity | ✅ **Decided: start with fewer crates (17.3) and split along the documented boundaries as they grow** |
 | 16 | Dependency injection (Kotlin) | ✅ **Decided: Koin** (works with Kotlin Multiplatform) |
 | 17 | Documentation and testing | ✅ **Decided: every module documented; interaction docs kept current; unit + integration + e2e tests required; enforced by CI and `CLAUDE.md`** (sections 18, 19) |
-| 18 | Friends relaying and holding mail for each other | **Proposed (ADR 0043):** opt-in, by request, only between people who met; home relays first, phone relays later; firl's relays last; friends hold sealed, capped mail. Open questions Q1–Q9 in the ADR |
+| 18 | Friends relaying and holding mail for each other | **Proposed (ADR 0043):** opt-in, by request, only between people who met; friends' phones only, no home relays; the public relay last; friends hold sealed, text-only mail, a few MB set in the app. All open questions answered (2026-12-18); the ADR still needs acceptance |
 
 ---
 

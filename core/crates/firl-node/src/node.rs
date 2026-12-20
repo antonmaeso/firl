@@ -88,20 +88,30 @@ pub enum NodeError {
     BadToken,
     /// A recovery step failed (see the message; ADR 0047).
     Recovery(&'static str),
-    /// The message is longer than [`MAX_MESSAGE_CHARS`] (K63).
+    /// The message has more than [`MAX_MESSAGE_WORDS`] words or
+    /// [`MAX_MESSAGE_CHARS`] characters (K63).
     TooLong,
 }
 
-/// The longest chat message, in characters (K63). Even at 4 bytes each it
-/// travels in one network frame, with room to spare.
-pub const MAX_MESSAGE_CHARS: usize = 10_000;
+/// The most words in a chat message (the user, 2026-12-18): messages are
+/// short text, so a friend's mailbox only needs a few MB (ADR 0043 §8).
+/// Words are separated by Unicode white space.
+pub const MAX_MESSAGE_WORDS: usize = 150;
 
-/// Refuses a message longer than [`MAX_MESSAGE_CHARS`].
+/// The most characters in a chat message (K63), so very long words can't
+/// get round [`MAX_MESSAGE_WORDS`]: 150 words average well under 10
+/// characters each. Even at 4 bytes each it fits a 16 KB mailbox slot.
+pub const MAX_MESSAGE_CHARS: usize = 1_500;
+
+/// Refuses a message with more than [`MAX_MESSAGE_WORDS`] words or
+/// [`MAX_MESSAGE_CHARS`] characters.
 pub(crate) fn check_length(text: &str) -> Result<(), NodeError> {
-    match text.chars().nth(MAX_MESSAGE_CHARS) {
-        Some(_) => Err(NodeError::TooLong),
-        None => Ok(()),
+    if text.chars().nth(MAX_MESSAGE_CHARS).is_some()
+        || text.split_whitespace().nth(MAX_MESSAGE_WORDS).is_some()
+    {
+        return Err(NodeError::TooLong);
     }
+    Ok(())
 }
 
 impl From<firl_ports::StoreError> for NodeError {
@@ -129,7 +139,10 @@ impl std::fmt::Display for NodeError {
             NodeError::Behind => f.write_str("catching up with your own earlier messages first"),
             NodeError::BadToken => f.write_str("not a push address or wake-up token"),
             NodeError::Recovery(why) => write!(f, "recovery: {why}"),
-            NodeError::TooLong => write!(f, "too long: at most {MAX_MESSAGE_CHARS} characters"),
+            NodeError::TooLong => write!(
+                f,
+                "too long: at most {MAX_MESSAGE_WORDS} words and {MAX_MESSAGE_CHARS} characters"
+            ),
         }
     }
 }
@@ -297,6 +310,10 @@ pub struct Node {
     pub(crate) held_ahead: BTreeMap<PublicKey, u64>,
     /// Groups where an acknowledgement is owed, since when (K9). Not saved.
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
+    /// Chat texts already decrypted (K39). Not saved.
+    pub(crate) opened: crate::opened::Opened,
+    /// Counts the changes saved since this phone opened (K39). Not saved.
+    pub(crate) revision: u64,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
     pub(crate) push: Option<(firl_wake::PushAddress, firl_wake::ServerPublicKey)>,
     /// The sealed tokens contacts gave to wake their phones.
@@ -383,6 +400,8 @@ impl Node {
             next_waiting_chat: 0,
             made_chats: BTreeMap::new(),
             ack_owed: BTreeMap::new(),
+            opened: Default::default(),
+            revision: 0,
             held_ahead: BTreeMap::new(),
             push: None,
             wake_tokens: BTreeMap::new(),
@@ -429,6 +448,7 @@ impl Node {
     pub(crate) fn commit(&mut self, changes: Changes) -> Result<(), NodeError> {
         let batch = persist::batch(self, &changes);
         self.store.write(batch)?;
+        self.revision += 1;
         Ok(())
     }
 
@@ -494,8 +514,16 @@ impl Node {
             .unwrap_or_default()
     }
 
+    /// Goes up whenever a change is saved, never on reads. The driver tells
+    /// listeners when it moved (K39); its value means nothing across
+    /// restarts.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The chat lines of `group`, in the group's (causal) order, decrypted where
-    /// this phone has the key.
+    /// this phone has the key. Each message is decrypted once and kept in
+    /// memory (K39).
     pub fn messages(&mut self, group: GroupId) -> Result<Vec<ChatLine>, NodeError> {
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         // The group's deterministic order: causal, the same on every phone.
@@ -509,10 +537,8 @@ impl Node {
         for (author, seq, sealed) in g.chats() {
             let sent_at = g.range(author, seq, seq).first().map_or(0, |e| e.sent_at);
             let text = self
-                .crypto
-                .open(group, author, sealed)
-                .ok()
-                .map(|b| String::from_utf8_lossy(&b).into_owned());
+                .opened
+                .open(&mut self.crypto, group, author, seq, sealed);
             lines.push(ChatLine {
                 author,
                 seq,
@@ -920,11 +946,14 @@ impl Node {
     /// Posts a chat message: encrypted for the group's active members, new
     /// session keys queued over Olm. Sync first (the driver does, K21).
     pub fn send(&mut self, group: GroupId, text: &str, now: u64) -> Result<Outgoing, NodeError> {
+        check_length(text)?;
         self.send_with(group, text, now, Changes::default())
     }
 
     /// [`Node::send`], also writing `extra` with the message itself, so both
-    /// are saved or neither is.
+    /// are saved or neither is. The length is checked before, by whoever
+    /// takes the text: a message queued under an older, longer limit must
+    /// still go out, not hold up those after it.
     pub(crate) fn send_with(
         &mut self,
         group: GroupId,
@@ -932,7 +961,6 @@ impl Node {
         now: u64,
         extra: Changes,
     ) -> Result<Outgoing, NodeError> {
-        check_length(text)?;
         let g = self.groups.get(&group).ok_or(NodeError::UnknownGroup)?;
         if !g.is_active(self.id()) {
             return Err(NodeError::Compose(ComposeError::Rules(
@@ -954,6 +982,22 @@ impl Node {
         self.commit(c)?;
         self.post_with(group, Body::Chat(sealing.sealed), now, extra)?;
         Ok(out)
+    }
+
+    /// When [`Node::tick`] has something to do next without news: the
+    /// earliest owed acknowledgement (`now` for one not counted yet).
+    /// `None`: nothing until something changes (K39).
+    pub fn tick_due(&self, now: u64) -> Option<u64> {
+        let me = self.id();
+        self.groups
+            .iter()
+            .filter(|(_, g)| g.is_active(me) && g.needs_ack(me))
+            .map(|(id, _)| {
+                self.ack_owed
+                    .get(id)
+                    .map_or(now, |since| since.saturating_add(ACK_DELAY_SECS))
+            })
+            .min()
     }
 
     /// Posts the `Seen`s that have come due (K9). Call now and then.
@@ -1219,6 +1263,27 @@ pub(crate) mod tests {
         a.meet_answer(answer, NOW).unwrap().expect("met");
         let (g, _) = a.create_group("pals", &[b.id()], Vec::new(), NOW).unwrap();
         (a, g, b.id())
+    }
+
+    /// K39: a chat is decrypted once, then read from memory; reading it
+    /// saves nothing, so it doesn't wake the app's background work.
+    #[test]
+    fn chat_texts_are_decrypted_once_k39() {
+        let (mut a, g, _) = node_in_a_group();
+        a.send(g, "one", NOW + 1).unwrap();
+        a.send(g, "two", NOW + 2).unwrap();
+        assert_eq!(a.opened.len(), 0);
+        let first = a.messages(g).unwrap();
+        assert_eq!(a.opened.len(), 2);
+        let texts: Vec<_> = first.iter().map(|l| l.text.clone()).collect();
+        assert_eq!(texts, [Some("one".into()), Some("two".into())]);
+        let revision = a.revision();
+        assert_eq!(a.messages(g).unwrap(), first);
+        a.summary(g).unwrap();
+        assert_eq!(a.opened.len(), 2);
+        assert_eq!(a.revision(), revision, "reading saves nothing");
+        a.send(g, "three", NOW + 3).unwrap();
+        assert!(a.revision() > revision, "a change is counted");
     }
 
     /// Review of K36, 4: someone who left a group has no news for it.

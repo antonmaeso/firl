@@ -371,6 +371,77 @@ fn an_excused_revocation_is_never_void_by_its_own_effect_k31() {
 }
 
 #[test]
+fn an_unfriend_racing_an_add_before_the_unfrienders_own_add_still_counts_k156() {
+    // K156: b adds e while c adds d; d (who saw only its own add) unfriends
+    // c. The unfriend's effect runs at e's add, which everyone acknowledged
+    // first. When the ids put e's add before d's, d isn't a member yet
+    // there, so nothing happens: the unfriend must still take d out at its
+    // own turn, not be skipped as if its effect had run.
+    let (a, b, c, d) = keys();
+    let e = Key::new(5);
+    let mut orders = BTreeSet::new();
+    for at in 100..160 {
+        let (g, create) = create(&a, &[&a, &b, &c], "Pizza");
+        let add = |who: &Key, other: &Key| Body::Add {
+            member: who.pk,
+            certs: vec![
+                met(who, &a, 1),
+                met(who, &b, 1),
+                met(who, &c, 1),
+                met(who, other, 1),
+            ],
+            guardians: vec![],
+            approvals: vec![],
+            recovery: vec![],
+            moves: Vec::new(),
+        };
+        let unfriend = ContactRevocation::sign(d.pk, c.pk, at + 10, d.signer()).unwrap();
+        let mut group = Group::new(g);
+        group.insert(create).unwrap();
+        group
+            .insert(msg(&b, g, 1, &[(&a, 1)], at, add(&e, &d)))
+            .unwrap();
+        group
+            .insert(msg(&c, g, 1, &[(&a, 1)], 2, add(&d, &e)))
+            .unwrap();
+        // Everyone but d acknowledges both adds (not d's unfriend).
+        let both = [(&a, 1), (&b, 1), (&c, 1)];
+        let others = |k: &Key| -> Vec<(&Key, u64)> {
+            both.iter().copied().filter(|(m, _)| m.pk != k.pk).collect()
+        };
+        for (k, seq, t) in [(&a, 2, 1), (&e, 1, 2), (&b, 2, 3), (&c, 2, 4)] {
+            group
+                .insert(msg(k, g, seq, &others(k), at + t, Body::Seen))
+                .unwrap();
+        }
+        group
+            .insert(msg(
+                &d,
+                g,
+                1,
+                &[(&a, 1), (&c, 1)],
+                at + 10,
+                Body::Revoke(GroupRevocation::Contact(unfriend)),
+            ))
+            .unwrap();
+        assert!(group.is_active(e.pk), "dated {at}");
+        assert_eq!(
+            group.outcome(d.pk, 1),
+            Some(&Outcome::Applied),
+            "dated {at}"
+        );
+        assert_eq!(group.status(d.pk), Some(Status::Left), "dated {at}");
+        assert!(group.is_active(c.pk), "dated {at}");
+        assert!(group.matches_full_replay());
+        let order = group.order();
+        let pos = |k| order.iter().position(|x| *x == k).unwrap();
+        orders.insert(pos((b.pk, 1)) < pos((c.pk, 1)));
+    }
+    // Both orders of the two adds were tried.
+    assert_eq!(orders.len(), 2);
+}
+
+#[test]
 fn an_unacknowledged_add_still_loses_to_a_concurrent_unfriend() {
     let (group, [a, _, c, d]) = settled_add_then_stale_unfriend(false);
     assert!(matches!(

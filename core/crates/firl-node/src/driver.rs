@@ -17,7 +17,7 @@ use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::task::Poll;
+use std::task::{Poll, Waker};
 
 /// The time now, in unix seconds (a port: tests pass a fake clock).
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
@@ -83,6 +83,85 @@ pub const REPUBLISH_SECS: u64 = 60 * 60;
 /// this often (each lookup tells the directory's nodes near the slot that
 /// someone is interested in it; ADR 0047).
 pub const LOOKUP_EVERY_SECS: u64 = 6 * 60 * 60;
+
+/// A count of changes, and whoever waits for the next one (K39): the app's
+/// background work sleeps on it instead of looking every few seconds.
+/// Runtime-free: any executor can wait on [`Signal::after`].
+#[derive(Default)]
+pub struct Signal {
+    state: Mutex<(u64, Vec<Waker>)>,
+}
+
+impl Signal {
+    /// Counts a change and wakes everyone waiting.
+    pub fn notify(&self) {
+        let wakers = {
+            let mut s = lock(&self.state);
+            s.0 = s.0.wrapping_add(1);
+            std::mem::take(&mut s.1)
+        };
+        for w in wakers {
+            w.wake();
+        }
+    }
+
+    /// The count now. Take it **before** looking at what changed, then wait
+    /// with [`Signal::after`]: a change made in between isn't missed.
+    pub fn seen(&self) -> u64 {
+        lock(&self.state).0
+    }
+
+    /// Resolves (with the new count) once the count isn't `seen` anymore.
+    pub async fn after(&self, seen: u64) -> u64 {
+        std::future::poll_fn(|cx| {
+            let mut s = lock(&self.state);
+            if s.0 != seen {
+                return Poll::Ready(s.0);
+            }
+            if !s.1.iter().any(|w| w.will_wake(cx.waker())) {
+                s.1.push(cx.waker().clone());
+            }
+            Poll::Pending
+        })
+        .await
+    }
+}
+
+/// The node, locked ([`Driver::node`]). When it is let go after a change
+/// was saved, or after the meeting on the screen changed, the driver's
+/// [`Signal`] is told (K39).
+pub struct NodeGuard<'a> {
+    node: MutexGuard<'a, Node>,
+    before: (u64, Option<(u64, crate::meeting::MeetingState)>),
+    changes: &'a Signal,
+}
+
+impl NodeGuard<'_> {
+    fn state(node: &Node) -> (u64, Option<(u64, crate::meeting::MeetingState)>) {
+        (node.revision(), node.meeting_status())
+    }
+}
+
+impl std::ops::Deref for NodeGuard<'_> {
+    type Target = Node;
+    fn deref(&self) -> &Node {
+        &self.node
+    }
+}
+
+impl std::ops::DerefMut for NodeGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Node {
+        &mut self.node
+    }
+}
+
+impl Drop for NodeGuard<'_> {
+    fn drop(&mut self) {
+        if Self::state(&self.node) != self.before {
+            self.changes.notify();
+        }
+    }
+}
 
 /// When to try a contact again: each failure doubles the wait.
 #[derive(Debug, Default, Clone, Copy)]
@@ -150,6 +229,8 @@ pub struct Driver<T: Transport> {
     /// When each waiting chat is due another try (ADR 0064). Not saved: a
     /// restarted phone tries them all at once.
     waiting_chats: Mutex<BTreeMap<u64, (u64, u64)>>,
+    /// Told whenever the node changed or background work came in (K39).
+    changes: Signal,
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -239,6 +320,7 @@ impl<T: Transport> Driver<T> {
             published: Mutex::new(None),
             vouched_published: Mutex::new(None),
             waiting_chats: Mutex::new(BTreeMap::new()),
+            changes: Signal::default(),
         }
     }
 
@@ -487,9 +569,64 @@ impl<T: Transport> Driver<T> {
     }
 
     /// The node, for queries and local commands. Don't hold it across an
-    /// `.await`.
-    pub fn node(&self) -> MutexGuard<'_, Node> {
-        self.node.lock().unwrap_or_else(|e| e.into_inner())
+    /// `.await`. Letting go of it after a change tells [`Driver::changes`].
+    pub fn node(&self) -> NodeGuard<'_> {
+        let node = self.node.lock().unwrap_or_else(|e| e.into_inner());
+        let before = NodeGuard::state(&node);
+        NodeGuard {
+            node,
+            before,
+            changes: &self.changes,
+        }
+    }
+
+    /// Told whenever something changed on this phone (a change saved, the
+    /// meeting on the screen), a contact poked, or something was left to
+    /// [`Driver::retry`]: wait on it, together with [`Driver::step_due`] and
+    /// [`Driver::retry_due`], instead of looking every few seconds (K39).
+    /// Take [`Signal::seen`] before a round of work, not after it: a change
+    /// made during the round then isn't missed.
+    pub fn changes(&self) -> &Signal {
+        &self.changes
+    }
+
+    /// When [`Driver::step`] has work without news: acknowledgements that
+    /// come due, and pairwise messages still waiting for someone (tried
+    /// again every [`RETRY_MAX_SECS`] at most). `None`: nothing until
+    /// [`Driver::changes`] says so. Pokes waiting to be served are due now.
+    pub fn step_due(&self) -> Option<u64> {
+        let now = self.now();
+        if !lock(&self.poked).is_empty() || !lock(&self.checks).is_empty() {
+            return Some(now);
+        }
+        let node = self.node.lock().unwrap_or_else(|e| e.into_inner());
+        let outbox = (!node.outbox_peers().is_empty()).then(|| now + RETRY_MAX_SECS);
+        [node.tick_due(now), outbox].into_iter().flatten().min()
+    }
+
+    /// When [`Driver::retry`] has work next: a contact's next try, unsent
+    /// messages after an error, a waiting chat's next try, a recovery cert
+    /// someone met hasn't got yet. `None`: nothing
+    /// until [`Driver::changes`] says so.
+    pub fn retry_due(&self) -> Option<u64> {
+        let now = self.now();
+        let node = self.node.lock().unwrap_or_else(|e| e.into_inner());
+        let contacts = lock(&self.retries).values().map(|r| r.backoff.due).min();
+        let unsent = (!node.groups_to_send().is_empty()).then(|| lock(&self.queue_backoff).due);
+        let times = lock(&self.waiting_chats);
+        let chats = node
+            .waiting_chats()
+            .filter(|w| w.problem.is_none())
+            .map(|w| times.get(&w.n).map_or(now, |(due, _)| *due))
+            .min();
+        let certs = node.recovery_cert().and_then(|_| {
+            let waits = lock(&self.cert_backoff);
+            let owed = node.recovery_cert_owed();
+            owed.iter()
+                .map(|p| waits.get(p).map_or(now, |b| b.due))
+                .min()
+        });
+        [contacts, unsent, chats, certs].into_iter().flatten().min()
     }
 
     /// The transport.
@@ -545,6 +682,8 @@ impl<T: Transport> Driver<T> {
                     retry.pokes.insert(group);
                     retry.backoff.failed(now);
                 }
+                // Nothing was saved, so `retry`'s loop must be told (K39).
+                self.changes.notify();
                 // News for someone out of reach: wake their phone, which
                 // then fetches it (ADR 0046). Retries never wake anyone, so
                 // a restart doesn't wake every contact.
@@ -1239,6 +1378,7 @@ impl<T: Transport> Driver<T> {
             });
             if waiting {
                 self.sync_later(group, via, now);
+                self.changes.notify();
                 continue;
             }
             let asked = lock(reports)
@@ -1272,6 +1412,8 @@ impl<T: Transport> Driver<T> {
         if let Some(r) = lock(&self.retries).get_mut(&peer) {
             r.backoff.failed(now);
         }
+        // Nothing was saved, so `retry`'s loop must be told (K39).
+        self.changes.notify();
     }
 
     /// Syncs every group this phone has (e.g. at start-up).
@@ -1310,8 +1452,12 @@ impl<T: Transport> Inbound for Driver<T> {
         let (answer, out) = node.handle(from, request, now, &mut to_sync).ok()?;
         drop(node);
         // Pairwise replies wait in the outbox; `step` delivers them.
+        let work = !to_sync.is_empty() || !out.checks.is_empty();
         lock(&self.poked).extend(to_sync);
         lock(&self.checks).extend(out.checks);
+        if work {
+            self.changes.notify();
+        }
         Some(frame(answer))
     }
 }

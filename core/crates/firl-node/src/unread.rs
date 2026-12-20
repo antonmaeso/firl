@@ -35,12 +35,14 @@ impl Node {
         let order = g.order();
         let mut last = None;
         if let Some(key) = order.iter().rev().find(|k| lines.contains_key(k)) {
-            let text = self.crypto.open(group, key.0, lines[key]).ok();
+            let text = self
+                .opened
+                .open(&mut self.crypto, group, key.0, key.1, lines[key]);
             last = Some(ChatLine {
                 author: key.0,
                 seq: key.1,
                 sent_at: sent_at(*key),
-                text: text.map(|b| String::from_utf8_lossy(&b).into_owned()),
+                text,
             });
         }
         let at = match &last {
@@ -50,7 +52,12 @@ impl Node {
         let mut unread = 0;
         for ((author, seq), sealed) in &lines {
             let read = self.read.get(&(group, *author)).copied().unwrap_or(0);
-            if *author != me && *seq > read && self.crypto.open(group, *author, sealed).is_ok() {
+            if *author != me
+                && *seq > read
+                && self
+                    .opened
+                    .readable(&mut self.crypto, group, *author, *seq, sealed)
+            {
                 unread += 1;
             }
         }
@@ -80,7 +87,10 @@ impl Node {
             if author == me || seq <= read || done.contains(&author) {
                 continue;
             }
-            if self.crypto.open(group, author, sealed).is_ok() {
+            if self
+                .opened
+                .readable(&mut self.crypto, group, author, seq, sealed)
+            {
                 done.insert(author);
                 marks.push(((group, author), seq));
             }

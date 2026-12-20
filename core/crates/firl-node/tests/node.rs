@@ -706,6 +706,168 @@ fn quiet_pair() -> (Sim, GroupId) {
     (sim, g)
 }
 
+/// K39: a phone with nothing to do has nothing due, so the app's background
+/// work sleeps; reading changes nothing and wakes nobody.
+#[test]
+fn a_quiet_phone_has_nothing_due_k39() {
+    let (sim, g) = quiet_pair();
+    for i in 0..2 {
+        assert_eq!(sim.d(i).step_due(), None, "phone {i}");
+        assert_eq!(sim.d(i).retry_due(), None, "phone {i}");
+        let seen = sim.d(i).changes().seen();
+        sim.texts(i, g);
+        sim.d(i).node().summary(g).unwrap();
+        sim.d(i).contacts();
+        assert_eq!(sim.d(i).changes().seen(), seen, "phone {i}");
+    }
+}
+
+/// K39: news wakes the phone it is for. A poke makes its `step` due at
+/// once and wakes whoever waits; after the step the message is there.
+#[test]
+fn news_wakes_the_phone_it_is_for_k39() {
+    let (sim, g) = quiet_pair();
+    let seen = sim.d(1).changes().seen();
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let mut woken = std::pin::pin!(sim.d(1).changes().after(seen));
+    assert!(woken.as_mut().poll(&mut cx).is_pending());
+    block_on(sim.d(0).send(g, "wake up")).unwrap();
+    assert!(woken.as_mut().poll(&mut cx).is_ready());
+    assert_eq!(sim.d(1).step_due(), Some(sim.now()));
+    block_on(sim.d(1).step());
+    assert_eq!(sim.texts(1, g), vec!["wake up"]);
+}
+
+/// What the app's background work does without a timer (K39): each phone
+/// runs `step` and `retry` only when they're due, and the clock jumps to
+/// the next time anything is due. False once nothing is due anywhere.
+fn run_when_due(sim: &Sim) -> bool {
+    let mut next: Option<u64> = None;
+    for p in &sim.phones {
+        if p.driver.step_due().is_some_and(|t| t <= sim.now()) {
+            block_on(p.driver.step());
+        }
+        if p.driver.retry_due().is_some_and(|t| t <= sim.now()) {
+            block_on(p.driver.retry());
+        }
+        for t in [p.driver.step_due(), p.driver.retry_due()]
+            .into_iter()
+            .flatten()
+        {
+            next = Some(next.map_or(t, |n| n.min(t)));
+        }
+    }
+    match next {
+        Some(t) => {
+            sim.later(t.saturating_sub(sim.now()).max(2));
+            true
+        }
+        None => false,
+    }
+}
+
+/// K39: a poke that didn't get through makes `retry` due later, not now;
+/// run only when due, the message arrives once the phone is back, and
+/// then nothing is due anymore.
+#[test]
+fn a_missed_poke_comes_due_later_k39() {
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "later")).unwrap();
+    let due = sim.d(0).retry_due().expect("a retry is due");
+    assert!(due > sim.now());
+    sim.set_online(1, true);
+    let mut rounds = 0;
+    while run_when_due(&sim) {
+        rounds += 1;
+        assert!(rounds < 50, "never quiet");
+    }
+    assert_eq!(sim.texts(1, g), vec!["later"]);
+}
+
+/// 🔒 K39 with ADR 0047: a recovery cert that didn't reach someone met by
+/// touch comes due again by itself, or they could never find the phone
+/// recovered with the words; once it arrived nothing is due.
+#[test]
+fn a_recovery_cert_that_did_not_arrive_comes_due_k39() {
+    let sim = Sim::new(2);
+    let _ = sim.d(0).node().set_up_recovery(sim.now()).unwrap();
+    sim.touch_and_confirm(0, 1);
+    for i in 0..2 {
+        block_on(sim.d(i).step()); // the meeting's own pairwise messages
+    }
+    sim.set_online(1, false);
+    block_on(sim.d(0).retry());
+    assert!(sim.d(0).retry_due().expect("a retry is due") > sim.now());
+    sim.set_online(1, true);
+    let mut rounds = 0;
+    while run_when_due(&sim) {
+        rounds += 1;
+        assert!(rounds < 50, "never quiet");
+    }
+    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
+}
+
+/// K39: whatever makes `retry` due while its loop sleeps must wake it. A
+/// poker who is gone again when `step` syncs is left to `retry` (K36), and
+/// nothing is saved then, so the signal has to say so itself.
+#[test]
+fn a_sync_left_to_retry_wakes_it_k39() {
+    let (sim, g) = quiet_pair();
+    sim.hand_over(0, 1, Packet::Poke { group: g });
+    sim.set_online(0, false);
+    assert_eq!(sim.d(1).retry_due(), None, "its loop sleeps");
+    let seen = sim.d(1).changes().seen();
+    block_on(sim.d(1).step());
+    assert!(sim.d(1).retry_due().is_some());
+    assert_ne!(sim.d(1).changes().seen(), seen, "woken");
+
+    // They poke again: `retry` is due now, not when its wait is over.
+    assert!(sim.d(1).retry_due().unwrap() > sim.now());
+    sim.hand_over(0, 1, Packet::Poke { group: g });
+    let seen = sim.d(1).changes().seen();
+    block_on(sim.d(1).step());
+    assert_eq!(sim.d(1).retry_due(), Some(sim.now()));
+    assert_ne!(sim.d(1).changes().seen(), seen, "woken again");
+}
+
+/// K39: the same for a poke that fails after its news was saved (a command
+/// running apart from the retry loop, which may be asleep again by then).
+#[test]
+fn a_failed_poke_wakes_retry_k39() {
+    let (sim, g) = quiet_pair();
+    sim.set_online(1, false);
+    let now = sim.now();
+    let out = sim.d(0).node().send(g, "later", now).unwrap();
+    let seen = sim.d(0).changes().seen();
+    block_on(sim.d(0).flush(out));
+    assert!(sim.d(0).retry_due().is_some());
+    assert_ne!(sim.d(0).changes().seen(), seen, "woken");
+}
+
+/// K39: the app's loops wait for a change since *before* their last round,
+/// so a round with nothing new to do must not count as a change, also
+/// while someone is away: otherwise they'd wake themselves forever.
+#[test]
+fn idle_rounds_wake_nobody_k39() {
+    let (sim, g) = quiet_pair();
+    let idle = |i: usize| {
+        let seen = sim.d(i).changes().seen();
+        block_on(sim.d(i).step());
+        block_on(sim.d(i).retry());
+        assert_eq!(sim.d(i).changes().seen(), seen, "phone {i}");
+    };
+    idle(0);
+    idle(1);
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "later")).unwrap();
+    block_on(sim.d(0).step());
+    for _ in 0..3 {
+        sim.later(40);
+        idle(0);
+    }
+}
+
 /// K36: the poke failed because the other phone was out of reach. It must
 /// get the message once it's back, without anyone doing anything.
 #[test]
@@ -2608,6 +2770,31 @@ fn a_message_longer_than_the_limit_is_refused_k63() {
     );
     sim.settle();
     assert_eq!(sim.texts(1, g), vec![longest], "and it travels");
+}
+
+/// The user (2026-12-18): a message is at most 150 words. The most words
+/// are kept and travel; one more is refused, however the words are spaced.
+#[test]
+fn a_message_with_more_than_150_words_is_refused() {
+    use firl_node::{MAX_MESSAGE_CHARS, MAX_MESSAGE_WORDS};
+    assert_eq!(MAX_MESSAGE_WORDS, 150);
+    let (sim, g) = group_of_three();
+    let most = vec!["hi"; MAX_MESSAGE_WORDS].join(" ");
+    sim.d(0).queue(g, &most).unwrap();
+    for gap in [" ", "\n", "\t", "\u{a0}"] {
+        let one_more = vec!["hi"; MAX_MESSAGE_WORDS + 1].join(gap);
+        assert!(one_more.chars().count() <= MAX_MESSAGE_CHARS);
+        assert_eq!(
+            sim.d(0).queue(g, &one_more),
+            Err(firl_node::NodeError::TooLong),
+            "{gap:?}"
+        );
+    }
+    let spaced = format!("  {most}  \n");
+    sim.d(0).queue(g, &spaced).unwrap();
+    assert_eq!(sim.d(0).node().unsent(g).len(), 2, "only the two that fit");
+    sim.settle();
+    assert_eq!(sim.texts(1, g), vec![most, spaced], "and they travel");
 }
 
 /// A chat's name is one visible line of at most `MAX_NAME_CHARS`, like a
