@@ -62,8 +62,13 @@ Questions this ADR answers:
      re-signed (modified) app can't meet the genuine one. This field is
      written by Android's keystore, outside the TEE: it is as trustworthy as
      the verified OS above it.
-   - Not checked: certificate dates (Android writes unreliable ones;
-     revocation does that job) and the verified-boot hash (OS builds vary).
+   - every CA certificate (all but the leaf) is valid at the time of the
+     check, from the caller's clock (amended 2026-12-20, review finding 1: an
+     expired intermediate passed before). The leaf's dates are not checked:
+     Android writes unreliable ones, and revocation is the check for a leaf
+     that should no longer count. A CA whose dates can't be read is refused.
+   - Not checked: the leaf's dates (above) and the verified-boot hash (OS
+     builds vary).
 3. **The challenge is fixed**: Android sets it only when a key is made and
    can't attest an existing key again, so it can't be a value from the
    meeting. Freshness comes from elsewhere: the proof only says "this key

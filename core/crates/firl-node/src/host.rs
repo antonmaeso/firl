@@ -13,7 +13,7 @@
 //!   endpoint keys sit in a plain file (`secrets`, mode 0600). Never in a
 //!   release build.
 
-use crate::driver::{system_clock, Driver};
+use crate::driver::{system_clock, Clock, Driver};
 use crate::{Identity, LoadError, Node, NodeError};
 use firl_attest::Policy;
 pub use firl_attest::{Level, Refusal, Verified};
@@ -179,9 +179,9 @@ pub type KeyCheck = Result<Verified, Refusal>;
 
 /// Checks this phone's own key: Google's roots, any app (the app asking is
 /// this one).
-pub fn check_own_key(signer: &dyn DeviceSigner, chain: &[Vec<u8>]) -> KeyCheck {
+pub fn check_own_key(signer: &dyn DeviceSigner, chain: &[Vec<u8>], now: u64) -> KeyCheck {
     let proof = firl_attest::encode_android(chain).unwrap_or_default();
-    firl_attest::verify(&Policy::google(), &signer.public_key(), &proof)
+    firl_attest::verify(&Policy::google(), &signer.public_key(), &proof, now)
 }
 
 /// Opens (or creates) the phone kept in `dir` with a hardware identity
@@ -200,8 +200,9 @@ pub async fn open_phone(
     relay: Option<&str>,
     relay_only: bool,
 ) -> Result<(Arc<Driver<IrohNet>>, KeyCheck), HostError> {
-    let own = check_own_key(keys.signer.as_ref(), &keys.chain);
-    let check = release_check(&own)?;
+    let clock = system_clock();
+    let own = check_own_key(keys.signer.as_ref(), &keys.chain, (clock)());
+    let check = release_check(&own, clock)?;
     let proof = firl_attest::encode_android(&keys.chain).unwrap_or_default();
     let identity = Identity::attested(keys.signer, proof);
     let storage = Keys::from_storage_key(&keys.storage_key);
@@ -211,12 +212,15 @@ pub async fn open_phone(
 
 /// The meeting check a build without `dev` uses, or why it can't open.
 #[cfg(not(feature = "dev"))]
-fn release_check(own: &KeyCheck) -> Result<Option<firl_meet::Attestation>, HostError> {
+fn release_check(
+    own: &KeyCheck,
+    clock: Clock,
+) -> Result<Option<firl_meet::Attestation>, HostError> {
     match own {
         Ok(v) => {
             let policy = Policy::google().for_app(v.app.clone());
             Ok(Some(firl_meet::Attestation::with(move |key, proof| {
-                firl_attest::verify(&policy, key, proof).is_ok()
+                firl_attest::verify(&policy, key, proof, (clock)()).is_ok()
             })))
         }
         Err(why) => Err(HostError(format!(
@@ -227,7 +231,10 @@ fn release_check(own: &KeyCheck) -> Result<Option<firl_meet::Attestation>, HostE
 
 /// Dev builds: any key opens, and meetings go without attestation.
 #[cfg(feature = "dev")]
-fn release_check(_own: &KeyCheck) -> Result<Option<firl_meet::Attestation>, HostError> {
+fn release_check(
+    _own: &KeyCheck,
+    _clock: Clock,
+) -> Result<Option<firl_meet::Attestation>, HostError> {
     Ok(None)
 }
 

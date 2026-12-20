@@ -9,7 +9,8 @@
 //! certificate chain. [`verify`] checks, offline:
 //! 1. each certificate is signed by the next, names chained, and the last
 //!    one's key is a trusted root ([`Anchors`]: Google's two hardware
-//!    attestation roots by default; others can be added);
+//!    attestation roots by default; others can be added), and every CA
+//!    certificate (all but the leaf) is valid at the time handed in;
 //! 2. no serial number in the chain is on the [`Policy::revoked`] list;
 //! 3. only the first (leaf) certificate holds an attestation extension, so
 //!    a hardware key that signs a fake certificate below itself is refused;
@@ -23,9 +24,9 @@
 //! 6. the app that made it is the policy's ([`Policy::app`]): the same
 //!    package and signing certificates as this phone's own app.
 //!
-//! Sans-IO: no network, clock or randomness. Certificate dates aren't
-//! checked (Android writes unreliable ones); revocation is the list the
-//! caller hands in.
+//! Sans-IO: no network, clock or randomness. The time is handed in. The
+//! leaf's dates aren't checked (Android writes unreliable ones; revocation
+//! is the check for a leaf that should no longer count).
 //!
 //! The checks run behind [`Verifier`], so another kind of proof (Apple App
 //! Attest, ADR 0038) or other roots fit without changing the meeting.
@@ -211,6 +212,9 @@ pub enum Refusal {
     UnknownRoot,
     /// A certificate in the chain was revoked.
     Revoked,
+    /// A CA certificate (not the leaf) is expired or not yet valid, or its
+    /// dates can't be read.
+    Expired,
     /// The attestation is about another key.
     OtherKey,
     /// The leaf has no attestation, or a certificate above it has one.
@@ -243,6 +247,7 @@ impl Refusal {
             Refusal::BrokenChain => "the certificate chain is broken",
             Refusal::UnknownRoot => "the chain doesn't end in a trusted root",
             Refusal::Revoked => "a certificate in the chain was revoked",
+            Refusal::Expired => "a certificate above the leaf is expired or not yet valid",
             Refusal::OtherKey => "the attestation is about another key",
             Refusal::NoAttestation => {
                 "the certificate holds no attestation (or holds it in the wrong place)"
@@ -275,8 +280,14 @@ const BOOT_VERIFIED: u64 = 0;
 const BOOT_SELF_SIGNED: u64 = 1;
 
 /// Does `proof` show that `key` lives in secure hardware, as `policy`
-/// asks? See the crate docs for every check.
-pub fn verify(policy: &Policy, key: &PublicKey, proof: &[u8]) -> Result<Verified, Refusal> {
+/// asks, at the time `now` (Unix seconds, from the caller's clock)? See
+/// the crate docs for every check.
+pub fn verify(
+    policy: &Policy,
+    key: &PublicKey,
+    proof: &[u8],
+    now: u64,
+) -> Result<Verified, Refusal> {
     let ders = decode_android(proof)?;
     let certs = ders
         .iter()
@@ -292,6 +303,15 @@ pub fn verify(policy: &Policy, key: &PublicKey, proof: &[u8]) -> Result<Verified
     }
     let top = certs.last().ok_or(Refusal::Malformed)?;
     let root = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
+    // 1b. Dates: every CA certificate must be valid now. The leaf's aren't
+    //     checked (see the crate docs).
+    let now = i64::try_from(now).unwrap_or(i64::MAX);
+    for ca in &certs[1..] {
+        let (not_before, not_after) = ca.validity.ok_or(Refusal::Malformed)?;
+        if now < not_before || now > not_after {
+            return Err(Refusal::Expired);
+        }
+    }
     // 2. Revocation.
     if certs
         .iter()
@@ -371,8 +391,9 @@ pub fn verify(policy: &Policy, key: &PublicKey, proof: &[u8]) -> Result<Verified
 /// Checks a proof that a key lives in secure hardware. The meeting asks
 /// one of these; [`AndroidKeyAttestation`] is today's only kind.
 pub trait Verifier: Send + Sync {
-    /// Does `proof` show that `key` lives in secure hardware?
-    fn verify(&self, key: &PublicKey, proof: &[u8]) -> Result<Verified, Refusal>;
+    /// Does `proof` show that `key` lives in secure hardware, at `now`
+    /// (Unix seconds)?
+    fn verify(&self, key: &PublicKey, proof: &[u8], now: u64) -> Result<Verified, Refusal>;
 }
 
 /// [`Verifier`] for Android Key Attestation chains, under a [`Policy`].
@@ -380,8 +401,8 @@ pub trait Verifier: Send + Sync {
 pub struct AndroidKeyAttestation(pub Policy);
 
 impl Verifier for AndroidKeyAttestation {
-    fn verify(&self, key: &PublicKey, proof: &[u8]) -> Result<Verified, Refusal> {
-        verify(&self.0, key, proof)
+    fn verify(&self, key: &PublicKey, proof: &[u8], now: u64) -> Result<Verified, Refusal> {
+        verify(&self.0, key, proof, now)
     }
 }
 
