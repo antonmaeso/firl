@@ -24,6 +24,7 @@ pub mod driver;
 #[cfg(feature = "host")]
 pub mod host;
 mod identity;
+pub mod mailbox;
 #[cfg(feature = "dev")]
 pub mod meet;
 pub mod meeting;

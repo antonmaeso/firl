@@ -2945,10 +2945,30 @@ fn a_friend_holds_mail_for_another_friend_until_they_pick_it_up() {
     let Some(Packet::MailboxKept { held_until, sig }) = kept else {
         panic!("a kept deposit should be answered with a receipt");
     };
-    let msg = firl_mailbox::receipt_message(&blob, held_until);
-    firl_crypto::verify(&sim.id(carol), &msg, &sig).expect("the receipt verifies");
-    let other = firl_mailbox::receipt_message(&blob, held_until + 1);
-    assert!(firl_crypto::verify(&sim.id(carol), &other, &sig).is_err());
+    let holder = sim.id(carol);
+    assert!(firl_node::mailbox::receipt_is_valid(
+        &holder, &blob, held_until, &sig
+    ));
+    assert!(!firl_node::mailbox::receipt_is_valid(
+        &holder,
+        &blob,
+        held_until + 1,
+        &sig
+    ));
+    assert!(!firl_node::mailbox::receipt_is_valid(
+        &sim.id(alice),
+        &blob,
+        held_until,
+        &sig
+    ));
+    let mut other_blob = blob.clone();
+    other_blob[0] ^= 1;
+    assert!(!firl_node::mailbox::receipt_is_valid(
+        &holder,
+        &other_blob,
+        held_until,
+        &sig
+    ));
 
     // Bob picks it up from Carol, and nobody else can.
     let Some(Packet::MailboxBlobs(blobs)) =
