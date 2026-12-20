@@ -60,7 +60,13 @@ import kotlinx.coroutines.Dispatchers
 /** What the touch part of the Meet screen says: a title, an explanation and, when it listens, a chip. */
 internal data class TouchWords(val title: String, val explain: String, val chip: String? = null)
 
-/** The words for [touch], over Bluetooth ([byBluetooth], ADR 0068) or NFC. */
+/** After a refused meeting, on either phone: the person goes on when they want to. */
+internal val PAUSED = TouchWords(
+    "Meeting stopped",
+    "Nothing was kept. To meet, both tap Start touch and hold the phones together.",
+)
+
+/** The words for [touch], over Bluetooth ([byBluetooth], ADR 0068) or NFC (dev builds). */
 internal fun touchWords(touch: TouchState, byBluetooth: Boolean): TouchWords = when (touch) {
     TouchState.READY -> if (byBluetooth) {
         TouchWords(
@@ -79,7 +85,7 @@ internal fun touchWords(touch: TouchState, byBluetooth: Boolean): TouchWords = w
         TouchWords("Allow Bluetooth", "firl needs Bluetooth to meet here. Allow it when Android asks, then tap Start touch.")
     // Only in release builds: dev builds show the codes instead.
     TouchState.MISSING -> if (byBluetooth) {
-        TouchWords("This phone has no NFC or Bluetooth", "Meeting needs two phones that can touch: firl can't meet people on this one.")
+        TouchWords("This phone has no Bluetooth", "firl uses Bluetooth to meet people: it can't meet anyone on this phone.")
     } else {
         TouchWords("This phone has no NFC", "Meeting needs two phones that can touch: firl can't meet people on this one.")
     }
@@ -97,12 +103,17 @@ internal fun touchWords(touch: TouchState, byBluetooth: Boolean): TouchWords = w
  */
 internal fun carrierChip(touch: TouchState, byBluetooth: Boolean): String? = touchWords(touch, byBluetooth).chip
 
-/** Touch phones and confirm. Codes (QR or pasted) are one tap away, or shown when there is no NFC. */
+/** Touch phones and confirm. Codes (QR or pasted) are one tap away, or shown when there is no Bluetooth; dev builds only. */
 @Composable
 fun MeetScreen(model: MeetViewModel, scanner: QrScanner, phoneTouch: PhoneTouch, onDone: () -> Unit) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
-    val touch = phoneTouch.rememberTouch(ui.touchAttempt, model::codeForTouch, model::touched, model::touchFailed)
+    // Paused: not called, so nothing listens or advertises (ADR 0068 point 14).
+    val touch = if (ui.paused) {
+        TouchState.READY
+    } else {
+        phoneTouch.rememberTouch(ui.touchAttempt, model::codeForTouch, model::touched, model::touchFailed)
+    }
     var codes by rememberSaveable { mutableStateOf(false) }
     val buzz = LocalHapticFeedback.current
     LaunchedEffect(ui.confirm, ui.met) {
@@ -143,11 +154,11 @@ internal fun Touch(
     ui.step,
     content = {
         TouchPicture(Modifier.fillMaxWidth().height(210.dp))
-        val words = touchWords(touch, byBluetooth)
+        val words = if (ui.paused) PAUSED else touchWords(touch, byBluetooth)
         Title(words.title)
         Explain(words.explain)
         if (onSwitch != null) {
-            ToggleChip(carrierChip(touch, byBluetooth), FirlIcons.Touch, "Bluetooth", byBluetooth, onSwitch)
+            ToggleChip(words.chip, FirlIcons.Touch, "Bluetooth", byBluetooth, onSwitch)
         } else {
             words.chip?.let { StatusChip(it, FirlIcons.Touch) }
         }
@@ -161,7 +172,7 @@ internal fun Touch(
                 "both phones then show the same emoji, and nothing is saved until you both confirm.",
             FirlIcons.Online,
         )
-        // NFC already listens while this screen is shown: this starts it again
+        // It already listens while this screen is shown: this starts it again
         // by hand, e.g. when a touch did nothing.
         if (touch == TouchState.READY || touch == TouchState.NEEDS_PERMISSION) WideButton("Start touch", onStart, icon = FirlIcons.Touch)
         WideOutlinedButton("Done", onDone)

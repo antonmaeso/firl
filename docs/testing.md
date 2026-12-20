@@ -157,11 +157,11 @@ only, never in CI and not for every change:**
 | Before merging a change to meeting, chat, sync or the FFI | `phone-tests.py` (start, meet, chat) | 3 minutes |
 | Before a release, and after a consensus or storage change | `phone-tests.py --all` (with recovery through the public DHT) | 15 minutes |
 | Looking into one thing | `phone-tests.py --only <names>` | |
-| Before merging a change to meeting over Bluetooth (ADR 0068) | `phone-tests.py --bluetooth`, phones **back to back** | 5 minutes |
+| Before merging a change to meeting over Bluetooth (ADR 0068) | `phone-tests.py --bluetooth` | 5 minutes |
 
 `--only contact_info` (also in `--all`, last): each phone gives a name in You ("Ana E2E", "Ben E2E") and a photo (a solid green JPEG the test pushes to the phone's Pictures and picks in Android's picker); they meet again, and each must say "Met <the other's name>", list it under People and show the green photo there (counted in a screenshot: avatars aren't in the accessibility tree). The People screenshots are kept and their folder printed, to look at.
 
-`--bluetooth` meets over Bluetooth (T20: the same 4 emoji, Confirm on both), says "Not them" (T23), checks a phone that left Meet isn't found (T26) and that the screen follows Bluetooth off and on (T24). A phone with NFC is switched with its chip. Outside these scenarios the tests switch Bluetooth off (and put it back at the end), so two phones without NFC side by side don't meet over Bluetooth while the code scenarios show codes. On Android 9 and 10 adb can't switch Bluetooth itself, so the tests press Allow in Android's dialog; Android 9 to 11 also need Location on.
+**Lay the phones back to back for every run:** they meet over Bluetooth (T20: the same 4 emoji, Confirm on both), also when they meet again. Meeting by code (dev only) is tested in the core (`a_bad_code_is_nobodys`, `a_stale_meeting_code_is_refused`), not on phones; only the third person of `strangers` (B10), a terminal client without Bluetooth, uses one. `--bluetooth` also says "Not them" (T23), checks a phone that left Meet isn't found (T26) and that the screen follows Bluetooth off and on (T24). A phone with NFC is switched with its chip. Between meetings the tests switch Bluetooth off (and put it back at the end), so phones lying together don't meet by accident. On Android 9 and 10 adb can't switch Bluetooth itself, so the tests press Allow in Android's dialog; Android 9 to 11 also need Location on.
 
 Everything else relies on the tests above, which run in seconds. One of the
 phones may be an emulator (`docs/running.md` §5).

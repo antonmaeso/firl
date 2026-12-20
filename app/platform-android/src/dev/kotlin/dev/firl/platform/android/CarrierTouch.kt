@@ -10,10 +10,10 @@ import dev.firl.platform.TouchProblem
 import dev.firl.platform.TouchState
 
 /**
- * The touch this phone uses: NFC when the phone has it (ADR 0037), else
- * Bluetooth held close (ADR 0068). On a phone with both the person may
- * choose Bluetooth ([Settings.meetByBluetooth]). A phone is never listening
- * on both at once.
+ * The touch of dev builds: Bluetooth held close (ADR 0068), or NFC (ADR
+ * 0037) on a phone that has it if the person switches to it
+ * ([Settings.meetByBluetooth]). Never both at once. Release builds use
+ * [BleTouch] itself: no NFC there (ADR 0068 point 13).
  */
 class CarrierTouch(
     context: Context,
@@ -47,9 +47,6 @@ class CarrierTouch(
             nfc.rememberTouch(attempt, mine, onTheirs, onProblem)
         }
 }
-
-/** A phone with NFC too meets over Bluetooth until the person switches to NFC (the user's choice, 2026-12-18, ADR 0068 point 12). */
-internal const val MEET_BY_BLUETOOTH_FIRST = true
 
 /**
  * Whether a phone meets over Bluetooth: always without NFC (BleTouch then

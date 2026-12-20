@@ -35,6 +35,9 @@ internal const val TAG_BYTES = 4
 /** What a frame adds to the payload: version, tag, 2-byte length. */
 internal const val FRAME_HEAD = 1 + TAG_BYTES + 2
 
+/** Far more than a meeting code; a limit on what a stranger can make us keep. */
+internal const val MAX_BYTES = 4096
+
 /** At most a frame this big is kept from a stranger (the payload limit is the NFC one). */
 internal const val MAX_FRAME = FRAME_HEAD + MAX_BYTES
 

@@ -24,7 +24,6 @@ import dev.firl.platform.AppFolder
 import dev.firl.platform.KeyUnlock
 import dev.firl.platform.Notifier
 import dev.firl.domain.DebugEvent
-import dev.firl.platform.PhoneTouch
 import dev.firl.platform.TouchLog
 import dev.firl.platform.PhotoPicker
 import dev.firl.platform.Settings
@@ -33,24 +32,20 @@ import dev.firl.platform.android.AndroidTextSharer
 import dev.firl.platform.android.AndroidNotifier
 import dev.firl.platform.android.AndroidPhotoPicker
 import dev.firl.platform.android.FilesFolder
-import dev.firl.platform.android.CarrierTouch
 import dev.firl.platform.android.PrefsSettings
 import dev.firl.platform.android.UnlockState
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
-/** What every variant shares. The variant adds its [dev.firl.domain.PhoneOpener]. */
+/** The Bluetooth meeting's steps in the debug log: fixed names and numbers only (ADR 0081). */
+internal fun touchLog(log: DebugLog) =
+    TouchLog { step, number -> log.note(DebugEvent.BLUETOOTH, count = number, detail = step) }
+
+/** What every variant shares. The variant adds its [dev.firl.domain.PhoneOpener], touch and QR scanner. */
 val appModule = module {
     single<Settings> { PrefsSettings(androidContext()) }
     single<AppFolder> { FilesFolder(androidContext()) }
-    // NFC where the phone has it, else Bluetooth held close (ADR 0068); the
-    // person may choose Bluetooth on a phone with both (kept in Settings).
-    // Its Bluetooth steps go to the debug log: fixed names and numbers only (ADR 0081).
-    single<PhoneTouch> {
-        val log = get<DebugLog>()
-        CarrierTouch(androidContext(), get(), TouchLog { step, number -> log.note(DebugEvent.BLUETOOTH, count = number, detail = step) })
-    }
     single<PhotoPicker> { AndroidPhotoPicker() }
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.

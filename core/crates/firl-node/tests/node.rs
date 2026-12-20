@@ -42,6 +42,9 @@ struct World {
     stuck: BTreeSet<[u8; 32]>,
     /// How long every request takes, on this clock.
     slow: Option<(Arc<AtomicU64>, u64)>,
+    /// The next requests that time out: a connection kept to an app that
+    /// was killed since.
+    stale: usize,
 }
 
 /// An in-memory network shared by every phone.
@@ -65,6 +68,9 @@ impl Transport for Net {
             let mut w = self.world.lock().unwrap();
             if w.offline.contains(&to.endpoint) || w.offline.contains(&self.me) {
                 w.refused += 1;
+                None
+            } else if w.stale > 0 {
+                w.stale -= 1;
                 None
             } else {
                 w.reached.push(to.endpoint);
@@ -1952,6 +1958,35 @@ fn not_them_ends_the_meeting_on_both_phones() {
     // A new touch works again.
     sim.touch_and_confirm(0, 1);
     assert_eq!(sim.d(0).contacts().len(), 1);
+}
+
+/// 🔒 "Not them" reaches the other phone also when the first try goes to a
+/// connection that died with its app (phone run 2026-12-20: the other
+/// phone offered Confirm until time ran out).
+#[test]
+fn not_them_is_sent_again_after_a_dead_connection() {
+    let sim = Sim::new(2);
+    sim.touch(0, 1);
+    sim.net.world.lock().unwrap().stale = 1;
+    block_on(sim.d(0).cancel_meeting());
+    assert_eq!(
+        sim.d(1).node().meeting(sim.now()).unwrap().state,
+        MeetingState::Cancelled
+    );
+}
+
+/// Out of reach for good: "Not them" ends here all the same, and gives up.
+#[test]
+fn not_them_gives_up_on_a_phone_out_of_reach() {
+    let sim = Sim::new(2);
+    sim.touch(0, 1);
+    sim.net.world.lock().unwrap().offline.insert([2; 32]);
+    block_on(sim.d(0).cancel_meeting());
+    assert_eq!(
+        sim.d(0).node().meeting(sim.now()).unwrap().state,
+        MeetingState::Cancelled
+    );
+    assert!(block_on(sim.d(0).confirm_meeting()).is_err());
 }
 
 /// 🔒 A touch more than a minute old starts nothing.

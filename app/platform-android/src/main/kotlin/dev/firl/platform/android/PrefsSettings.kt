@@ -59,3 +59,6 @@ class PrefsSettings(context: Context) : Settings {
             prefs.edit().putString("appearance", value.name).apply()
         }
 }
+
+/** A phone with NFC too meets over Bluetooth until the person switches to NFC (the user's choice, 2026-12-18, ADR 0068 point 12). */
+internal const val MEET_BY_BLUETOOTH_FIRST = true

@@ -2,12 +2,12 @@ package dev.firl.platform
 
 import androidx.compose.runtime.Composable
 
-/** Swaps a few hundred bytes with a phone held against this one (NFC, ADR 0037; or Bluetooth, [NearbyTouch]). */
+/** Swaps a few hundred bytes with a phone held against this one (Bluetooth, [NearbyTouch]; or NFC, ADR 0037, in dev builds). */
 interface PhoneTouch {
-    /** Whether the touch goes over Bluetooth (no NFC here, or chosen), so the screen can say so (ADR 0068). */
+    /** Whether the touch goes over Bluetooth (always in release builds), so the screen can say so (ADR 0068). */
     val byBluetooth: Boolean get() = false
 
-    /** Whether the person can choose between NFC and Bluetooth: the phone has both (ADR 0068 point 2). */
+    /** Whether the person can choose between NFC and Bluetooth: a dev build on a phone with both (ADR 0068 point 13). */
     val canChoose: Boolean get() = false
 
     /**
@@ -37,11 +37,13 @@ interface PhoneTouch {
 }
 
 /**
- * The same swap over Bluetooth LE, with phones held together (ADR 0068): for
- * phones without NFC, and later iPhones. Only phones that are close are
+ * The same swap over Bluetooth LE, with phones held together (ADR 0068): on
+ * every phone, and later iPhones. Only phones that are close are
  * met, but Bluetooth can't prove who is at the other end: the emoji can.
  */
-interface NearbyTouch : PhoneTouch
+interface NearbyTouch : PhoneTouch {
+    override val byBluetooth: Boolean get() = true
+}
 
 /** Can this phone be touched now? */
 enum class TouchState {

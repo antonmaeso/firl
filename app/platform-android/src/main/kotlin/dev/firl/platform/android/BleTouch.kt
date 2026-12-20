@@ -52,7 +52,7 @@ import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * [NearbyTouch] over Bluetooth LE, for phones without NFC (ADR 0068). While
+ * [NearbyTouch] over Bluetooth LE: how phones meet (ADR 0068). While
  * the calling screen is shown, each phone advertises a random tag and scans
  * for others; the phone with the smaller tag dials the one close to it and
  * they swap their touch payloads in chunks. Nothing is kept on the radio.

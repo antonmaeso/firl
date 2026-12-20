@@ -13,8 +13,9 @@ class TouchWordsTest {
         assertEquals("Hold the phones together", touchWords(TouchState.READY, byBluetooth = true).title)
         assertEquals("Bluetooth is on", touchWords(TouchState.READY, byBluetooth = true).chip)
         assertEquals("Allow Bluetooth", touchWords(TouchState.NEEDS_PERMISSION, byBluetooth = true).title)
+        assertEquals("This phone has no Bluetooth", touchWords(TouchState.MISSING, byBluetooth = true).title)
         for (state in TouchState.entries) {
-            assertEquals(false, "NFC is" in touchWords(state, byBluetooth = true).title, "$state over Bluetooth")
+            assertEquals(false, "NFC" in touchWords(state, byBluetooth = true).run { title + explain }, "$state over Bluetooth")
         }
     }
 

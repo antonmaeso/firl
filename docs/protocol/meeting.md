@@ -9,7 +9,7 @@ same bytes, `wire-format.md`). Hashes are BLAKE3 over a domain label then
 fixed-length parts (`firl_crypto::hash`).
 
 ## The touch
-What each phone gives the other over NFC (ADR 0037), at most 512 bytes
+What each phone gives the other over Bluetooth (ADR 0068; NFC, ADR 0037, in dev builds), at most 512 bytes
 (about 100 in practice):
 
 | Field | Type | Meaning |

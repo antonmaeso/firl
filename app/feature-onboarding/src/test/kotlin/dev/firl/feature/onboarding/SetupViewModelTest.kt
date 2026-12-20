@@ -11,6 +11,7 @@ import dev.firl.platform.Settings
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -64,6 +65,41 @@ class SetupViewModelTest {
         assertEquals(listOf<String?>(PUBLIC), relays)
         assertEquals(null, settings.relayUrl, "not a choice of theirs")
     }
+
+    /** The opening screen never shows the relay when there is one to use, not even for a moment. */
+    @Test
+    fun startingNeverShowsTheRelay() {
+        val opened = CompletableDeferred<Messenger>()
+        val slow = object : PhoneOpener {
+            override val defaultRelay = PUBLIC
+            override suspend fun open(relayUrl: String?) = opened.await()
+        }
+        val model = SetupViewModel(PhoneSession(slow), MemorySettings())
+        assertTrue(model.ui.value.starting, "from the first frame")
+        assertFalse(model.ui.value.asksRelay)
+        opened.complete(FakeMessenger())
+        assertTrue(model.ui.value.ready)
+        assertTrue(model.ui.value.starting, "until the next screen shows")
+    }
+
+    /** A failure offers to try again; the relay is asked only if the person wants to change it. */
+    @Test
+    fun aFailedStartAsksForTheRelayOnlyOnRequest() {
+        val failing = object : PhoneOpener {
+            override val defaultRelay = PUBLIC
+            override suspend fun open(relayUrl: String?): Messenger = throw FirlProblem(FirlProblem.Kind.CANNOT_START, "no network")
+        }
+        val model = SetupViewModel(PhoneSession(failing), MemorySettings())
+        assertFalse(model.ui.value.starting)
+        assertNotNull(model.ui.value.problem)
+        assertFalse(model.ui.value.asksRelay)
+        model.changeRelay()
+        assertTrue(model.ui.value.asksRelay)
+    }
+
+    @Test
+    fun aBuildWithoutARelayAsks() =
+        assertTrue(SetupViewModel(PhoneSession { FakeMessenger() }, MemorySettings()).ui.value.asksRelay)
 
     @Test
     fun aChosenRelayGoesBeforeTheBuildsOwn() {

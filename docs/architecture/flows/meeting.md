@@ -1,7 +1,7 @@
 # Flow: meeting in person
 
 **Status:** implemented (roadmap 2.3, ADR 0045): touch, handshake over the network, emoji, confirm; the key attestation check since roadmap 3.1 (ADR 0060). Names and photos later.
-**Modules:** `:feature-meet`, `:platform-android` (NFC touch, Keystore signer), `:domain`, `firl-ffi`, `firl-node` (meeting, driver), `firl-meet` (handshake, emoji), `firl-attest` (attestation check), `firl-net-iroh` (Transport), `firl-engine` (Olm sessions), `firl-protocol` (MetCert), `firl-ports` (Store, Transport).
+**Modules:** `:feature-meet`, `:platform-android` (Bluetooth touch, Keystore signer), `:domain`, `firl-ffi`, `firl-node` (meeting, driver), `firl-meet` (handshake, emoji), `firl-attest` (attestation check), `firl-net-iroh` (Transport), `firl-engine` (Olm sessions), `firl-protocol` (MetCert), `firl-ports` (Store, Transport).
 
 ```mermaid
 sequenceDiagram
@@ -9,7 +9,7 @@ sequenceDiagram
     participant CA as Alice core (firl-node + firl-meet)
     participant CB as Bob core
     participant UB as Bob app
-    Note over UA,UB: both open Meet someone and touch phones (NFC)
+    Note over UA,UB: both open Meet someone and hold the phones together (Bluetooth)
     UA->>CA: touchOffer()
     UB->>CB: touchOffer()
     Note over UA,UB: the touch swaps the two touches (commitment, endpoint, time)
@@ -36,9 +36,9 @@ sequenceDiagram
 ```
 
 ## Steps
-1. While **Meet someone** is open, `:platform-android` (`CarrierTouch`: NFC
-   (`NfcTouch`) where the phone has it, else Bluetooth held close (`BleTouch`,
-   ADR 0068), or Bluetooth if the person switched to it; both are the port `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
+1. While **Meet someone** is open, `:platform-android` (`BleTouch`:
+   Bluetooth held close, ADR 0068; in dev builds `CarrierTouch`, which can be
+   switched to NFC, `NfcTouch`; all are the port `PhoneTouch`) asks `:feature-meet` for this phone's touch at each touch
    (`Messenger.touchOffer` → `Node::touch_offer`: fresh one-time keys; refused
    while emoji are being compared) and hands over the other's.
 2. `Messenger.touched` → `Driver::touched` → `Node::touched`: the phone with
@@ -73,7 +73,7 @@ Expired or reused touch · a key that isn't the committed one (ground key) ·
 tampered handshake · wrong card (another endpoint, mixed identities, bad
 signature; in release no attestation or one that fails: software key,
 unlocked bootloader, another app, unknown root) · different emoji → **Not them**
-(`cancelMeeting`, the other phone is told) · nobody confirms within 5
+(`cancelMeeting`, the other phone is told, tried 3 times; then both wait for **Start touch**, ADR 0068 point 14) · nobody confirms within 5
 minutes · signing cancelled or the key locked (Confirm again after unlocking). Each ends the meeting with a reason
 (`MeetingFailed`) and stores nothing; people touch again.
 

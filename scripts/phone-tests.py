@@ -5,15 +5,16 @@
     python3 scripts/phone-tests.py --all    # everything, before a release
     python3 scripts/phone-tests.py --relay http://192.168.1.50:3340
     python3 scripts/phone-tests.py --only chat restart
-    python3 scripts/phone-tests.py --bluetooth   # meeting over Bluetooth, phones back to back
+    python3 scripts/phone-tests.py --bluetooth   # more about meeting over Bluetooth
     python3 scripts/phone-tests.py --only contact_info   # names and photos reach the other phone
     python3 scripts/phone-tests.py --restore
 
+Lay the two phones back to back for the whole run: they meet over Bluetooth.
 Run by hand at key moments (docs/testing.md), never in CI: it needs two phones connected with adb (with
 three, the two that aren't the main test phone, scripts/main-phone.sh), the dev
 build on both, and a relay they can reach (by default the one the first phone
 already uses). The computer must be a Mac with Xcode's command line tools,
-which read the QR codes in screenshots. It taps and types like a person and reads the screen; nothing
+which read screenshots. It taps and types like a person and reads the screen; nothing
 is faked. Where a third person is needed, it's the `firl` terminal client on
 this computer.
 
@@ -47,7 +48,6 @@ EMOJI_NAMES = set(re.findall(r'\("[^"]+", "([^"]+)"\)',
                              (HERE.parent / "core/crates/firl-meet/src/emoji.rs").read_text(encoding="utf-8")))
 DUMP = "/data/local/tmp/firl-phone-tests.xml"
 CODE = re.compile(r"^[0-9a-f]{100,}$")
-CODE_LASTS = 120  # seconds; firl_node::meet::QR_LIFETIME_SECS
 
 # The terminal client's driver is shared with the two-computer tests.
 _spec = importlib.util.spec_from_file_location("two_computers", HERE / "two-computers.py")
@@ -148,9 +148,8 @@ class Phone:
         sdk = int(self.sh("getprop ro.build.version.sdk") or 0)
         for perm in (BLE_PERMISSIONS if sdk >= 31 else ["ACCESS_FINE_LOCATION"]):
             self.sh(f"pm grant {APP} android.permission.{perm}", check=False)
-        # Off outside the Bluetooth scenarios: two phones without NFC that lie
-        # side by side would otherwise meet over Bluetooth while the code
-        # scenarios show their codes (the Meet screen listens throughout).
+        # On only while a test meets (`meet_over_bluetooth`): the phones lie
+        # back to back, and the Meet screen listens whenever it's shown.
         self.bluetooth(False)
 
     def put_back(self):
@@ -264,8 +263,14 @@ class Phone:
         self.tap("You")
         self.tap("Give your name: each person you meet gets it")
         self.see("^Kept on this phone only")
+        save = self.button("Save")  # first: typing leaves the screen unreadable (see `nodes`)
         self.type(name)
-        self.tap("Save")
+        self.tap_box(save)
+        # Android 9's reader loses the window once the dialog closes: come back to the screen.
+        time.sleep(1)
+        self.sh("input keyevent KEYCODE_BACK")
+        self.to_chats()
+        self.tap("You")
         self.see("^Each person you meet gets your name and photo$")
         self.see(f"^{re.escape(name)}$")
 
@@ -280,14 +285,52 @@ class Phone:
             time.sleep(1)
             nodes = self.all_nodes()
             pick = (next((b for t, d, b in nodes if file_name in t or file_name in d), None)
-                    or next((b for t, d, b in nodes if re.match(r"^(Photo|Image)\b", d)), None))
+                    or next((b for t, d, b in nodes if self.just_taken(d)), None))
             if pick:
                 self.tap_box(pick)
+                time.sleep(1)
+                # Newer pickers only select it: Done hands it over.
+                done = next((b for t, d, b in self.all_nodes() if t == "Done"), None)
+                if done:
+                    self.tap_box(done)
                 break
         else:
-            self.sh("input keyevent KEYCODE_BACK")
+            self.close_picker()
             raise Failed(f"{self.name}: couldn't pick the test photo in Android's picker")
-        self.see("^Change photo$", 30, scroll=True)
+        try:
+            self.see("^Change photo$", 30, scroll=True)
+        except Failed:
+            self.close_picker()
+            raise
+
+    def close_picker(self):
+        """So it doesn't cover firl in the next test, nor show the owner's
+        photos in the screenshot of a failure."""
+        for _ in range(4):
+            if APP in self.sh("dumpsys window | grep mCurrentFocus", check=False):
+                return
+            self.sh("input keyevent KEYCODE_BACK")
+            time.sleep(1)
+        self.sh("input keyevent KEYCODE_HOME")
+
+    def just_taken(self, label):
+        """Whether the photo picker's label ("Photo taken on 20 Dec 2026 14:21")
+        is of the last 3 minutes by the phone's clock: the test photo, never
+        one of the owner's. No match in another format, and the test fails."""
+        if not re.match(r"^(Photo|Image)\b", label):
+            return False
+        now = int(self.sh("date +%s"))
+        for ago in range(0, 4):
+            day, hour24, hour12, iso = self.sh(
+                f"date -d @{now - 60 * ago} '+%d %b %Y|%H:%M|%I:%M %p|%Y-%m-%d'").strip().split("|")
+            day, hour12 = day.lstrip("0"), hour12.lstrip("0").lower()
+            said = re.sub(r"\s+", " ", label).lower()
+            if re.search(rf"\b0?{day.lower()},? (at )?(0?{hour12}|{hour24})(:\d\d)?$", said):
+                return True
+            # "2026-12-20 14:43:27", on Android 9.
+            if re.search(rf" {iso} {hour24}(:\d\d)?$", said):
+                return True
+        return False
 
     def green_share(self):
         """How much of the screen is the test photo's green, from a screenshot."""
@@ -462,8 +505,9 @@ class Phone:
         self.tap("I wrote them down", scroll=True)
         for i in (1, 2, 3):
             n = int(self.see(rf"which is word (\d+)\? \({i} of 3\)$")[1])
+            check = self.button("Check")  # first: typing leaves the screen unreadable (see `nodes`)
             self.type(words[n])
-            self.tap("Check")
+            self.tap_box(check)
         self.see("^Recovery is set up$")
         self.tap("Done")
         return [words[i] for i in range(1, 25)]
@@ -628,7 +672,67 @@ def both(f, *phones):
 class Run:
     def __init__(self, a, b, relay, folder):
         self.a, self.b, self.relay, self.folder = a, b, relay, folder
-        self.old_code = None  # one A showed, and when: it expires while other tests run
+
+
+# ---------- Bluetooth meeting (ADR 0068) ----------
+# The two phones must lie back to back (within 10 cm) for the whole
+# run: this is how they meet in every test. A phone with NFC is switched to
+# Bluetooth on its Meet screen. Meeting by code (dev builds) is covered by
+# the core's own tests (firl-node, firl-ffi), not here.
+
+ASKED = r"^Is this (.+)\?$"
+TOO_FAR = "^Hold the phones closer together"
+
+
+def bluetooth_on(r, *phones):
+    phones = phones or (r.a, r.b)
+    for p in phones:
+        if not p.can_scan_bluetooth():
+            raise Skipped(f"{p.name}: switch Location on (Android 9 to 11 need it to find phones over Bluetooth)")
+    both(lambda p: p.bluetooth(True), *phones)
+
+
+def touched_over_bluetooth(r, timeout=60):
+    """Both phones on Meet, held together: both ask "Is this …?". Returns
+    (A's answer, B's answer, seconds)."""
+    bluetooth_on(r)
+    begun = time.time()
+    # Held together, they may meet before the screen is even read: no wait
+    # for "Hold the phones together" (2026-12-18 run).
+    both(lambda p: p.open_touch(), r.a, r.b)
+
+    def asked(p):
+        hint = []
+
+        def found(nodes):
+            texts = [n[0] for n in nodes]
+            hint[:] = [t for t in texts if re.search(TOO_FAR, t)]
+            return next((m[1] for t in texts if (m := re.search(ASKED, t))), None)
+        # The hint comes and goes as readings change (a hand in between, a
+        # phone just put down): only still being too far at the end fails.
+        try:
+            return p.look(found, "“Is this …?” over Bluetooth", timeout)
+        except Failed as e:
+            raise Failed(f"{e}; lay the phones back to back" if hint else str(e)) from None
+
+    who = both(asked, r.a, r.b)
+    return who[0], who[1], time.time() - begun
+
+
+def meet_over_bluetooth(r):
+    """They meet: the same 4 emoji, Confirm on both. Returns (who A met, who B met, a note)."""
+    try:
+        b_is, a_is, took = touched_over_bluetooth(r)
+        emoji_a, emoji_b = both(lambda p: p.emoji(), r.a, r.b)
+        expect(len(emoji_a) == 4, f"{r.a.name} shows {emoji_a}, not 4 emoji")
+        expect(emoji_a == emoji_b, f"different emoji: {r.a.name} {emoji_a}, {r.b.name} {emoji_b}")
+        r.a.tap("Confirm")
+        r.b.tap("Confirm")
+        both(lambda x: x[0].result(f"^Met {re.escape(x[1])}$", 60), (r.a, b_is), (r.b, a_is))
+        both(lambda p: p.tap("Done", scroll=True), r.a, r.b)
+    finally:
+        both(lambda p: p.bluetooth(False), r.a, r.b)
+    return b_is, a_is, f"both asked after {took:.0f} s; emoji {' '.join(emoji_a)}"
 
 
 # Scenarios: one function each, run in this order. The docstring is the name;
@@ -639,28 +743,12 @@ def start(r):
     both(lambda p: p.start(r.relay), r.a, r.b)
 
 
-def bad_codes(r):
-    """🔒 a wrong code is refused (B4)"""
-    def wrong():
-        r.b.open_codes()
-        r.b.type_code("00" * 60)
-        r.b.use_code()
-        r.b.result("^Meeting failed: not a meeting code")
-    both(lambda f: f(), lambda: setattr(r, "old_code", (r.a.code(), time.time())), wrong)
-    both(lambda p: p.contacts(0), r.a, r.b)
-
-
 def meet(r):
-    """the phones meet by pasted codes (B3)"""
-    code_a, code_b = both(lambda p: p.code(), r.a, r.b)
-    both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
-    r.b.use_code()
-    r.b.result("^Now let them take your code$")
-    r.a.use_code()
-    r.b.contact = r.a.result(r"^Met (contact-\w+)$")[1]
-    r.a.contact = r.b.result(r"^Met (contact-\w+)$")[1]
+    """the phones meet over Bluetooth held together: same 4 emoji, Confirm on both (T20)"""
+    r.b.contact, r.a.contact, note = meet_over_bluetooth(r)
     expect(r.a.contact != r.b.contact, "both phones have the same key")
     both(lambda p: p.contacts(1), r.a, r.b)
+    return note
 
 
 def chat(r):
@@ -760,20 +848,6 @@ def strangers(r):
         carol.close()
 
 
-def old_code(r):
-    """🔒 a code older than 2 minutes is refused (B4)"""
-    if not r.old_code:  # shown by bad_codes, long ago by now
-        r.old_code = r.a.code(), time.time()
-    code, shown = r.old_code
-    before = r.b.contact_count()
-    r.b.open_codes()
-    r.b.type_code(code)
-    time.sleep(max(0, shown + CODE_LASTS + 10 - time.time()))
-    r.b.use_code()
-    r.b.result("^Meeting failed: code expired")
-    r.b.contacts(before)
-
-
 def remove(r):
     """🔒 a removed contact is gone on both phones, until they meet again (B14, B16)"""
     had = [p.contact_count() for p in (r.a, r.b)]
@@ -794,12 +868,7 @@ def remove(r):
     r.b.see(rf"^You are me · {had[1] - 1} contacts$", 60)
     heard = time.time() - begun
     expect(any(t.startswith("e2e") for t in r.b.texts()), "the other phone lost the chat")
-    code_a, code_b = both(lambda p: p.code(), r.a, r.b)
-    both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
-    r.b.use_code()
-    r.b.result("^Now let them take your code$")
-    r.a.use_code()
-    both(lambda p: p.result(r"^Met (contact-\w+)$"), r.a, r.b)
+    meet_over_bluetooth(r)
     for p, n in ((r.a, had[0]), (r.b, had[1])):
         p.contacts(n)
     return f"the other phone heard after {heard:.0f} s"
@@ -809,12 +878,7 @@ def recovery(r):
     """🔒 a phone restored from its 24 words is found by its friend and chats again (O3, O6)"""
     words = r.a.set_up_words()
     # B learns A's recovery key at a meeting: they meet again.
-    code_a, code_b = both(lambda p: p.code(), r.a, r.b)
-    both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
-    r.b.use_code()
-    r.b.result("^Now let them take your code$")
-    r.a.use_code()
-    both(lambda p: p.result(r"^Met (contact-\w+)$"), r.a, r.b)
+    meet_over_bluetooth(r)
     had = r.b.contact_count()
     # A loses the phone: firl starts again from nothing on it (the tests'
     # own data; the owner's is set aside).
@@ -839,21 +903,7 @@ def recovery(r):
     return f"found through the directory after {found:.0f} s"
 
 
-# ---------- Bluetooth meeting (ADR 0068) ----------
-# The two phones must lie back to back (within 10 cm) for these. A
-# phone with NFC is switched to Bluetooth on its Meet screen.
-
-ASKED = r"^Is this (contact-\w+)\?$"
-TOO_FAR = "^Hold the phones closer together"
-
-
-def bluetooth_on(r, *phones):
-    phones = phones or (r.a, r.b)
-    for p in phones:
-        if not p.can_scan_bluetooth():
-            raise Skipped(f"{p.name}: switch Location on (Android 9 to 11 need it to find phones over Bluetooth)")
-    both(lambda p: p.bluetooth(True), *phones)
-
+# ---------- more of the Bluetooth meeting ----------
 
 def bluetooth_off_and_on(r):
     """the Meet screen says when Bluetooth is off, and listens again when it's on (T24)"""
@@ -875,57 +925,21 @@ def bluetooth_off_and_on(r):
         p.to_chats()
 
 
-def touched_over_bluetooth(r, timeout=60):
-    """Both phones on Meet, held together: both ask "Is this …?". Returns
-    (A's answer, B's answer, seconds)."""
-    bluetooth_on(r)
-    begun = time.time()
-    # Held together, they may meet before the screen is even read: no wait
-    # for "Hold the phones together" (2026-12-18 run).
-    both(lambda p: p.open_touch(), r.a, r.b)
-
-    def asked(p):
-        def found(nodes):
-            texts = [n[0] for n in nodes]
-            if any(re.search(TOO_FAR, t) for t in texts):
-                raise Failed(f"{p.name}: “Hold the phones closer together”: lay the phones back to back")
-            return next((m[1] for t in texts if (m := re.search(ASKED, t))), None)
-        return p.look(found, "“Is this …?” over Bluetooth (are the phones back to back?)", timeout)
-
-    who = both(asked, r.a, r.b)
-    return who[0], who[1], time.time() - begun
-
-
-def bluetooth_meet(r):
-    """the phones meet over Bluetooth held together: same 4 emoji, Confirm on both (T20)"""
-    had = [p.contact_count() for p in (r.a, r.b)]
-    try:
-        b_is, a_is, took = touched_over_bluetooth(r)
-        if r.b.contact:  # met before, by code: the same people
-            expect((b_is, a_is) == (r.b.contact, r.a.contact), f"asked about {b_is} and {a_is}")
-        emoji_a, emoji_b = both(lambda p: p.emoji(), r.a, r.b)
-        expect(len(emoji_a) == 4, f"{r.a.name} shows {emoji_a}, not 4 emoji")
-        expect(emoji_a == emoji_b, f"different emoji: {r.a.name} {emoji_a}, {r.b.name} {emoji_b}")
-        r.a.tap("Confirm")
-        r.b.tap("Confirm")
-        both(lambda p: p.result(r"^Met (contact-\w+)$", 60), r.a, r.b)
-        both(lambda p: p.tap("Done"), r.a, r.b)
-    finally:
-        both(lambda p: p.bluetooth(False), r.a, r.b)
-    r.b.contact, r.a.contact = b_is, a_is
-    for p, n in ((r.a, had[0]), (r.b, had[1])):
-        p.contacts(max(n, 1))  # 1 if this was the first meeting, else unchanged
-    return f"both asked after {took:.0f} s; emoji {' '.join(emoji_a)}"
-
-
 def bluetooth_not_them(r):
     """🔒 "Not them" on one phone ends a Bluetooth meeting on both; nothing is kept (T23)"""
     had = [p.contact_count() for p in (r.a, r.b)]
     try:
         touched_over_bluetooth(r)
-        r.b.tap("Not them")
+        r.b.tap("Not them", scroll=True)  # below the fold on a small screen
         r.a.see("said it isn't you, or the emoji differed. Nothing was kept.$", 60)
         expect(not r.a.see_now("^Met contact-"), f"{r.a.name} says met")
+        # Still lying together, with Bluetooth on: neither asks again until
+        # Start touch (ADR 0068 point 14). They met anew within 10 s before.
+        end = time.time() + 20
+        while time.time() < end:
+            for p in (r.a, r.b):
+                expect(not p.see_now(ASKED), f"{p.name} asks again by itself")
+        both(lambda p: p.see("^Meeting stopped$"), r.a, r.b)
     finally:
         both(lambda p: p.bluetooth(False), r.a, r.b)
     for p, n in ((r.a, had[0]), (r.b, had[1])):
@@ -997,13 +1011,8 @@ def contact_info(r):
             give(p)
         # They meet again: a phone that still calls the other by the name from
         # their key takes the name they send now (firl-node names.rs).
-        code_a, code_b = both(lambda p: p.code(), r.a, r.b)
-        both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
-        r.b.use_code()
-        r.b.result("^Now let them take your code$")
-        r.a.use_code()
-        r.a.result(f"^Met {names[r.b]}$", 60)
-        r.b.result(f"^Met {names[r.a]}$", 60)
+        met = meet_over_bluetooth(r)
+        expect(met[:2] == (names[r.b], names[r.a]), f"met {met[0]} and {met[1]}")
         r.a.contact, r.b.contact = names[r.a], names[r.b]
         kept = tempfile.mkdtemp(prefix="firl-contact-info-")
         shares = []
@@ -1025,9 +1034,9 @@ def contact_info(r):
             p.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{on_phone}", check=False)
 
 
-SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers, old_code, remove,
-             bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, bluetooth_meet, recovery, contact_info]
-BLUETOOTH_SCENARIOS = [bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, bluetooth_meet]
+SCENARIOS = [start, meet, chat, order, restart, offline, strangers, remove,
+             bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, recovery, contact_info]
+BLUETOOTH_SCENARIOS = [bluetooth_off_and_on, bluetooth_left, bluetooth_not_them]
 NEEDED = [start, meet, chat]  # the quick run; the others build on these
 
 
@@ -1111,7 +1120,7 @@ def main():
     which = ap.add_mutually_exclusive_group()
     which.add_argument("--all", action="store_true", help="everything, not just start, meet and chat")
     which.add_argument("--bluetooth", action="store_true",
-                       help="the Bluetooth meeting scenarios (ADR 0068), and the quick ones; lay the phones back to back")
+                       help="more about meeting over Bluetooth (ADR 0068), after the quick ones")
     which.add_argument("--only", nargs="+", choices=[s.__name__ for s in SCENARIOS], default=[],
                        help="these, and the quick ones they build on")
     ap.add_argument("--restore", action="store_true", help="only put back what an interrupted run set aside")

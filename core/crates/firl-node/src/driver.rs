@@ -66,6 +66,8 @@ const RETRY_ROUND_SECS: u64 = 30;
 const WAITING_CHAT_MIN_SECS: u64 = 15;
 /// …and at least this often while the app runs.
 const WAITING_CHAT_MAX_SECS: u64 = 120;
+/// How often "not them" is sent before giving up ([`Driver::cancel_meeting`]).
+const CANCEL_TRIES: usize = 3;
 /// Groups this phone doesn't share with a contact (a new invitation, or
 /// made up) that are retried because that contact poked about them: how
 /// many per contact, and for how long.
@@ -131,6 +133,8 @@ pub struct Driver<T: Transport> {
     sending: AtomicBool,
     /// When to try unsent messages again after an error.
     queue_backoff: Mutex<Backoff>,
+    /// When to try again to hand a contact this phone's recovery cert.
+    cert_backoff: Mutex<BTreeMap<PublicKey, Backoff>>,
     /// Asks the wake-up server to wake contacts out of reach (ADR 0046).
     waker: Mutex<Option<Arc<dyn WakeSender>>>,
     /// When each contact was last woken. Not saved.
@@ -227,6 +231,7 @@ impl<T: Transport> Driver<T> {
             retries: Mutex::new(retries),
             sending: AtomicBool::new(false),
             queue_backoff: Mutex::new(Backoff::default()),
+            cert_backoff: Mutex::new(BTreeMap::new()),
             waker: Mutex::new(None),
             woken: Mutex::new(BTreeMap::new()),
             directory: Mutex::new(None),
@@ -561,7 +566,8 @@ impl<T: Transport> Driver<T> {
     /// **apart from [`Driver::step`]**: a phone out of reach takes a whole
     /// timeout, which mustn't delay messages from the others. Contacts are
     /// tried side by side for the same reason.
-    /// Unsent messages are sent alongside ([`Driver::send_queued`]).
+    /// Unsent messages are sent alongside ([`Driver::send_queued`]), and
+    /// people met since get this phone's recovery cert.
     pub async fn retry(&self) {
         let now = self.now();
         let due: Vec<PublicKey> = lock(&self.retries)
@@ -576,6 +582,7 @@ impl<T: Transport> Driver<T> {
         if lock(&self.queue_backoff).due <= now {
             work.push(Box::pin(self.send_queued()));
         }
+        work.push(Box::pin(self.give_recovery_cert()));
         work.push(Box::pin(self.try_waiting_chats(false)));
         join_all(work).await;
     }
@@ -803,6 +810,7 @@ impl<T: Transport> Driver<T> {
         // What waited (for the network, or for an unlock: K134) goes first.
         *lock(&self.queue_backoff) = Backoff::default();
         self.send_queued().await;
+        lock(&self.cert_backoff).clear();
         self.give_recovery_cert().await;
         self.ask_vouches().await;
         let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
@@ -956,18 +964,27 @@ impl<T: Transport> Driver<T> {
         let now = self.now();
         let out = self.node().choose_recovery_friends(friends, words, now)?;
         self.flush(out).await;
+        lock(&self.cert_backoff).clear();
         self.give_recovery_cert().await;
         Ok(())
     }
 
     /// Hands this phone's latest recovery cert to the contacts that don't
-    /// have it yet, side by side.
+    /// have it yet, side by side: those whose turn it is, as each failure
+    /// doubles the wait.
     async fn give_recovery_cert(&self) {
         let (owed, cert) = {
             let node = self.node();
             (node.recovery_cert_owed(), node.recovery_cert().cloned())
         };
         let Some(cert) = cert else { return };
+        let now = self.now();
+        let owed: Vec<PublicKey> = {
+            let waits = lock(&self.cert_backoff);
+            owed.into_iter()
+                .filter(|p| waits.get(p).is_none_or(|b| b.due <= now))
+                .collect()
+        };
         let give = |peer: PublicKey| {
             let packet = Packet::Proofs(ProofSet {
                 recovery: vec![cert.clone()],
@@ -976,6 +993,11 @@ impl<T: Transport> Driver<T> {
             Box::pin(async move {
                 if matches!(self.ask(peer, packet).await, Some(Packet::Ack)) {
                     self.node().recovery_cert_given(peer);
+                    lock(&self.cert_backoff).remove(&peer);
+                } else {
+                    let now = self.now();
+                    let mut waits = lock(&self.cert_backoff);
+                    waits.entry(peer).or_default().failed(now);
                 }
             }) as BoxFuture<'_, ()>
         };
@@ -1123,10 +1145,18 @@ impl<T: Transport> Driver<T> {
     }
 
     /// The owner said it isn't them (or left): the other phone is told.
+    /// Tried again, as the first may go to a connection that died with
+    /// their app: the transport drops it when that fails. The same frame
+    /// each time, so it can only end the meeting it was made for, and a
+    /// copy that did arrive is refused as already read.
     pub async fn cancel_meeting(&self) {
         let cancel = self.node().cancel_meeting();
         if let Some((to, frame)) = cancel {
-            let _ = self.meeting_request(&to, frame).await;
+            for _ in 0..CANCEL_TRIES {
+                if self.meeting_request(&to, frame.clone()).await.is_ok() {
+                    break;
+                }
+            }
         }
     }
 

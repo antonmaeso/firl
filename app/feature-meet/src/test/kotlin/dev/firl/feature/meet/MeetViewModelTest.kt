@@ -1,6 +1,7 @@
 package dev.firl.feature.meet
 
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import dev.firl.domain.DebugLog
 import androidx.lifecycle.ViewModelProvider
@@ -235,6 +236,44 @@ class MeetViewModelTest {
         assertEquals(listOf("touched", "cancel"), phone.meetingCalls)
         phone.emit(Change.MeetingChanged) // its own cancel, reported back
         runCurrent()
+        assertEquals(null, model.ui.value.problem)
+    }
+
+    /** 🔒 ADR 0068 point 14: phones still held together don't ask again about someone just refused. */
+    @Test
+    fun afterNotThemItWaitsForStartTouch() = meetTest {
+        val phone = touchPhone()
+        val model = model(phone)
+        assertFalse(model.ui.value.paused, "listens as soon as the screen opens")
+        model.touched(theirs)
+        runCurrent()
+        model.notThem()
+        runCurrent()
+        assertTrue(model.ui.value.paused)
+        assertEquals(null, model.codeForTouch(), "gives nothing to a phone held close")
+        model.touched(theirs) // one that was still on its way
+        runCurrent()
+        assertEquals(listOf("touched", "cancel"), phone.meetingCalls)
+        model.startTouch()
+        assertFalse(model.ui.value.paused)
+        assertNotNull(model.codeForTouch())
+    }
+
+    /** 🔒 The same on the phone that was told no: its message stays until the person goes on. */
+    @Test
+    fun afterTheirNotThemItWaitsToo() = meetTest {
+        val phone = touchPhone()
+        val model = model(phone)
+        model.touched(theirs)
+        runCurrent()
+        phone.shown = phone.shown!!.copy(state = MeetingState.CANCELLED)
+        phone.emit(Change.MeetingChanged)
+        runCurrent()
+        assertTrue(model.ui.value.paused)
+        assertEquals(null, model.codeForTouch())
+        assertNotNull(model.ui.value.problem)
+        model.startTouch()
+        assertFalse(model.ui.value.paused)
         assertEquals(null, model.ui.value.problem)
     }
 

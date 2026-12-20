@@ -1,4 +1,4 @@
-# ADR 0068: Meeting over Bluetooth, up close, where there is no NFC (Android first)
+# ADR 0068: Meeting over Bluetooth, up close (Android first)
 
 - **Status:** proposed (asked for by the user on 2026-12-18: "a bluetooth pairing feature if nfc is not available. It must be secure and the phones must be in close proximity. Future proofed for iPhone and Android, developed for Android only")
 - **Date:** 2026-12-18
@@ -119,6 +119,25 @@ What Bluetooth gives and doesn't give:
    2026-12-18). A new attempt is Start touch, or the Meet screen itself after
    a meeting was cancelled, timed out or failed; and the Meet screen gives no
    touch while a meeting is compared or waits for the other's Confirm.
+13. **Bluetooth for everyone, NFC for developers only (2026-12-20, the
+   user's decision: "lets just use bluetooth, nfc can be available in dev
+   mode but bluetooth should work with every device"):** replaces points 2
+   and 8 and the NFC part of 12 in release builds, which meet over Bluetooth
+   on every phone and have no switch. They hold no NFC code, permission or card
+   service: these are in `:platform-android`'s `src/dev`, checked by
+   `scripts/check-release-apk.sh`. Dev builds start on Bluetooth and keep
+   the chip that switches to NFC. The phone e2e tests meet over Bluetooth;
+   meeting by code (dev only) is tested in the core. A phone without
+   Bluetooth LE can't meet in a release build. This gives up what NFC added,
+   that someone in the middle had to touch both phones: the emoji are now
+   always the check (see Security).
+14. **After a refusal, wait (2026-12-20, the user's decision):** after **Not
+   them**, or when the other phone cancelled, the Meet screen of both phones stops
+   listening ("Meeting stopped") until the person taps **Start touch**. Replaces
+   point 12's new attempt by itself in those cases: phones still held
+   together asked again within 10 s, with new emoji, and hid the message
+   (phone run 2026-12-20). Time running out or a failed handshake still
+   starts a new attempt by itself.
 
 ## Security
 - **Someone in the middle over Bluetooth** has to be within range of both,
@@ -170,8 +189,7 @@ What Bluetooth gives and doesn't give:
 ## Affected modules, flows and docs
 - Modules: `:platform-api` (`NearbyTouch`, `PhoneTouch.byBluetooth`,
   `TouchState.NEEDS_PERMISSION`, `TouchProblem.TOO_FAR`, `CROWDED`),
-  `:platform-android` (`CarrierTouch` picks NFC when the phone has it, else
-  `BleTouch`; the pure parts in `BleSwap.kt`), `:feature-meet` (Bluetooth
+  `:platform-android` (`BleTouch`; `CarrierTouch`, dev only, adds NFC; the pure parts in `BleSwap.kt`), `:feature-meet` (Bluetooth
   wording on the Meet screen), `:app` (Koin, manifest permissions).
 - Flows: `docs/architecture/flows/meeting.md`.
 - Protocol docs: `docs/protocol/meeting.md` (the Bluetooth carrier).

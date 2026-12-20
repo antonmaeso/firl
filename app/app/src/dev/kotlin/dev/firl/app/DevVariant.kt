@@ -7,7 +7,9 @@ import dev.firl.domain.FirlMessenger
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
 import dev.firl.platform.AppFolder
+import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
+import dev.firl.platform.android.CarrierTouch
 import dev.firl.platform.android.KeyPolicy
 import dev.firl.platform.android.UnlockState
 import dev.firl.platform.android.hasScreenLock
@@ -110,4 +112,6 @@ private class NodeClock(private val node: FirlNode, context: Context) : DevClock
 val variantModule = module {
     single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get()) }
     single<QrScanner> { ZxingQrScanner() }
+    // Bluetooth, or NFC if the person switches to it: dev only (ADR 0068 point 13).
+    single<PhoneTouch> { CarrierTouch(androidContext(), get(), touchLog(get())) }
 }
