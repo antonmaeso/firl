@@ -39,7 +39,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 
 ## Depends on / used by
 - **Depends on:** nothing outside the standard library.
-- **Used by:** `firl-node` (planned, roadmap 5.9).
+- **Used by:** `firl-node` (the in-memory holder for `MailboxDeposit`, `MailboxFetch`, `MailboxAck`; roadmap 5.9).
 
 ## Invariants & security guarantees
 - Only sizes that are exactly a padding bucket are kept; anything else is refused (`only_padded_sizes_are_kept`).
@@ -60,4 +60,4 @@ in Settings, which keeps the old value.
 
 ## Related flows & ADRs
 - Flows: none yet (`flows/friend-mailbox.md` comes with roadmap 5.9).
-- ADRs: `docs/adr/0043-friend-relays.md` (proposed; section 8 and Q5).
+- ADRs: `docs/adr/0043-friend-relays.md` (section 8 and Q5; accepted in chat on 2026-12-20, file status not yet updated).

@@ -172,6 +172,49 @@ pub enum Packet {
     Ack,
     /// The other side won't answer this (not a contact, not a member).
     Refused,
+    /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves a
+    /// sealed blob for `slot`, a friend of the answerer. The blob is padded
+    /// and sealed to `slot`'s mailbox key; the answerer can't read it.
+    /// Answered `Ack` when kept, `Refused` when not.
+    MailboxDeposit {
+        /// Whose mail it is (a contact of the answerer).
+        slot: PublicKey,
+        /// The padded, sealed blob.
+        sealed: Vec<u8>,
+    },
+    /// `slot`'s own phone asks for the mail kept for it. Answered with
+    /// [`Packet::MailboxBlobs`], or `Refused` unless `slot` is the caller.
+    MailboxFetch {
+        /// The caller's own identity.
+        slot: PublicKey,
+    },
+    /// The answer to [`Packet::MailboxFetch`]: the blobs kept for the caller,
+    /// oldest first, each with the id the caller acknowledges it by.
+    MailboxBlobs(Vec<MailboxBlob>),
+    /// `slot`'s phone has taken these blobs; the answerer deletes them.
+    /// Answered `Ack`, or `Refused` unless `slot` is the caller.
+    MailboxAck {
+        /// The caller's own identity.
+        slot: PublicKey,
+        /// The ids of the blobs taken.
+        ids: Vec<u64>,
+    },
+}
+
+/// One blob a holder keeps for a friend (see [`Packet::MailboxBlobs`]).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxBlob {
+    /// The holder's id for it, given back in [`Packet::MailboxAck`].
+    pub id: u64,
+    /// The padded, sealed blob.
+    pub sealed: Vec<u8>,
+}
+
+// Sealed mail is never printed.
+impl std::fmt::Debug for MailboxBlob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MailboxBlob({}, {} bytes)", self.id, self.sealed.len())
+    }
 }
 
 // Sync payloads may hold group content: never printed.
@@ -192,6 +235,14 @@ impl std::fmt::Debug for Packet {
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
             Packet::Refused => f.write_str("Refused"),
+            Packet::MailboxDeposit { slot, sealed } => {
+                write!(f, "MailboxDeposit({slot:?}, {} bytes)", sealed.len())
+            }
+            Packet::MailboxFetch { slot } => write!(f, "MailboxFetch({slot:?})"),
+            Packet::MailboxBlobs(blobs) => write!(f, "MailboxBlobs({} blobs)", blobs.len()),
+            Packet::MailboxAck { slot, ids } => {
+                write!(f, "MailboxAck({slot:?}, {} ids)", ids.len())
+            }
         }
     }
 }

@@ -91,6 +91,9 @@ the QUIC-authenticated remote endpoint id.
 | `VouchAsk(RotationBody)` | `Ack` / `Refused` | v2: the new phone asks a chosen friend to sign; answered later with `Vouch` once the friend's owner confirmed |
 | `Vouch { body, sig }` | `Ack` / `Refused` | v2: a friend's signature over the rotation body |
 | `Vouched(KeyRotation)` | `Ack` / `Refused` | v2: the complete rotation, for the friend to publish |
+| `MailboxDeposit { slot, sealed }` | `Ack` / `Refused` | friend mailboxes (ADR 0043 §8): a sealed blob, padded to 1, 4 or 16 KiB, kept for `slot` (a contact of the answerer) until `slot` picks it up; refused unless the caller is a contact |
+| `MailboxFetch { slot }` | `MailboxBlobs(blobs)` / `Refused` | `slot`'s own phone picks up its mail: the blobs kept, oldest first, up to 512 KiB per answer |
+| `MailboxAck { slot, ids }` | `Ack` / `Refused` | `slot`'s phone has taken these blobs; the answerer deletes them |
 
 ### Wake-up tokens (ADR 0046; not consensus-critical)
 Only a phone and the wake-up server read these; no group depends on them.

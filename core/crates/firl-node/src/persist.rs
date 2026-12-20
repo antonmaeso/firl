@@ -581,6 +581,7 @@ pub(crate) fn load(
         made_chats: BTreeMap::new(),
         ack_owed: BTreeMap::new(),
         opened: Default::default(),
+        mail: firl_mailbox::Holder::new(firl_mailbox::Limits::default()),
         revision: 0,
         held_ahead: BTreeMap::new(),
         push,

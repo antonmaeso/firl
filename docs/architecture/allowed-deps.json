@@ -112,7 +112,8 @@
         "firl-net-iroh",
         "firl-meet",
         "firl-wake",
-        "firl-attest"
+        "firl-attest",
+        "firl-mailbox"
       ]
     },
     "firl-ffi": {

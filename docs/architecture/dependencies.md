@@ -12,7 +12,7 @@
 | `firl-mailbox` | no | — | — |
 | `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |
 | `firl-net-iroh` | no | firl-ports | futures-lite, iroh, mainline, tokio |
-| `firl-node` | no | firl-attest, firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, serde, tokio |
+| `firl-node` | no | firl-attest, firl-crypto, firl-engine, firl-mailbox, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
@@ -58,6 +58,7 @@ graph TD
     firl_node --> firl_attest
     firl_node --> firl_crypto
     firl_node --> firl_engine
+    firl_node --> firl_mailbox
     firl_node --> firl_meet
     firl_node --> firl_net_iroh
     firl_node --> firl_ports

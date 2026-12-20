@@ -2922,3 +2922,109 @@ fn a_contact_away_gets_the_cert_later() {
         .contact_recovery_at(sim.id(0), sim.now())
         .is_some());
 }
+
+// Friend mailboxes (ADR 0043 §8): Carol holds mail for her friends Alice and Bob.
+
+#[test]
+fn a_friend_holds_mail_for_another_friend_until_they_pick_it_up() {
+    let sim = Sim::new(3);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol) = (0, 1, 2);
+    let blob = vec![5u8; 1024];
+    let kept = sim.hand_over(
+        alice,
+        carol,
+        Packet::MailboxDeposit {
+            slot: sim.id(bob),
+            sealed: blob.clone(),
+        },
+    );
+    assert!(matches!(kept, Some(Packet::Ack)));
+
+    // Bob picks it up from Carol, and nobody else can.
+    let Some(Packet::MailboxBlobs(blobs)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("Bob's pick-up should be answered with the mail");
+    };
+    assert_eq!(blobs.len(), 1);
+    assert_eq!(blobs[0].sealed, blob);
+    assert!(matches!(
+        sim.hand_over(alice, carol, Packet::MailboxFetch { slot: sim.id(bob) }),
+        Some(Packet::Refused)
+    ));
+
+    // Until Bob acknowledges it, it stays; after that, it's gone.
+    let ids = vec![blobs[0].id];
+    assert!(matches!(
+        sim.hand_over(
+            bob,
+            carol,
+            Packet::MailboxAck {
+                slot: sim.id(bob),
+                ids
+            }
+        ),
+        Some(Packet::Ack)
+    ));
+    let Some(Packet::MailboxBlobs(left)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("pick-up should be answered");
+    };
+    assert!(left.is_empty());
+}
+
+#[test]
+fn a_holder_refuses_strangers_unknown_slots_and_unpadded_mail() {
+    let sim = Sim::new(4);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol, dan) = (0, 1, 2, 3);
+    // Dan never met Carol: nothing from him is kept.
+    let from_dan = sim.hand_over(
+        dan,
+        carol,
+        Packet::MailboxDeposit {
+            slot: sim.id(bob),
+            sealed: vec![1; 1024],
+        },
+    );
+    // Carol answers strangers with nothing, or a refusal.
+    assert!(matches!(from_dan, None | Some(Packet::Refused)));
+    let kept_for_bob = sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) });
+    assert!(matches!(kept_for_bob, Some(Packet::MailboxBlobs(b)) if b.is_empty()));
+    // Alice's mail for Dan, who isn't Carol's friend, is refused.
+    let for_dan = sim.hand_over(
+        alice,
+        carol,
+        Packet::MailboxDeposit {
+            slot: sim.id(dan),
+            sealed: vec![1; 1024],
+        },
+    );
+    assert!(matches!(for_dan, Some(Packet::Refused)));
+    // A blob that isn't a padded size is refused.
+    let unpadded = sim.hand_over(
+        alice,
+        carol,
+        Packet::MailboxDeposit {
+            slot: sim.id(bob),
+            sealed: vec![1; 1500],
+        },
+    );
+    assert!(matches!(unpadded, Some(Packet::Refused)));
+    // Photo-sized mail is refused too (text only, 16 KiB by default).
+    let photo = sim.hand_over(
+        alice,
+        carol,
+        Packet::MailboxDeposit {
+            slot: sim.id(bob),
+            sealed: vec![1; 64 << 10],
+        },
+    );
+    assert!(matches!(photo, Some(Packet::Refused)));
+}

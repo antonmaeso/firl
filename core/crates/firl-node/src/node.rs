@@ -26,6 +26,10 @@ use firl_rules::Group;
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Most mail bytes one pick-up answer carries: half a packet's 1 MiB limit,
+/// leaving room for the rest of the frame.
+pub const MAILBOX_ANSWER_BYTES: usize = 512 << 10;
+
 /// After receiving a membership change, wait this long for a chat message
 /// to carry the acknowledgement before posting a `Seen` (K9).
 pub const ACK_DELAY_SECS: u64 = 60;
@@ -312,6 +316,9 @@ pub struct Node {
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
     /// Chat texts already decrypted (K39). Not saved.
     pub(crate) opened: crate::opened::Opened,
+    /// Mail this phone holds for friends (ADR 0043 §8). Not saved yet: a
+    /// restart drops it (K212).
+    pub(crate) mail: firl_mailbox::Holder<PublicKey, PublicKey>,
     /// Counts the changes saved since this phone opened (K39). Not saved.
     pub(crate) revision: u64,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
@@ -401,6 +408,7 @@ impl Node {
             made_chats: BTreeMap::new(),
             ack_owed: BTreeMap::new(),
             opened: Default::default(),
+            mail: firl_mailbox::Holder::new(firl_mailbox::Limits::default()),
             revision: 0,
             held_ahead: BTreeMap::new(),
             push: None,
@@ -781,9 +789,45 @@ impl Node {
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
+            // Friend mailboxes (ADR 0043 §8): this phone holds sealed mail
+            // for its friends, and each friend picks up only their own.
+            Packet::MailboxDeposit { slot, sealed }
+                if contact && self.contacts.contains_key(&slot) =>
+            {
+                match self.mail.deposit(now, slot, from, sealed) {
+                    Ok(_) => Packet::Ack,
+                    Err(_) => Packet::Refused,
+                }
+            }
+            Packet::MailboxFetch { slot } if contact && slot == from => {
+                Packet::MailboxBlobs(self.mail_for_pickup(now, &slot))
+            }
+            Packet::MailboxAck { slot, ids } if contact && slot == from => {
+                self.mail.ack(&slot, &ids);
+                Packet::Ack
+            }
             _ => Packet::Refused,
         };
         Ok((answer, out))
+    }
+
+    /// The mail kept for `slot`, oldest first, up to [`MAILBOX_ANSWER_BYTES`]
+    /// so the answer fits one packet. The rest waits for the next pick-up.
+    fn mail_for_pickup(
+        &mut self,
+        now: u64,
+        slot: &PublicKey,
+    ) -> Vec<firl_protocol::records::MailboxBlob> {
+        let mut total = 0;
+        let mut out = Vec::new();
+        for (id, sealed) in self.mail.fetch(now, slot) {
+            if total + sealed.len() > MAILBOX_ANSWER_BYTES {
+                break;
+            }
+            total += sealed.len();
+            out.push(firl_protocol::records::MailboxBlob { id, sealed });
+        }
+        out
     }
 
     /// The MetCerts between this phone and `members` (only those), this
