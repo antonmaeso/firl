@@ -9,8 +9,9 @@
 //! certificate chain. [`verify`] checks, offline:
 //! 1. each certificate is signed by the next, names chained, and the last
 //!    one's key is a trusted root ([`Anchors`]: Google's two hardware
-//!    attestation roots by default; others can be added), and every CA
-//!    certificate (all but the leaf) is valid at the time handed in;
+//!    attestation roots by default; others can be added), and every
+//!    certificate above the leaf is valid at the time handed in (the root's
+//!    dates from our own copy when we hold it);
 //! 2. no serial number in the chain is on the [`Policy::revoked`] list;
 //! 3. only the first (leaf) certificate holds an attestation extension, so
 //!    a hardware key that signs a fake certificate below itself is refused;
@@ -106,25 +107,28 @@ fn decode_android(proof: &[u8]) -> Result<Vec<&[u8]>, Refusal> {
     }
 }
 
-/// Root keys a chain may end in, each with a name to show.
+/// Root keys a chain may end in, each with a name to show and, when we
+/// hold the root's certificate, its validity (Unix seconds).
 #[derive(Clone, Debug)]
 pub struct Anchors {
-    keys: Vec<(String, Vec<u8>)>,
+    keys: Vec<Anchor>,
 }
+
+/// One trusted root: its name, its key (SPKI) and its validity, if known.
+type Anchor = (String, Vec<u8>, Option<(i64, i64)>);
 
 impl Anchors {
     /// Google's hardware attestation roots: every Google-certified Android
     /// phone (and GrapheneOS on Pixels) chains to one of them.
     pub fn google() -> Anchors {
-        let spki = |der: &[u8]| {
-            Cert::parse(der)
-                .map(|c| c.spki.to_vec())
-                .expect("the built-in root certificates parse (tested)")
+        let root = |name: &str, der: &[u8]| {
+            let c = Cert::parse(der).expect("the built-in root certificates parse (tested)");
+            (name.into(), c.spki.to_vec(), c.validity)
         };
         Anchors {
             keys: vec![
-                ("Google (RSA)".into(), spki(GOOGLE_RSA_ROOT)),
-                ("Google Key Attestation CA1".into(), spki(GOOGLE_EC_ROOT)),
+                root("Google (RSA)", GOOGLE_RSA_ROOT),
+                root("Google Key Attestation CA1", GOOGLE_EC_ROOT),
             ],
         }
     }
@@ -137,15 +141,16 @@ impl Anchors {
     /// Also trusts the root key `spki` (a DER SubjectPublicKeyInfo), shown
     /// as `name`: e.g. a phone maker that runs its own attestation root.
     pub fn with(mut self, name: &str, spki: Vec<u8>) -> Anchors {
-        self.keys.push((name.into(), spki));
+        self.keys.push((name.into(), spki, None));
         self
     }
 
-    fn find(&self, spki: &[u8]) -> Option<&str> {
+    /// The anchor's name and, when known, its validity.
+    fn find(&self, spki: &[u8]) -> Option<(&str, Option<(i64, i64)>)> {
         self.keys
             .iter()
-            .find(|(_, k)| k == spki)
-            .map(|(n, _)| n.as_str())
+            .find(|(_, k, _)| k == spki)
+            .map(|(n, _, v)| (n.as_str(), *v))
     }
 }
 
@@ -302,15 +307,26 @@ pub fn verify(
         }
     }
     let top = certs.last().ok_or(Refusal::Malformed)?;
-    let root = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
-    // 1b. Dates: every CA certificate must be valid now. The leaf's aren't
-    //     checked (see the crate docs).
+    let (root, root_valid) = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
+    // 1b. Dates. Every intermediate (between the leaf and the root) must be
+    //     valid now, by the dates the phone sent. The root is judged by our
+    //     own copy when we hold one (the phone's copy may be an old one that
+    //     has expired), otherwise by the phone's copy. The leaf's dates
+    //     aren't checked (see the crate docs).
     let now = i64::try_from(now).unwrap_or(i64::MAX);
-    for ca in &certs[1..] {
+    let intermediates = certs.get(1..certs.len().saturating_sub(1)).unwrap_or(&[]);
+    for ca in intermediates {
         let (not_before, not_after) = ca.validity.ok_or(Refusal::Malformed)?;
         if now < not_before || now > not_after {
             return Err(Refusal::Expired);
         }
+    }
+    let (not_before, not_after) = match root_valid {
+        Some(dates) => dates,
+        None => top.validity.ok_or(Refusal::Malformed)?,
+    };
+    if now < not_before || now > not_after {
+        return Err(Refusal::Expired);
     }
     // 2. Revocation.
     if certs

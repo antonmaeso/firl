@@ -463,6 +463,44 @@ fn an_expired_or_not_yet_valid_ca_is_refused() {
     }
 }
 
+/// 🔒 A phone may send an old copy of a root whose dates have run out. A
+/// root we hold a copy of is judged by our copy, so the old one passes
+/// (the root is trusted by its key, not by its phone-sent dates). When our
+/// copy is expired, the chain is refused.
+#[test]
+fn a_root_is_judged_by_our_own_copy_of_its_dates() {
+    let s = setup();
+    let spki_root = key_spki(&s.root);
+    let mut chain = s.chain(&Kd::default());
+    // The phone's copy of the root: expired in 2021.
+    chain[2] = cert_valid(
+        1,
+        "root",
+        "root",
+        &spki_root,
+        None,
+        &s.root,
+        ("200101000000Z", "210101000000Z"),
+    );
+    let proof = encode_android(&chain).unwrap();
+    let ours = |not_before: i64, not_after: i64| Anchors {
+        keys: vec![(
+            "test root".into(),
+            spki_root.clone(),
+            Some((not_before, not_after)),
+        )],
+    };
+    let mut policy = s.policy();
+    policy.anchors = ours(1_700_000_000, 2_000_000_000);
+    assert!(verify(&policy, &s.identity, &proof, NOW).is_ok());
+
+    policy.anchors = ours(1_500_000_000, 1_600_000_000);
+    assert_eq!(
+        verify(&policy, &s.identity, &proof, NOW),
+        Err(Refusal::Expired)
+    );
+}
+
 /// The CA's dates are inclusive: valid at both ends, refused a second
 /// outside them.
 #[test]

@@ -14,8 +14,9 @@ network, and also checks the phone's own key when it opens.
 - `encode_android`: the proof's bytes (format 1: kind, count, 2-byte length
   + DER per certificate, leaf first; at most 8 certificates, 16 KiB).
 - `verify(policy, key, proof)`: the chain (signatures, chained names,
-  trusted root by public key), every CA certificate valid at the time
-  given (the leaf's dates are not checked, ADR 0060), revocation list,
+  trusted root by public key), every certificate above the leaf valid at
+  the time given (the root by our own copy of its dates when we hold one;
+  the leaf's dates are not checked, ADR 0060), revocation list,
   extension only in the leaf,
   leaf key = identity key, attestation version ≥ 3, TEE or StrongBox for
   both levels, challenge `firl/identity/1`, generated (not imported) EC
@@ -70,7 +71,7 @@ None.
 
 ## Invariants & security guarantees
 - 🔒 A chain from an unknown root is refused (`a_chain_from_an_unknown_root_is_refused`); a tampered certificate or names that don't chain are refused (`a_broken_chain_is_refused`).
-- 🔒 A CA certificate that is expired or not yet valid is refused, and the dates are inclusive (`an_expired_or_not_yet_valid_ca_is_refused`, `a_ca_is_valid_exactly_between_its_dates`); a CA with unreadable dates is refused (`a_ca_with_unreadable_dates_is_refused`). The leaf's dates are not checked (`an_expired_leaf_is_not_checked_for_dates`).
+- 🔒 A CA certificate that is expired or not yet valid is refused, and the dates are inclusive (`an_expired_or_not_yet_valid_ca_is_refused`, `a_ca_is_valid_exactly_between_its_dates`); a CA with unreadable dates is refused (`a_ca_with_unreadable_dates_is_refused`). The leaf's dates are not checked (`an_expired_leaf_is_not_checked_for_dates`). A root is judged by our copy of its dates, so an old copy a phone sends does not refuse it (`a_root_is_judged_by_our_own_copy_of_its_dates`).
 - 🔒 A made-up certificate signed by a genuine hardware key is refused (`a_fake_leaf_signed_by_a_genuine_hardware_key_is_refused`).
 - 🔒 Someone else's proof with your key is refused (`a_proof_for_another_key_is_refused`); revoked certificates are refused (`a_revoked_certificate_is_refused`).
 - 🔒 Software keys, old attestation, another challenge, imported keys, non-P-256 or non-signing keys, keys without user authentication, unlocked bootloaders, unverified or unlisted OSes and other apps are refused (`what_the_hardware_says_must_be_right`); a listed OS key is accepted (`another_os_is_accepted_only_if_the_policy_lists_its_boot_key`).

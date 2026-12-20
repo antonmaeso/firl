@@ -62,11 +62,17 @@ Questions this ADR answers:
      re-signed (modified) app can't meet the genuine one. This field is
      written by Android's keystore, outside the TEE: it is as trustworthy as
      the verified OS above it.
-   - every CA certificate (all but the leaf) is valid at the time of the
-     check, from the caller's clock (amended 2026-12-20, review finding 1: an
-     expired intermediate passed before). The leaf's dates are not checked:
-     Android writes unreliable ones, and revocation is the check for a leaf
-     that should no longer count. A CA whose dates can't be read is refused.
+   - every certificate above the leaf is valid at the time of the check,
+     from the caller's clock (amended 2026-12-20, review finding 1: an
+     expired intermediate passed before). Intermediates are judged by the
+     dates the phone sends. The root is judged by our own copy of its dates
+     when we hold one: a phone may send an old copy whose dates have run
+     out (the Blackview BV9800Pro carries one that expired 2026-05-24), and
+     the root is trusted by its key anyway. Roots we hold no copy of are
+     judged by the phone's copy. The leaf's dates are not checked: Android
+     writes unreliable ones, and revocation is the check for a leaf that
+     should no longer count. A certificate whose dates can't be read is
+     refused.
    - Not checked: the leaf's dates (above) and the verified-boot hash (OS
      builds vary).
 3. **The challenge is fixed**: Android sets it only when a key is made and
