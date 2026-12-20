@@ -144,7 +144,7 @@ class FirlMessenger(
         MovePending(
             newPhone = m.newPhone.toDomain(),
             friends = m.friends.map { it.toDomain() },
-            takesEffectAt = m.takesEffectAt,
+            takesEffectAt = m.takesEffectAt.toLong(),
         )
     }
 
