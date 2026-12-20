@@ -35,7 +35,8 @@ keep dev-only parts out of a release library.
 - Good: the app needs no knowledge of keys, records or sync; the same Kotlin
   is tested on a computer, also through a real relay.
 - Bad / costs: changes are noticed by looking twice a second, and network
-  work runs every 2 s: fine for the prototype, not for battery life (K39).
+  work runs every 2 s: fine for the prototype, not for battery life (K39;
+  replaced by waking on change, ADR 0090).
 - Follow-up: review the whole API at 1.12 (done: K60–K63 came of it).
 
 ## Affected modules, flows and docs

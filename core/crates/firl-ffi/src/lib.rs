@@ -60,8 +60,13 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
-/// How often the background work runs.
-const TICK: Duration = Duration::from_secs(2);
+/// The least time between two rounds of the same background work, so
+/// something due again at once (a retry cut short) can't spin.
+const LEAST_GAP: Duration = Duration::from_secs(2);
+
+/// How long events wait after a change, so a sync storing many messages
+/// one by one is reported in one go.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// When the background work first looks in the directory, after starting.
 const DIRECTORY_FIRST: Duration = Duration::from_secs(10);
@@ -70,6 +75,21 @@ const DIRECTORY_FIRST: Duration = Duration::from_secs(10);
 /// every 6 hours, `firl_node::driver`); every [`DIRECTORY_FIRST`] while a
 /// recovered phone waits for the cards of friends who answered it.
 const DIRECTORY_EVERY: Duration = Duration::from_secs(60);
+
+/// Sleeps until `phone` changed after `seen`, or until `due` (unix
+/// seconds), whichever comes first. Without `due`, only a change wakes it.
+async fn until(phone: &Phone, seen: u64, due: Option<u64>) {
+    let changed = phone.changes().after(seen);
+    match due {
+        Some(due) => {
+            let wait = Duration::from_secs(due.saturating_sub(now()));
+            let _ = tokio::time::timeout(wait, changed).await;
+        }
+        None => {
+            changed.await;
+        }
+    }
+}
 
 /// This library's threads, started on first use. If the system can't start
 /// them, opening a phone fails with [`FirlError::CannotStart`] instead of a
@@ -1101,7 +1121,8 @@ impl FirlNode {
     /// phone's own not sent yet, in the order written.
     ///
     /// Query: reads the database, on the caller's thread (not the UI one).
-    /// Decrypts the whole chat (K39). Errors: `NotFound`, `Failed`.
+    /// Each message is decrypted once per start and then kept in memory
+    /// (K39, ADR 0090). Errors: `NotFound`, `Failed`.
     pub fn messages(&self, chat_id: String) -> Result<Vec<Message>, FirlError> {
         if self.is_waiting(&chat_id) {
             return Ok(Vec::new());
@@ -1540,11 +1561,17 @@ impl FirlNode {
         for task in background.drain(..) {
             task.abort();
         }
-        let (phone, watcher) = (self.phone.clone(), self.watcher.clone());
+        // Nothing runs on a timer (K39): each loop sleeps until the driver
+        // says something changed or a try comes due. The count is taken
+        // before each round, so a change during it or the gap isn't missed.
+        let stepping = self.phone.clone();
         background.push(self.runtime.spawn(async move {
             loop {
-                phone.step().await;
-                tokio::time::sleep(TICK).await;
+                let seen = stepping.changes().seen();
+                stepping.step().await;
+                tokio::time::sleep(LEAST_GAP).await;
+                let due = stepping.step_due();
+                until(&stepping, seen, due).await;
             }
         }));
         // Apart, so waiting for someone who is away doesn't delay messages.
@@ -1553,8 +1580,11 @@ impl FirlNode {
         let retrying = self.phone.clone();
         background.push(self.runtime.spawn(async move {
             loop {
+                let seen = retrying.changes().seen();
                 retrying.retry().await;
-                tokio::time::sleep(TICK).await;
+                tokio::time::sleep(LEAST_GAP).await;
+                let due = retrying.retry_due();
+                until(&retrying, seen, due).await;
             }
         }));
         // The directory (ADR 0047), apart too: a lookup can take a while.
@@ -1576,9 +1606,10 @@ impl FirlNode {
                 tokio::time::sleep(wait).await;
             }
         }));
-        let phone = self.phone.clone();
+        let (phone, watcher) = (self.phone.clone(), self.watcher.clone());
         background.push(self.runtime.spawn(async move {
             loop {
+                let seen = phone.changes().seen();
                 let events: Vec<Event> = {
                     let mut node = phone.node();
                     let mut w = watcher.lock().unwrap_or_else(|e| e.into_inner());
@@ -1594,7 +1625,9 @@ impl FirlNode {
                     let call = std::panic::AssertUnwindSafe(|| listener.on_event(e));
                     let _ = std::panic::catch_unwind(call);
                 }
-                tokio::time::sleep(TICK / 4).await;
+                // Asleep until the next change (K39), then a moment more.
+                phone.changes().after(seen).await;
+                tokio::time::sleep(SETTLE).await;
             }
         }));
     }
