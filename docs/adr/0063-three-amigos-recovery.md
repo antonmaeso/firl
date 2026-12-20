@@ -1,7 +1,8 @@
 # ADR 0063: Three Amigos recovery: friends vouch in person and publish the move; words optional
 
-- **Status:** proposed (waiting for the user's approval; nothing is built.
-  Number may change when parallel branches merge)
+- **Status:** accepted (approved by the user; built and merged in PR 96,
+  merged to main 2026-12-18). Part 7 (K153, the old phone's
+  cancel) is still to come.
 - **Date:** 2026-12-16
 - **Consensus-critical:** yes (part 6 changes which recovery cert counts in
   a group; the rest uses existing records)
