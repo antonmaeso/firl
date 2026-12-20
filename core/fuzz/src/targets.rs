@@ -488,9 +488,6 @@ pub fn store_load(data: &[u8]) {
     }
 }
 
-/// The time the attestation target checks at: 2026-12-20 00:00 UTC.
-const NOW: u64 = 1_797_724_800;
-
 /// A key attestation proof (ADR 0060): any bytes are read without panicking,
 /// under Google's roots; nothing made up is ever accepted.
 pub fn attestation(data: &[u8]) {
