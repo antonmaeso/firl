@@ -92,6 +92,20 @@ class BleSwapTest {
     }
 
     @Test
+    fun tenCentimetresPassesAndFurtherDoesNot() {
+        var now = 0L
+        val near = Nearby { now }
+        // Path losses measured on two phones, 2026-12-18.
+        near.heard(Advert(ann, -15), rssi = -15 - 48) // 10 cm
+        near.heard(Advert(ann, -15), rssi = -15 - 46)
+        assertTrue(near.isClose(ann), "10 cm meets")
+        now += NEAR_WINDOW_MS + 1
+        near.heard(Advert(ann, -15), rssi = -15 - 56) // further away
+        near.heard(Advert(ann, -15), rssi = -15 - 57)
+        assertFalse(near.isClose(ann), "further doesn't")
+    }
+
+    @Test
     fun aFarPhoneIsTooFar() {
         var now = 0L
         val near = Nearby { now }
@@ -139,5 +153,59 @@ class BleSwapTest {
         assertTrue(steps.end()) // finished
         assertFalse(steps.timeUp())
         assertFalse(steps.discoverNow(), "nothing more after the end")
+    }
+
+    /** Two phones hear each other a few dB apart: the dialled one must not refuse a dial the dialler found close. */
+    @Test
+    fun theDialledPhoneAllowsAFewDbMore() {
+        var now = 0L
+        val near = Nearby { now }
+        val justOver = MAX_PATH_LOSS + 3 // what the dialled phone measured
+        near.heard(Advert(ann, 0), rssi = -justOver)
+        near.heard(Advert(ann, 0), rssi = -justOver)
+        assertEquals(Closest.TooFar, near.closest(), "the dialler's own limit")
+        assertEquals(Closest.One(ann), near.closest(MAX_PATH_LOSS + ANSWER_MARGIN_DB), "the dialled phone's")
+        assertTrue(ANSWER_MARGIN_DB in 1..10, "a margin, not a second, looser rule")
+    }
+
+    @Test
+    fun theLoudestLossIsForTheDebugLog() {
+        var now = 0L
+        val near = Nearby { now }
+        assertNull(near.loudest())
+        near.heard(Advert(ann, -15), rssi = -33)
+        assertNull(near.loudest(), "one reading isn't a measurement")
+        near.heard(Advert(ann, -15), rssi = -35)
+        near.heard(Advert(bob, -15), rssi = -70)
+        near.heard(Advert(bob, -15), rssi = -70)
+        assertEquals(19, near.loudest()) // ann: median of 18 and 20
+        now += NEAR_WINDOW_MS + 1
+        assertNull(near.loudest(), "old readings are forgotten")
+    }
+
+    @Test
+    fun aFailedDialWaitsBeforeTheNextButNotLong() {
+        assertTrue(RETRY_AFTER_MS in 500..3_000, "long enough for Android to drop the link, short enough to feel instant")
+        assertTrue(DIAL_LIMIT_MS > MTU_WAIT_MS + RETRY_AFTER_MS)
+    }
+
+    /** The crash seen on Android 9 (2026-12-18): Bluetooth switched off, then stopScan threw while closing. */
+    @Test
+    fun closingAfterBluetoothWentOffDoesNotCrash() {
+        var after = false
+        quietly { throw IllegalStateException("BT Adapter is not turned ON") }
+        quietly { after = true }
+        assertTrue(after, "the next step still runs")
+        assertIs<IllegalArgumentException>(runCatching { quietly { throw IllegalArgumentException() } }.exceptionOrNull())
+    }
+
+    /** Phone run 2026-12-18: phones held together swapped twice, and compared two different meetings. */
+    @Test
+    fun anAttemptSwapsOnce() {
+        val swap = OneSwap()
+        assertFalse(swap.done)
+        assertTrue(swap.take())
+        assertTrue(swap.done)
+        assertFalse(swap.take(), "a second swap in the same attempt is refused")
     }
 }

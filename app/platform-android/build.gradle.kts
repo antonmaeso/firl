@@ -23,7 +23,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.runtime)
     implementation(libs.activity.compose)
-    implementation(libs.zxing.embedded)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit5)
     testRuntimeOnly(libs.junit5.launcher)

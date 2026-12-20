@@ -30,9 +30,10 @@ interface Settings {
     var welcomed: Boolean
 
     /**
-     * On a phone with NFC: meet over Bluetooth instead (ADR 0068 point 2),
-     * as the person chose on the Meet screen. Kept across restarts; Compose
-     * sees changes. Ignored on a phone without NFC, which always uses Bluetooth.
+     * On a phone with NFC: meet over Bluetooth (the default, ADR 0068 point
+     * 12) or NFC, as the person chose on the Meet screen. Kept across
+     * restarts; Compose sees changes. Ignored on a phone without NFC, which
+     * always uses Bluetooth. This default is for fakes; the app's is true.
      */
     var meetByBluetooth: Boolean
         get() = false

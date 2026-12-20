@@ -1,5 +1,8 @@
 package dev.firl.feature.meet
 
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import dev.firl.domain.DebugLog
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -33,9 +36,9 @@ class MeetViewModelTest {
     private val store = ViewModelStore()
 
     /** Its code refresh never ends by itself: [meetTest] clears it. */
-    private fun model(phone: FakeMessenger): MeetViewModel = ViewModelProvider.create(
+    private fun model(phone: FakeMessenger, debug: DebugLog? = null): MeetViewModel = ViewModelProvider.create(
         store,
-        viewModelFactory { initializer { MeetViewModel(phone, main.dispatcher) } },
+        viewModelFactory { initializer { MeetViewModel(phone, main.dispatcher, debug = debug) } },
     )[MeetViewModel::class]
 
     /** Clears the models before `runTest` waits for the scheduler to go idle. */
@@ -173,6 +176,10 @@ class MeetViewModelTest {
         runCurrent()
         assertEquals(listOf("touched", "confirm"), phone.meetingCalls)
         assertEquals(ana, model.ui.value.waitingFor)
+        assertEquals(null, model.codeForTouch(), "🔒 nor while waiting for their Confirm")
+        model.touched(theirs)
+        runCurrent()
+        assertEquals(listOf("touched", "confirm"), phone.meetingCalls, "🔒 a second touch starts no second meeting")
         phone.shown = phone.shown!!.copy(state = MeetingState.MET)
         phone.emit(Change.MeetingChanged)
         phone.emit(Change.ContactAdded(ana))
@@ -216,8 +223,10 @@ class MeetViewModelTest {
         val model = model(phone)
         model.touched(theirs)
         runCurrent()
+        val attempt = model.ui.value.touchAttempt
         model.notThem()
         runCurrent()
+        assertEquals(attempt + 1, model.ui.value.touchAttempt, "a fresh attempt: Bluetooth swaps once per attempt")
         assertEquals(null, model.ui.value.confirm)
         assertEquals(null, model.ui.value.meeting)
         assertEquals(MeetStep.TOUCH, model.ui.value.step)
@@ -304,6 +313,21 @@ class MeetViewModelTest {
         advanceTimeBy(MeetViewModel.TICK_MS + 1)
         assertEquals(MeetStep.TOUCH, model.ui.value.step)
         assertEquals("Time ran out: touch again", model.ui.value.problem)
+        assertEquals(1, model.ui.value.touchAttempt, "a fresh attempt, so Bluetooth can swap again")
+    }
+
+    /** A failed handshake goes to the debug log (its kind, never its reason) and starts a fresh attempt. */
+    @Test
+    fun aFailedTouchIsNotedAndTriedAgain() = meetTest {
+        val phone = touchPhone().apply { refuse = FirlProblem(FirlProblem.Kind.MEETING_FAILED, "zebrafish42") }
+        val debug = DebugLog(null)
+        val model = model(phone, debug)
+        model.touched(theirs)
+        runCurrent()
+        val out = debug.export()
+        assertTrue("TOUCH_FAILED MEETING_FAILED" in out, out)
+        assertFalse("zebrafish42" in out, out)
+        assertEquals(1, model.ui.value.touchAttempt)
     }
 
     @Test

@@ -42,14 +42,14 @@ What Bluetooth gives and doesn't give:
    going to the background, stops advertising, scanning and the GATT server.
 3. **Close only.** Each phone advertises at the lowest transmit power and
    puts that power in its advert, and only meets a phone whose signal lost
-   at most **42 dB** on the way (the median of its readings in the last 3
-   seconds, at least 2 of them), which is about 30 cm between most phones.
+   at most **50 dB** (changed from 42 dB on 2026-12-18, see point 11) on the way (the median of its readings in the last 3
+   seconds, at least 2 of them), which is about 10 cm on the phones measured.
    Both phones check this, about each other: the one that dials checks
    before dialling; the one dialled refuses a phone whose advert it hasn't
    seen that close. If two firl phones are that close, neither meets
    ("More than one phone is close"); if the only one is farther, the screen
-   says to hold the phones together. The 42 dB is a starting value, to be
-   tuned on real phones (manual cases T20–T22).
+   says to hold the phones together. The value was measured on two phones
+   (point 11); other makers are checked with T20–T22.
 4. **Emoji carry the security, so they can't be skipped.** Over Bluetooth
    the screen says so before the emoji appear ("compare all four") and the
    emoji are shown exactly as after a touch, on both phones, before
@@ -92,7 +92,33 @@ What Bluetooth gives and doesn't give:
    1.5 s (an Android 9 phone never gave one on a link that already had it,
    and dialled no more after that); an earlier connection is closed before
    the next one. When phones are heard but none is close, or more than one
-   is, the screen says so (point 3), once each time that changes.
+   is, the screen says so (point 3), once each time that changes. Leaving
+   the screen stops the advert with the callback that started it (a new
+   callback stopped nothing, so adverts outlived the screen and piled up),
+   and the screen follows Bluetooth being switched off and on.
+10. **Every time (added 2026-12-18, at the user's request):** the dialled
+   phone hands the dialler's touch to the meeting only after the dialler
+   has read its own whole, so a swap that breaks half way leaves both as
+   they were; the dialler waits 1 s after a failed dial before the next
+   (Android needs the old link gone); the dialled phone accepts 6 dB more
+   loss than the dialler (they hear each other a few dB apart; the dialler
+   keeps the strict limit). Each step goes to the debug log (ADR 0081) with
+   the loudest phone's path loss every 2 s, to tune the limit on phones.
+11. **10 cm at most (2026-12-18, the user's decision):** measured on an
+   SM-A055F and a BV9800Pro, back to back loses 14–20 dB and 10 cm apart
+   45–48 dB; 42 dB refused phones 10 cm apart. The limit is now 50 dB, so
+   phones meet up to about 10 cm apart and not beyond.
+12. **Bluetooth first, QR codes for developers only (2026-12-18, the
+   user's decision):** a phone with NFC too meets over Bluetooth unless the
+   person switches the chip to NFC. The QR scanner and its camera library
+   are in dev builds only (`:app`'s dev source set); a release build has no
+   camera permission, checked by `scripts/check-release-apk.sh`. Release
+   builds already never showed codes (ADR 0070). One swap per attempt:
+   phones held together otherwise swapped again while the first meeting's
+   handshake was on its way, and compared two different meetings (phone run
+   2026-12-18). A new attempt is Start touch, or the Meet screen itself after
+   a meeting was cancelled, timed out or failed; and the Meet screen gives no
+   touch while a meeting is compared or waits for the other's Confirm.
 
 ## Security
 - **Someone in the middle over Bluetooth** has to be within range of both,
@@ -136,7 +162,7 @@ What Bluetooth gives and doesn't give:
   - Three Bluetooth permissions (location on Android 9–11).
   - Chunked GATT is more code than one write, and it can only be checked on
     phones (Android's Bluetooth stack differs by maker: K201).
-  - RSSI differs between phones: 42 dB may need tuning per brand (K200).
+  - RSSI differs between phones: 50 dB may need tuning per brand (K200).
 - Follow-up work: tune the limit on real phones; iPhone advert format and
   CoreBluetooth (Phase 9); a QR fallback in release (ADR 0038 point 3)
   stays undecided.

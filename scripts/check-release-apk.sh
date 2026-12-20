@@ -7,7 +7,8 @@
 #    constructor (`open`, ADR 0060), its only way to open a phone;
 #  - its code (classes*.dex): not the dev opener, not the dev bindings, not the
 #    test relay, not the screen for meeting by code; but the release opener;
-#  - its merged manifest: backups off, data-extraction rules set, not debuggable.
+#  - its merged manifest: backups off, data-extraction rules set, not debuggable,
+#    no camera (QR scanning is dev only, ADR 0068 point 12).
 # Each dev marker must be found in the dev APK, so the check can't go blind
 # when something is renamed.
 # With --release-cert SHA256 (a build for friends, K151), also: the release
@@ -48,6 +49,7 @@ dex_dev=(
   'uniffi_firl_ffi_fn_func_public_test_relay'
   'paste their code'
   'Copy my code'
+  'com/journeyapps/barcodescanner'
 )
 
 libs() { unzip -Z1 "$1" | grep -E '^lib/[^/]+/libfirl_ffi\.so$' || true; }
@@ -98,6 +100,9 @@ attr() { grep -E "android:$1\(" <<<"$manifest" || true; }
 [[ "$(attr fullBackupContent)" =~ =(false|0x0)$|\(type\ 0x12\)0x0$ ]] || bad "release manifest: fullBackupContent isn't false: $(attr fullBackupContent)"
 [ -n "$(attr dataExtractionRules)" ] || bad "release manifest: no dataExtractionRules"
 if [[ "$(attr debuggable)" =~ =(true|0xffffffff)$|\(type\ 0x12\)0xffffffff$ ]]; then bad "release manifest: debuggable"; fi
+# No camera: scanning QR codes is dev only (ADR 0068 point 12); the dev APK must ask for it, so the check can't go blind.
+grep -q 'android.permission.CAMERA' <<<"$manifest" && bad "release manifest: asks for the camera (QR scanning is dev only)"
+grep -q 'android.permission.CAMERA' <<<"$("$aapt2" dump xmltree --file AndroidManifest.xml "$dev")" || bad "dev manifest: no camera permission (the check went blind)"
 
 # The signature (a build for friends).
 if [ -n "$want_cert" ]; then

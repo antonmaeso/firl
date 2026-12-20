@@ -1,6 +1,7 @@
 package dev.firl.platform.android
 
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 
 /** Which carrier a phone meets over (ADR 0068 point 2). */
@@ -23,5 +24,10 @@ class CarrierChoiceTest {
     @Test
     fun aChoiceNeedsBluetooth() {
         assertEquals(false, usesBluetooth(hasNfc = true, hasBluetooth = false, chosen = true))
+    }
+
+    @Test
+    fun aPhoneWithNfcStartsOnBluetooth() {
+        assertTrue(usesBluetooth(hasNfc = true, hasBluetooth = true, chosen = MEET_BY_BLUETOOTH_FIRST))
     }
 }

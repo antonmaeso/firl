@@ -47,8 +47,26 @@ internal const val WANTED_MTU = 247
 /** The transmit power the advert declares: Android's "low" level, in dBm. */
 internal const val TX_LOW_DBM = -15
 
-/** Most signal a phone may lose on the way and still be "close": about 30 cm (ADR 0068 point 3; tune with T20–T22). */
-internal const val MAX_PATH_LOSS = 42
+/**
+ * Most signal a phone may lose on the way and still be "close": 10 cm, the
+ * user's limit (ADR 0068 point 3). Measured 2026-12-18 (SM-A055F and
+ * BV9800Pro): 14–20 dB back to back, 45–48 dB at 10 cm.
+ */
+internal const val MAX_PATH_LOSS = 50
+
+/**
+ * How much more loss the dialled phone accepts than the dialler: two phones
+ * hear each other a few dB apart, and with the same limit on both sides the
+ * dialled one refused phones the dialler had found close. The dialler keeps
+ * the strict limit.
+ */
+internal const val ANSWER_MARGIN_DB = 6
+
+/** How often the loudest phone's path loss goes to the debug log while phones are heard. */
+internal const val LOSS_NOTE_EVERY_MS = 2_000L
+
+/** After a failed dial, the dialler waits this long before the next: Android needs the old link gone. */
+internal const val RETRY_AFTER_MS = 1_000L
 
 /** Readings older than this are forgotten. */
 internal const val NEAR_WINDOW_MS = 3_000L
@@ -198,10 +216,10 @@ internal class Nearby(private val now: () -> Long) {
     }
 
     /** Is the phone with [tag] close now? */
-    fun isClose(tag: Tag): Boolean {
+    fun isClose(tag: Tag, limit: Int = MAX_PATH_LOSS): Boolean {
         forgetOld(now())
         val losses = seen[tag]?.map { it.second } ?: return false
-        return losses.size >= MIN_READINGS && median(losses) <= MAX_PATH_LOSS
+        return losses.size >= MIN_READINGS && median(losses) <= limit
     }
 
     /**
@@ -215,11 +233,17 @@ internal class Nearby(private val now: () -> Long) {
         else -> null
     }
 
+    /** The smallest path loss (median, dB) of a phone heard often enough to judge; null if none. */
+    fun loudest(): Int? {
+        forgetOld(now())
+        return seen.values.filter { it.size >= MIN_READINGS }.minOfOrNull { r -> median(r.map { it.second }) }
+    }
+
     /** The one close phone, if there is exactly one. */
-    fun closest(): Closest {
+    fun closest(limit: Int = MAX_PATH_LOSS): Closest {
         forgetOld(now())
         if (seen.isEmpty()) return Closest.Nobody
-        val close = seen.keys.filter { isClose(it) }
+        val close = seen.keys.filter { isClose(it, limit) }
         return when (close.size) {
             0 -> Closest.TooFar
             1 -> Closest.One(close.single())
@@ -274,4 +298,21 @@ internal class DialSteps {
 
     /** Whether the dial has ended. */
     @get:Synchronized val isOver: Boolean get() = ended
+}
+
+/**
+ * One swap per attempt (ADR 0068 point 12): phones held together would
+ * otherwise swap again and again, each swap a new meeting, and the two
+ * phones ended up comparing different ones (phone run 2026-12-18: a second
+ * swap 13 s after the first, while the handshake was still on its way).
+ * A new attempt (Start touch, or the Meet screen after a meeting ended)
+ * opens a new screen, with a new one of these.
+ */
+internal class OneSwap {
+    @Volatile var done = false
+        private set
+
+    /** True the first time: this swap may go ahead; false after. */
+    @Synchronized
+    fun take(): Boolean = !done.also { done = true }
 }

@@ -8,6 +8,7 @@
 Joins the modules into an app: which implementation serves which interface, which screen follows which. Two flavours (ADR 0070): `dev` (software keys allowed, meeting by code, the test relay) and `hardware`, the release one, built against the core without `dev`. Both keep a new phone's keys in the Android Keystore (ADR 0060): `hardware` under `KeyPolicy.RELEASE`, `dev` under the looser `KeyPolicy.dev`.
 
 ## Responsibilities
+- `ZxingQrScanner` (dev) / `NoQrScanner` (release): the `QrScanner`; release builds scan nothing and hold no camera library (ADR 0068 point 12).
 - `FirlApp`: turns on `SecureScreens` and starts Koin (`appModule` + the variant's `variantModule`).
 - `TEST_TAGS_AS_IDS` (per flavour): dev shows Compose test tags as view ids for the Maestro flows (`e2e/`); release doesn't (`HardwareVariantTest`).
 - `SecureScreens`: `FLAG_SECURE` on every activity's window (the scanner's too; Compose dialogs inherit it), when the flavour's `SECURE_SCREENS` says so: always in `hardware`, never in `dev`, whose screenshots the phone tests read.
@@ -42,7 +43,7 @@ None of its own.
 - **Implements:** `PhoneOpener` (dev: `DevPhoneOpener`; release: `HardwarePhoneOpener`), `DevCodeCalls` (dev).
 
 ## Depends on / used by
-- **Depends on:** everything (external: Koin, navigation, androidx.work).
+- **Depends on:** everything (external: Koin, navigation, androidx.work; dev builds only: zxing-android-embedded, for `ZxingQrScanner`).
 - **Used by:** —
 
 ## Invariants & security guarantees

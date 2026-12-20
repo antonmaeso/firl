@@ -2,6 +2,9 @@ package dev.firl.feature.meet
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.firl.domain.FirlProblem
+import dev.firl.domain.DebugLog
+import dev.firl.domain.DebugEvent
 import dev.firl.domain.Change
 import dev.firl.domain.Meeting
 import dev.firl.domain.MeetingState
@@ -74,6 +77,8 @@ class MeetViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Outlives the screen: telling the other phone when it is left (K91). */
     private val outlive: CoroutineScope = CoroutineScope(SupervisorJob() + io),
+    /** Where a failed touch is noted, without content (ADR 0081). */
+    private val debug: DebugLog? = null,
 ) : ViewModel() {
     /** This phone's confirm didn't get to the other phone: offer Confirm again (K91). */
     private var confirmFailed = false
@@ -189,20 +194,22 @@ class MeetViewModel(
      * the person on the screen can't change (the core refuses too).
      */
     fun codeForTouch(): ByteArray? = try {
-        if (state.value.meeting?.state == MeetingState.COMPARING) null else messenger.touchOffer()
+        if (meetingUnderWay()) null else messenger.touchOffer()
     } catch (e: Exception) {
         null
     }
 
     /** A touch gave the other phone's bytes: the core runs the handshake. */
     fun touched(theirs: ByteArray) {
-        if (state.value.meeting?.state == MeetingState.COMPARING || state.value.busy) return
+        if (meetingUnderWay() || state.value.busy) return
         state.update { it.copy(status = "Touched: checking…", problem = null) }
         viewModelScope.launch {
             val shown = try {
                 messenger.touched(theirs)
             } catch (e: Exception) {
-                if (state.value.meeting == null) state.update { it.copy(status = null, problem = e.forPeople()) }
+                debug?.note(DebugEvent.TOUCH_FAILED, detail = (e as? FirlProblem)?.kind, error = e)
+                // A fresh attempt: Bluetooth swaps once per attempt (ADR 0068 point 12).
+                if (state.value.meeting == null) state.update { it.copy(status = null, problem = e.forPeople(), touchAttempt = it.touchAttempt + 1) }
                 return@launch
             }
             // Null: the other phone runs the handshake; MeetingChanged follows.
@@ -248,10 +255,18 @@ class MeetViewModel(
                 } else {
                     "Time ran out: touch again"
                 }
-                state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, problem = why) }
+                // A fresh attempt, so the phones can touch again (Bluetooth swaps once per attempt).
+                state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, problem = why, touchAttempt = it.touchAttempt + 1) }
             }
         }
     }
+
+    /**
+     * 🔒 No other touch while a meeting is compared or waits for the other
+     * phone's Confirm: phones held together over Bluetooth would otherwise
+     * start a second meeting under the first.
+     */
+    private fun meetingUnderWay() = state.value.meeting?.state.let { it == MeetingState.COMPARING || it == MeetingState.WAITING_FOR_THEM }
 
     private fun underWay() = state.value.run {
         busy || secondsLeft != null || meeting?.state.let { it == MeetingState.COMPARING || it == MeetingState.WAITING_FOR_THEM }
@@ -331,7 +346,9 @@ class MeetViewModel(
         val m = state.value.meeting
         dismissed = m?.id
         touchedBy = null
-        state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, secondsLeft = null) }
+        state.update {
+            it.copy(meeting = null, confirm = null, waitingFor = null, status = null, secondsLeft = null, touchAttempt = it.touchAttempt + 1)
+        }
         if (m != null) viewModelScope.launch { messenger.cancelMeeting() }
     }
 

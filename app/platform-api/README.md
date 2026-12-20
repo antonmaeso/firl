@@ -27,6 +27,7 @@ Features must not import Android (PLAN.md 17.5), but they need the camera, setti
 ## Public API
 - `QrScanner.rememberScan(onCode)` (composable).
 - `PhoneTouch.rememberTouch(attempt, mine, onTheirs, onProblem)` (composable) gives a `TouchState` (`READY`, `SWITCHED_OFF`, `MISSING`, `NEEDS_PERMISSION`); a new `attempt` starts listening again from scratch (and asks again for a permission refused); `TouchProblem` (`BROKEN`, `NOT_READY`, and over Bluetooth `TOO_FAR`, `CROWDED`).
+- `TouchLog` (`note(step, number)`) and `TouchStep`: the steps of a Bluetooth touch for the debug log, fixed names and numbers only (ADR 0081); `TouchLog.NONE`.
 - `NearbyTouch`: a `PhoneTouch` (ADR 0068). `PhoneTouch.byBluetooth`, `canChoose` (the phone has NFC and Bluetooth LE) and `choose(bluetooth)`.
 - `PhotoPicker.rememberPick(onPhoto, onProblem)` (composable).
 - `Settings.relayUrl`, `Settings.appearance`, `Settings.ownName`, `Settings.ownPhoto`, `Settings.welcomed`, `Settings.meetByBluetooth`; `Appearance` (`SYSTEM`, `LIGHT`, `DARK`; `isDark(systemDark)`, `fromName(name)`).

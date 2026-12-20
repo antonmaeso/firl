@@ -40,7 +40,7 @@ class PrefsSettings(context: Context) : Settings {
         }
 
     // Compose state, so the Meet screen changes carrier as soon as the person picks.
-    private var bluetooth by mutableStateOf(prefs.getBoolean("meet_by_bluetooth", false))
+    private var bluetooth by mutableStateOf(prefs.getBoolean("meet_by_bluetooth", MEET_BY_BLUETOOTH_FIRST))
 
     override var meetByBluetooth: Boolean
         get() = bluetooth

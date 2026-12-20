@@ -6,6 +6,7 @@
     python3 scripts/phone-tests.py --relay http://192.168.1.50:3340
     python3 scripts/phone-tests.py --only chat restart
     python3 scripts/phone-tests.py --bluetooth   # meeting over Bluetooth, phones back to back
+    python3 scripts/phone-tests.py --only contact_info   # names and photos reach the other phone
     python3 scripts/phone-tests.py --restore
 
 Run by hand at key moments (docs/testing.md), never in CI: it needs two phones connected with adb (with
@@ -220,12 +221,13 @@ class Phone:
 
     def open_touch(self):
         """The Meet screen, listening over Bluetooth (ADR 0068). A phone with
-        NFC is switched with the toggle chip ("NFC is on"; kept from then on)."""
+        NFC uses it by default (ADR 0068 point 12); one switched to NFC is
+        switched back with the toggle chip ("NFC is on"; kept from then on)."""
         self.to_chats()
         self.tap("Meet someone")
         shown = self.look(lambda ns: next((n[0] for n in ns if n[0] in (
-            "Hold the phones together", "Bluetooth is off", "Allow Bluetooth", "Touch phones to meet", "NFC is off")),
-            None), "Meet screen", 20)
+            "Hold the phones together", "Bluetooth is off", "Allow Bluetooth", "Touch phones to meet", "NFC is off")
+            or re.search(ASKED, n[0])), None), "Meet screen", 20)
         if shown in ("Touch phones to meet", "NFC is off"):
             self.tap("NFC is on" if shown == "Touch phones to meet" else "Bluetooth")  # the toggle chip
             self.look(lambda ns: any(n[0] in ("Hold the phones together", "Bluetooth is off", "Allow Bluetooth")
@@ -243,6 +245,69 @@ class Phone:
                         hits.append((box[1], box[0], part))
             return [name for _, _, name in sorted(hits)] if len(hits) >= 4 else None
         return self.look(names, "the 4 emoji", timeout)
+
+    def all_nodes(self):
+        """Everything on the screen, whichever app shows it: (text, description, bounds)."""
+        out = self.sh(f"uiautomator dump {DUMP} >/dev/null 2>&1; cat {DUMP}; rm -f {DUMP}", check=False)
+        found = []
+        for node in re.findall(r"<node [^>]*>", out):
+            box = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+            text = re.search(r' text="([^"]*)"', node)
+            desc = re.search(r' content-desc="([^"]*)"', node)
+            if box:
+                found.append((text[1] if text else "", desc[1] if desc else "", [int(n) for n in box.groups()]))
+        return found
+
+    def set_name(self, name):
+        """You > the name card > Your name: what each person met gets (ADR 0065)."""
+        self.to_chats()
+        self.tap("You")
+        self.tap("Give your name: each person you meet gets it")
+        self.see("^Kept on this phone only")
+        self.type(name)
+        self.tap("Save")
+        self.see("^Each person you meet gets your name and photo$")
+        self.see(f"^{re.escape(name)}$")
+
+    def set_photo(self, file_name):
+        """You > Add a photo, then the newest picture in Android's picker
+        (the photo picker on Android 13+, the file picker before)."""
+        self.to_chats()
+        self.tap("You")
+        self.tap("Add a photo", scroll=True)
+        end = time.time() + 30
+        while time.time() < end:
+            time.sleep(1)
+            nodes = self.all_nodes()
+            pick = (next((b for t, d, b in nodes if file_name in t or file_name in d), None)
+                    or next((b for t, d, b in nodes if re.match(r"^(Photo|Image)\b", d)), None))
+            if pick:
+                self.tap_box(pick)
+                break
+        else:
+            self.sh("input keyevent KEYCODE_BACK")
+            raise Failed(f"{self.name}: couldn't pick the test photo in Android's picker")
+        self.see("^Change photo$", 30, scroll=True)
+
+    def green_share(self):
+        """How much of the screen is the test photo's green, from a screenshot."""
+        with tempfile.TemporaryDirectory() as d:
+            png, bmp = f"{d}/s.png", f"{d}/s.bmp"
+            with open(png, "wb") as f:
+                subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p"],
+                               stdin=subprocess.DEVNULL, stdout=f, timeout=60)
+            subprocess.run(["sips", "-s", "format", "bmp", png, "--out", bmp], capture_output=True, check=True)
+            data = open(bmp, "rb").read()
+        start, w, h, bpp = (int.from_bytes(data[10:14], "little"), int.from_bytes(data[18:22], "little", signed=True),
+                            abs(int.from_bytes(data[22:26], "little", signed=True)), int.from_bytes(data[28:30], "little"))
+        step, row = bpp // 8, (w * bpp // 8 + 3) // 4 * 4
+        green = 0
+        for y in range(0, h, 2):
+            line = data[start + y * row:start + y * row + w * step]
+            for x in range(0, w * step, step * 2):
+                b, g, r = line[x], line[x + 1], line[x + 2]
+                green += g > 180 and r < 90 and b < 90
+        return green / ((h // 2) * (w // 2))
 
     def see_now(self, pattern):
         """Whether a text on the screen now matches, without waiting."""
@@ -437,11 +502,11 @@ class Phone:
 
     def contacts(self, count):
         self.to_chats()
-        self.see(rf"^You are me · {count} contacts$")
+        self.see(rf"^You are .+ · {count} contacts$")
 
     def contact_count(self):
         self.to_chats()
-        return int(self.see(r"^You are me · (\d+) contacts$")[1])
+        return int(self.see(r"^You are .+ · (\d+) contacts$")[1])
 
     def open_codes(self):
         """The Meet screen, showing codes: nothing can touch the phones together."""
@@ -775,7 +840,7 @@ def recovery(r):
 
 
 # ---------- Bluetooth meeting (ADR 0068) ----------
-# The two phones must lie back to back (within about 30 cm) for these. A
+# The two phones must lie back to back (within 10 cm) for these. A
 # phone with NFC is switched to Bluetooth on its Meet screen.
 
 ASKED = r"^Is this (contact-\w+)\?$"
@@ -814,9 +879,10 @@ def touched_over_bluetooth(r, timeout=60):
     """Both phones on Meet, held together: both ask "Is this …?". Returns
     (A's answer, B's answer, seconds)."""
     bluetooth_on(r)
-    both(lambda p: p.open_touch(), r.a, r.b)
-    both(lambda p: p.see("^Hold the phones together$"), r.a, r.b)
     begun = time.time()
+    # Held together, they may meet before the screen is even read: no wait
+    # for "Hold the phones together" (2026-12-18 run).
+    both(lambda p: p.open_touch(), r.a, r.b)
 
     def asked(p):
         def found(nodes):
@@ -872,22 +938,95 @@ def bluetooth_left(r):
     try:
         r.a.open_touch()
         r.a.see("^Hold the phones together$")
-        r.a.tap("Done")
+        r.a.tap("Done", scroll=True)  # below the fold on a small screen
         r.a.see("^You are ")
         r.b.open_touch()
         r.b.see("^Hold the phones together$")
+        # A phone that still advertised would show up here: asked about, or
+        # several of its old adverts seen as a crowd, or dialled and gone
+        # (found on phones 2026-12-18: adverts outlived the screen).
         end = time.time() + 20
         while time.time() < end:
             texts = r.b.texts()
             expect(not any(re.search(ASKED, t) for t in texts), f"{r.b.name} was asked about a phone not on Meet")
+            expect(not any(t.startswith(("More than one phone is close", "Too quick")) for t in texts),
+                   f"{r.b.name} still hears a phone that left Meet: {[t for t in texts if t[:4] in ('More', 'Too ')]}")
             time.sleep(1)
-        r.b.tap("Done")
+        r.b.tap("Done", scroll=True)
     finally:
         both(lambda p: p.bluetooth(False), r.a, r.b)
 
 
+# ---------- what people send each other when they meet (ADR 0065) ----------
+
+PHOTO = "firl-e2e-photo"
+
+
+def test_photo(folder):
+    """A solid green JPEG (a colour firl's theme never uses), made with sips."""
+    import struct
+    import zlib
+    w = h = 240
+    raw = b"".join(b"\x00" + b"\x00\xe6\x00" * w for _ in range(h))
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    with open(f"{folder}/{PHOTO}.png", "wb") as f:
+        f.write(png)
+    subprocess.run(["sips", "-s", "format", "jpeg", f"{folder}/{PHOTO}.png", "--out", f"{folder}/{PHOTO}.jpg"],
+                   capture_output=True, check=True)
+    return f"{folder}/{PHOTO}.jpg"
+
+
+def contact_info(r):
+    """the name and photo each person gave reach the other phone at a meeting (ADR 0065)"""
+    names = {r.a: "Ana E2E", r.b: "Ben E2E"}
+    photo = test_photo(r.folder)
+    on_phone = f"/sdcard/Pictures/{PHOTO}.jpg"
+
+    def give(p):
+        subprocess.run([p.adb, "-s", p.serial, "push", photo, on_phone], capture_output=True, check=True)
+        p.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{on_phone}", check=False)
+        time.sleep(2)
+        p.set_name(names[p])
+        p.set_photo(PHOTO)
+    try:
+        for p in (r.a, r.b):  # one at a time: each picker is a different app
+            give(p)
+        # They meet again: a phone that still calls the other by the name from
+        # their key takes the name they send now (firl-node names.rs).
+        code_a, code_b = both(lambda p: p.code(), r.a, r.b)
+        both(lambda x: x[0].type_code(x[1]), (r.a, code_b), (r.b, code_a))
+        r.b.use_code()
+        r.b.result("^Now let them take your code$")
+        r.a.use_code()
+        r.a.result(f"^Met {names[r.b]}$", 60)
+        r.b.result(f"^Met {names[r.a]}$", 60)
+        r.a.contact, r.b.contact = names[r.a], names[r.b]
+        kept = tempfile.mkdtemp(prefix="firl-contact-info-")
+        shares = []
+        for p, other in ((r.a, r.b), (r.b, r.a)):
+            p.to_chats()
+            p.tap("People")
+            p.see(f"^{re.escape(names[other])}$", 30)
+            with open(f"{kept}/{'a' if p is r.a else 'b'}-people.png", "wb") as f:
+                subprocess.run([p.adb, "-s", p.serial, "exec-out", "screencap", "-p"],
+                               stdin=subprocess.DEVNULL, stdout=f, timeout=60)
+            shares.append(p.green_share())
+        for p, share in zip((r.a, r.b), shares):
+            # A 48 dp avatar is a few hundred dots in a thousand: ~0.1%.
+            expect(share > 0.0005, f"{p.name}: no sign of the other's green photo on People ({share:.4%} green)")
+        return f"names and photos arrived both ways; screenshots in {kept}"
+    finally:
+        for p in (r.a, r.b):
+            p.sh(f"rm -f {on_phone}", check=False)
+            p.sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{on_phone}", check=False)
+
+
 SCENARIOS = [start, bad_codes, meet, chat, order, restart, offline, strangers, old_code, remove,
-             bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, bluetooth_meet, recovery]
+             bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, bluetooth_meet, recovery, contact_info]
 BLUETOOTH_SCENARIOS = [bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, bluetooth_meet]
 NEEDED = [start, meet, chat]  # the quick run; the others build on these
 
@@ -994,7 +1133,7 @@ def main():
             only = ([s.__name__ for s in SCENARIOS] if args.all
                     else [s.__name__ for s in BLUETOOTH_SCENARIOS] if args.bluetooth else args.only)
             if any(s.__name__ in only for s in BLUETOOTH_SCENARIOS):
-                print("Bluetooth scenarios: lay the two phones back to back (within 30 cm), "
+                print("Bluetooth scenarios: lay the two phones back to back (within 10 cm), "
                       "away from other phones with firl open.\n", flush=True)
             failed = run_all(Run(a, b, relay, folder), only)
         finally:

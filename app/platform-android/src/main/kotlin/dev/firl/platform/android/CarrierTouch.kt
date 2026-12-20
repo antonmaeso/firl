@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.compose.runtime.Composable
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.Settings
+import dev.firl.platform.TouchLog
 import dev.firl.platform.TouchProblem
 import dev.firl.platform.TouchState
 
@@ -17,8 +18,9 @@ import dev.firl.platform.TouchState
 class CarrierTouch(
     context: Context,
     private val settings: Settings,
+    log: TouchLog = TouchLog.NONE,
     private val nfc: NfcTouch = NfcTouch(),
-    private val bluetooth: BleTouch = BleTouch(),
+    private val bluetooth: BleTouch = BleTouch(log),
 ) : PhoneTouch {
     private val hasNfc = context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC_HOST_CARD_EMULATION)
     private val hasBluetooth = context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
@@ -45,6 +47,9 @@ class CarrierTouch(
             nfc.rememberTouch(attempt, mine, onTheirs, onProblem)
         }
 }
+
+/** A phone with NFC too meets over Bluetooth until the person switches to NFC (the user's choice, 2026-12-18, ADR 0068 point 12). */
+internal const val MEET_BY_BLUETOOTH_FIRST = true
 
 /**
  * Whether a phone meets over Bluetooth: always without NFC (BleTouch then

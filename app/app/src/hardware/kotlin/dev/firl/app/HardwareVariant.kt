@@ -3,7 +3,9 @@ package dev.firl.app
 import dev.firl.domain.FirlMessenger
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
+import androidx.compose.runtime.Composable
 import dev.firl.platform.AppFolder
+import dev.firl.platform.QrScanner
 import dev.firl.platform.android.KeyPolicy
 import dev.firl.platform.android.UnlockState
 import org.koin.android.ext.koin.androidContext
@@ -41,6 +43,15 @@ class HardwarePhoneOpener(
     }
 }
 
+/**
+ * Release builds scan nothing (ADR 0068 point 12): they meet over NFC or
+ * Bluetooth only, and their Meet screen never offers codes (ADR 0070).
+ */
+internal object NoQrScanner : QrScanner {
+    @Composable
+    override fun rememberScan(onCode: (String?) -> Unit): () -> Unit = {}
+}
+
 /** This variant's part of the wiring. */
 val variantModule = module {
     single<PhoneOpener> {
@@ -48,4 +59,5 @@ val variantModule = module {
         val unlock = get<UnlockState>()
         HardwarePhoneOpener(get(), BuildConfig.DEFAULT_RELAY) { folder, policy, relay -> openHardwarePhone(context, folder, policy, unlock, relay) }
     }
+    single<QrScanner> { NoQrScanner }
 }
