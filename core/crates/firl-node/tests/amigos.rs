@@ -349,3 +349,37 @@ fn a_forged_move_in_the_old_phones_own_slots_is_not_kept() {
     assert!(!sim.d(0).node().on_own_move_found(&found, now));
     assert!(sim.d(0).node().pending_move().is_none());
 }
+
+/// K153: a contact who finds the old phone's cancel in the vouched slots
+/// refuses the move; the same move, looked at before the cancel was
+/// published, is still followed (the control).
+#[test]
+fn a_contact_refuses_a_move_the_old_phone_cancelled() {
+    use firl_node::directory;
+    use firl_ports::Directory;
+    let (mut sim, _) = before_the_loss_alive();
+    vouched(&mut sim);
+    sim.look();
+    let k = sim.id(0);
+    let found = |sim: &Sim| -> Vec<_> {
+        (1..4)
+            .map(|f| {
+                let slot = directory::vouched_slot(&k, &sim.id(f));
+                (slot, block_on(sim.dir.lookup(slot)).unwrap())
+            })
+            .collect()
+    };
+    // Before the cancel: a snapshot of the cards, and the cancel itself.
+    let before = found(&sim);
+    block_on(sim.d(0).cancel_move()).unwrap();
+    let after = found(&sim);
+    // Past the 48 hours: the snapshot without the cancel is followed (the
+    // control), the cards with it are refused by contact K's contact 4.
+    sim.later(3 * DAY);
+    let now = sim.now();
+    assert_eq!(
+        sim.d(4).node().on_vouched_lookup(k, &before, now),
+        Some(sim.id(5))
+    );
+    assert_eq!(sim.d(4).node().on_vouched_lookup(k, &after, now), None);
+}

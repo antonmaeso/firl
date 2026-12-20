@@ -594,6 +594,7 @@ pub(crate) fn load(
         cert_owed,
         amigos,
         own_move: None,
+        own_cancel: None,
         vouch_open: BTreeMap::new(),
         vouch_found: BTreeMap::new(),
         contact_moves,

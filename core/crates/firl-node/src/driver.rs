@@ -590,6 +590,14 @@ impl<T: Transport> Driver<T> {
         let now = self.now();
         let (posted, out) = self.node().cancel_move(now)?;
         self.flush(out).await;
+        // Next to the friends' cards, so contacts outside the shared groups
+        // refuse the move too (K153). Bound first: no guard across awaits.
+        if let Some(dir) = self.dir() {
+            let values = self.node().own_cancel_values();
+            for (slot, value) in values {
+                let _ = dir.publish(slot, value).await;
+            }
+        }
         Ok(posted)
     }
 

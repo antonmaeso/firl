@@ -338,6 +338,9 @@ pub struct Node {
     /// A friends-signed move away from this key, kept for the person to
     /// decide (K153, `own_move`). In memory: the daily look-up finds it again.
     pub(crate) own_move: Option<firl_protocol::records::KeyRotation>,
+    /// The cancel this phone posted for its move, to publish in the vouched
+    /// slots (K153). In memory.
+    pub(crate) own_cancel: Option<firl_protocol::records::KeyChangeCancel>,
     /// As a friend: new phones met whose owner said whose they are (new →
     /// lost key). In memory: a restart needs another word from the owner.
     pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
@@ -417,6 +420,7 @@ impl Node {
             cert_owed: BTreeSet::new(),
             amigos: crate::vouch::Amigos::default(),
             own_move: None,
+            own_cancel: None,
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),

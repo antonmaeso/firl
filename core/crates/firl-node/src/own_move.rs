@@ -55,6 +55,13 @@ impl Node {
             .iter()
             .flat_map(|(slot, values)| directory::open_vouched(&me, slot, values))
             .filter(|r| self.own_move_counts(&friends, needed, r, now))
+            .filter(|r| {
+                // Already cancelled by this phone: nothing to ask about.
+                !self
+                    .own_cancel
+                    .as_ref()
+                    .is_some_and(|c| c.cancels(me, r.body.created_at, r.effective_at()))
+            })
             .max_by_key(|r| r.body.created_at);
         if let Some(best) = best {
             self.own_move = Some(best);
@@ -127,6 +134,22 @@ impl Node {
             }
         }
         self.own_move = None;
+        self.own_cancel = Some(cancel);
         Ok((posted, out))
+    }
+
+    /// The cancel of this phone's move, sealed for each of its vouched
+    /// slots (one per recovery friend), to publish there: contacts that
+    /// find it refuse the move (K153). Empty until [`Node::cancel_move`].
+    pub fn own_cancel_values(&self) -> Vec<(Slot, Vec<u8>)> {
+        let (Some(cancel), Some(cert)) = (self.own_cancel.as_ref(), self.my_recovery.as_ref())
+        else {
+            return Vec::new();
+        };
+        cert.body
+            .friends
+            .iter()
+            .filter_map(|f| directory::seal_vouched_cancel(f, &self.id(), cancel))
+            .collect()
     }
 }
