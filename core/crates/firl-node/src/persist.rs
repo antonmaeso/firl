@@ -19,6 +19,7 @@
 //! | `contact_recovery` | identity key | a contact's recovery cert (frame) |
 //! | `contact_recovery_next` | identity key | a contact's newer recovery cert (frame) and when it arrived: counts 48 h later (ADR 0063) |
 //! | `me` | `words` | Words-and-friends recovery (ADR 0069): the owner's sealed setup and the share this phone holds for others |
+//! | `me` | `own_move`, `own_cancel` | The old phone's kept move and its cancel (K153) |
 //! | `me` | `amigos` | Three Amigos recovery: rotations signed and to publish, a recovery under way, when contacts were last heard from and looked up (ADR 0063) |
 //! | `me` | `cert_owed` | contacts not yet handed this phone's latest recovery cert (ADR 0063) |
 //! | `contact_moves` | identity key | a contact's moves from old keys |
@@ -87,6 +88,8 @@ pub(crate) struct Changes {
     pub amigos: bool,
     /// Words-and-friends recovery state (ADR 0069).
     pub words: bool,
+    /// The old phone's kept move or its cancel changed (K153).
+    pub own_move: bool,
     /// Hand-overs added or completed.
     pub waiting: BTreeSet<PublicKey>,
     /// Waiting chats added, changed or gone (ADR 0064).
@@ -348,6 +351,10 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
     if changes.words {
         b = b.put("me", *b"words", encode(&node.words));
     }
+    if changes.own_move {
+        b = b.put("me", *b"own_move", encode(&node.own_move));
+        b = b.put("me", *b"own_cancel", encode(&node.own_cancel));
+    }
     if changes.cert_owed {
         b = b.put("me", *b"cert_owed", encode(&node.cert_owed));
     }
@@ -521,6 +528,16 @@ pub(crate) fn load(
         Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("three amigos"))?,
         None => crate::vouch::Amigos::default(),
     };
+    let own_move: Option<firl_protocol::records::KeyRotation> =
+        match store.get("me", b"own_move")? {
+            Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("own move"))?,
+            None => None,
+        };
+    let own_cancel: Option<firl_protocol::records::KeyChangeCancel> =
+        match store.get("me", b"own_cancel")? {
+            Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("own cancel"))?,
+            None => None,
+        };
     let mut contact_moves = BTreeMap::new();
     for (k, v) in store.scan("contact_moves", b"")? {
         let m: Vec<CarriedMove> =
@@ -605,6 +622,8 @@ pub(crate) fn load(
         amigos,
         words,
         words_rt: crate::words::WordsRuntime::default(),
+        own_move,
+        own_cancel,
         vouch_open: BTreeMap::new(),
         vouch_found: BTreeMap::new(),
         contact_moves,

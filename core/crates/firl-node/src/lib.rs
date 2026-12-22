@@ -31,6 +31,7 @@ mod names;
 mod node;
 pub mod notes;
 mod opened;
+pub mod own_move;
 mod persist;
 mod recovery;
 pub mod replica;

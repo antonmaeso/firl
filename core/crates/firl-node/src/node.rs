@@ -344,6 +344,12 @@ pub struct Node {
     pub(crate) words: crate::words::WordsState,
     /// Words-and-friends operations in progress (not saved).
     pub(crate) words_rt: crate::words::WordsRuntime,
+    /// A friends-signed move away from this key, kept for the person to
+    /// decide (K153, `own_move`); saved in the `me` table.
+    pub(crate) own_move: Option<firl_protocol::records::KeyRotation>,
+    /// The cancel this phone posted for its move, to publish in the vouched
+    /// slots (K153); saved in the `me` table.
+    pub(crate) own_cancel: Option<firl_protocol::records::KeyChangeCancel>,
     /// As a friend: new phones met whose owner said whose they are (new →
     /// lost key). In memory: a restart needs another word from the owner.
     pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
@@ -424,6 +430,8 @@ impl Node {
             amigos: crate::vouch::Amigos::default(),
             words: crate::words::WordsState::default(),
             words_rt: crate::words::WordsRuntime::default(),
+            own_move: None,
+            own_cancel: None,
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),
