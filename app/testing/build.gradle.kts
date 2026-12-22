@@ -12,7 +12,6 @@ java {
 
 dependencies {
     api(project(":domain"))
-    api(project(":platform-api"))
     api(libs.coroutines.test)
     api(libs.junit5)
 }
