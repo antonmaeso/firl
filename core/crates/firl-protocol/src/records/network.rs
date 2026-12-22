@@ -302,6 +302,14 @@ pub enum Packet {
         /// holder refused or couldn't be reached.
         receipt: Option<(u64, [u8; 32])>,
     },
+    /// A phone that has just seen a words move from `old` (ADR 0069, item 4)
+    /// tells a contact that shares a chat with `old`: look at its words slot
+    /// now, not after the usual days. Only the key is sent: nothing about
+    /// other contacts. Answered `Ack`, or `Refused` from a non-contact.
+    MoveHint {
+        /// The old key whose move was seen.
+        old: PublicKey,
+    },
 }
 
 /// The blinded exchange a words share uses (ADR 0069). ECDH is for iPhone,
@@ -410,6 +418,7 @@ impl std::fmt::Debug for Packet {
             Packet::MailboxKept { held_until, .. } => {
                 write!(f, "MailboxKept(until {held_until})")
             }
+            Packet::MoveHint { old } => write!(f, "MoveHint({old:?})"),
         }
     }
 }

@@ -90,7 +90,7 @@ impl Node {
                 !self
                     .own_cancel
                     .as_ref()
-                    .is_some_and(|c| c.cancels(me, r.body.created_at, r.effective_at()))
+                    .is_some_and(|c| c.cancels(me, r.body.created_at, self.words_effective_at(r)))
             })
             .max_by_key(|r| r.body.created_at);
         if let Some(best) = best {
@@ -167,7 +167,8 @@ impl Node {
         let Some(rotation) = self.own_move.clone() else {
             return Err(NodeError::Recovery("no move to cancel"));
         };
-        if now >= rotation.effective_at() {
+        // A words move's wait counts from when this phone first saw it (ADR 0069).
+        if now >= self.words_effective_at(&rotation) {
             return Err(NodeError::Recovery("the move already took effect"));
         }
         let me = self.id();

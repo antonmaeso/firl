@@ -445,6 +445,12 @@ pub(crate) struct WordsState {
     /// 48-hour wait runs (ADR 0069). Cleared when the wait is over.
     #[serde(default)]
     pub pending_move: Option<PendingMove>,
+    /// The owner's setup before a replacement began. Kept until the new setup
+    /// has K friends (its cert then takes over), so the old setup and its cert
+    /// keep working while the new one is being enrolled. Cancelling the new
+    /// setup puts it back.
+    #[serde(default)]
+    pub previous: Option<OwnerSetup>,
 }
 
 /// A words move this phone signed, waiting out its 48 hours.
@@ -594,6 +600,17 @@ use firl_protocol::records::recovery_friends_needed;
 /// Friends chosen in release builds (ADR 0069).
 pub const FRIENDS_CHOSEN: std::ops::RangeInclusive<u8> = 3..=5;
 
+/// Whether a setup may choose this many friends (ADR 0069, ADR 0066): 3 to 5
+/// in every build; 1 to 5 in dev builds only, where one or two friends
+/// recover with K = the same number. Release builds refuse fewer than three.
+pub fn friends_chosen_allowed(n: u8) -> bool {
+    if cfg!(feature = "dev") {
+        (1..=5).contains(&n)
+    } else {
+        FRIENDS_CHOSEN.contains(&n)
+    }
+}
+
 /// Why a friend's answer or request was refused, as a note for the caller.
 const REFUSED_POINT: &str = "the point doesn't check out";
 
@@ -642,15 +659,17 @@ impl Node {
         word_count: u8,
         now: u64,
     ) -> Result<Vec<String>, NodeError> {
-        if !FRIENDS_CHOSEN.contains(&friends_chosen) {
+        if !friends_chosen_allowed(friends_chosen) {
             return Err(NodeError::Recovery("friends must be 3 to 5"));
         }
         if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&usize::from(word_count)) {
             return Err(NodeError::Recovery("words must be 3 to 10"));
         }
-        if let Some(old) = &self.words.setup {
-            if !old.enrolled.is_empty() {
-                return Err(NodeError::Recovery("friends are already enrolled"));
+        // A replacement is a new setup (ant, 2026-12-22). The old setup stays
+        // in `previous` until the new one has K friends, so it keeps working.
+        if let Some(old) = self.words.setup.take() {
+            if self.words.previous.is_none() {
+                self.words.previous = Some(old);
             }
         }
         let entropy: [u8; 16] = random_bytes();
@@ -659,7 +678,15 @@ impl Node {
         let word_bytes = canonical_words(&words_list)
             .map_err(|_| NodeError::Recovery("could not make the words"))?;
         let salt: [u8; 16] = random_bytes();
-        let k = usize::from(recovery_friends_needed(usize::from(friends_chosen)) as u8);
+        // Dev builds with one or two friends: K is the number of friends (ADR 0066).
+        let k = if cfg!(feature = "dev") && friends_chosen < 3 {
+            usize::from(friends_chosen)
+        } else {
+            recovery_friends_needed(usize::from(friends_chosen))
+        };
+        let k = usize::from(
+            u8::try_from(k).map_err(|_| NodeError::Recovery("friends must be 3 to 5"))?,
+        );
         let mut draws = Vec::with_capacity(k);
         for _ in 0..k {
             loop {
@@ -870,6 +897,26 @@ impl Node {
         }
         self.my_recovery = Some(cert);
         self.cert_owed = self.contacts.keys().copied().collect();
+        // The new setup has taken over: the old one is no longer needed here.
+        self.words.previous = None;
+    }
+
+    /// Cancels a replacement setup that hasn't reached K friends: the new
+    /// setup is dropped and the previous one (and its cert) is put back as it
+    /// was. Refused when there is no previous setup to return to.
+    pub fn words_cancel_setup(&mut self) -> Result<(), NodeError> {
+        let Some(previous) = self.words.previous.take() else {
+            return Err(NodeError::Recovery("no earlier setup to go back to"));
+        };
+        // A seal still in progress for the new setup must not land later.
+        self.words_rt
+            .waits
+            .retain(|_, w| !matches!(w, KeyWait::Seal { .. }));
+        self.words.setup = Some(previous);
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
     }
 
     /// Friend side: the app couldn't make the key for request `id` (declined,
@@ -2368,4 +2415,23 @@ fn key_challenge_for(friend: PublicKey, owner: PublicKey, salt: &[u8]) -> [u8; 3
 /// A request id from a challenge: its hex.
 fn hex_id(challenge: &[u8; 32]) -> String {
     challenge.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::friends_chosen_allowed;
+
+    /// Release builds choose 3 to 5 friends, and refuse one or two (ADR 0069,
+    /// ADR 0066). Dev builds also allow one or two.
+    #[test]
+    fn release_refuses_one_or_two_friends_and_dev_allows_them() {
+        assert!(!friends_chosen_allowed(0));
+        assert!(!friends_chosen_allowed(6));
+        for n in 3..=5 {
+            assert!(friends_chosen_allowed(n));
+        }
+        for n in [1, 2] {
+            assert_eq!(friends_chosen_allowed(n), cfg!(feature = "dev"));
+        }
+    }
 }

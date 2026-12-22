@@ -400,3 +400,79 @@ fn the_kept_move_survives_a_restart() {
     // The cancel is still there for the friends' cards to be cancelled again.
     assert!(!sim.d(0).node().own_cancel_values().is_empty());
 }
+
+/// ADR 0069 item 4: a contact that has seen a words move hints the lost key
+/// to contacts that share a chat with it. A hint makes the next lookup of
+/// that key happen at once, even though the contact was just looked at (the
+/// usual schedule would wait a day).
+#[test]
+fn a_move_hint_makes_the_next_lookup_of_the_lost_key_happen_at_once() {
+    let (sim, _) = before_the_loss_alive();
+    let owner = sim.id(0);
+    sim.look();
+    let now = sim.now();
+    // Phone 4 shares a chat with the owner, and was just looked at: nothing due.
+    assert!(!sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+    // Phone 1 (also in the chat) hints; phone 4 hears it.
+    let targets = sim.d(1).node().move_hint_targets(owner);
+    assert!(targets.contains(&sim.id(4)), "a chat-mate is hinted");
+    assert!(!targets.contains(&sim.id(2)) && !targets.contains(&sim.id(3)));
+    let mut to_sync = Vec::new();
+    let (answer, _) = sim
+        .d(4)
+        .node()
+        .handle(
+            sim.id(1),
+            firl_protocol::records::Packet::MoveHint { old: owner },
+            now,
+            &mut to_sync,
+        )
+        .unwrap();
+    assert!(matches!(answer, firl_protocol::records::Packet::Ack));
+    // Now it's due at once, and the hint is spent by that lookup.
+    assert!(sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+    assert!(!sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+}
+
+/// A hint from someone who is not a contact is refused, and changes nothing.
+#[test]
+fn a_move_hint_from_a_stranger_is_refused() {
+    let (mut sim, _) = before_the_loss_alive();
+    let owner = sim.id(0);
+    let now = sim.now();
+    sim.phone(false);
+    let stranger = sim.id(5);
+    let mut to_sync = Vec::new();
+    let (answer, _) = sim
+        .d(4)
+        .node()
+        .handle(
+            stranger,
+            firl_protocol::records::Packet::MoveHint { old: owner },
+            now,
+            &mut to_sync,
+        )
+        .unwrap();
+    assert!(matches!(answer, firl_protocol::records::Packet::Refused));
+    assert!(!sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+}

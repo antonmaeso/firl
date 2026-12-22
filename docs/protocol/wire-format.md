@@ -91,6 +91,7 @@ the QUIC-authenticated remote endpoint id.
 | `VouchAsk(RotationBody)` | `Ack` / `Refused` | v2: the new phone asks a chosen friend to sign; answered later with `Vouch` once the friend's owner confirmed |
 | `Vouch { body, sig }` | `Ack` / `Refused` | v2: a friend's signature over the rotation body |
 | `Vouched(KeyRotation)` | `Ack` / `Refused` | v2: the complete rotation, for the friend to publish |
+| `MoveHint { old }` | `Ack` / `Refused` | v3 (ADR 0069, item 4): a contact that has seen a words move from `old` tells a chat-mate to look at `old`'s slots now. Only the key; accepted from contacts only; the receiver's lookup verifies everything |
 | `MailboxDeposit { deposit }` | `MailboxKept { held_until, proof }` / `Refused` | friend mailboxes (ADR 0043 §8): a deposit sealed to the answerer (below), naming whose mail it is; kept only if the answerer's owner agreed to hold that friend's mail |
 | `MailboxPass { holder, deposit }` | `Ack` / `Refused` | "pass this deposit to `holder`", so the holder doesn't see who it is from; `Ack`: the answerer knows the holder and will try |
 | `MailboxPassed { deposit, receipt }` | `Ack` | the go-between says what became of it: `deposit` is `BLAKE3("firl/mailbox-deposit-id/1" ‖ deposit)`, `receipt` the holder's `(held_until, proof)`, or none |
