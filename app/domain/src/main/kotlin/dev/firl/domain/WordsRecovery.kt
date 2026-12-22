@@ -59,8 +59,18 @@ interface WordsRecovery {
     /**
      * Records one friend's answer, at a meeting, with the words entered once. Throws
      * [WordsRecoveryProblem] when the answer can't be used (see [RecoveryProblem]).
+     * Runs [holdInMeeting] then [askInMeeting].
      */
     suspend fun meetFriend()
+
+    /**
+     * The hold step of a friend's meeting: runs straight after the meeting is confirmed, while it
+     * is still open (the core's window is five minutes). Throws [WordsRecoveryProblem] as above.
+     */
+    suspend fun holdInMeeting()
+
+    /** The ask step of a friend's meeting: the answer, kept sealed under this phone's chip. */
+    suspend fun askInMeeting()
 
     /** The move to this account, waiting out its 48 hours, if one is pending (new phone or old phone). */
     fun pendingMove(): PendingMove?

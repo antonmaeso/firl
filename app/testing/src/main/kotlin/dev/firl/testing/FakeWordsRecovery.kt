@@ -112,6 +112,19 @@ class FakeWordsRecovery : WordsRecovery {
     var recoveryWords: List<String>? = null
         private set
 
+    /** How many hold and ask steps ran, in order. */
+    val steps = mutableListOf<String>()
+
+    override suspend fun holdInMeeting() {
+        maybeFail()
+        steps += "hold"
+    }
+
+    override suspend fun askInMeeting() {
+        maybeFail()
+        steps += "ask"
+    }
+
     override suspend fun meetFriend() {
         maybeFail()
         problemNext?.let { problemNext = null; throw WordsRecoveryProblem(it) }

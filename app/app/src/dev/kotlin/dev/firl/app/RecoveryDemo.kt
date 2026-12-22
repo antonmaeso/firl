@@ -378,6 +378,10 @@ private class DemoRecovery : WordsRecovery {
         check(words.size == 6) { "six words" }
         recoveryWords = words
     }
+    override suspend fun holdInMeeting() = Unit
+
+    override suspend fun askInMeeting() = Unit
+
     override suspend fun meetFriend() {
         problemNext?.let { problemNext = null; throw WordsRecoveryProblem(it) }
         check(recoveryWords != null) { "the words aren't entered" }

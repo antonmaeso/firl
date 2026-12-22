@@ -107,7 +107,16 @@ class FirlWordsRecovery(
      * in the same meeting.
      */
     override suspend fun meetFriend() {
+        holdInMeeting()
+        askInMeeting()
+    }
+
+    override suspend fun holdInMeeting() {
         recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryHoldInMeeting() }
+        changedNow()
+    }
+
+    override suspend fun askInMeeting() {
         val answer = recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryAskInMeeting() }
         if (answer is CoreAnswer.Found) {
             // Keep the answer sealed under the chip so a restart doesn't lose it.

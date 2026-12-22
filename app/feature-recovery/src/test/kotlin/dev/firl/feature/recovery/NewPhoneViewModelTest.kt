@@ -3,6 +3,7 @@ package dev.firl.feature.recovery
 import dev.firl.domain.RecoveryProblem
 import dev.firl.testing.FakeWordsRecovery
 import dev.firl.testing.MainDispatcher
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import kotlin.test.assertEquals
@@ -81,6 +82,16 @@ class NewPhoneViewModelTest {
         assertEquals(0, model.ui.value.meetings.friendsMet, "the friend doesn't count")
         model.dismissProblem()
         assertNull(model.ui.value.problem)
+    }
+
+    @Test
+    fun holdThenAskAreSeparateStepsInOrder() {
+        val phone = FakeWordsRecovery()
+        runBlocking {
+            phone.holdInMeeting()
+            phone.askInMeeting()
+        }
+        assertEquals(listOf("hold", "ask"), phone.steps)
     }
 
     @Test
