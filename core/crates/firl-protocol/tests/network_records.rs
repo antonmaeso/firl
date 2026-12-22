@@ -97,6 +97,14 @@ fn packets_round_trip_as_frames() {
             point: vec![2; 33],
         },
         Packet::WordsPending,
+        Packet::WordsKeyAsk {
+            purpose: WordsPurpose::Enrol,
+            owner: a.pk,
+        },
+        Packet::WordsKey {
+            n: vec![9; 256],
+            attestation: vec![4; 40],
+        },
         Packet::WordsAnswer {
             kind: ExchangeKind::Ecdh,
             answer: vec![7; 32],

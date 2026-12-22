@@ -208,6 +208,24 @@ pub enum Packet {
     /// owner the friend picked on its help screen (ADR 0069, recovery). Only
     /// answered on a meeting with a contact, while the help screen is open.
     WordsHoldAsk,
+    /// Asks a friend for its RSA public key for `owner` (ADR 0069, RSA). At
+    /// enrolment the friend makes the key; at recovery it returns the same one,
+    /// under the same gate as a recovery ask. Answered with [`Packet::WordsKey`].
+    WordsKeyAsk {
+        /// Why: enrolling this phone, or recovering.
+        purpose: WordsPurpose,
+        /// The owner's key the friend's key belongs to.
+        owner: PublicKey,
+    },
+    /// The friend's RSA public modulus for the owner (256 bytes; e is 65537),
+    /// with the attestation chain made with the key. The new phone checks the
+    /// chain before it blinds anything (ADR 0069).
+    WordsKey {
+        /// The modulus, big-endian, 256 bytes.
+        n: Vec<u8>,
+        /// The attestation chain for the key, encoded by the friend's phone.
+        attestation: Vec<u8>,
+    },
     /// The friend's answer to [`Packet::WordsHoldAsk`]: what a new phone needs
     /// before its first ask (the owner, the salt, K and R). Nothing secret.
     /// Unproven: the phone compares it with every other friend's answer.
@@ -289,6 +307,8 @@ impl std::fmt::Debug for Packet {
             Packet::WordsAsk { purpose, .. } => write!(f, "WordsAsk({purpose:?}, ..)"),
             Packet::WordsPending => f.write_str("WordsPending"),
             Packet::WordsAnswer { .. } => f.write_str("WordsAnswer(..)"),
+            Packet::WordsKeyAsk { purpose, .. } => write!(f, "WordsKeyAsk({purpose:?}, ..)"),
+            Packet::WordsKey { .. } => f.write_str("WordsKey(..)"),
             Packet::WordsStore(_) => f.write_str("WordsStore(..)"),
             Packet::WordsHoldAsk => f.write_str("WordsHoldAsk"),
             Packet::WordsHoldAnswer { .. } => f.write_str("WordsHoldAnswer(..)"),

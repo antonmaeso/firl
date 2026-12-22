@@ -219,3 +219,14 @@ owner refuses an answer whose kind or length (32 bytes for ECDH) doesn't match.
 The RSA exchange itself (node side and the friend's chip) is part 2. Nothing has
 shipped on these packets, so no protocol version is bumped here; protocol 3 is
 the version that carries them.
+
+## Key packets for RSA (part 2 records, 2026-12-22)
+
+`WordsKeyAsk { purpose, owner }` asks a friend for its RSA public modulus for
+the owner; `WordsKey { n, attestation }` answers with the 256-byte modulus (e
+is 65537) and the attestation chain made with the key. The owner's phone
+checks the chain before it blinds anything, with the challenge binding the
+friend's identity key, the old key and the salt. Dev builds skip that check, as
+for identity keys; dev builds therefore don't have this protection. The check
+itself and the node side are the next steps; the records are in place and
+tested for round trip.
