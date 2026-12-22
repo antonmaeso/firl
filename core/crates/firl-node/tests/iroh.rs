@@ -110,32 +110,112 @@ async fn two_phones_meet_by_touch_over_iroh_and_chat() {
 
 /// Roadmap 2.5 over real connections: a phone restored from the words is
 /// found through the Mainline DHT (a local test network) and chats again.
+/// The owner's chip, a stand-in for the Keystore key in tests.
+fn owner_chip(input: &[u8]) -> [u8; 32] {
+    firl_crypto::hash(&[b"test owner chip", input])
+}
+
+/// Friend `i`'s chip: its agreement key, a fixed scalar per friend in tests.
+fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], firl_node::NodeError> {
+    move |point: &[u8]| {
+        firl_crypto::words_protocol::friend_answer(&p256::Scalar::from(100 + i as u64), point)
+            .map_err(|_| firl_node::NodeError::Recovery("bad point"))
+    }
+}
+
+/// A phone on the test clock `clock`, which only moves when a test moves it.
+async fn phone_on(clock: Arc<std::sync::atomic::AtomicU64>) -> Arc<Driver<IrohNet>> {
+    let local = "127.0.0.1:0".parse().unwrap();
+    let (net, slot) = IrohNet::bind(IrohNet::new_secret(), None, Some(local))
+        .await
+        .unwrap();
+    let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
+    let now = clock.load(std::sync::atomic::Ordering::SeqCst);
+    let mut node = Node::create(
+        identity,
+        Box::new(MemoryStore::new()),
+        Node::new_pickle_key(),
+        now,
+    )
+    .unwrap();
+    node.set_endpoint(net.endpoint_id(), None, now).unwrap();
+    let c = clock.clone();
+    let tick: firl_node::driver::Clock =
+        Arc::new(move || c.load(std::sync::atomic::Ordering::SeqCst));
+    let driver = Arc::new(Driver::new(node, net, tick));
+    slot.set(driver.clone());
+    driver
+}
+
+/// One meeting by touch between two phones over iroh (ADR 0045): the words
+/// steps run inside a touch meeting.
+async fn touch_meet(x: &Driver<IrohNet>, y: &Driver<IrohNet>, now: u64) {
+    let tx = x.node().touch_offer(now).unwrap();
+    let ty = y.node().touch_offer(now).unwrap();
+    x.touched(&ty).await.unwrap();
+    y.touched(&tx).await.unwrap();
+    assert!(x.confirm_meeting().await.unwrap().is_none());
+    assert!(y.confirm_meeting().await.unwrap().is_some());
+}
+
+/// One meeting by code between two phones over iroh (ADR 0045).
+async fn meet_by_code(x: &Driver<IrohNet>, y: &Driver<IrohNet>, now: u64) {
+    let cx = x.node().meet_code(now).unwrap();
+    let cy = y.node().meet_code(now).unwrap();
+    assert!(y.meet(&cx).await.unwrap().is_none());
+    assert!(x.meet(&cy).await.unwrap().is_some());
+}
+
+/// Words recovery over real connections and a local Mainline DHT, with two
+/// friends (K = 2 in dev; one friend alone can't hold a secret, see
+/// `words_protocol::SecretSet::from_random`). Bob (a contact) finds the recovered phone
+/// through the DHT, after the 48 hours on the test clock, and chat works.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_recovered_phone_is_found_through_the_dht_and_chats_again() {
     use firl_net_iroh::MainlineDirectory;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
+    const DAY: u64 = 24 * 60 * 60;
     let dht = mainline::Testnet::builder(10)
         .bind_address(std::net::Ipv4Addr::LOCALHOST)
         .build()
         .unwrap();
     let directory = || Arc::new(MainlineDirectory::local(&dht.bootstrap).unwrap());
-    let (a, b) = (phone().await, phone().await);
-    let now = (system_clock())();
-    let words = a.node().set_up_recovery(now).unwrap().to_string();
-    let _ = b.node().set_up_recovery(now).unwrap();
+    let clock = Arc::new(AtomicU64::new((system_clock())()));
+    let (a, b, f, f2) = (
+        phone_on(clock.clone()).await,
+        phone_on(clock.clone()).await,
+        phone_on(clock.clone()).await,
+        phone_on(clock.clone()).await,
+    );
+    let friends = [(&f, 1usize), (&f2, 2usize)];
     let link = |x: &Driver<IrohNet>, y: &Driver<IrohNet>| {
         let id = y.node().endpoint().unwrap().endpoint;
         x.net().add_direct(id, y.net().local_addrs()[0]);
     };
-    link(&a, &b);
-    link(&b, &a);
-    let code_a = a.node().meet_code(now).unwrap();
-    let code_b = b.node().meet_code(now).unwrap();
-    assert!(b.meet(&code_a).await.unwrap().is_none());
-    assert!(a.meet(&code_b).await.unwrap().is_some());
-    for _ in 0..3 {
-        a.step().await;
-        b.step().await;
+    for (x, y) in [(&a, &b), (&a, &f), (&a, &f2)] {
+        link(x, y);
+        link(y, x);
+    }
+    let now = clock.load(Ordering::SeqCst);
+    meet_by_code(&a, &b, now).await;
+    meet_by_code(&a, &f, now).await;
+    meet_by_code(&a, &f2, now).await;
+    let words = a.words_setup(2, 6, now, &owner_chip).unwrap();
+    for (friend, i) in friends {
+        a.words_enrol_start(
+            friend.node().id(),
+            &words,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
+        for _ in 0..10 {
+            friend.words_serve(&friend_chip(i)).unwrap();
+            if a.words_enrol_step().await.unwrap() == firl_node::words::EnrolStep::Stored {
+                break;
+            }
+        }
     }
     let b_id = b.node().id();
     let g = a.create_group("us", &[b_id]).await.unwrap();
@@ -149,17 +229,60 @@ async fn a_recovered_phone_is_found_through_the_dht_and_chats_again() {
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
     assert!(b.node().group(g).is_some());
-    // Alice loses her phone; a new one restores from her words.
+    // Alice loses her phone; a new one restores from her words, with the
+    // friend met in person (the hold, then the ask, each in its own meeting).
     a.net().close().await;
-    let n = phone().await;
-    link(&n, &b);
-    link(&b, &n);
+    let n = phone_on(clock.clone()).await;
+    for x in [&b, &f, &f2] {
+        link(&n, x);
+        link(x, &n);
+    }
     b.set_directory(directory());
+    f.set_directory(directory());
+    f2.set_directory(directory());
     n.set_directory(directory());
-    n.recover(&words).await.unwrap();
+    n.node().words_recovery_begin(&words).unwrap();
+    let owner = a.node().id();
+    let now = clock.load(Ordering::SeqCst);
+    for (friend, _) in friends {
+        friend.node().words_open_help(owner, now + 3600);
+    }
+    for (friend, _) in friends {
+        touch_meet(&n, friend, now).await;
+        n.words_meeting_hold().await.unwrap();
+        n.node().words_meeting_end();
+    }
+    for (friend, i) in friends {
+        let mut found = false;
+        for _ in 0..5 {
+            // Each ask is its own touch meeting.
+            touch_meet(&n, friend, now).await;
+            // The friend answers the ask as it arrives: its phone serves the
+            // request while the owner waits for the answer.
+            let serving = friend.clone();
+            let server = tokio::spawn(async move {
+                for _ in 0..200 {
+                    let _ = serving.words_serve(&friend_chip(i));
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            });
+            let before = n.node().words_recovery_progress().unwrap().found;
+            let p = n.words_meeting_ask().await.unwrap();
+            server.abort();
+            n.node().words_meeting_end();
+            if p.found > before {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "the friend's share was asked for");
+    }
     let new = n.node().id();
     let mut back = false;
-    for _ in 0..30 {
+    for _ in 0..8 {
+        // Each round is a day on the test clock: the 48 hours count from when
+        // Bob first sees the move, and the DHT round is slow to run.
+        clock.fetch_add(2 * DAY, Ordering::SeqCst);
         b.directory_round(true).await;
         n.directory_round(true).await;
         for d in [&b, &n] {
