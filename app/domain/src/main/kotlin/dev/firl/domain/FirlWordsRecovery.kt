@@ -112,15 +112,18 @@ class FirlWordsRecovery(
      */
     override fun moveCancelled(): Boolean = node.wordsRecoveryStatus().state == CoreRecoveryState.CANCELLED
 
-    override fun pendingMove(): PendingMove? {
-        val status = node.wordsRecoveryStatus()
-        val ends = status.waitEndsAt ?: return null
-        if (status.state != CoreRecoveryState.FINISHED) return null
-        return PendingMove(takesEffectAt = ends.toLong(), newKeyFingerprint = "")
+    /** The old phone's view: the core's pending move (a words move too). The fingerprint is the start of the new key. */
+    override fun pendingMove(): PendingMove? = node.pendingMove()?.let {
+        PendingMove(takesEffectAt = it.takesEffectAt.toLong(), newKeyFingerprint = it.newPhone.id.take(12))
     }
 
+    /** "Stop this": signs the cancel and posts it to the groups. Zero groups still counts as cancelled. */
     override suspend fun cancelMove() {
-        notBuilt("cancelling the move on the old phone")
+        recovery(RecoveryProblem.CANNOT_RECOVER) { node.cancelMove() }
+    }
+
+    override suspend fun keepPendingMove() {
+        recovery(RecoveryProblem.CANNOT_RECOVER) { node.keepMove() }
     }
 
     /** Contact cards are not in the core's FFI yet (see the class note). */

@@ -190,9 +190,14 @@ private fun Screens(wanted: MutableStateFlow<String?>) {
         nav.navigate(Routes.chat(id)) { popUpTo(Routes.CHATS) }
     }
     if (route != null && route in Routes.secure) SecureWindow()
-    Column(Modifier.fillMaxSize()) {
-        Destinations(nav, Modifier.weight(1f))
-        if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
+    val recoveryPort = koinInject<WordsRecoveryPort>()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Destinations(nav, Modifier.weight(1f))
+            if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
+        }
+        // The old phone's warning shows wherever the app is (words move, ADR 0069).
+        OldPhoneWarningGate(recoveryPort, route)
     }
 }
 

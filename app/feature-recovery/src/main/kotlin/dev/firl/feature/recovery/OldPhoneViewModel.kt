@@ -65,6 +65,18 @@ class OldPhoneViewModel(
         }
     }
 
-    /** "This was me, let it go through": nothing to cancel; the screen closes. */
-    fun letItGoThrough() = state.update { it.copy(move = null) }
+    /** "This is me": the owner keeps the move. The core records the answer; the warning goes away. */
+    fun keep() {
+        state.update { it.copy(busy = true, problem = null) }
+        viewModelScope.launch {
+            try {
+                withContext(io) { recovery.keepPendingMove() }
+                state.update { it.copy(move = null) }
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            } finally {
+                state.update { it.copy(busy = false) }
+            }
+        }
+    }
 }

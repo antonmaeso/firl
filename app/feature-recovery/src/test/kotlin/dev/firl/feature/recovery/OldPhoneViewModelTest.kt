@@ -26,11 +26,11 @@ class OldPhoneViewModelTest {
     }
 
     @Test
-    fun letItGoThroughLeavesTheMoveAlone() {
+    fun thisIsMeClosesTheWarningAndTheCoreStopsAskingAboutTheMove() {
         val phone = FakeWordsRecovery().apply { moveNow = PendingMove(10_000L, "7F3A") }
         val model = OldPhoneViewModel(phone, main.dispatcher)
-        model.letItGoThrough()
+        model.keep()
         assertNull(model.ui.value.move)
-        assertTrue(phone.pendingMove() != null, "the core keeps the move: this was the person")
+        assertNull(phone.pendingMove(), "the question goes away; the move is not cancelled")
     }
 }

@@ -127,6 +127,11 @@ class FakeWordsRecovery : WordsRecovery {
         moveNow = null
     }
 
+    override suspend fun keepPendingMove() {
+        maybeFail()
+        moveNow = null
+    }
+
     override fun contactCards(): List<ContactCard> = cards.toList()
 
     override fun acceptContactCard(id: String) {

@@ -68,6 +68,9 @@ interface WordsRecovery {
     /** The old phone cancelled the move: this recovery has stopped (the core's Cancelled state). */
     fun moveCancelled(): Boolean
 
+    /** The old phone's owner says the move is theirs: the warning goes away. */
+    suspend fun keepPendingMove()
+
     /** The old phone cancels the pending move. Needs the phone's unlock; the adapter asks for it. */
     suspend fun cancelMove()
 

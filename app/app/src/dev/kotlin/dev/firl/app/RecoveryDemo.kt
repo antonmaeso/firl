@@ -291,7 +291,7 @@ private fun OldPhoneDemo(phone: WordsRecovery) {
                     busy = ui.busy,
                     problem = ui.problem,
                     onCancel = { vm.cancel() },
-                    onLetGoThrough = { vm.letItGoThrough() },
+                    onLetGoThrough = { vm.keep() },
                 )
             }
         }
@@ -388,6 +388,7 @@ private class DemoRecovery : WordsRecovery {
     override fun pendingMove(): PendingMove? = moveNow
     override fun moveCancelled(): Boolean = false
     override suspend fun cancelMove() { moveNow = null }
+    override suspend fun keepPendingMove() { moveNow = null }
     override fun contactCards(): List<ContactCard> = cards.toList()
     override fun acceptContactCard(id: String) { cards.removeAll { it.id == id } }
     override fun wordsFitSetup(words: List<String>): SetupWordsCheck =

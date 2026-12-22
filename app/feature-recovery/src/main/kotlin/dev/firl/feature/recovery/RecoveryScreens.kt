@@ -423,14 +423,14 @@ fun OldPhoneCancelScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Heading("OLD PHONE · WARNING", "Someone asked to move this account")
-        Body("A move to a new phone takes effect in ${timeLeft ?: "48 hours"}.")
+        Body("Someone used your words and your friends’ help to move this account. It takes effect in ${timeLeft ?: "48 hours"}.")
         Panel {
-            Body("If this was not you, cancel now. Cancelling uses this phone’s fingerprint or PIN.")
+            Body("If this wasn’t you, stop it now. Stopping uses this phone’s fingerprint or PIN.")
         }
         problem?.let { Text(it, color = RecoveryPalette.Burgundy, fontSize = 14.sp) }
         Spacer(Modifier.weight(1f))
-        WideButton(if (busy) "Waiting for your unlock…" else "Cancel the move", onClick = onCancel, modifier = Modifier.fillMaxWidth())
-        WideOutlinedButton("This was me, let it go through", onClick = onLetGoThrough, modifier = Modifier.fillMaxWidth())
+        WideButton(if (busy) "Waiting for your unlock…" else "Stop this", onClick = onCancel, modifier = Modifier.fillMaxWidth())
+        WideOutlinedButton("This is me", onClick = onLetGoThrough, modifier = Modifier.fillMaxWidth())
     }
 }
 
