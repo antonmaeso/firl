@@ -167,6 +167,9 @@ is, and still counts while the move is waiting.
   post it at once, so the clock starts with a real, visible entry.
 - The old key's cancel: a cancel by the old key that comes before the activating
   entry stops the move, as now.
+- No message needed: other members' phones post the first entry (when they
+  first see the move) and the activating entry (48 hours later) by themselves
+  while online, so the clock doesn't wait for a person to write.
 - Small groups: a two-person chat has only one possible clock (the friend). If
   they don't write, the move waits. That is safe but slow, and the wait extends
   rather than shrinks.
