@@ -394,3 +394,41 @@ fn the_meetings_keys_are_dropped_when_the_words_step_ends() {
     assert!(sim.d(0).node().words_meeting_peer(sim.now()).is_none());
     assert!(block_on(sim.d(0).words_meeting_hold()).is_err());
 }
+
+#[test]
+fn a_recovery_survives_a_restart_and_resumes_with_the_words() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    open_help(&mut sim, 1, 5);
+    hold(&mut sim, 1, 1);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    ask_friends(&mut sim, 1, 1).unwrap();
+    sim.d(0).words_recovery_save(&owner_chip).unwrap();
+    // The phone restarts: nothing in memory, only the sealed progress.
+    sim.restart(0);
+    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    // Wrong words don't open it.
+    let mut wrong = words.clone();
+    wrong[5] = "abstract".into();
+    assert!(sim.d(0).words_recovery_resume(&wrong, &owner_chip).is_err());
+    sim.d(0).words_recovery_resume(&words, &owner_chip).unwrap();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
+    // And it goes on: two more friends (their facts first), then the check passes.
+    hold(&mut sim, 2, 3);
+    ask_friends(&mut sim, 2, 3).unwrap();
+    sim.d(0).node().words_recovery_check().unwrap();
+    assert!(sim.d(0).node().words_recovery_progress().is_none());
+}
+
+#[test]
+fn a_cancelled_recovery_is_gone_after_a_restart() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    open_help(&mut sim, 1, 5);
+    hold(&mut sim, 1, 1);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    sim.d(0).words_recovery_save(&owner_chip).unwrap();
+    sim.d(0).node().words_recovery_cancel();
+    sim.restart(0);
+    assert!(sim.d(0).words_recovery_resume(&words, &owner_chip).is_err());
+}

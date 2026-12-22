@@ -121,6 +121,18 @@ pub(crate) enum KeyWait {
         /// The Argon2id output the chip HMACs.
         hmac_input: Vec<u8>,
     },
+    /// Saving the recovery under way: the chip HMAC seals its progress.
+    Save {
+        /// The Argon2id output the chip HMACs.
+        hmac_input: Vec<u8>,
+        /// The salt this save uses.
+        salt: [u8; 16],
+    },
+    /// Resuming a recovery: the chip HMAC opens its saved progress.
+    Open {
+        /// The Argon2id output the chip HMACs.
+        hmac_input: Vec<u8>,
+    },
     /// Adding a friend: the chip HMAC, to open the sealed secret.
     Enrol {
         /// The friend being added.
@@ -193,7 +205,7 @@ pub(crate) struct WordsRuntime {
 
 /// What a friend said it holds for an owner (ADR 0069, recovery). Unproven
 /// until the cert checks and the other friends agree.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoldFacts {
     /// The old key whose account is recovered.
     pub owner: PublicKey,
@@ -218,6 +230,26 @@ pub(crate) struct RecoverRun {
     pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
     /// The shares found so far, by friend: (Shamir index, share bytes).
     pub found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+}
+
+/// A recovery's progress, sealed under the chip key (ADR 0069): it survives
+/// a restart, and needs the words and the chip to open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecoverSealed {
+    /// The public salt of this save (the chip key is over the slow hash of
+    /// the words and this salt).
+    pub salt: [u8; 16],
+    /// `nonce ‖ ciphertext ‖ tag` of the saved progress.
+    pub sealed: Vec<u8>,
+}
+
+/// What a sealed recovery holds, before it is sealed.
+#[derive(Serialize, Deserialize)]
+struct RecoverSaved {
+    words: Vec<u8>,
+    agreed: Option<HoldFacts>,
+    found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+    holds: BTreeMap<PublicKey, HoldFacts>,
 }
 
 /// How far a recovery has got. Holds no secret.
@@ -253,6 +285,8 @@ pub(crate) struct WordsState {
     pub setup: Option<OwnerSetup>,
     /// Friend side: the share this phone holds for each owner.
     pub holds: BTreeMap<PublicKey, WordsShareCopy>,
+    /// The new phone's recovery under way, sealed (none if not saved).
+    pub recover: Option<RecoverSealed>,
 }
 
 impl WordsState {
@@ -402,9 +436,10 @@ impl Node {
             .waits
             .iter()
             .map(|(id, w)| match w {
-                KeyWait::Seal { hmac_input, .. } | KeyWait::Enrol { hmac_input, .. } => {
-                    (id.clone(), hmac_input.clone())
-                }
+                KeyWait::Seal { hmac_input, .. }
+                | KeyWait::Enrol { hmac_input, .. }
+                | KeyWait::Save { hmac_input, .. }
+                | KeyWait::Open { hmac_input } => (id.clone(), hmac_input.clone()),
             })
             .collect()
     }
@@ -422,6 +457,47 @@ impl Node {
         };
         let key = secret_key(&hmac);
         match wait {
+            KeyWait::Save { salt, .. } => {
+                let run = self
+                    .words_rt
+                    .recover
+                    .as_ref()
+                    .ok_or(NodeError::Recovery("no recovery under way"))?;
+                let saved = RecoverSaved {
+                    words: run.words.clone(),
+                    agreed: run.agreed.clone(),
+                    found: run.found.clone(),
+                    holds: self.words_rt.hold_facts.clone(),
+                };
+                let plain = firl_protocol::encode(&saved);
+                let nonce: [u8; 12] = random_bytes();
+                let sealed = seal_secret(&key, &nonce, &plain)
+                    .map_err(|_| NodeError::Recovery("could not seal the recovery"))?;
+                self.words.recover = Some(RecoverSealed { salt, sealed });
+                self.commit(Changes {
+                    words: true,
+                    ..Changes::default()
+                })
+            }
+            KeyWait::Open { .. } => {
+                let sealed = self
+                    .words
+                    .recover
+                    .clone()
+                    .ok_or(NodeError::Recovery("no saved recovery"))?;
+                let plain = open_secret(&key, &sealed.sealed)
+                    .ok_or(NodeError::Recovery("the words don't open this recovery"))?;
+                let saved: RecoverSaved = firl_protocol::decode_canonical(&plain)
+                    .map_err(|_| NodeError::Recovery("the saved recovery is damaged"))?;
+                self.words_rt.hold_facts = saved.holds;
+                self.words_rt.recover = Some(RecoverRun {
+                    words: saved.words,
+                    agreed: saved.agreed,
+                    blindings: BTreeMap::new(),
+                    found: saved.found,
+                });
+                Ok(())
+            }
             KeyWait::Seal {
                 mut setup, secret, ..
             } => {
@@ -521,6 +597,52 @@ impl Node {
                 hmac_input,
             },
         );
+        Ok(id)
+    }
+
+    /// Recovery: asks the chip to seal the recovery under way (its progress,
+    /// not the words). Returns the chip operation to run.
+    pub fn words_recovery_save_wait(&mut self) -> Result<String, NodeError> {
+        if self.words_rt.recover.is_none() {
+            return Err(NodeError::Recovery("no recovery under way"));
+        }
+        let salt: [u8; 16] = random_bytes();
+        let words_bytes = self
+            .words_rt
+            .recover
+            .as_ref()
+            .map(|r| r.words.clone())
+            .unwrap_or_default();
+        let hmac_input = slow_hash(&words_bytes, &salt)
+            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
+            .to_vec();
+        let id = op_id();
+        self.words_rt
+            .waits
+            .insert(id.clone(), KeyWait::Save { hmac_input, salt });
+        Ok(id)
+    }
+
+    /// Recovery: asks the chip to open the saved recovery with `words` typed
+    /// in again (after a restart). Returns the chip operation to run.
+    pub fn words_recovery_resume_wait(
+        &mut self,
+        words_list: &[String],
+    ) -> Result<String, NodeError> {
+        let saved = self
+            .words
+            .recover
+            .clone()
+            .ok_or(NodeError::Recovery("no saved recovery"))?;
+        let word_bytes = canonical_words(words_list)
+            .map_err(|_| NodeError::Recovery("could not read the words"))?;
+        let hmac_input = slow_hash(&word_bytes, &saved.salt)
+            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
+            .to_vec();
+        let id = op_id();
+        self.words_rt
+            .waits
+            .insert(id.clone(), KeyWait::Open { hmac_input });
         Ok(id)
     }
 
@@ -975,6 +1097,11 @@ impl Node {
             .take()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
         self.words_rt.hold_facts.clear();
+        self.words.recover = None;
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })?;
         let agreed = run
             .agreed
             .clone()
@@ -1003,6 +1130,12 @@ impl Node {
     pub fn words_recovery_cancel(&mut self) {
         self.words_rt.recover = None;
         self.words_rt.hold_facts.clear();
+        self.words.recover = None;
+        // The erased state is saved too (a restart must not bring it back).
+        let _ = self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        });
     }
 
     /// Checks a finished recovery: the shares must rebuild the secret that R
@@ -1039,6 +1172,22 @@ impl<T: firl_ports::Transport> Driver<T> {
         let ask = self.node().words_recovery_ask(friend)?;
         let (_, answer) = self.words_meeting_send(ask).await?;
         self.node().words_recovery_on_answer(friend, answer)
+    }
+
+    /// Recovery: seals the recovery under way with `chip` (the app's unlock).
+    pub fn words_recovery_save(&self, chip: &dyn Fn(&[u8]) -> [u8; 32]) -> Result<(), NodeError> {
+        let _ = self.node().words_recovery_save_wait()?;
+        self.words_run_keys(chip)
+    }
+
+    /// Recovery: resumes a saved recovery with the words and `chip`.
+    pub fn words_recovery_resume(
+        &self,
+        words: &[String],
+        chip: &dyn Fn(&[u8]) -> [u8; 32],
+    ) -> Result<(), NodeError> {
+        let _ = self.node().words_recovery_resume_wait(words)?;
+        self.words_run_keys(chip)
     }
 
     /// One words request on the confirmed meeting, and its answer.
