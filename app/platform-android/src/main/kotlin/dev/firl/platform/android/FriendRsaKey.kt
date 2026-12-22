@@ -159,8 +159,8 @@ object FriendRsaKey {
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
                     answer(
                         when (errorCode) {
+                            // The negative button (API 28 and 29) reports as a user cancel.
                             BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
-                            BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON,
                             BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> FriendAnswer.Cancelled
                             BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> FriendAnswer.TimedOut
                             else -> FriendAnswer.Failed("the unlock failed (code $errorCode)")
