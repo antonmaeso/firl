@@ -1,5 +1,6 @@
 package dev.firl.feature.settings
 
+import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +24,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -123,6 +128,15 @@ fun YouScreen(
                         "Tap to change (3, 2, 1). Fewer than 3 is for trying recovery with one or two " +
                             "phones only; every phone in the test must use the same number",
                         model::nextVouchesNeeded,
+                    )
+                }
+                if (ui.vouchesNeeded != null) {
+                    var keyCheck by rememberSaveable { mutableStateOf("Not run yet") }
+                    val activity = LocalContext.current as? Activity
+                    Entry(
+                        "Key check (ADR 0069)",
+                        "$keyCheck. Tap to run; it asks for your unlock twice",
+                        activity?.let { act -> { KeyCheck.run(act) { keyCheck = it } } },
                     )
                 }
             }
