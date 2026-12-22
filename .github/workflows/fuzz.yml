@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [frame, packet, sync, meet_code, recovery, crypto, direct, node_packet, store_load]
+        target: [frame, packet, sync, meet_code, recovery, crypto, direct, node_packet, store_load, group_log]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
