@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc baa9abb49b944dbaf587b2842635e51ed07311471c885eae16d1f42024e89152 # shrinks to created = 1, posted_off = 0, cancel_off = None
 cc 11d7199820f3fa0d7c29b21e1497b38bcf114f694c9adf55394555e8b22f29e2 # shrinks to created = 1, posted_off = 0, cancel_off = Some(1)
+cc 53213a0c07aba59a5e72a4ea5af3bbd2478e5cd02a107ceb15327f47b00d8f05 # shrinks to created = 288886, seen_off = 607, apply_off = 173291, cancel_off = Some(21429)

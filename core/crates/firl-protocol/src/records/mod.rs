@@ -28,7 +28,9 @@ pub use keys::{
     min_recovery_friends, recovery_friends_needed, Authority, KeyRevocation, KeyRotation,
     RevocationBody, RotationBody, MIN_RECOVERY_FRIENDS, SOCIAL_RECOVERY_DELAY_SECS,
 };
-pub use message::{Body, CarriedMove, Envelope, GroupId, GroupRevocation, KeyChange, Sealed};
+pub use message::{
+    Body, CarriedMove, EntryRef, Envelope, GroupId, GroupRevocation, KeyChange, Sealed,
+};
 pub use metcert::{CertBody, MetCert};
 pub use network::{
     EndpointCert, ExchangeKind, MailboxBlob, Packet, PacketFrame, ProofSet, WordsPurpose,

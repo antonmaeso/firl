@@ -64,6 +64,12 @@ pub enum Reject {
     Backdated,
     /// A recovery cert no newer than the group's (ADR 0063).
     StaleRecoveryCert,
+    /// A words move waits for its `WordsApply` (ADR 0069, K220).
+    AwaitingApply,
+    /// A `WordsApply` has no qualifying sighting from another member.
+    NoWitness,
+    /// A words entry names no stored words move in its causal past.
+    WordsMoveMissing,
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
     /// Written under a protocol version this phone can't handle.
@@ -98,6 +104,9 @@ impl From<firl_rules::Reject> for Reject {
             R::Cancelled => Reject::Cancelled,
             R::Backdated => Reject::Backdated,
             R::StaleRecoveryCert => Reject::StaleRecoveryCert,
+            R::AwaitingApply => Reject::AwaitingApply,
+            R::NoWitness => Reject::NoWitness,
+            R::WordsMoveMissing => Reject::WordsMoveMissing,
         }
     }
 }
@@ -231,7 +240,12 @@ impl Replica {
         let now = now.max(self.inner.latest_time());
         let env = self.forge(me, now, body).map_err(Reject::SigningFailed)?;
         let mut trial = self.inner.clone();
-        trial.insert(env.clone())?;
+        // A words move is kept with no effect until its `WordsApply` (ADR
+        // 0069, K220): posting it is fine, so only other refusals stop it.
+        match trial.insert(env.clone()) {
+            Ok(()) | Err(firl_rules::Reject::AwaitingApply) => {}
+            Err(e) => return Err(e.into()),
+        }
         self.inner = trial;
         Ok(env)
     }

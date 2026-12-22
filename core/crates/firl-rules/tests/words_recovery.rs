@@ -1,20 +1,24 @@
-//! The words authority (ADR 0069): a move signed by the recovery key `R` of a
-//! words cert (one that names chosen friends), after 48 hours, cancellable.
+//! The words path in a group (ADR 0069, K220): a words move takes effect only
+//! through a `WordsApply` by another member, after a `WordsSeen` of the same
+//! move from another member that was sent at least 48 hours earlier. The old
+//! key's cancel stops it when ordered before the applying entry.
 
 mod common;
 
 use common::{create_with_recovery, msg, recovery_cert, rotation, Key};
 use firl_protocol::records::{
-    Authority, Body, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
+    Authority, Body, EntryRef, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_rules::{Group, Reject};
 use proptest::prelude::*;
 
-/// a, b, c in a group. a's recovery key is `r`; `friends` are a's chosen
-/// friends (empty for a recovery-only cert, which the words path must refuse).
+const DAY2: u64 = SOCIAL_RECOVERY_DELAY_SECS;
+
+/// a, b, c in a group. a's recovery key is `r`; `n_friends` are a's friends.
 struct World {
     a: Key,
     b: Key,
+    c: Key,
     r: Key,
     g: GroupId,
     group: Group,
@@ -28,14 +32,36 @@ fn world(n_friends: u8) -> World {
     let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
     let mut group = Group::new(g);
     group.insert(create).unwrap();
-    World { a, b, r, g, group }
+    World {
+        a,
+        b,
+        c,
+        r,
+        g,
+        group,
+    }
 }
 
-/// The new key `a2` for `a`, moved by `r` with the words at `created_at`.
+/// The new key `a2` for `a`, moved by `r` with the words, `created_at` as
+/// claimed (it may be backdated).
 fn words_move(w: &World, created_at: u64) -> (KeyChange, Key) {
     let a2 = Key::new(20);
-    let auth = Authority::Words(w.r.pk);
-    (rotation(&w.a, &a2, created_at, auth, &[&w.r], None), a2)
+    let mv = rotation(
+        &w.a,
+        &a2,
+        created_at,
+        Authority::Words(w.r.pk),
+        &[&w.r],
+        None,
+    );
+    (mv, a2)
+}
+
+fn of(author: &Key, seq: u64) -> EntryRef {
+    EntryRef {
+        author: author.pk,
+        seq,
+    }
 }
 
 fn post(
@@ -55,54 +81,217 @@ fn post(
     r
 }
 
+/// Posts the move by `b` (seq 1, after `a`'s create) at `at`.
+fn post_move(w: &mut World, mv: KeyChange, at: u64) -> Result<(), Reject> {
+    let (a, b, g) = (w.a.clone(), w.b.clone(), w.g);
+    post(&mut w.group, g, &b, 1, &[(&a, 1)], at, mv)
+}
+
+/// `c` says it has seen the move `b:1` at `at`.
+fn post_seen(w: &mut World, at: u64) -> Result<(), Reject> {
+    let (b, c, g) = (w.b.clone(), w.c.clone(), w.g);
+    post(
+        &mut w.group,
+        g,
+        &c,
+        1,
+        &[(&b, 1)],
+        at,
+        KeyChange::WordsSeen(of(&b, 1)),
+    )
+}
+
+/// `b` applies the move `b:1` as message `seq` at `at`, having seen `c:1`
+/// and the `extra` entries.
+fn post_apply_as(w: &mut World, seq: u64, extra: &[(&Key, u64)], at: u64) -> Result<(), Reject> {
+    let (b, c, g) = (w.b.clone(), w.c.clone(), w.g);
+    let mut deps: Vec<(&Key, u64)> = vec![(&c, 1)];
+    deps.extend_from_slice(extra);
+    post(
+        &mut w.group,
+        g,
+        &b,
+        seq,
+        &deps,
+        at,
+        KeyChange::WordsApply(of(&b, 1)),
+    )
+}
+
+fn post_apply(w: &mut World, at: u64) -> Result<(), Reject> {
+    post_apply_as(w, 2, &[], at)
+}
+
 #[test]
-fn a_words_move_waits_48_hours_then_takes_effect() {
+fn a_move_alone_has_no_effect() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
-    let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
-    assert_eq!(
-        post(
-            &mut w.group,
-            w.g,
-            &w.b,
-            1,
-            &[(&w.a, 1)],
-            due - 1,
-            mv.clone()
-        ),
-        Err(Reject::NotYetEffective)
-    );
-    post(&mut w.group, w.g, &w.b, 2, &[(&w.a, 1)], due, mv).unwrap();
+    assert_eq!(post_move(&mut w, mv, 100), Err(Reject::AwaitingApply));
+    assert!(!w.group.is_active(a2.pk));
+    assert!(w.group.is_active(w.a.pk));
+}
+
+#[test]
+fn a_move_takes_effect_48_hours_after_another_members_sighting() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    assert_eq!(post_apply(&mut w, 200 + DAY2 - 1), Err(Reject::NoWitness));
+    // The first attempt is stored (void), so the retry takes a new number.
+    post_apply_as(&mut w, 3, &[], 200 + DAY2).unwrap();
     assert!(w.group.is_active(a2.pk));
     assert!(!w.group.is_active(w.a.pk));
 }
 
 #[test]
-fn the_old_phone_can_cancel_a_words_move_during_the_wait() {
+fn a_backdated_created_at_does_not_shorten_the_wait() {
+    // The thief signs created_at a long way back. The clock starts from the
+    // sighting's sent_at, not from created_at.
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 1);
+    let _ = post_move(&mut w, mv, 300);
+    post_seen(&mut w, 300).unwrap();
+    assert_eq!(post_apply(&mut w, 300 + DAY2 - 1), Err(Reject::NoWitness));
+    assert!(!w.group.is_active(a2.pk));
+}
+
+#[test]
+fn a_sighting_too_recent_does_not_count() {
     let mut w = world(5);
     let (mv, _) = words_move(&w, 100);
-    let a1 = Key::new(1);
-    let cancel = KeyChangeCancel::sign(w.a.pk, 200, w.a.signer()).unwrap();
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 500).unwrap();
+    assert_eq!(post_apply(&mut w, 500 + DAY2 - 1), Err(Reject::NoWitness));
+}
+
+#[test]
+fn a_two_person_chat_waits_for_the_other_member_to_sight_the_move() {
+    // a and b only: b is the one member who is not the old key, so b sights
+    // the move and b applies it.
+    let (a, b, r, a2) = (Key::new(1), Key::new(2), Key::new(10), Key::new(20));
+    let (f1, f2, f3) = (Key::new(11), Key::new(12), Key::new(13));
+    let cert = recovery_cert(&a, Some(&r), &[&f1, &f2, &f3]);
+    let (g, create) = create_with_recovery(&a, &[&a, &b], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    let r1 = group.insert(msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv)));
+    assert_eq!(r1, Err(Reject::AwaitingApply));
+    group
+        .insert(msg(
+            &b,
+            g,
+            2,
+            &[],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ))
+        .unwrap();
+    let late = msg(
+        &b,
+        g,
+        3,
+        &[],
+        200 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    );
+    group.insert(late).unwrap();
+    assert!(group.is_active(a2.pk));
+}
+
+#[test]
+fn the_old_phone_cancels_a_move_ordered_before_the_apply() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let a1 = w.a.clone();
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    let cancel = KeyChangeCancel::sign(w.a.pk, 250, w.a.signer()).unwrap();
     post(
         &mut w.group,
         w.g,
         &a1,
         2,
         &[],
-        200,
+        250,
         KeyChange::Cancel(cancel),
     )
     .unwrap();
-    let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
+    // The apply has the cancel in its causal past, so the order is fixed.
     assert_eq!(
-        post(&mut w.group, w.g, &w.b, 1, &[(&a1, 2)], due, mv),
+        post_apply_as(&mut w, 2, &[(&a1, 2)], 200 + DAY2),
         Err(Reject::Cancelled)
     );
     assert!(w.group.is_active(w.a.pk));
+    assert!(!w.group.is_active(a2.pk));
 }
 
 #[test]
-fn a_key_other_than_the_recovery_key_cannot_move_by_words() {
+fn a_cancel_after_the_apply_is_too_late() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let a1 = w.a.clone();
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    post_apply(&mut w, 200 + DAY2).unwrap();
+    let cancel = KeyChangeCancel::sign(w.a.pk, 200 + DAY2 + 1, w.a.signer()).unwrap();
+    let b2 = w.b.clone();
+    let _ = post(
+        &mut w.group,
+        w.g,
+        &a1,
+        2,
+        &[(&b2, 2)],
+        200 + DAY2 + 1,
+        KeyChange::Cancel(cancel),
+    );
+    assert!(w.group.is_active(a2.pk));
+}
+
+#[test]
+fn the_old_key_cannot_sight_its_own_move() {
+    let mut w = world(5);
+    let (mv, _) = words_move(&w, 100);
+    let _ = post_move(&mut w, mv, 100);
+    let a = w.a.clone();
+    let (g, b) = (w.g, w.b.clone());
+    let seen_by_a = post(
+        &mut w.group,
+        g,
+        &a,
+        2,
+        &[(&b, 1)],
+        200,
+        KeyChange::WordsSeen(of(&b, 1)),
+    );
+    assert_eq!(seen_by_a, Err(Reject::NoWitness));
+}
+
+#[test]
+fn a_sighting_by_a_stranger_does_not_count() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let _ = post_move(&mut w, mv, 100);
+    let stranger = Key::new(40);
+    let (g, b) = (w.g, w.b.clone());
+    let _ = post(
+        &mut w.group,
+        g,
+        &stranger,
+        1,
+        &[(&b, 1)],
+        200,
+        KeyChange::WordsSeen(of(&b, 1)),
+    );
+    // The apply names `c:1`, which doesn't exist yet, so it waits in pending.
+    // Once `c` posts nothing, nothing counts, and the move doesn't take effect.
+    let _ = post_apply(&mut w, 200 + DAY2);
+    assert!(!w.group.is_active(a2.pk));
+}
+
+#[test]
+fn a_move_by_a_key_other_than_the_recovery_key_is_refused() {
     let mut w = world(5);
     let stranger = Key::new(40);
     let a2 = Key::new(20);
@@ -114,95 +303,138 @@ fn a_key_other_than_the_recovery_key_cannot_move_by_words() {
         &[&stranger],
         None,
     );
-    assert_eq!(
-        post(
-            &mut w.group,
-            w.g,
-            &w.b,
-            1,
-            &[(&w.a, 1)],
-            100 + SOCIAL_RECOVERY_DELAY_SECS,
-            mv
-        ),
-        Err(Reject::NoAuthority)
-    );
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    assert_eq!(post_apply(&mut w, 200 + DAY2), Err(Reject::NoAuthority));
 }
 
 #[test]
-fn a_words_cert_without_a_friends_list_moves_by_words() {
-    // ADR 0069 privacy: the cert names only R. The move still needs R's
-    // signature, which needs the words and K friends to rebuild.
-    let (a, b, c, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(10));
+fn a_words_cert_without_a_friends_list_still_moves_by_words() {
+    // ADR 0069 privacy: the cert names only R.
+    let (a, b, c, r, a2) = (
+        Key::new(1),
+        Key::new(2),
+        Key::new(3),
+        Key::new(10),
+        Key::new(20),
+    );
     let cert = recovery_cert(&a, Some(&r), &[]);
     let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
     let mut group = Group::new(g);
     group.insert(create).unwrap();
-    let a2 = Key::new(20);
     let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
-    post(
-        &mut group,
-        g,
-        &b,
-        1,
-        &[(&a, 1)],
-        100 + SOCIAL_RECOVERY_DELAY_SECS,
-        mv,
-    )
-    .unwrap();
+    let _ = group.insert(msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv)));
+    group
+        .insert(msg(
+            &c,
+            g,
+            1,
+            &[(&b, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ))
+        .unwrap();
+    group
+        .insert(msg(
+            &b,
+            g,
+            2,
+            &[(&c, 1)],
+            200 + DAY2,
+            Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+        ))
+        .unwrap();
     assert!(group.is_active(a2.pk));
 }
 
 #[test]
-fn a_device_rotation_cannot_overrule_a_words_move() {
+fn a_device_rotation_cannot_overrule_an_applied_words_move() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
-    let due = 100 + SOCIAL_RECOVERY_DELAY_SECS;
-    post(&mut w.group, w.g, &w.b, 1, &[(&w.a, 1)], due, mv).unwrap();
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    post_apply(&mut w, 200 + DAY2).unwrap();
     assert!(w.group.is_active(a2.pk));
-    // The old phone (or a thief holding it) signs a Device move afterwards.
     let thief = Key::new(41);
-    let steal = rotation(&w.a, &thief, due + 1, Authority::Device, &[], None);
-    let r = post(&mut w.group, w.g, &thief, 1, &[(&w.a, 1)], due + 1, steal);
+    let steal = rotation(&w.a, &thief, 200 + DAY2 + 1, Authority::Device, &[], None);
+    let r = post(
+        &mut w.group,
+        w.g,
+        &thief,
+        1,
+        &[(&w.a, 1)],
+        200 + DAY2 + 1,
+        steal,
+    );
     assert!(r.is_err());
     assert!(w.group.is_active(a2.pk));
 }
 
+#[test]
+fn entries_arriving_in_reverse_order_give_the_same_state() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let (a, b, c, g) = (w.a.clone(), w.b.clone(), w.c.clone(), w.g);
+    let move_e = msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv));
+    let seen = msg(
+        &c,
+        g,
+        1,
+        &[(&b, 1)],
+        200,
+        Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+    );
+    let apply = msg(
+        &b,
+        g,
+        2,
+        &[(&c, 1)],
+        200 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    );
+    // Reverse order: the apply first, then the seen, then the move.
+    let _ = w.group.insert(apply);
+    let _ = w.group.insert(seen);
+    let _ = w.group.insert(move_e);
+    assert!(w.group.matches_full_replay());
+    assert!(w.group.is_active(a2.pk));
+}
+
 proptest! {
-    /// For any time the move is posted: before the wait it is refused as not
-    /// yet effective; at or after it, it counts unless a cancel signed during
-    /// the wait (`created_at ≤ cancel < effective`) is in the group.
+    /// Apply at `apply_now` after a sighting at `seen_at`. It counts iff it is
+    /// 48 hours or more after the sighting and no cancel by the old key is
+    /// before it. A cancel, when there is one, is in the apply's causal past,
+    /// so the order is fixed.
     #[test]
-    fn the_wait_and_the_cancel_decide_a_words_move(
+    fn the_sighting_and_the_cancel_decide_a_words_move(
         created in 1u64..1_000_000,
-        posted_off in 0u64..(3 * SOCIAL_RECOVERY_DELAY_SECS),
-        cancel_off in proptest::option::of(0u64..SOCIAL_RECOVERY_DELAY_SECS),
+        seen_off in 0u64..DAY2,
+        apply_off in 0u64..(3 * DAY2),
+        cancel_off in proptest::option::of(0u64..(3 * DAY2)),
     ) {
         let mut w = world(5);
         let (mv, a2) = words_move(&w, created);
-        let effective = created + SOCIAL_RECOVERY_DELAY_SECS;
-        let a1 = Key::new(1);
+        let seen_at = created + seen_off;
+        let apply_now = seen_at + apply_off;
+        let _ = post_move(&mut w, mv, created);
+        post_seen(&mut w, seen_at).unwrap();
+        let a1 = w.a.clone();
         let mut cancelled = false;
+        let mut extra: Vec<(Key, u64)> = Vec::new();
         if let Some(off) = cancel_off {
-            let at = created + off;
+            // The cancel comes after the sighting and no later than the apply.
+            let at = seen_at + off.min(apply_off);
             let cancel = KeyChangeCancel::sign(w.a.pk, at, w.a.signer()).unwrap();
-            post(&mut w.group, w.g, &a1, 2, &[], at, KeyChange::Cancel(cancel)).unwrap();
+            let (b, c) = (w.b.clone(), w.c.clone());
+            post(&mut w.group, w.g, &a1, 2, &[(&b, 1), (&c, 1)], at, KeyChange::Cancel(cancel)).unwrap();
+            extra.push((a1.clone(), 2));
             cancelled = true;
         }
-        // A move that depends on the cancel is sent after it (sent_at may not
-        // go below the causal past, ADR 0027).
-        let posted = match cancel_off {
-            Some(off) => (created + posted_off).max(created + off),
-            None => created + posted_off,
-        };
-        // The move depends on the owner's latest message: the cancel, if any.
-        let r = if cancelled {
-            post(&mut w.group, w.g, &w.b, 1, &[(&a1, 2)], posted, mv)
-        } else {
-            post(&mut w.group, w.g, &w.b, 1, &[(&w.a, 1)], posted, mv)
-        };
-        if posted < effective {
-            prop_assert_eq!(r, Err(Reject::NotYetEffective));
-            prop_assert!(w.group.is_active(w.a.pk));
+        let deps: Vec<(&Key, u64)> = extra.iter().map(|(k, n)| (k, *n)).collect();
+        let r = post_apply_as(&mut w, 2, &deps, apply_now);
+        if apply_now < seen_at + DAY2 {
+            prop_assert_eq!(r, Err(Reject::NoWitness));
+            prop_assert!(!w.group.is_active(a2.pk));
         } else if cancelled {
             prop_assert_eq!(r, Err(Reject::Cancelled));
             prop_assert!(w.group.is_active(w.a.pk));
@@ -211,4 +443,32 @@ proptest! {
             prop_assert!(w.group.is_active(a2.pk));
         }
     }
+}
+
+/// The limit the ADR records (K220): a member who posts the sighting can date
+/// it back to the floor, the time of the entries it had seen. The clock then
+/// starts earlier, and the apply can follow at once. Nothing in the rules
+/// can tell this from an honest sighting. Only the members' honest phones
+/// stop it, by sighting when they first see the move.
+#[test]
+fn a_colluding_member_can_date_its_sighting_back_to_the_floor() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 1);
+    let _ = post_move(&mut w, mv, 1);
+    // `c` sights the move at the floor (the move's own sent_at, 100).
+    let (b, c, g) = (w.b.clone(), w.c.clone(), w.g);
+    post(
+        &mut w.group,
+        g,
+        &c,
+        1,
+        &[(&b, 1)],
+        100,
+        KeyChange::WordsSeen(of(&b, 1)),
+    )
+    .unwrap();
+    // The apply is 48 hours after that, although only the sighting's sent_at
+    // (not the real time) is compared.
+    post_apply_as(&mut w, 2, &[], 100 + DAY2).unwrap();
+    assert!(w.group.is_active(a2.pk));
 }

@@ -876,6 +876,7 @@ dependencies = [
  "firl-rules",
  "firl-types",
  "libfuzzer-sys",
+ "p256",
  "postcard",
  "serde",
 ]

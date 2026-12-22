@@ -1,6 +1,6 @@
 # ADR 0069: Recovery with words and friends (blinded shares, 48-hour wait)
 
-- **Status:** accepted by the user on 2026-12-22 ("update and implement the feature"). Implementation pending; see the trial below.
+- **Status:** accepted by the user on 2026-12-22 ("update and implement the feature"). Group wait built on branch words-group-wait (K220); the phone trial is still to do; see below.
 - **Date:** 2026-12-22
 - **Consensus-critical:** yes (a new authority with a 48-hour wait; protocol version 3)
 - **Design:** https://claude.ai/artifact/Cu6AJFjqrYn1RPGcUQHJFK (the full analysis; this ADR is the decision record)
@@ -142,46 +142,57 @@ Open for the joint review: the Bluetooth meeting is a meeting too, and uses
 the same channel, so the same rules apply to it; the dev paste path has no
 channel and can't carry these steps.
 
-## The 48-hour wait for a words move: who starts the clock (decided 2026-12-22, to build)
+## The 48-hour wait for a words move in a group: another member starts the clock (built, K220)
 
-ant chose "another member starts the clock" (proposal d below). It covers
-words moves only; Friends moves are unchanged. Until it is built, groups and
-two-person chats trust the mover's date, so the wait does not hold there.
+ant chose "another member starts the clock" (proposal d). It covers words
+moves only; Friends moves are unchanged. Contacts and the old phone already
+count from when they first saw the move (`words_seen`). Groups now do the
+same with entries in the log.
 
-A words move is signed by R and the new key only. Its date (`created_at`) is
-set by whoever holds s, so a holder can backdate it. Contacts and the old
-phone now count the wait from the later of that date and when they first saw
-the move (stored as `words_seen`), so backdating can't skip it there. Groups
-do not: the rules count from `created_at` and accept a backdated move at once.
-Recorded as K220.
+A words move is signed by R and the new key only, so its `created_at` can be
+backdated. A group must not trust it. The rules now work like this:
 
-Decided (d): a third party starts the clock. A group accepts a words move
-only once another current member (not the old or new key) has posted it in
-the log, and it takes effect only after a later entry by another such member,
-dated at least 48 hours after that posting. The old key's cancel stays as it
-is, and still counts while the move is waiting.
+- **The move entry** (`KeyChange::Rotation` with `Words`) is kept with no effect
+  (`Reject::AwaitingApply`). It is stored, so every phone has the same log.
+- **`KeyChange::WordsSeen(of)`**: a member who is not the old or new key says
+  it has seen the move `of`. It changes nothing by itself. Honest phones post
+  it once, when they first see the move (their own clock, never `created_at`).
+- **`KeyChange::WordsApply(of)`**: applies the move. The applier must be a
+  member who is not the old or new key. A `WordsSeen` of `of` by another
+  member (not the old or new key) must be in the applier's causal past, sent
+  at least 48 hours (`SOCIAL_RECOVERY_DELAY_SECS`) before the applier's
+  `sent_at`. The old key's cancel stops it when it is ordered before the apply.
+  The cert counted at the move's `created_at` must still name `R`.
+- **Honest phones** (`firl-node` `tick`, and the simulator's `tick`): post their
+  own `WordsSeen` for each waiting move, and post `WordsApply` 48 hours after
+  that sighting, unless a cancel is stored. They never rely on someone else's
+  sighting, so a late or dated one from another phone doesn't matter.
+- **Create and Add** can't carry words moves (`carried_rank` returns `None`), so
+  the words path only runs through the entries above.
+- **Versions 1 and 2**: the words path is new in version 3, and nothing before
+  it had a `Words` move, so logs from versions 1 and 2 replay as before. The
+  existing replay tests pass unchanged.
 
-- Determinism: the outcome depends only on the entries and their `sent_at`
-  values. Once a qualifying entry exists, the move's state doesn't change, so
-  phones agree once they hold the same entries, whatever order they arrived in.
-- Colluding member: they can post the move at the earliest time their causal
-  past allows, never earlier, since `sent_at` can't go before the entries they
-  have seen (K2, ADR 0027). They can't backdate their posting, but they can
-  post it at once, so the clock starts with a real, visible entry.
-- The old key's cancel: a cancel by the old key that comes before the activating
-  entry stops the move, as now.
-- No message needed: other members' phones post the first entry (when they
-  first see the move) and the activating entry (48 hours later) by themselves
-  while online, so the clock doesn't wait for a person to write.
-- Small groups: a two-person chat has only one possible clock (the friend). If
-  they don't write, the move waits. That is safe but slow, and the wait extends
-  rather than shrinks.
-- Friends moves: the same weakness exists if K friends collude, since they
-  sign created_at. Honest friends refuse a stale date (ASK_FRESH_SECS), so it
-  needs the friends' cooperation as well.
-- Cost: a rule change in firl-rules (group.rs) for Authority::Words, new
-  property tests, and a sim scenario. It is consensus-critical and needs an
-  ADR with ant's approval, so it is proposed here only.
+### Limit: a colluding member can shorten the wait (accepted)
+
+The rules bound `sent_at` only from below: an entry can't be dated before the
+entries it had seen (its floor, K2, ADR 0027). Nothing bounds it from above
+against the real time. So a member who posts the sighting can set its
+`sent_at` to the floor, which is the move's own claimed time, and the apply
+can follow at once. Only that member's phone can do this, and it needs one
+member of the chat to collude. Honest phones never do it: each sights the
+move at its own clock. A thief who has only the words can't post a group
+entry, because only a member's key can author one, so the thief alone can't
+use it. The `colluding_member_can_date_its_sighting_back_to_the_floor` test
+pins this limit. Recorded as K220 in known-issues.md.
+
+### Other options considered
+
+- Starting the clock at the move's own `sent_at` (the honest relayer's time):
+  it's the same as the sighting for a single relayer. It was not chosen because
+  a `WordsSeen` from each honest member is clearer and needs no extra rule.
+- A fixed trusted clock in the rules: not possible, since the replay can't read
+  the real time.
 
 ## Exchange kind RSA (2026-12-22, built in firl-crypto)
 
