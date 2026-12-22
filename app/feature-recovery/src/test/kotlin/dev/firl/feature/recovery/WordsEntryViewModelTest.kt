@@ -84,4 +84,15 @@ class WordsEntryViewModelTest {
         model.typeWords(listOf("secretword"))
         assertTrue(!model.ui.value.toString().contains("secretword"))
     }
+
+    @Test
+    fun aFriendTooOldToEnrolSaysToChooseAnotherFriend() {
+        val (phone, model) = readyPhone()
+        phone.refuseTooOld = true
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.addFriendWithTypedWords("ben")
+        assertEquals(TOO_OLD_TO_ENROL, model.ui.value.problem)
+        assertEquals(0, model.ui.value.progress.friendsEnrolled)
+        assertEquals(6, model.ui.value.typed.size, "the words stay for another friend")
+    }
 }

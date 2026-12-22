@@ -56,8 +56,12 @@ class FakeWordsRecovery : WordsRecovery {
     /** Set by a test: the core refuses the words at enrolment, as the real core does for wrong words. */
     var refuseWords = false
 
+    /** Set by a test: the core refuses the friend's phone as too old (Android 9 or 10). */
+    var refuseTooOld = false
+
     override suspend fun enrolFriend(contactId: String, words: List<String>) {
         maybeFail()
+        if (refuseTooOld) throw WordsRecoveryProblem(RecoveryProblem.FRIEND_TOO_OLD)
         if (refuseWords || words != this.words) throw WordsRecoveryProblem(RecoveryProblem.WRONG_WORDS)
         check(progressNow.phase == WordsPhase.ENROLLING) { "enrolment is closed" }
         enrolled += contactId
