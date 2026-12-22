@@ -1020,30 +1020,33 @@ impl Node {
 }
 
 impl<T: firl_ports::Transport> Driver<T> {
-    /// Recovery, the hold step: asks `friend` what it holds for the owner its
-    /// help screen picked, and keeps the answer as an unproven fact.
-    pub async fn words_hold_friend(&self, friend: PublicKey) -> Result<HoldFacts, NodeError> {
-        let answer = self
-            .ask(friend, Packet::WordsHoldAsk)
-            .await
-            .ok_or(NodeError::Recovery("the friend didn't answer"))?;
+    /// Recovery, the hold step, inside the confirmed meeting (ADR 0069): asks
+    /// the other phone what it holds for the owner its help screen picked.
+    /// The answer is an unproven fact.
+    pub async fn words_meeting_hold(&self) -> Result<HoldFacts, NodeError> {
+        let (friend, answer) = self.words_meeting_send(Packet::WordsHoldAsk).await?;
         self.node().words_on_hold_answer(friend, answer)
     }
 
-    /// Recovery: asks one friend for its share and records the answer. Safe to
-    /// repeat; a friend that hasn't unlocked yet leaves the count as it was.
-    pub async fn words_recovery_ask_friend(
-        &self,
-        friend: PublicKey,
-    ) -> Result<WordsRecoveryProgress, NodeError> {
+    /// Recovery, the blinded ask, inside the confirmed meeting: asks the
+    /// other phone for its share. Safe to repeat; a friend that hasn't
+    /// unlocked yet leaves the count as it was.
+    pub async fn words_meeting_ask(&self) -> Result<WordsRecoveryProgress, NodeError> {
+        let friend = self
+            .node()
+            .words_meeting_peer(self.now())
+            .ok_or(NodeError::Meet("no confirmed meeting"))?;
         let ask = self.node().words_recovery_ask(friend)?;
-        match self.ask(friend, ask).await {
-            Some(answer) => self.node().words_recovery_on_answer(friend, answer),
-            None => self
-                .node()
-                .words_recovery_progress()
-                .ok_or(NodeError::Recovery("no recovery under way")),
-        }
+        let (_, answer) = self.words_meeting_send(ask).await?;
+        self.node().words_recovery_on_answer(friend, answer)
+    }
+
+    /// One words request on the confirmed meeting, and its answer.
+    async fn words_meeting_send(&self, packet: Packet) -> Result<(PublicKey, Packet), NodeError> {
+        let (peer, to, frame) = self.node().words_meeting_frame(&packet, self.now())?;
+        let reply = self.meeting_request(&to, frame).await?;
+        let answer = self.node().words_meeting_reply(&reply, self.now())?;
+        Ok((peer, answer))
     }
 }
 

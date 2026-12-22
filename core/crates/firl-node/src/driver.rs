@@ -621,7 +621,7 @@ impl<T: Transport> Driver<T> {
         &self.net
     }
 
-    fn now(&self) -> u64 {
+    pub(crate) fn now(&self) -> u64 {
         (self.clock)()
     }
 
@@ -1216,7 +1216,11 @@ impl<T: Transport> Driver<T> {
         Ok(self.node().meeting(now))
     }
 
-    async fn meeting_request(&self, to: &Address, frame: Vec<u8>) -> Result<Vec<u8>, NodeError> {
+    pub(crate) async fn meeting_request(
+        &self,
+        to: &Address,
+        frame: Vec<u8>,
+    ) -> Result<Vec<u8>, NodeError> {
         self.net
             .request(to, firl_meet::CALLING.to_vec(), frame)
             .await

@@ -19,7 +19,7 @@ use firl_engine::sync::{
 use firl_ports::Store;
 use firl_protocol::records::{
     Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet,
-    ProofSet, RecoveryCert,
+    ProofSet, RecoveryCert, WordsPurpose,
 };
 use firl_protocol::{decode_canonical, encode};
 use firl_rules::Group;
@@ -730,6 +730,16 @@ impl Node {
         }
         // Words-and-friends recovery (ADR 0069): a recovering phone is not a
         // contact, so these asks are judged inside (contact, help screen).
+        // Recovery asks are only answered inside a confirmed meeting (ADR 0069):
+        // handle() refuses them, and the hold step, always.
+        if let Packet::WordsAsk {
+            purpose: WordsPurpose::Recover,
+            ..
+        }
+        | Packet::WordsHoldAsk = packet
+        {
+            return Ok((Packet::Refused, out));
+        }
         if let Packet::WordsAsk {
             purpose,
             owner,
@@ -803,7 +813,6 @@ impl Node {
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
             Packet::WordsStore(copy) if contact => self.words_on_store(from, copy)?,
-            Packet::WordsHoldAsk => self.words_on_hold_ask(from, now),
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             _ => Packet::Refused,
         };
