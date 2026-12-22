@@ -251,3 +251,17 @@ bytes, at least 2, below `n`); otherwise it's refused. The chip's decryption is
 `words_rsa_done` keeps the `WordsAnswer`). The software stand-in for the chip
 (`rsa_exchange::software_chip`) exists only behind the `software-chip` feature,
 enabled for tests. The owner's RSA enrolment (2c) is next.
+
+## Owner side of the RSA enrolment (part 2b-owner, 2026-12-22)
+
+A setup chooses its exchange (`OwnerSetup.kind`, set by `words_begin_setup_kind`;
+older setups are ECDH). An RSA enrolment asks for the friend's key first
+(`WordsKeyAsk`), checks it (modulus, then attestation), blinds the words-and-salt
+point with a fresh `r`, asks with the message `m`, checks the friend's answer
+(`y^e == m`), unblinds to `h^d`, and sends the share masked with
+`mask_rsa(words, x, index)`, stored with kind RSA. The attestation check is
+**not built yet** (part 3): `check_friend_attestation` refuses every key in a
+release build and accepts it only in dev builds, so an RSA enrolment can't finish
+in a release build until part 3 lands. Dev builds skip the check, as for identity
+keys; that means dev builds don't have this protection. Recovery with RSA (part
+2c) is next.

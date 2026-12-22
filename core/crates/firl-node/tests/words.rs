@@ -645,3 +645,78 @@ fn hex_bytes(s: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
         .collect()
 }
+
+/// The RSA chip stand-in for the friend in the tests below.
+fn rsa_chip(m: &[u8], n: &[u8]) -> Result<[u8; 256], NodeError> {
+    use firl_crypto::rsa_exchange as rsa;
+    let key = rsa::friend_key(n, rsa::RSA_E).map_err(|_| NodeError::Recovery("key"))?;
+    rsa::software_chip(&key, &hex_bytes(TEST_RSA_D), m).map_err(|_| NodeError::Recovery("chip"))
+}
+
+#[test]
+fn an_rsa_enrolment_gives_the_friend_a_share_it_keeps() {
+    use firl_protocol::records::ExchangeKind;
+    let mut sim = Sim::new();
+    for _ in 0..4 {
+        sim.phone(false);
+    }
+    for i in 1..=3 {
+        sim.meet(0, i);
+    }
+    let owner = sim.id(0);
+    sim.d(1)
+        .node()
+        .words_store_friend_key(owner, test_rsa_n(), vec![5; 40])
+        .unwrap();
+    let now = sim.now();
+    let words = sim
+        .d(0)
+        .words_setup_kind(3, 6, now, ExchangeKind::Rsa, &owner_chip)
+        .unwrap();
+    sim.d(0)
+        .words_enrol_start(sim.id(1), &words, &owner_chip)
+        .unwrap();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the RSA enrolment stalls");
+        sim.d(1).words_serve_rsa(&rsa_chip).unwrap();
+        if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored {
+            break;
+        }
+    }
+    assert!(sim.d(1).node().words_holds(&owner));
+}
+
+#[test]
+fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
+    use firl_protocol::records::{ExchangeKind, Packet};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    for i in 1..=2 {
+        sim.meet(0, i);
+    }
+    let now = sim.now();
+    let words = sim
+        .d(0)
+        .words_setup_kind(3, 6, now, ExchangeKind::Rsa, &owner_chip)
+        .unwrap();
+    sim.d(0)
+        .words_enrol_start(sim.id(1), &words, &owner_chip)
+        .unwrap();
+    let mut even = test_rsa_n();
+    let last = even.len() - 1;
+    even[last] &= !1;
+    assert!(sim
+        .d(0)
+        .node()
+        .words_on_key(sim.id(1), even, vec![])
+        .is_err());
+    // Nothing was blinded: the enrolment still asks for the key.
+    assert!(matches!(
+        sim.d(0).node().words_asks().first().map(|(_, p)| p),
+        Some(Packet::WordsKeyAsk { .. })
+    ));
+}
