@@ -482,6 +482,8 @@ impl Node {
                 Ok((MeetStep::Cancelled, Some((frame, Outgoing::default()))))
             }
             Inner::Ack => Ok((MeetStep::Waiting, None)),
+            // Recovery steps are handled once they're wired in (ADR 0069).
+            Inner::Words(_) => Err(NodeError::Meet("no recovery step here")),
         }
     }
 
