@@ -1,6 +1,7 @@
 package dev.firl.platform.android
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -10,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
@@ -38,7 +40,8 @@ import javax.crypto.SecretKeyFactory
 
 /**
  * Dev build only, for the design "Recovery with friends, words and split key" (ADR 0069).
- * On StrongBox and on TEE, checks three keyed operations that each need a fresh unlock:
+ * On the TEE (not StrongBox: ADR 0069 friend keys must work on all Android phones, and StrongBox
+ * RSA decryption failed often on some phones), checks three keyed operations that each need a fresh unlock:
  *  - ECDH P-256 key agreement (only where BiometricPrompt can bind a KeyAgreement, API 37 and up),
  *  - RSA-2048 decryption with no padding, used for a blind signature (the candidate plan),
  *  - HMAC-SHA-256 (the owner's secret key is derived from an HMAC in the chip).
@@ -66,13 +69,22 @@ object KeyCheck {
         Thread {
             val report = StringBuilder()
             report.append("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
-            for (strongBox in listOf(true, false)) {
-                report.append(if (strongBox) "StrongBox\n" else "TEE\n")
-                guard(report, "ECDH") { probeEcdh(activity, strongBox, report) }
-                guard(report, "RSA") { probeRsa(activity, strongBox, report) }
-                guard(report, "HMAC") { probeHmac(activity, strongBox, report) }
-                report.append("\n")
+            val keyguard = activity.getSystemService(KeyguardManager::class.java)
+            report.append("Screen lock set: ${keyguard?.isDeviceSecure}\n")
+            if (Build.VERSION.SDK_INT >= 30) {
+                val biometrics = activity.getSystemService(BiometricManager::class.java)
+                    .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                report.append("Strong biometric: ${if (biometrics == BiometricManager.BIOMETRIC_SUCCESS) "yes" else "no (code $biometrics)"}\n")
+            } else {
+                report.append("Strong biometric: not checked before Android 11\n")
             }
+            if (Build.VERSION.SDK_INT < 30) report.append("Android 9/10: the prompt has no PIN option here, so a per-use unlock needs a strong biometric.\n")
+            report.append("TEE\n")
+            val strongBox = false
+            guard(report, "ECDH") { probeEcdh(activity, strongBox, report) }
+            guard(report, "RSA") { probeRsa(activity, strongBox, report) }
+            guard(report, "HMAC") { probeHmac(activity, strongBox, report) }
+            report.append("\n")
             Handler(Looper.getMainLooper()).post { onResult(report.toString().trim()) }
         }.start()
     }
@@ -80,6 +92,8 @@ object KeyCheck {
     private inline fun guard(report: StringBuilder, name: String, block: () -> Unit) {
         try {
             block()
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            report.append("  $name KEY INVALIDATED: a fingerprint or face change removed this key. The owner must choose a new friend.\n")
         } catch (e: Throwable) {
             report.append("  $name stopped: ${e.javaClass.simpleName}: ${e.message}\n")
         }
