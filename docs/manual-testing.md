@@ -159,23 +159,23 @@ model, Android version, and what **You → Security → Your key** says.
 
 ## Dev key check for words and friends (ADR 0069, dev builds only)
 
-Run once per phone from **You → Key check (ADR 0069)**. It asks for the
-unlock once per step: two for ECDH, one for the off-curve point, two for
-HMAC, per key (StrongBox and TEE, each for ECDH and HMAC). Write the whole report down, with the model. Clearing
-the app's data resets the check. Do this on three phones, at least two models.
+Run from **You → Key check (ADR 0069)**. It shows the unlock prompt about 7 times
+per key: ECDH 3 (3 only where the phone's Android is API 37 or later), RSA 2,
+HMAC 2. Each prompt is one unlock. Write the whole report down, with the model.
+Do it on three phones, at least two models. Clearing the app's data resets it.
 
 | # | Steps | Expected |
 |---|---|---|
-| K1 🔒 | Fresh install, screen lock set, run the check | "StrongBox" and "TEE" blocks; a StrongBox missing says "not available (not a failure)". Each key shows a security level |
-| K2 🔒 | After K1: run the check again, with the phone not restarted | "earlier run found" and "same output as the earlier run: true" for each key |
-| K3 🔒 | After K1: restart the phone, open firl, run the check | As K2: same output after restart: true |
-| K4 🔒 | After K1: ECDH before any unlock, and ECDH with no new unlock | Both "failed"; no output |
-| K5 🔒 | Dismiss the first unlock prompt | "unlock not confirmed" for that step; no key saved for later steps |
-| K5b 🔒 | HMAC blocks (TEE and StrongBox): "HMAC after unlock 1: ok, 32 bytes"; "same output as unlock 1: true"; "HMAC with no new unlock: failed". Restart as K3 also checks the HMAC digest | HMAC is the chip operation the owner's secret key needs (ADR 0069); a failure here stops that part of the design |
-| K6 🔒 | Off-curve point after unlock | "failed", not "ok". An "ok" means the app must check the point before any use (open risk) |
-| K7 🔒 | Phone with no StrongBox | TEE block only; StrongBox says not available |
-| K8 🔒 | Clear the app's data, run again | New key, new saved result; no "KEY LOST" |
-| K9 🔒 | After K1: remove the screen lock and set it again (this clears the phone's keys), then run the check | "KEY LOST" for each key, with no new key made by the check. A new setup is then needed (point 5) |
+| K1 🔒 | Fresh install, screen lock set, run the check | Three blocks per key (ECDH, RSA, HMAC). A StrongBox missing says "not available (not a failure)". ECDH on API 36 or earlier says "not supported on this Android version" |
+| K2 🔒 | After K1, restart the phone, open firl, run the check | "earlier run found" and "same output as the earlier run: true" for RSA and HMAC (and ECDH where it runs) |
+| K3 🔒 | Before any unlock, each block | "before any unlock: failed" |
+| K4 🔒 | Each block, prompt 1 | "use 1: ok" and "use 2 under the same unlock: failed". RSA also "round trip ok: true" |
+| K5 🔒 | Each block, prompt 2 | "use 3 under a new unlock: ok" and "same output as prompt 1: true" |
+| K6 🔒 | ECDH off-curve point (prompt 3) | "failed". An "ok" means the app must check the point before any use (open risk) |
+| K7 🔒 | Dismiss a prompt | "unlock not confirmed" or "not run" for that step; the rest still runs |
+| K8 🔒 | Phone with no StrongBox | TEE blocks only; StrongBox says not available |
+| K9 🔒 | Remove the screen lock and set it again (clears the phone's keys), then run | "KEY LOST" for each key; a new setup is needed (point 5) |
+| K10 | Note the time each "ok" takes (ms) for each block | Record it; the design needs it to be practical (a few hundred ms plus the prompt) |
 
 ## Android app on two phones (dev build, fast track B.3)
 

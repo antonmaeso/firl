@@ -21,6 +21,7 @@ import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
@@ -28,6 +29,7 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -35,278 +37,377 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 
 /**
- * Dev build only, for the design "Recovery with friends, words and split key" (ADR 0069):
- * checks, on StrongBox and on TEE, whether this phone can
- *  - do P-256 ECDH with a key that needs a fresh unlock for each use, and
- *  - compute HMAC-SHA256 with a key that needs a fresh unlock for each use
- *    (the owner's secret key is derived from an HMAC in the chip, ADR 0069).
+ * Dev build only, for the design "Recovery with friends, words and split key" (ADR 0069).
+ * On StrongBox and on TEE, checks three keyed operations that each need a fresh unlock:
+ *  - ECDH P-256 key agreement (only where BiometricPrompt can bind a KeyAgreement, API 37 and up),
+ *  - RSA-2048 decryption with no padding, used for a blind signature (the candidate plan),
+ *  - HMAC-SHA-256 (the owner's secret key is derived from an HMAC in the chip).
  *
- * Reports what it saw; it does not decide anything. Every line of the report is data
- * for the trial in the design doc. Never logs keys, points or outputs: only digests
- * are kept, to compare after a restart.
+ * For each: a use before any unlock (must fail); two uses under one unlock (the second
+ * must be refused); a use under a second unlock (must work, and give the same output for
+ * the same input). Times are printed. Reports what it saw; it decides nothing.
  *
- * Restart check: the first run keeps the keys, a fixed peer public key and digests of
- * the first outputs. A later run, after a restart of the app or the phone, uses the
- * same keys and says whether the outputs match. If a key is gone but its saved digest
- * remains, the run says KEY LOST. Clearing the app's data resets the check.
+ * Restart check: the first run keeps each key and a digest of its first output (never the
+ * output itself, and the keys stay in the Keystore). A later run after a restart compares
+ * digests. A key that is gone while its digest remains reports KEY LOST. Clearing the app's
+ * data resets the check.
  */
 object KeyCheck {
 
     private const val PREFS = "firl-keycheck"
-    private val fixedMacInput = "firl key check".toByteArray()
+
+    /** BiometricPrompt.CryptoObject(KeyAgreement) is available from this API level. */
+    private const val KEY_AGREEMENT_PROMPT_API = 37
+
+    private val fixedInput = "firl key check".toByteArray()
 
     /** Runs the check on a background thread and passes the report to [onResult] on the main thread. */
     fun run(activity: Activity, onResult: (String) -> Unit) {
         Thread {
             val report = StringBuilder()
             report.append("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
-            try {
-                checkEcdh(activity, strongBox = true, title = "StrongBox", report = report)
-                checkEcdh(activity, strongBox = false, title = "TEE", report = report)
-                checkHmac(activity, strongBox = true, title = "StrongBox HMAC", report = report)
-                checkHmac(activity, strongBox = false, title = "TEE HMAC", report = report)
-            } catch (e: Throwable) {
-                report.append("Stopped: ${e.javaClass.simpleName}: ${e.message}\n")
+            for (strongBox in listOf(true, false)) {
+                report.append(if (strongBox) "StrongBox\n" else "TEE\n")
+                guard(report, "ECDH") { probeEcdh(activity, strongBox, report) }
+                guard(report, "RSA") { probeRsa(activity, strongBox, report) }
+                guard(report, "HMAC") { probeHmac(activity, strongBox, report) }
+                report.append("\n")
             }
             Handler(Looper.getMainLooper()).post { onResult(report.toString().trim()) }
         }.start()
     }
 
-    private fun checkEcdh(activity: Activity, strongBox: Boolean, title: String, report: StringBuilder) {
-        val alias = "firl-keycheck-" + if (strongBox) "sb" else "tee"
-        val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val peerPref = "$alias.peer"
-        val digestPref = "$alias.digest"
-        report.append("$title\n")
+    private inline fun guard(report: StringBuilder, name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            report.append("  $name stopped: ${e.javaClass.simpleName}: ${e.message}\n")
+        }
+    }
 
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val haveKey = keyStore.containsAlias(alias)
-        val savedPeer = prefs.getString(peerPref, null)
-        val savedDigest = prefs.getString(digestPref, null)
+    // ---- ECDH -------------------------------------------------------------------
 
-        if (savedPeer != null && !haveKey) {
-            report.append("  KEY LOST: an earlier run saved a result, but the Keystore has no key now (new setup needed)\n\n")
+    private fun probeEcdh(activity: Activity, strongBox: Boolean, report: StringBuilder) {
+        report.append("  ECDH P-256 (one unlock per use)\n")
+        if (Build.VERSION.SDK_INT < KEY_AGREEMENT_PROMPT_API) {
+            report.append("    not supported on this Android version (SDK ${Build.VERSION.SDK_INT}): an unlock can't be bound to a key agreement here\n")
             return
         }
-        val restart = haveKey && savedPeer != null && savedDigest != null
-        if (haveKey && !restart) {
-            keyStore.deleteEntry(alias)
-            report.append("  removed a key from an earlier run that saved no result\n")
-        }
+        val alias = alias("ecdh", strongBox)
+        val prefs = prefs(activity)
+        val digestKey = "$alias.digest"
+        val peerKey = "$alias.peer"
+        val savedDigest = prefs.getString(digestKey, null)
+        val start = startState(alias, savedDigest, report)
+        if (start == Start.LOST) return
 
         val priv: PrivateKey
-        if (restart) {
-            report.append("  earlier run found: checking the same key and output\n")
-            priv = keyStore.getKey(alias, null) as PrivateKey
+        val peer: PublicKey
+        if (start == Start.RESTART) {
+            priv = keyStore().getKey(alias, null) as PrivateKey
+            peer = X509_EC.generatePublic(X509EncodedKeySpec(Base64.decode(prefs.getString(peerKey, null) ?: error("no saved peer"), Base64.NO_WRAP)))
         } else {
             try {
-                priv = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
-                    initialize(ecKeySpec(alias, strongBox))
-                }.generateKeyPair().private
+                priv = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+                    .apply { initialize(ecSpec(alias, strongBox)) }.generateKeyPair().private
             } catch (e: StrongBoxUnavailableException) {
-                report.append("  StrongBox not available on this phone (not a failure)\n\n")
+                report.append("    StrongBox not available (not a failure)\n")
                 return
             } catch (e: Exception) {
-                report.append("  key not made: ${e.javaClass.simpleName}: ${e.message}\n\n")
+                report.append("    key not made: ${e.javaClass.simpleName}: ${e.message}\n")
                 return
             }
+            peer = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair().public
         }
+        describeKey(KeyFactory.getInstance(priv.algorithm, "AndroidKeyStore").getKeySpec(priv, KeyInfo::class.java), report)
 
-        val info = KeyFactory.getInstance(priv.algorithm, "AndroidKeyStore")
-            .getKeySpec(priv, KeyInfo::class.java)
-        describeKey(info, report)
+        report.append("    before any unlock: ${describe(runCatching { ecdhOnce(priv, peer) })} (must fail)\n")
 
-        val peer: PublicKey = if (restart) {
-            KeyFactory.getInstance("EC").generatePublic(
-                X509EncodedKeySpec(Base64.decode(savedPeer, Base64.NO_WRAP)),
+        val p1 = unlockThen(activity, BiometricPrompt.CryptoObject(agreement(priv))) { res ->
+            val ka = res.cryptoObject?.keyAgreement ?: error("no key agreement from the unlock")
+            Pair(
+                timed { ka.doPhase(peer, true); ka.generateSecret() },
+                timed { ka.doPhase(peer, true); ka.generateSecret() },
             )
+        }
+        val pair = p1.getOrNull()
+        if (pair == null) {
+            report.append("    prompt 1: ${p1.exceptionOrNull()?.message}\n")
         } else {
-            KeyPairGenerator.getInstance("EC").apply {
-                initialize(ECGenParameterSpec("secp256r1"))
-            }.generateKeyPair().public
+            report.append("    prompt 1, use 1: ${pair.first.text()} (expect 32 bytes, x only)\n")
+            report.append("    prompt 1, use 2 under the same unlock: ${pair.second.text()} (must fail)\n")
         }
-
-        val beforeUnlock = runCatching { ecdh(priv, peer) }
-        report.append("  ECDH before any unlock: ${describe(beforeUnlock)} (must fail)\n")
-
-        val first = afterUnlock(activity) { ecdh(priv, peer) }
-        report.append("  ECDH after unlock 1: ${describe(first)} (expect 32 bytes, x only)\n")
-        val firstBytes = first.getOrNull()
-        val firstDigest = firstBytes?.let { sha256Hex(it) }
-        if (restart) {
-            report.append("  same output as the earlier run: ${firstDigest != null && firstDigest == savedDigest}\n")
-        } else if (firstDigest != null) {
+        val firstOut = pair?.first?.output?.getOrNull()
+        val firstDigest = firstOut?.let { sha256Hex(it) }
+        if (start == Start.FRESH && firstDigest != null) {
             prefs.edit()
-                .putString(peerPref, Base64.encodeToString(peer.encoded, Base64.NO_WRAP))
-                .putString(digestPref, firstDigest)
+                .putString(peerKey, Base64.encodeToString(peer.encoded, Base64.NO_WRAP))
+                .putString(digestKey, firstDigest)
                 .apply()
-            report.append("  saved the peer and the result digest for the restart check\n")
+            report.append("    saved the peer and the result digest for the restart check\n")
+        }
+        if (start == Start.RESTART) {
+            report.append("    same output as the earlier run: ${firstDigest != null && firstDigest == savedDigest}\n")
         }
 
-        val second = afterUnlock(activity) { ecdh(priv, peer) }
-        report.append("  ECDH after unlock 2: ${describe(second)}\n")
-        report.append("  same output as unlock 1: ${firstBytes != null && second.getOrNull()?.contentEquals(firstBytes) == true}\n")
-
-        val withoutUnlock = runCatching { ecdh(priv, peer) }
-        report.append("  ECDH with no new unlock: ${describe(withoutUnlock)} (must fail)\n")
+        val p2 = unlockThen(activity, BiometricPrompt.CryptoObject(agreement(priv))) { res ->
+            val ka = res.cryptoObject?.keyAgreement ?: error("no key agreement from the unlock")
+            timed { ka.doPhase(peer, true); ka.generateSecret() }
+        }
+        val u3 = p2.getOrNull()
+        report.append("    prompt 2, use 3 under a new unlock: ${u3?.text() ?: "not run: ${p2.exceptionOrNull()?.message}"}\n")
+        report.append("    same output as prompt 1: ${sameBytes(u3?.output?.getOrNull(), firstOut)}\n")
 
         val offCurve = runCatching { offCurvePublic(peer) }
-        if (offCurve.isSuccess) {
-            val bad = afterUnlock(activity) { ecdh(priv, offCurve.getOrThrow()) }
-            report.append("  off-curve point after unlock: ${describe(bad)} (must fail, or the app must check the point)\n\n")
+        if (offCurve.isFailure) {
+            report.append("    off-curve point could not be built here: ${offCurve.exceptionOrNull()?.javaClass?.simpleName}\n")
         } else {
-            report.append("  off-curve point could not be built here: ${offCurve.exceptionOrNull()?.javaClass?.simpleName}\n\n")
-        }
-    }
-
-    private fun checkHmac(activity: Activity, strongBox: Boolean, title: String, report: StringBuilder) {
-        val alias = "firl-keycheck-hmac-" + if (strongBox) "sb" else "tee"
-        val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val digestPref = "$alias.digest"
-        report.append("$title\n")
-
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val haveKey = keyStore.containsAlias(alias)
-        val savedDigest = prefs.getString(digestPref, null)
-
-        if (savedDigest != null && !haveKey) {
-            report.append("  KEY LOST: an earlier run saved a result, but the Keystore has no HMAC key now\n\n")
-            return
-        }
-        val restart = haveKey && savedDigest != null
-        if (haveKey && !restart) {
-            keyStore.deleteEntry(alias)
-            report.append("  removed an HMAC key from an earlier run that saved no result\n")
-        }
-
-        val key: SecretKey
-        if (restart) {
-            report.append("  earlier run found: checking the same key and output\n")
-            key = keyStore.getKey(alias, null) as SecretKey
-        } else {
-            try {
-                key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore").apply {
-                    init(hmacKeySpec(alias, strongBox))
-                }.generateKey()
-            } catch (e: StrongBoxUnavailableException) {
-                report.append("  StrongBox not available on this phone (not a failure)\n\n")
-                return
-            } catch (e: Exception) {
-                report.append("  HMAC key not made: ${e.javaClass.simpleName}: ${e.message}\n\n")
-                return
+            val badPeer = offCurve.getOrThrow()
+            val p3 = unlockThen(activity, BiometricPrompt.CryptoObject(agreement(priv))) { res ->
+                val ka = res.cryptoObject?.keyAgreement ?: error("no key agreement from the unlock")
+                timed { ka.doPhase(badPeer, true); ka.generateSecret() }
             }
+            report.append("    prompt 3, off-curve point: ${p3.getOrNull()?.text() ?: "not run: ${p3.exceptionOrNull()?.message}"} (must fail, or the app must check the point)\n")
         }
-        val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
-            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        describeKey(info, report)
-
-        val beforeUnlock = runCatching { hmac(key) }
-        report.append("  HMAC before any unlock: ${describe(beforeUnlock)} (must fail)\n")
-
-        val first = afterMacUnlock(activity, key) { hmacWith(it) }
-        report.append("  HMAC after unlock 1: ${describe(first)} (expect 32 bytes)\n")
-        val firstDigest = first.getOrNull()?.let { sha256Hex(it) }
-        if (restart) {
-            report.append("  same output as the earlier run: ${firstDigest != null && firstDigest == savedDigest}\n")
-        } else if (firstDigest != null) {
-            prefs.edit().putString(digestPref, firstDigest).apply()
-            report.append("  saved the result digest for the restart check\n")
-        }
-
-        val second = afterMacUnlock(activity, key) { hmacWith(it) }
-        report.append("  HMAC after unlock 2: ${describe(second)}\n")
-        report.append("  same output as unlock 1: ${first.getOrNull() != null && second.getOrNull()?.contentEquals(first.getOrNull()!!) == true}\n")
-
-        val withoutUnlock = runCatching { hmac(key) }
-        report.append("  HMAC with no new unlock: ${describe(withoutUnlock)} (must fail)\n\n")
     }
 
-    private fun describeKey(info: KeyInfo, report: StringBuilder) {
-        val where = if (Build.VERSION.SDK_INT >= 31) "security level ${info.securityLevel}"
-        else "inside hardware ${info.isInsideSecureHardware}"
-        report.append("  key $where, unlock required ${info.isUserAuthenticationRequired}, " +
-            "timeout ${info.userAuthenticationValidityDurationSeconds}s\n")
-    }
-
-    private fun ecKeySpec(alias: String, strongBox: Boolean): KeyGenParameterSpec {
+    private fun ecSpec(alias: String, strongBox: Boolean): KeyGenParameterSpec {
         val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_AGREE_KEY)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setUserAuthenticationRequired(true)
             .setIsStrongBoxBacked(strongBox)
-        if (Build.VERSION.SDK_INT >= 30) {
-            builder.setUserAuthenticationParameters(0, authTypes())
-        }
+        if (Build.VERSION.SDK_INT >= 30) builder.setUserAuthenticationParameters(0, authTypes())
         return builder.build()
     }
 
-    private fun hmacKeySpec(alias: String, strongBox: Boolean): KeyGenParameterSpec {
-        val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .setUserAuthenticationRequired(true)
-            .setIsStrongBoxBacked(strongBox)
-        if (Build.VERSION.SDK_INT >= 30) {
-            builder.setUserAuthenticationParameters(0, authTypes())
-        }
-        return builder.build()
-    }
+    private fun agreement(priv: PrivateKey): KeyAgreement =
+        KeyAgreement.getInstance("ECDH", "AndroidKeyStore").apply { init(priv) }
 
-    /** Biometric (strong) or the screen lock: 0 seconds means every use needs its own unlock. */
-    private fun authTypes(): Int =
-        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
-
-    private fun ecdh(priv: PrivateKey, peer: PublicKey): ByteArray =
-        KeyAgreement.getInstance("ECDH", "AndroidKeyStore").run {
-            init(priv)
+    private fun ecdhOnce(priv: PrivateKey, peer: PublicKey): ByteArray =
+        agreement(priv).run {
             doPhase(peer, true)
             generateSecret()
         }
 
-    private fun hmac(key: SecretKey): ByteArray =
-        Mac.getInstance("HmacSHA256").run {
-            init(key)
-            doFinal(fixedMacInput)
-        }
-
-    private fun hmacWith(mac: Mac): ByteArray = mac.doFinal(fixedMacInput)
-
     /** A P-256 public key whose point is not on the curve (x = 1, y = 1). */
     private fun offCurvePublic(peer: PublicKey): PublicKey {
         val params = (peer as ECPublicKey).params
-        return KeyFactory.getInstance("EC").generatePublic(
-            ECPublicKeySpec(ECPoint(BigInteger.ONE, BigInteger.ONE), params),
-        )
+        return X509_EC.generatePublic(ECPublicKeySpec(ECPoint(BigInteger.ONE, BigInteger.ONE), params))
+    }
+
+    // ---- RSA blind signature ------------------------------------------------------
+
+    private fun probeRsa(activity: Activity, strongBox: Boolean, report: StringBuilder) {
+        report.append("  RSA-2048, no padding (blind signature, one unlock per use)\n")
+        val alias = alias("rsa", strongBox)
+        val prefs = prefs(activity)
+        val digestKey = "$alias.digest"
+        val savedDigest = prefs.getString(digestKey, null)
+        val start = startState(alias, savedDigest, report)
+        if (start == Start.LOST) return
+
+        val priv: PrivateKey
+        val pub: RSAPublicKey
+        if (start == Start.RESTART) {
+            priv = keyStore().getKey(alias, null) as PrivateKey
+            pub = keyStore().getCertificate(alias).publicKey as RSAPublicKey
+        } else {
+            try {
+                val pair = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+                    .apply { initialize(rsaSpec(alias, strongBox)) }.generateKeyPair()
+                priv = pair.private
+                pub = pair.public as RSAPublicKey
+            } catch (e: StrongBoxUnavailableException) {
+                report.append("    StrongBox not available (not a failure)\n")
+                return
+            } catch (e: Exception) {
+                report.append("    key not made: ${e.javaClass.simpleName}: ${e.message}\n")
+                return
+            }
+        }
+        describeKey(KeyFactory.getInstance(priv.algorithm, "AndroidKeyStore").getKeySpec(priv, KeyInfo::class.java), report)
+
+        val n = pub.modulus
+        val e = pub.publicExponent
+        val size = (n.bitLength() + 7) / 8
+        // Fixed test value t and blinding value r, so the chip's output is the same on every run.
+        val t = BigInteger(1, sha256Bytes(fixedInput)).mod(n)
+        val r = BigInteger(1, sha256Bytes("firl blind".toByteArray())).mod(n)
+        if (r.gcd(n) != BigInteger.ONE) {
+            report.append("    blinding value not invertible (unexpected)\n")
+            return
+        }
+        val rInv = r.modInverse(n)
+        // Blinded input c = t * r^e mod N. The chip returns c^d = t^d * r, so unblinding gives t^d.
+        val input = fixedBytes(t.multiply(r.modPow(e, n)).mod(n), size)
+        fun roundTrip(out: ByteArray): Boolean =
+            BigInteger(1, out).multiply(rInv).mod(n).modPow(e, n) == t
+
+        report.append("    before any unlock: ${describe(runCatching { rsaCipher(priv).doFinal(input) })} (must fail)\n")
+
+        val p1 = unlockThen(activity, BiometricPrompt.CryptoObject(rsaCipher(priv))) { res ->
+            val c = res.cryptoObject?.cipher ?: error("no cipher from the unlock")
+            Pair(timed { c.doFinal(input) }, timed { c.doFinal(input) })
+        }
+        val pair = p1.getOrNull()
+        if (pair == null) {
+            report.append("    prompt 1: ${p1.exceptionOrNull()?.message}\n")
+        } else {
+            val out = pair.first.output.getOrNull()
+            report.append("    prompt 1, use 1: ${pair.first.text()}; round trip ok: ${out != null && roundTrip(out)}\n")
+            report.append("    prompt 1, use 2 under the same unlock: ${pair.second.text()} (must fail)\n")
+        }
+        val firstOut = pair?.first?.output?.getOrNull()
+        val firstDigest = firstOut?.let { sha256Hex(it) }
+        if (start == Start.FRESH && firstDigest != null) {
+            prefs.edit().putString(digestKey, firstDigest).apply()
+            report.append("    saved the result digest for the restart check\n")
+        }
+        if (start == Start.RESTART) {
+            report.append("    same output as the earlier run: ${firstDigest != null && firstDigest == savedDigest}\n")
+        }
+
+        val p2 = unlockThen(activity, BiometricPrompt.CryptoObject(rsaCipher(priv))) { res ->
+            val c = res.cryptoObject?.cipher ?: error("no cipher from the unlock")
+            timed { c.doFinal(input) }
+        }
+        val u3 = p2.getOrNull()
+        report.append("    prompt 2, use 3 under a new unlock: ${u3?.text() ?: "not run: ${p2.exceptionOrNull()?.message}"}\n")
+        report.append("    same output as prompt 1: ${sameBytes(u3?.output?.getOrNull(), firstOut)}\n")
+    }
+
+    private fun rsaSpec(alias: String, strongBox: Boolean): KeyGenParameterSpec {
+        val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(2048)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(true)
+            .setIsStrongBoxBacked(strongBox)
+        if (Build.VERSION.SDK_INT >= 30) builder.setUserAuthenticationParameters(0, authTypes())
+        return builder.build()
+    }
+
+    private fun rsaCipher(priv: PrivateKey): Cipher =
+        Cipher.getInstance("RSA/ECB/NoPadding", "AndroidKeyStore").apply { init(Cipher.DECRYPT_MODE, priv) }
+
+    // ---- HMAC -------------------------------------------------------------------
+
+    private fun probeHmac(activity: Activity, strongBox: Boolean, report: StringBuilder) {
+        report.append("  HMAC-SHA-256 (one unlock per use)\n")
+        val alias = alias("hmac", strongBox)
+        val prefs = prefs(activity)
+        val digestKey = "$alias.digest"
+        val savedDigest = prefs.getString(digestKey, null)
+        val start = startState(alias, savedDigest, report)
+        if (start == Start.LOST) return
+
+        val key: SecretKey
+        if (start == Start.RESTART) {
+            key = keyStore().getKey(alias, null) as SecretKey
+        } else {
+            try {
+                key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore")
+                    .apply { init(hmacSpec(alias, strongBox)) }.generateKey()
+            } catch (e: StrongBoxUnavailableException) {
+                report.append("    StrongBox not available (not a failure)\n")
+                return
+            } catch (e: Exception) {
+                report.append("    key not made: ${e.javaClass.simpleName}: ${e.message}\n")
+                return
+            }
+        }
+        describeKey(SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java) as KeyInfo, report)
+
+        report.append("    before any unlock: ${describe(runCatching { hmacOnce(key) })} (must fail)\n")
+
+        val p1 = unlockThen(activity, BiometricPrompt.CryptoObject(hmacMac(key))) { res ->
+            val mac = res.cryptoObject?.mac ?: error("no HMAC from the unlock")
+            Pair(timed { mac.doFinal(fixedInput) }, timed { mac.doFinal(fixedInput) })
+        }
+        val pair = p1.getOrNull()
+        if (pair == null) {
+            report.append("    prompt 1: ${p1.exceptionOrNull()?.message}\n")
+        } else {
+            report.append("    prompt 1, use 1: ${pair.first.text()} (expect 32 bytes)\n")
+            report.append("    prompt 1, use 2 under the same unlock: ${pair.second.text()} (must fail)\n")
+        }
+        val firstOut = pair?.first?.output?.getOrNull()
+        val firstDigest = firstOut?.let { sha256Hex(it) }
+        if (start == Start.FRESH && firstDigest != null) {
+            prefs.edit().putString(digestKey, firstDigest).apply()
+            report.append("    saved the result digest for the restart check\n")
+        }
+        if (start == Start.RESTART) {
+            report.append("    same output as the earlier run: ${firstDigest != null && firstDigest == savedDigest}\n")
+        }
+
+        val p2 = unlockThen(activity, BiometricPrompt.CryptoObject(hmacMac(key))) { res ->
+            val mac = res.cryptoObject?.mac ?: error("no HMAC from the unlock")
+            timed { mac.doFinal(fixedInput) }
+        }
+        val u3 = p2.getOrNull()
+        report.append("    prompt 2, use 3 under a new unlock: ${u3?.text() ?: "not run: ${p2.exceptionOrNull()?.message}"}\n")
+        report.append("    same output as prompt 1: ${sameBytes(u3?.output?.getOrNull(), firstOut)}\n")
+    }
+
+    private fun hmacSpec(alias: String, strongBox: Boolean): KeyGenParameterSpec {
+        val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(true)
+            .setIsStrongBoxBacked(strongBox)
+        if (Build.VERSION.SDK_INT >= 30) builder.setUserAuthenticationParameters(0, authTypes())
+        return builder.build()
+    }
+
+    private fun hmacMac(key: SecretKey): Mac = Mac.getInstance("HmacSHA256").apply { init(key) }
+
+    private fun hmacOnce(key: SecretKey): ByteArray = hmacMac(key).doFinal(fixedInput)
+
+    // ---- shared helpers -----------------------------------------------------------
+
+    private enum class Start { LOST, RESTART, FRESH }
+
+    /** Decides from the saved digest and the Keystore whether this run starts afresh, restarts, or has lost the key. */
+    private fun startState(alias: String, savedDigest: String?, report: StringBuilder): Start {
+        val keyStore = keyStore()
+        val have = keyStore.containsAlias(alias)
+        return when {
+            savedDigest != null && !have -> {
+                report.append("    KEY LOST: an earlier run saved a result, but the Keystore has no key now (new setup needed)\n")
+                Start.LOST
+            }
+            savedDigest != null -> {
+                report.append("    earlier run found: checking the same key and output\n")
+                Start.RESTART
+            }
+            have -> {
+                keyStore.deleteEntry(alias)
+                report.append("    removed a key from an earlier run that saved no result\n")
+                Start.FRESH
+            }
+            else -> Start.FRESH
+        }
+    }
+
+    /** One use of a keyed operation, timed. */
+    private class Use(val output: Result<ByteArray>, val millis: Long) {
+        fun text(): String = "${describe(output)} in $millis ms"
+    }
+
+    private fun timed(block: () -> ByteArray): Use {
+        val t0 = System.nanoTime()
+        val out = runCatching(block)
+        return Use(out, (System.nanoTime() - t0) / 1_000_000)
     }
 
     /**
-     * Asks for the phone's unlock and then runs [block]. Each call is one unlock.
-     * Returns failure if the prompt is cancelled or times out.
+     * Shows the unlock prompt bound to [crypto] and waits up to 90 seconds. If the person
+     * unlocks, runs [block] with the prompt's result and returns its value; otherwise failure.
      */
-    private fun <T> afterUnlock(activity: Activity, block: () -> T): Result<T> {
-        var outcome: Result<T> = Result.failure(IllegalStateException("unlock not confirmed"))
-        waitForUnlock(activity, crypto = null, onSuccess = { outcome = runCatching(block) })
-        return outcome
-    }
-
-    /**
-     * Asks for the phone's unlock bound to [key]'s Mac (a CryptoObject), then runs [block]
-     * with that Mac. Each call is one unlock.
-     */
-    private fun <T> afterMacUnlock(activity: Activity, key: SecretKey, block: (Mac) -> T): Result<T> {
-        var outcome: Result<T> = Result.failure(IllegalStateException("unlock not confirmed"))
-        val mac = runCatching { Mac.getInstance("HmacSHA256").apply { init(key) } }.getOrNull()
-            ?: return Result.failure(IllegalStateException("could not start the HMAC"))
-        waitForUnlock(activity, crypto = BiometricPrompt.CryptoObject(mac), onSuccess = { result ->
-            outcome = runCatching { block(result.cryptoObject?.mac ?: error("unlock gave no HMAC")) }
-        })
-        return outcome
-    }
-
-    /** Shows the unlock prompt on the main thread and waits up to 90 seconds for the answer. */
-    private fun waitForUnlock(
+    private fun <T> unlockThen(
         activity: Activity,
-        crypto: BiometricPrompt.CryptoObject?,
-        onSuccess: (BiometricPrompt.AuthenticationResult) -> Unit,
-    ) {
+        crypto: BiometricPrompt.CryptoObject,
+        block: (BiometricPrompt.AuthenticationResult) -> T,
+    ): Result<T> {
         val done = CountDownLatch(1)
         var confirmed: BiometricPrompt.AuthenticationResult? = null
         val mainThread = Executor { task -> Handler(Looper.getMainLooper()).post(task) }
@@ -322,27 +423,61 @@ object KeyCheck {
             } else {
                 builder.setNegativeButton("Cancel", mainThread) { _, _ -> done.countDown() }
             }
-            val callback = object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    confirmed = result
-                    done.countDown()
-                }
+            builder.build().authenticate(
+                crypto,
+                CancellationSignal(),
+                mainThread,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        confirmed = result
+                        done.countDown()
+                    }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    done.countDown()
-                }
-            }
-            val prompt = builder.build()
-            val cancel = CancellationSignal()
-            if (crypto == null) prompt.authenticate(cancel, mainThread, callback)
-            else prompt.authenticate(crypto, cancel, mainThread, callback)
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        done.countDown()
+                    }
+                },
+            )
         }
         done.await(90, TimeUnit.SECONDS)
-        confirmed?.let(onSuccess)
+        val result = confirmed ?: return Result.failure(IllegalStateException("unlock not confirmed"))
+        return runCatching { block(result) }
     }
 
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun describeKey(info: KeyInfo, report: StringBuilder) {
+        val where = if (Build.VERSION.SDK_INT >= 31) "security level ${info.securityLevel}"
+        else "inside hardware ${info.isInsideSecureHardware}"
+        report.append("    key $where, unlock required ${info.isUserAuthenticationRequired}, " +
+            "timeout ${info.userAuthenticationValidityDurationSeconds}s\n")
+    }
+
+    /** Biometric (strong) or the screen lock. Timeout 0 means every use needs its own unlock. */
+    private fun authTypes(): Int =
+        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+
+    private fun alias(kind: String, strongBox: Boolean): String =
+        "firl-keycheck-$kind-" + if (strongBox) "sb" else "tee"
+
+    private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    private fun prefs(activity: Activity) = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private val X509_EC: KeyFactory get() = KeyFactory.getInstance("EC")
+
+    private fun sameBytes(a: ByteArray?, b: ByteArray?): Boolean = a != null && b != null && a.contentEquals(b)
+
+    private fun sha256Bytes(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+    private fun sha256Hex(bytes: ByteArray): String = sha256Bytes(bytes).joinToString("") { "%02x".format(it) }
+
+    /** [x] as exactly [size] big-endian bytes. */
+    private fun fixedBytes(x: BigInteger, size: Int): ByteArray {
+        val raw = x.toByteArray()
+        val src = if (raw.size > size) raw.copyOfRange(raw.size - size, raw.size) else raw
+        val out = ByteArray(size)
+        System.arraycopy(src, 0, out, size - src.size, src.size)
+        return out
+    }
 
     private fun describe(r: Result<Any>): String = r.fold(
         onSuccess = { if (it is ByteArray) "ok, ${it.size} bytes" else "ok" },
