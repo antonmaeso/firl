@@ -106,13 +106,24 @@ fn packets_round_trip_as_frames() {
                 salt: [1; 16],
                 index: 2,
                 masked: [9; 32],
+                needed: 3,
+                recovery_key: a.pk,
             }),
         },
         Packet::WordsStore(WordsShareCopy {
             salt: [1; 16],
             index: 3,
             masked: [5; 32],
+            needed: 3,
+            recovery_key: a.pk,
         }),
+        Packet::WordsHoldAsk,
+        Packet::WordsHoldAnswer {
+            owner: a.pk,
+            salt: [4; 16],
+            needed: 3,
+            recovery_key: a.pk,
+        },
     ];
     for p in packets {
         let frame = to_frame(&PacketFrame::new(p.clone()));

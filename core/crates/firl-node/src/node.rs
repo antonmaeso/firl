@@ -799,6 +799,7 @@ impl Node {
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
             Packet::WordsStore(copy) if contact => self.words_on_store(from, copy)?,
+            Packet::WordsHoldAsk => self.words_on_hold_ask(from, now),
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             _ => Packet::Refused,
         };
