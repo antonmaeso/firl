@@ -181,20 +181,3 @@ fn a_friend_cannot_check_a_guess_alone() {
         }
     }
 }
-
-/// One friend holds the whole secret, in dev builds only (ADR 0069).
-#[cfg(feature = "dev")]
-#[test]
-fn a_threshold_of_one_is_made_in_dev_builds() {
-    let set = SecretSet::from_random(&bytes(9, 1), 1).expect("dev makes K = 1");
-    let (index, share) = set.share(1);
-    assert_eq!(index, 1);
-    assert_eq!(share, set.s, "the share is the secret");
-}
-
-/// Release builds refuse a threshold below two (ADR 0069).
-#[cfg(not(feature = "dev"))]
-#[test]
-fn a_threshold_of_one_is_refused_in_release_builds() {
-    assert!(SecretSet::from_random(&bytes(9, 1), 1).is_none());
-}

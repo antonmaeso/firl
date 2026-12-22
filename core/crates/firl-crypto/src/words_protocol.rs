@@ -44,11 +44,9 @@ impl std::fmt::Debug for SecretSet {
 impl SecretSet {
     /// A secret set from random scalars the caller drew: `s` and `k - 1`
     /// coefficients. `None` if one of them isn't a valid nonzero scalar (the
-    /// caller draws again). A threshold of one (`k == 1`, the secret is the
-    /// share) is made only in dev builds (ADR 0069).
+    /// caller draws again).
     pub fn from_random(random: &[[u8; 32]], k: usize) -> Option<SecretSet> {
-        let least = if cfg!(feature = "dev") { 1 } else { 2 };
-        if k < least || random.len() < k {
+        if k < 2 || random.len() < k {
             return None;
         }
         let s = scalar_from_random(&random[0])?;

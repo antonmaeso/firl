@@ -39,7 +39,6 @@ None.
 - **Implements:** none.
 
 ## Depends on / used by
-- **Features:** `software-chip` (test stand-in for a friend's chip); `dev` (threshold of one for the words secret, ADR 0069; turned on only by `firl-node`'s `dev`).
 - **Depends on:** `firl-types`. External: `p256` 0.14 (features `ecdsa`, `std`, `group-digest` for RFC 9380; RustCrypto, pure Rust), `chacha20poly1305` 0.11 (secret at rest, no default features), `argon2` 0.5 (Argon2id, no default features; RustCrypto, pure Rust; already in the lock through another crate), `blake3` 1, `sha2` 0.11 (BIP39 checksum; already used by `p256`), `zeroize` 1 (wipes the recovery secret; already used by `p256`). `crypto-bigint` 0.7 (features `alloc`; RustCrypto, pure Rust; already in the lock through `rsa`) for the RSA-2048 words exchange (`rsa_exchange`, ADR 0069): public operations only (blind, check, unblind), with no RSA private-key code in the library. Tests use a fixed 2048-bit test key, never used outside tests. The BIP39 English wordlist is embedded (`src/bip39_english.txt`, checked against its official SHA-256). Dev: `proptest`, `bip39` 2 (cross-checks our word encoding).
 - **Used by:** `firl-protocol`, `firl-prototype`, `firl-attest` (SEC1 key parsing); `firl-node` (`HardwareSigner`: DER signatures from the app); `firl-ports` (dev-dependency, contract tests).
 
