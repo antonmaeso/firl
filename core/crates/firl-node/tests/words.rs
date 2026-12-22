@@ -1522,3 +1522,45 @@ fn a_kept_words_move_is_not_asked_about_again_and_a_backdated_one_shows_its_real
     assert!(!sim.d(0).node().on_own_move_found(&found, now).unwrap());
     assert!(sim.d(0).node().pending_move_view().is_none());
 }
+
+/// The entry check: the owner's own words fit this setup, wrong ones don't,
+/// a wrong count doesn't, and nothing is left waiting afterwards.
+#[test]
+fn typed_words_are_checked_against_the_setup_and_nothing_is_left_behind() {
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let right = sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
+    assert_eq!(
+        sim.d(0).words_check_fit(&right, &owner_chip).unwrap(),
+        Some(true)
+    );
+    let mut wrong = right.clone();
+    wrong[0] = if wrong[0] == "abstract" {
+        "absurd"
+    } else {
+        "abstract"
+    }
+    .into();
+    assert_eq!(
+        sim.d(0).words_check_fit(&wrong, &owner_chip).unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        sim.d(0).words_check_fit(&right[..5], &owner_chip).unwrap(),
+        Some(false)
+    );
+    assert!(
+        sim.d(0).node().words_key_waits().is_empty(),
+        "nothing waits"
+    );
+    // A chip that never answers: no result, and no check left waiting.
+    let id = sim.d(0).node().words_check_begin(&right).unwrap();
+    assert!(!id.is_empty());
+    assert_eq!(sim.d(0).node().words_check_result(), None);
+    sim.d(0).node().words_check_cancel();
+    assert!(sim.d(0).node().words_key_waits().is_empty());
+}
