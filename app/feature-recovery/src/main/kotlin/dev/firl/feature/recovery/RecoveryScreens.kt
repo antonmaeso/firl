@@ -35,6 +35,9 @@ import dev.firl.domain.PendingMove
 import dev.firl.domain.RecoveryMeetings
 import dev.firl.domain.RecoveryProblem
 import dev.firl.domain.WordsProgress
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 
 /**
  * The recovery screens follow the design canvas (set up words, add friends, the new phone's
@@ -415,4 +418,19 @@ fun RecoveryProblemsScreen(problem: RecoveryProblem, onTryAgain: () -> Unit, onS
         }
         WideOutlinedButton("Start a new account", onClick = onStartNew, modifier = Modifier.fillMaxWidth())
     }
+}
+
+/**
+ * The words screen, fed by its view model. Text fields read the model on the main thread
+ * at once, so a letter typed in between isn't lost (architecture rule, see ModuleRulesTest).
+ */
+@Composable
+fun RecoveryWordsRoute(model: NewPhoneViewModel, onNext: () -> Unit) {
+    val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
+    RecoveryWordsScreen(
+        typed = ui.typed,
+        note = ui.note,
+        onType = { i, w -> model.typeWord(i, w) },
+        onNext = { model.enterWords() },
+    )
 }
