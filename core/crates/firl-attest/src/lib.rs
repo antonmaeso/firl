@@ -243,6 +243,8 @@ pub enum Refusal {
     TimeWindow,
     /// The key can be used without the owner unlocking.
     NoUserAuth,
+    /// Android older than 11: not a recovery friend's phone (ADR 0069).
+    OsTooOld,
     /// The bootloader is unlocked, or the OS isn't verified (rooted or a
     /// custom OS the policy doesn't list).
     UntrustedOs,
@@ -269,7 +271,8 @@ impl Refusal {
             Refusal::WrongChallenge => "the key wasn't made by firl",
             Refusal::WrongKind => "the key wasn't made inside the hardware as a P-256 signing key",
             Refusal::WrongUse => "the key isn't an RSA-2048 decryption key with no padding and exponent 65537",
-            Refusal::TimeWindow => "the key has a validity window, or stays unlocked for too long after one unlock",
+            Refusal::TimeWindow => "the key has a validity window, or stays unlocked after one unlock",
+            Refusal::OsTooOld => "Android 11 or later is needed to be a recovery friend",
             Refusal::NoUserAuth => "the key can be used without unlocking the phone",
             Refusal::UntrustedOs => "the bootloader is unlocked or the OS isn't verified",
             Refusal::OtherApp => "the key was made by another app",
@@ -300,9 +303,9 @@ const BOOT_SELF_SIGNED: u64 = 1;
 pub const RSA_BITS: u64 = 2048;
 /// The public exponent of the RSA key.
 pub const RSA_EXPONENT: u64 = 65537;
-/// Longest time (seconds) a key may stay unlocked after one unlock, and only
-/// on Android 9 and 10 (ADR 0069): a PIN can't be checked per use there.
-pub const MAX_UNLOCK_WINDOW_SECS: u64 = 5;
+/// The oldest Android a recovery friend's key may come from (the OS version
+/// code: 11.0 is 110000).
+pub const MIN_FRIEND_OS_VERSION: u64 = 110_000;
 
 /// Checks the chain (steps 1 to 3 of the crate docs) and returns the root's
 /// name. Shared by every kind of key.
@@ -460,8 +463,8 @@ pub fn verify(
 /// Refused unless: the leaf's key is `(n, e)`; `e` is [`RSA_EXPONENT`] and
 /// the modulus is [`RSA_BITS`] bits; the key is only for decryption, with no
 /// padding; it has no validity window; the owner's unlock is needed for
-/// each use, or, on Android 9 and 10 only, for at most
-/// [`MAX_UNLOCK_WINDOW_SECS`] seconds after one unlock. Dates are judged as
+/// each use (no unlock timeout, on any Android), and Android is 11 or later
+/// ([`MIN_FRIEND_OS_VERSION`]). Dates are judged as
 /// of the key's creation, as for identity keys.
 pub fn verify_rsa_decrypt(
     policy: &Policy,
@@ -520,14 +523,16 @@ pub fn verify_rsa_decrypt(
     {
         return Err(Refusal::NoUserAuth);
     }
-    if let Some(window) = hw.int(tag::AUTH_TIMEOUT).map_err(bad)? {
-        // Only Android 9 and 10 may keep a key unlocked for a few seconds (a
-        // PIN can't be checked per use there); later Android must ask per use.
-        let os = kd.software.int(tag::OS_VERSION).map_err(bad)?;
-        let old_os = os.is_some_and(|v| (90_000..110_000).contains(&v));
-        if !old_os || window > MAX_UNLOCK_WINDOW_SECS {
-            return Err(Refusal::TimeWindow);
-        }
+    // Every use needs the owner's unlock: a key with any unlock timeout is
+    // refused, on every Android version (ADR 0069).
+    if hw.int(tag::AUTH_TIMEOUT).map_err(bad)?.is_some() {
+        return Err(Refusal::TimeWindow);
+    }
+    // Android 11 or later only (ADR 0069): an older phone can't be a
+    // recovery friend, and a certificate with no version is refused too.
+    let os = kd.software.int(tag::OS_VERSION).map_err(bad)?;
+    if !os.is_some_and(|v| v >= MIN_FRIEND_OS_VERSION) {
+        return Err(Refusal::OsTooOld);
     }
     let (stock_os, app) = check_platform(policy, &kd)?;
     Ok(Verified {
