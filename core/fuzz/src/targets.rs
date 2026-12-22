@@ -142,6 +142,8 @@ pub fn packet(data: &[u8]) {
         | Packet::ProofsAsk { .. }
         | Packet::Ack
         | Packet::Refused => {}
+        // The words packets are fuzzed by `words` below.
+        _ => {}
     }
 }
 
@@ -497,4 +499,18 @@ pub fn attestation(data: &[u8]) {
         firl_attest::verify(&policy, &key, data, NOW).is_err(),
         "a made-up key passed attestation"
     );
+}
+
+/// Words and friends (ADR 0069), from outside: a friend's point is checked
+/// without panicking; a packet that decodes re-encodes to the same bytes (the
+/// encoding is canonical); and any text of words either reads or refuses.
+pub fn words(data: &[u8]) {
+    let _ = firl_crypto::words_protocol::check_point(data);
+    if let Ok(p) = firl_protocol::decode_canonical::<firl_protocol::records::Packet>(data) {
+        assert_eq!(firl_protocol::encode(&p), data, "packets have one encoding");
+    }
+    if let Ok(text) = std::str::from_utf8(data) {
+        let list: Vec<String> = text.split(' ').map(String::from).collect();
+        let _ = firl_crypto::words::canonical_words(&list);
+    }
 }

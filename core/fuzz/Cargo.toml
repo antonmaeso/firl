@@ -137,3 +137,9 @@ path = "fuzz_targets/attestation.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "words"
+path = "fuzz_targets/words.rs"
+test = false
+doc = false
