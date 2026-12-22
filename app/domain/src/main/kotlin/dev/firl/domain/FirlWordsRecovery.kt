@@ -8,6 +8,7 @@ import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.RecoveryAnswer as CoreAnswer
 import uniffi.firl_ffi.ShareKind as CoreShareKind
 import uniffi.firl_ffi.ShareRequest as CoreShareRequest
+import uniffi.firl_ffi.WordsRecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.WordsShape as CoreShape
 import uniffi.firl_ffi.WordsState as CoreState
 import uniffi.firl_ffi.WordsStatus as CoreStatus
@@ -104,8 +105,17 @@ class FirlWordsRecovery(
         changedNow()
     }
 
-    /** The old phone's pending move is not in the core's FFI yet (see the class note). */
-    override fun pendingMove(): PendingMove? = null
+    /**
+     * The 48-hour wait: once the move is signed (Finished), the core gives when it
+     * takes effect (`waitEndsAt`). The new key's fingerprint isn't in the status
+     * yet, so it is empty here.
+     */
+    override fun pendingMove(): PendingMove? {
+        val status = node.wordsRecoveryStatus()
+        val ends = status.waitEndsAt ?: return null
+        if (status.state != CoreRecoveryState.FINISHED) return null
+        return PendingMove(takesEffectAt = ends.toLong(), newKeyFingerprint = "")
+    }
 
     override suspend fun cancelMove() {
         notBuilt("cancelling the move on the old phone")

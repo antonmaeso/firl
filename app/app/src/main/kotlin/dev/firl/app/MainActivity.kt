@@ -146,6 +146,7 @@ object Routes {
     const val FRIENDS = "recovery/friends"
     const val LOST = "recovery/lost"
     const val DEMO_RECOVERY = "demo/recovery"
+    const val REAL_RECOVERY = "recovery/real"
 
     /**
      * Screens that show or take recovery words (the friends screen asks for
@@ -250,6 +251,10 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         composable(Routes.FRIENDS) {
             FriendsScreen(koinViewModel(), onBack = { nav.popBackStack() }, onDone = { nav.popBackStack() })
         }
+        composable(Routes.REAL_RECOVERY) {
+            // The phone's recovery port, set when the phone opened (ADR 0069).
+            RealRecovery(port = koinInject<WordsRecoveryPort>().port, onBack = { nav.popBackStack() })
+        }
         composable(Routes.DEMO_RECOVERY) {
             RecoveryDemo(onBack = { nav.popBackStack() })
         }
@@ -301,6 +306,7 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 onLost = { nav.navigate(Routes.LOST) },
                 onKeyCheck = { done -> (context as? Activity)?.let { KeyCheck.run(it, done) } },
                 onRecoveryDemo = { nav.navigate(Routes.DEMO_RECOVERY) },
+                onRecoveryReal = { nav.navigate(Routes.REAL_RECOVERY) },
             )
         }
         composable(Routes.MEET) {

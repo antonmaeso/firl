@@ -10,6 +10,18 @@ import androidx.compose.ui.unit.dp
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.WideOutlinedButton
 
+/** Release builds have no real recovery route either (dev only, ADR 0069). */
+@Composable
+fun RealRecovery(port: dev.firl.domain.WordsRecovery?, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        FirlTopBar("Recovery", onBack = onBack)
+        Column(Modifier.padding(24.dp)) {
+            Text("The real recovery route is not in this build.")
+            WideOutlinedButton("Back", onClick = onBack, modifier = Modifier)
+        }
+    }
+}
+
 /** Release builds have no recovery demo: it is compiled out (dev only, with the fake). */
 @Composable
 fun RecoveryDemo(onBack: () -> Unit) {

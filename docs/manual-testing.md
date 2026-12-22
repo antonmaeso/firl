@@ -200,6 +200,21 @@ it says two phones.
 | FD8 | Android 9 or 10, friend taps Cancel on the screen-lock check | "Not answered" on the friend's screen; nothing is shared |
 | FD7 | Friend helps owner A, then owner B on the same screen | Each answer is for the owner picked; owner B's answer needs the help screen opened for B |
 
+## Recovery on the real core (dev build, ADR 0069)
+
+Dev build only. You → **Recovery (real core, dev)**. The banner says what is
+wired. Two phones are enough for setup; dev builds allow 1 or 2 friends.
+
+| # | Steps | Expected |
+| R1 🔒 | Set up words on the owner's phone, with two friends | Shows "N of 3 friends found". "No recovery yet" until 3 are enrolled; never called an error |
+| R2 🔒 | Friend's phone: You → recovery, open the help screen for the owner | The help screen opens for ten minutes. Nothing is answered until the person unlocks |
+| R3 🔒 | Recovery on a fresh install: type the words once, then meet friends one at a time, on different days | Progress survives a restart; the friends' names never appear on the new phone |
+| R4 🔒 | Finish recovery with enough friends | Shows the 48-hour wait with the time it takes effect |
+| R5 | Old phone cancels during the wait | Cancelled state is shown on the new phone (not wired yet: the core's cancel state is in, the screen isn't) |
+| R6 | Dev build, release build alongside | The real route is only in dev; release shows "not in this build" |
+| P1 | Phone check: background open | Start the app, put it in the background during a prompt's answer; the prompt still answers and the phone still opens |
+| P2 | Phone check: rotation during a prompt | Rotate the phone while the friend's unlock prompt is open; it is shown again and nothing crashes |
+
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.

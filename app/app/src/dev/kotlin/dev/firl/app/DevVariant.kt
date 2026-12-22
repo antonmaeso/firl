@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import android.content.Context
+import dev.firl.domain.FirlWordsRecovery
 import dev.firl.domain.DevClock
 import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.DevMail
@@ -50,6 +51,7 @@ class DevPhoneOpener(
     private val context: Context,
     private val folder: AppFolder,
     private val unlock: UnlockState,
+    private val recovery: WordsRecoveryPort,
 ) : PhoneOpener {
     /** iroh's public test relay, so a dev build works without set-up (ADR 0040). */
     override val defaultRelay: String by lazy { publicTestRelay() }
@@ -64,6 +66,8 @@ class DevPhoneOpener(
         }
         val clock = NodeClock(node, context)
         clock.restore()
+        // The real recovery port (ADR 0069) for the dev route; the screens reach it through DI.
+        recovery.port = FirlWordsRecovery(node)
         return FirlMessenger(node, NodeCodes(node), devClock = clock, devMail = NodeMail(node))
     }
 }
@@ -119,7 +123,7 @@ private class NodeMail(private val node: FirlNode) : DevMail {
 
 /** This variant's part of the wiring. */
 val variantModule = module {
-    single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get()) }
+    single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get(), get()) }
     single<QrScanner> { ZxingQrScanner() }
     // Bluetooth, or NFC if the person switches to it: dev only (ADR 0068 point 13).
     single<PhoneTouch> { CarrierTouch(androidContext(), get(), touchLog(get())) }

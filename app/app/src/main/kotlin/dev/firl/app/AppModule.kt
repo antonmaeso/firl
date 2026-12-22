@@ -50,6 +50,7 @@ val appModule = module {
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.
     single { UnlockState() }
+    single { WordsRecoveryPort() }
     single<KeyUnlock> { get<UnlockState>() }
     // What happened, for the person to share (ADR 0081: no content).
     single { debugLogFor(androidContext()) }

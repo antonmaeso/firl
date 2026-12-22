@@ -78,15 +78,42 @@ private enum class Demo(val label: String) {
 @Composable
 fun RecoveryDemo(onBack: () -> Unit) {
     val phone = remember { DemoRecovery() }
+    RecoveryScreens(
+        phone = phone,
+        title = "Recovery demo",
+        banner = "DEMO · a fake phone. Nothing is recovered, no friend is asked, no key is used.",
+        onBack = onBack,
+    )
+}
+
+/**
+ * Dev builds only: the same screens on the real core's recovery (ADR 0069), with
+ * the phone the app opened. Shows a note instead while no phone is open.
+ */
+@Composable
+fun RealRecovery(port: WordsRecovery?, onBack: () -> Unit) {
+    if (port == null) {
+        Column(Modifier.fillMaxSize()) {
+            FirlTopBar("Recovery (real core)", onBack = onBack)
+            Text("Open the phone first: the core's recovery isn't open yet.", modifier = Modifier.padding(16.dp))
+        }
+        return
+    }
+    RecoveryScreens(
+        phone = port,
+        title = "Recovery (real core)",
+        banner = "DEV BUILD · the real core. Friends' calls are the real ones; the old phone's warning and contact cards are not wired yet.",
+        onBack = onBack,
+    )
+}
+
+@Composable
+private fun RecoveryScreens(phone: WordsRecovery, title: String, banner: String, onBack: () -> Unit) {
     var screen by remember { mutableStateOf(Demo.SET_UP) }
     Column(Modifier.fillMaxSize()) {
-        FirlTopBar("Recovery demo", onBack = onBack)
+        FirlTopBar(title, onBack = onBack)
         Column(Modifier.fillMaxWidth().background(Color(0xFF7B1E2C)).padding(12.dp)) {
-            Text(
-                "DEMO · a fake phone. Nothing is recovered, no friend is asked, no key is used.",
-                color = Color.White,
-                fontSize = 13.sp,
-            )
+            Text(banner, color = Color.White, fontSize = 13.sp)
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
@@ -112,7 +139,7 @@ fun RecoveryDemo(onBack: () -> Unit) {
 }
 
 @Composable
-private fun SetUpDemo(phone: DemoRecovery, onNext: () -> Unit) {
+private fun SetUpDemo(phone: WordsRecovery, onNext: () -> Unit) {
     val vm = remember(phone) { WordsRecoveryViewModel(phone) }
     val ui by vm.ui.collectAsState()
     if (ui.words.isEmpty()) {
@@ -127,7 +154,7 @@ private fun SetUpDemo(phone: DemoRecovery, onNext: () -> Unit) {
 }
 
 @Composable
-private fun FriendsDemo(phone: DemoRecovery) {
+private fun FriendsDemo(phone: WordsRecovery) {
     val vm = remember(phone) { WordsRecoveryViewModel(phone) }
     val ui by vm.ui.collectAsState()
     val names = listOf("Ana", "Sam", "Bo", "Cy", "Di")
@@ -140,12 +167,12 @@ private fun FriendsDemo(phone: DemoRecovery) {
 }
 
 @Composable
-private fun StartDemo(phone: DemoRecovery, onRecover: () -> Unit) {
+private fun StartDemo(phone: WordsRecovery, onRecover: () -> Unit) {
     RecoveryStartScreen(onRecover = { phone.startRecoveryMode(); onRecover() }, onNew = {})
 }
 
 @Composable
-private fun WordsDemo(phone: DemoRecovery, onNext: () -> Unit) {
+private fun WordsDemo(phone: WordsRecovery, onNext: () -> Unit) {
     val vm = remember(phone) { NewPhoneViewModel(phone) }
     val ui by vm.ui.collectAsState()
     Column(Modifier.fillMaxSize()) {
@@ -163,7 +190,7 @@ private fun WordsDemo(phone: DemoRecovery, onNext: () -> Unit) {
 }
 
 @Composable
-private fun MeetingsDemo(phone: DemoRecovery, onWait: () -> Unit) {
+private fun MeetingsDemo(phone: WordsRecovery, onWait: () -> Unit) {
     val vm = remember(phone) { NewPhoneViewModel(phone) }
     val ui by vm.ui.collectAsState()
     Column(Modifier.fillMaxSize()) {
@@ -181,7 +208,7 @@ private fun MeetingsDemo(phone: DemoRecovery, onWait: () -> Unit) {
 }
 
 @Composable
-private fun WaitDemo(phone: DemoRecovery) {
+private fun WaitDemo(phone: WordsRecovery) {
     val vm = remember(phone) { NewPhoneViewModel(phone) }
     val ui by vm.ui.collectAsState()
     val move = ui.move
@@ -195,7 +222,7 @@ private fun WaitDemo(phone: DemoRecovery) {
 }
 
 @Composable
-private fun FriendDemo(phone: DemoRecovery) {
+private fun FriendDemo(phone: WordsRecovery) {
     val vm = remember(phone) { FriendApprovalViewModel(phone) }
     val ui by vm.ui.collectAsState()
     val req = ui.requests.firstOrNull()
@@ -220,7 +247,7 @@ private fun FriendDemo(phone: DemoRecovery) {
 }
 
 @Composable
-private fun OldPhoneDemo(phone: DemoRecovery) {
+private fun OldPhoneDemo(phone: WordsRecovery) {
     val vm = remember(phone) { OldPhoneViewModel(phone) }
     val ui by vm.ui.collectAsState()
     Column(Modifier.fillMaxSize()) {
@@ -244,7 +271,7 @@ private fun OldPhoneDemo(phone: DemoRecovery) {
 }
 
 @Composable
-private fun CardDemo(phone: DemoRecovery) {
+private fun CardDemo(phone: WordsRecovery) {
     val vm = remember(phone) { ContactCardViewModel(phone) }
     val ui by vm.ui.collectAsState()
     val card = ui.cards.firstOrNull()
@@ -265,7 +292,7 @@ private fun CardDemo(phone: DemoRecovery) {
 }
 
 @Composable
-private fun ProblemsDemo(phone: DemoRecovery) {
+private fun ProblemsDemo(phone: WordsRecovery) {
     var shown by remember { mutableStateOf(RecoveryProblem.WRONG_WORDS) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
