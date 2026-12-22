@@ -4,6 +4,7 @@ import dev.firl.domain.ContactCard
 import dev.firl.domain.PendingMove
 import dev.firl.domain.RecoveryMeetings
 import dev.firl.domain.RecoveryProblem
+import dev.firl.domain.SetupWordsCheck
 import dev.firl.domain.ShareRequest
 import dev.firl.domain.WordsRecoveryProblem
 import dev.firl.domain.WordsEntry
@@ -131,6 +132,15 @@ class FakeWordsRecovery : WordsRecovery {
     override fun acceptContactCard(id: String) {
         accepted += id
         cards.removeAll { it.id == id }
+    }
+
+    /** Set by a test to stand for the core not answering the setup check yet. */
+    var checkNotAvailable = false
+
+    override fun wordsFitSetup(words: List<String>): SetupWordsCheck = when {
+        checkNotAvailable -> SetupWordsCheck.NOT_AVAILABLE
+        words == this.words -> SetupWordsCheck.FITS
+        else -> SetupWordsCheck.NOT_THESE_WORDS
     }
 
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {

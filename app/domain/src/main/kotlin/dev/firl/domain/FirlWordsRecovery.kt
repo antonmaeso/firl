@@ -130,6 +130,9 @@ class FirlWordsRecovery(
         notBuilt("accepting a contact card")
     }
 
+    /** The core's setup check is not wired yet: the answer is always "not available", so nothing is sent. */
+    override fun wordsFitSetup(words: List<String>): SetupWordsCheck = SetupWordsCheck.NOT_AVAILABLE
+
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {
         val check = checkSecretWords(words, wanted.toUInt())
         return WordsEntry(

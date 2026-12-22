@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,7 @@ import dev.firl.domain.ContactCard
 import dev.firl.domain.PendingMove
 import dev.firl.domain.RecoveryMeetings
 import dev.firl.domain.RecoveryProblem
+import dev.firl.domain.SetupWordsCheck
 import dev.firl.domain.ShareKind
 import dev.firl.domain.ShareRequest
 import dev.firl.domain.WordsEntry
@@ -51,6 +53,7 @@ import dev.firl.feature.recovery.RecoveryMeetingsScreen
 import dev.firl.feature.recovery.RecoveryProblemsScreen
 import dev.firl.feature.recovery.RecoveryStartScreen
 import dev.firl.feature.recovery.RecoveryCancelledScreen
+import dev.firl.feature.recovery.WordsEntryScreen
 import dev.firl.feature.recovery.RecoveryWaitScreen
 import dev.firl.feature.recovery.RecoveryWordsScreen
 import dev.firl.feature.recovery.SetUpWordsScreen
@@ -159,12 +162,28 @@ private fun FriendsDemo(phone: WordsRecovery) {
     val vm = remember(phone) { WordsRecoveryViewModel(phone) }
     val ui by vm.ui.collectAsState()
     val names = listOf("Ana", "Sam", "Bo", "Cy", "Di")
-    FriendsEnrolmentScreen(
-        progress = ui.progress,
-        enrolled = names.take(ui.progress.friendsEnrolled),
-        onAddFriend = { vm.enrolFriend("demo-${ui.progress.friendsEnrolled + 1}", (phone as? DemoRecovery)?.ownerWords.orEmpty()) },
-        onFinish = { vm.finishEnrolment() },
-    )
+    var typing by remember { mutableStateOf(false) }
+    // Typed words never outlive this screen.
+    DisposableEffect(vm) { onDispose { vm.clearTyped() } }
+    if (typing) {
+        WordsEntryScreen(
+            typed = ui.typed,
+            wordCount = ui.progress.shape.wordCount,
+            unknownAt = ui.unknownAt,
+            problem = ui.entryProblem,
+            busy = ui.busy,
+            onChange = { vm.typeWords(it) },
+            onAddFriend = { vm.addFriendWithTypedWords("demo-${ui.progress.friendsEnrolled + 1}") },
+            onBack = { vm.clearTyped(); typing = false },
+        )
+    } else {
+        FriendsEnrolmentScreen(
+            progress = ui.progress,
+            enrolled = names.take(ui.progress.friendsEnrolled),
+            onAddFriend = { typing = true },
+            onFinish = { vm.finishEnrolment() },
+        )
+    }
 }
 
 @Composable
@@ -371,6 +390,9 @@ private class DemoRecovery : WordsRecovery {
     override suspend fun cancelMove() { moveNow = null }
     override fun contactCards(): List<ContactCard> = cards.toList()
     override fun acceptContactCard(id: String) { cards.removeAll { it.id == id } }
+    override fun wordsFitSetup(words: List<String>): SetupWordsCheck =
+        if (words == ownerWords) SetupWordsCheck.FITS else SetupWordsCheck.NOT_THESE_WORDS
+
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {
         val unknown = words.indices.filter { words[it].isBlank() }.map { it + 1 }
         return WordsEntry(wanted, unknown, complete = words.size == wanted && unknown.isEmpty())

@@ -79,6 +79,21 @@ interface WordsRecovery {
 
     /** Checks typed words one by one; pure. */
     fun checkWords(words: List<String>, wanted: Int): WordsEntry
+
+    /**
+     * Whether typed words are the words of this setup, checked on this phone before anything is
+     * sent to a friend. [SetupWordsCheck.NOT_AVAILABLE] until the core can answer it.
+     */
+    fun wordsFitSetup(words: List<String>): SetupWordsCheck
+}
+
+/** The answer to [WordsRecovery.wordsFitSetup]. */
+enum class SetupWordsCheck {
+    FITS,
+    /** Every word is in the list, but the set is not the words of this setup. */
+    NOT_THESE_WORDS,
+    /** The core cannot check it yet: nothing may be sent. */
+    NOT_AVAILABLE,
 }
 
 /** The shape of the owner's recovery: how many friends hold a share (N) and how many words (W). */

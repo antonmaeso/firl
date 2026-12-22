@@ -179,6 +179,57 @@ fun FriendsEnrolmentScreen(
     }
 }
 
+/**
+ * Before a friend comes: the owner types the words. They stay on this phone, in memory, until
+ * this friend is added or the screen closes. Nothing is sent unless every word is in the list
+ * and the words are the ones of this setup.
+ */
+@Composable
+fun WordsEntryScreen(
+    typed: List<String>,
+    wordCount: Int,
+    unknownAt: List<Int>,
+    problem: WordsEntryProblem?,
+    busy: Boolean,
+    onChange: (List<String>) -> Unit,
+    onAddFriend: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val words = List(wordCount) { typed.getOrElse(it) { "" } }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("FRIEND · WORDS", "Type your words")
+        Body("Type the words you wrote down, before your friend is with you. They stay on this phone only until this friend is added.")
+        words.forEachIndexed { i, word ->
+            OutlinedTextField(
+                value = word,
+                onValueChange = { v -> onChange(words.toMutableList().also { it[i] = v }) },
+                label = { Text("Word ${i + 1}") },
+                singleLine = true,
+                isError = (i + 1) in unknownAt,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        when (problem) {
+            WordsEntryProblem.NOT_IN_LIST -> Panel {
+                Body("Word ${unknownAt.joinToString(", ")} isn’t in the word list. Check it against your paper. Nothing was sent.")
+            }
+            WordsEntryProblem.NOT_THESE_WORDS -> Panel {
+                Body("These aren’t the words you chose. Check them against your paper. Nothing was sent.")
+            }
+            WordsEntryProblem.CHECK_NOT_AVAILABLE -> Panel {
+                Body("This phone can’t check the words yet, so nothing was sent.")
+            }
+            null -> Unit
+        }
+        Spacer(Modifier.weight(1f))
+        WideButton("Add this friend", onClick = { if (!busy) onAddFriend() }, modifier = Modifier.fillMaxWidth())
+        WideOutlinedButton("Back", onClick = onBack, modifier = Modifier.fillMaxWidth())
+    }
+}
+
 /** A friend's phone: a request to help one recovery, answered with this phone's unlock. */
 @Composable
 fun FriendRequestScreen(

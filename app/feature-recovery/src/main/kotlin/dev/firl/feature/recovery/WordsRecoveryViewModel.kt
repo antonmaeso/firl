@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.WordsPhase
 import dev.firl.domain.WordsProgress
+import dev.firl.domain.SetupWordsCheck
 import dev.firl.domain.WordsRecovery
 import dev.firl.domain.WordsShape
 import dev.firl.domain.forPeople
@@ -24,6 +25,11 @@ data class WordsRecoveryState(
     val progress: WordsProgress = WordsProgress.NOT_SET_UP,
     /** Shown once, right after setup begins; cleared when the setup ends or the screen closes. */
     val words: List<String> = emptyList(),
+    /** The words typed in for the friend in front of the owner. Kept in memory only, never logged. */
+    val typed: List<String> = emptyList(),
+    /** Which typed words are not in the list (1-based positions). */
+    val unknownAt: List<Int> = emptyList(),
+    val entryProblem: WordsEntryProblem? = null,
     val busy: Boolean = false,
     val problem: String? = null,
 ) {
@@ -36,7 +42,17 @@ data class WordsRecoveryState(
             WordsPhase.READY -> "Recovery works"
         }
 
-    override fun toString() = "WordsRecoveryState(${progress.phase}, ${progress.friendsEnrolled} enrolled, words=${words.size}, busy=$busy)"
+    override fun toString() = "WordsRecoveryState(${progress.phase}, ${progress.friendsEnrolled} enrolled, words=${words.size}, typed=${typed.size}, busy=$busy)"
+}
+
+/** Why a friend was not added from the typed words. Nothing is sent in any of these cases. */
+enum class WordsEntryProblem {
+    /** A word is not in the word list. */
+    NOT_IN_LIST,
+    /** Every word is in the list, but these are not the words of this setup. */
+    NOT_THESE_WORDS,
+    /** This phone cannot check the words yet. */
+    CHECK_NOT_AVAILABLE,
 }
 
 /**
@@ -78,6 +94,43 @@ class WordsRecoveryViewModel(
 
     /** Enrols one friend, at the meeting, with the words typed in. */
     fun enrolFriend(contactId: String, words: List<String>) = command { recovery.enrolFriend(contactId, words) }
+
+    /** The words typed in so far, for the friend who is coming. Stays in memory only. */
+    fun typeWords(words: List<String>) = state.update { it.copy(typed = words, unknownAt = emptyList(), entryProblem = null) }
+
+    /**
+     * Checks the typed words, then adds [contactId] only if they are the words of this setup.
+     * A mistyped word never reaches the friend: nothing is sent unless both checks pass.
+     */
+    fun addFriendWithTypedWords(contactId: String) {
+        val words = state.value.typed
+        val wanted = state.value.progress.shape.wordCount
+        state.update { it.copy(busy = true, entryProblem = null) }
+        viewModelScope.launch {
+            val entry = withContext(io) { recovery.checkWords(words, wanted) }
+            if (!entry.complete || entry.unknown.isNotEmpty()) {
+                state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_IN_LIST, unknownAt = entry.unknown) }
+                return@launch
+            }
+            when (withContext(io) { recovery.wordsFitSetup(words) }) {
+                SetupWordsCheck.NOT_THESE_WORDS ->
+                    state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
+                SetupWordsCheck.NOT_AVAILABLE ->
+                    state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.CHECK_NOT_AVAILABLE) }
+                SetupWordsCheck.FITS -> {
+                    state.update { it.copy(busy = false) }
+                    // The typed words leave the state only once the friend is added.
+                    command {
+                        recovery.enrolFriend(contactId, words)
+                        state.update { it.copy(typed = emptyList(), unknownAt = emptyList()) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Drops the typed words: when the friend is added, the screen closes, or the app goes to the background. */
+    fun clearTyped() = state.update { it.copy(typed = emptyList(), unknownAt = emptyList(), entryProblem = null) }
 
     /** Ends enrolment with the friends enrolled so far (three or more). */
     fun finishEnrolment() = command { recovery.finishEnrolment() }

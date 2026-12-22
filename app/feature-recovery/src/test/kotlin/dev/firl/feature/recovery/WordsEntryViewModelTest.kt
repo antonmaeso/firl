@@ -1,0 +1,75 @@
+package dev.firl.feature.recovery
+
+import dev.firl.testing.FakeWordsRecovery
+import dev.firl.testing.MainDispatcher
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.RegisterExtension
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class WordsEntryViewModelTest {
+    @JvmField @RegisterExtension val main = MainDispatcher()
+
+    private fun readyPhone(): Pair<FakeWordsRecovery, WordsRecoveryViewModel> {
+        val phone = FakeWordsRecovery()
+        val model = WordsRecoveryViewModel(phone, main.dispatcher)
+        model.beginSetup()
+        return phone to model
+    }
+
+    @Test
+    fun aWordNotInTheListIsRefusedAndNobodyIsAdded() {
+        val (_, model) = readyPhone()
+        model.typeWords(listOf("word1", "nope", "word3", "word4", "word5", "word6"))
+        model.addFriendWithTypedWords("ana")
+        assertEquals(WordsEntryProblem.NOT_IN_LIST, model.ui.value.entryProblem)
+        assertEquals(listOf(2), model.ui.value.unknownAt)
+        assertEquals(0, model.ui.value.progress.friendsEnrolled)
+        assertEquals(6, model.ui.value.typed.size, "the typed words stay so the person can fix them")
+    }
+
+    @Test
+    fun wordsThatAreNotThisSetupAreRefusedBeforeAnythingIsSent() {
+        val (phone, model) = readyPhone()
+        phone.words = List(6) { "other${it + 1}" }
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.addFriendWithTypedWords("ana")
+        assertEquals(WordsEntryProblem.NOT_THESE_WORDS, model.ui.value.entryProblem)
+        assertEquals(0, model.ui.value.progress.friendsEnrolled)
+    }
+
+    @Test
+    fun aPhoneThatCannotCheckYetSendsNothing() {
+        val (phone, model) = readyPhone()
+        phone.checkNotAvailable = true
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.addFriendWithTypedWords("ana")
+        assertEquals(WordsEntryProblem.CHECK_NOT_AVAILABLE, model.ui.value.entryProblem)
+        assertEquals(0, model.ui.value.progress.friendsEnrolled)
+    }
+
+    @Test
+    fun rightWordsAddTheFriendAndClearTheTypedWords() {
+        val (_, model) = readyPhone()
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.addFriendWithTypedWords("ana")
+        assertEquals(1, model.ui.value.progress.friendsEnrolled)
+        assertTrue(model.ui.value.typed.isEmpty())
+        assertEquals(null, model.ui.value.entryProblem)
+    }
+
+    @Test
+    fun clearingDropsTheTypedWords() {
+        val (_, model) = readyPhone()
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.clearTyped()
+        assertTrue(model.ui.value.typed.isEmpty())
+    }
+
+    @Test
+    fun theStateTextLeavesOutTheTypedWords() {
+        val (_, model) = readyPhone()
+        model.typeWords(listOf("secretword"))
+        assertTrue(!model.ui.value.toString().contains("secretword"))
+    }
+}
