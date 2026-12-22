@@ -152,6 +152,9 @@ pub enum FirlError {
     /// This phone must first get back its own earlier messages. It's
     /// catching up: try again soon.
     CatchingUp,
+    /// The device key needs the person to unlock first. Show the unlock
+    /// prompt, then try the same command again (ADR 0069).
+    UnlockNeeded,
     /// Recovery couldn't be set up or begun: the words aren't valid (a
     /// typo), this phone isn't new and empty any more, recovery is already
     /// set up, or there is no directory ([`FirlNode::use_directory`]).
@@ -175,6 +178,7 @@ impl std::fmt::Display for FirlError {
             FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
             FirlError::OutOfReach { who } => write!(f, "{who}'s phone can't be reached"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
+            FirlError::UnlockNeeded => f.write_str("unlock needed"),
             FirlError::RecoveryFailed { reason } => write!(f, "recovery failed: {reason}"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
@@ -192,6 +196,7 @@ impl From<NodeError> for FirlError {
             NodeError::Meet(why) => FirlError::MeetingFailed { reason: why.into() },
             NodeError::Behind => FirlError::CatchingUp,
             NodeError::Recovery(why) => FirlError::RecoveryFailed { reason: why.into() },
+            NodeError::Sign(SignError::NeedsAuth) => FirlError::UnlockNeeded,
             _ => FirlError::Failed { reason },
         }
     }

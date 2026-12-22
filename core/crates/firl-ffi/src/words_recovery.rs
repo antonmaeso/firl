@@ -21,7 +21,7 @@
 //! Sans-IO rule: none of the words, salts, blinded points or shares cross
 //! into this layer except as the arguments named above. Nothing here logs.
 
-use crate::{FirlError, FirlNode, KeyError};
+use crate::{run, FirlError, FirlNode, KeyError};
 use std::sync::Arc;
 
 /// The phone's second hardware key, for recovery (ADR 0069). P-256 keys in
@@ -346,8 +346,8 @@ impl FirlNode {
     ///
     /// Stub: returns `Failed`.
     pub fn start_words_recovery(&self, words: Vec<String>) -> Result<(), FirlError> {
-        let _ = words;
-        Err(not_built_yet())
+        self.phone.node().words_recovery_begin(&words)?;
+        Ok(())
     }
 
     /// Where the words recovery is, for the screens: how many friends have
@@ -356,11 +356,63 @@ impl FirlNode {
     ///
     /// Stub: always `NotStarted`.
     pub fn words_recovery_status(&self) -> WordsRecoveryStatus {
-        WordsRecoveryStatus {
-            state: WordsRecoveryState::NotStarted,
-            found: 0,
-            needed: 3,
+        match self.phone.node().words_recovery_progress() {
+            None => WordsRecoveryStatus {
+                state: WordsRecoveryState::NotStarted,
+                found: 0,
+                needed: 0,
+            },
+            Some(p) => WordsRecoveryStatus {
+                state: if p.needed > 0 && p.found >= usize::from(p.needed) {
+                    WordsRecoveryState::Ready
+                } else {
+                    WordsRecoveryState::Collecting
+                },
+                found: p.found as u32,
+                needed: u32::from(p.needed),
+            },
         }
+    }
+
+    /// Recovery, inside the confirmed meeting with a friend: asks what the
+    /// friend holds (the hold step). Run it after both have confirmed, within
+    /// five minutes. Network command.
+    ///
+    /// Errors: `MeetingFailed` (no confirmed meeting, or time ran out),
+    /// `RecoveryFailed` (the facts don't agree with the friends so far),
+    /// `Failed`.
+    pub async fn recovery_hold_in_meeting(&self) -> Result<(), FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            phone.words_meeting_hold().await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Recovery, inside the confirmed meeting with a friend: asks for its
+    /// share, after its person unlocks. Returns `Waiting` while the friend
+    /// hasn't answered (ask again in the same meeting), and `Found` once the
+    /// share is in. Network command.
+    ///
+    /// Errors: as [`FirlNode::recovery_hold_in_meeting`].
+    pub async fn recovery_ask_in_meeting(&self) -> Result<RecoveryAnswer, FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            let before = phone
+                .node()
+                .words_recovery_progress()
+                .map_or(0, |p| p.found);
+            let p = phone.words_meeting_ask().await?;
+            Ok(if p.found > before {
+                RecoveryAnswer::Found {
+                    found: p.found as u32,
+                }
+            } else {
+                RecoveryAnswer::Waiting
+            })
+        })
+        .await
     }
 
     /// Asks one friend (met in person) for its copy and its share, after its
@@ -392,14 +444,20 @@ impl FirlNode {
     ///
     /// Stub: returns `Failed`.
     pub async fn finish_words_recovery(&self) -> Result<(), FirlError> {
-        Err(not_built_yet())
+        let phone = self.phone.clone();
+        run(async move {
+            let now = (firl_node::driver::system_clock())();
+            phone.node().words_recovery_move(now)?;
+            Ok(())
+        })
+        .await
     }
 
     /// Cancels the words recovery: erases the sealed words and the saved
     /// answers. Local command.
-    ///
-    /// Stub: does nothing.
-    pub fn cancel_words_recovery(&self) {}
+    pub fn cancel_words_recovery(&self) {
+        self.phone.node().words_recovery_cancel();
+    }
 }
 
 #[cfg(feature = "dev")]
