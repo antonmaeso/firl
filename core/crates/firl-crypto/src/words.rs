@@ -184,6 +184,16 @@ pub fn unblind(answer_x: &[u8; 32], r: &Scalar) -> Result<[u8; 32], WordsError> 
     Ok(out)
 }
 
+/// The share at `x` of the polynomial `secret + Σ coeffs[j] · x^(j+1)`.
+pub fn share_at(secret: &Scalar, coeffs: &[Scalar], x: u8) -> Scalar {
+    let x = Scalar::from(u64::from(x));
+    let mut acc = Scalar::ZERO;
+    for c in coeffs.iter().rev() {
+        acc = (acc + c) * x;
+    }
+    acc + secret
+}
+
 /// Shamir shares of `secret` as points on a polynomial of degree
 /// `coeffs.len()`: `f(0) = secret`, `f(x) = secret + Σ coeffs[j] · x^(j+1)`.
 /// Shares are for indices 1..=`n`. `coeffs` are random (the caller draws
@@ -286,6 +296,46 @@ pub fn slow_hash(words: &[u8], salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, W
 /// as a key directly.
 pub fn secret_key(hmac_output: &[u8; 32]) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(blake3::derive_key(SECRET_KEY_CONTEXT, hmac_output))
+}
+
+/// Seals the owner's secret material (`s` and the polynomial, ADR 0069) under
+/// `key` with a fresh `nonce`. The output is `nonce ‖ ciphertext ‖ tag`, and
+/// is what the phone keeps at rest: useless without the chip's HMAC, which
+/// needs the words and an unlock.
+pub fn seal_secret(
+    key: &[u8; 32],
+    nonce: &[u8; 12],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, WordsError> {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+    let key = Key::from(*key);
+    let nonce_bytes = *nonce;
+    let nonce = Nonce::from(*nonce);
+    let cipher = ChaCha20Poly1305::new(&key);
+    let ct = cipher
+        .encrypt(&nonce, plaintext)
+        .map_err(|_| WordsError::SlowHash)?;
+    let mut out = Vec::with_capacity(12 + ct.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+/// Opens what [`seal_secret`] sealed. `None` if the key is wrong or the data
+/// was changed.
+pub fn open_secret(key: &[u8; 32], sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    use chacha20poly1305::aead::{Aead, KeyInit};
+    use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+    if sealed.len() < 12 {
+        return None;
+    }
+    let (nonce, ct) = sealed.split_at(12);
+    let key = Key::from(*key);
+    let nonce: [u8; 12] = nonce.try_into().ok()?;
+    let nonce = Nonce::from(nonce);
+    let cipher = ChaCha20Poly1305::new(&key);
+    cipher.decrypt(&nonce, ct).ok().map(Zeroizing::new)
 }
 
 #[cfg(test)]
@@ -440,6 +490,18 @@ mod tests {
         // A different friend's answer does not.
         let wrong = xor32(&masked, &mask_for(&words, &[1u8; 32], idx));
         assert_ne!(share_from_bytes(&wrong), Some(share));
+    }
+
+    #[test]
+    fn sealed_secret_opens_only_with_the_key() {
+        let key = [3u8; 32];
+        let sealed = seal_secret(&key, &[4u8; 12], b"secret material").unwrap();
+        assert_eq!(&open_secret(&key, &sealed).unwrap()[..], b"secret material");
+        assert!(open_secret(&[5u8; 32], &sealed).is_none());
+        let mut bad = sealed.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(open_secret(&key, &bad).is_none());
     }
 
     #[test]

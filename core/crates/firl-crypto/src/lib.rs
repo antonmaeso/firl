@@ -25,6 +25,7 @@
 
 pub mod recovery;
 pub mod words;
+pub mod words_protocol;
 
 pub use firl_types::{PublicKey, Signature};
 
