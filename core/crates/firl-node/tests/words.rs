@@ -505,8 +505,21 @@ fn test_rsa_n() -> Vec<u8> {
         .collect()
 }
 
+/// The friend's phone makes the RSA key each enrolment asks for (the app's
+/// step, ADR 0069). Dev builds skip the attestation, so the key is a test key.
+fn friend_makes_key(sim: &mut Sim, i: usize) {
+    // Collect first: the node guard is held while the loop body runs.
+    let makes = sim.d(i).node().words_key_makes();
+    for (id, _) in makes {
+        sim.d(i)
+            .node()
+            .words_key_made(&id, test_rsa_n(), vec![5; 40])
+            .unwrap();
+    }
+}
+
 #[test]
-fn a_friend_answers_a_key_ask_from_its_owner_with_the_stored_key() {
+fn a_friend_makes_its_key_for_a_setup_and_answers_with_it() {
     use firl_protocol::records::{Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
@@ -515,15 +528,21 @@ fn a_friend_answers_a_key_ask_from_its_owner_with_the_stored_key() {
     sim.meet(0, 1);
     let now = sim.now();
     let (owner, n) = (sim.id(0), test_rsa_n());
-    sim.d(1)
-        .node()
-        .words_store_friend_key(owner, n.clone(), vec![5; 40])
-        .unwrap();
     let ask = Packet::WordsKeyAsk {
         purpose: WordsPurpose::Enrol,
         owner,
         salt: vec![7; 16],
     };
+    let (first, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, ask.clone(), now, &mut Vec::new())
+        .unwrap();
+    assert!(
+        matches!(first, Packet::WordsPending),
+        "the key is being made"
+    );
+    friend_makes_key(&mut sim, 1);
     let (answer, _) = sim
         .d(1)
         .node()
@@ -708,6 +727,7 @@ fn an_rsa_enrolment_gives_the_friend_a_share_it_keeps() {
     loop {
         tries += 1;
         assert!(tries < 10, "the RSA enrolment stalls");
+        friend_makes_key(&mut sim, 1);
         sim.d(1).words_serve_rsa(&rsa_chip).unwrap();
         if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored {
             break;
@@ -758,10 +778,6 @@ fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
     }
     for i in 1..=5 {
         sim.meet(0, i);
-        sim.d(i)
-            .node()
-            .words_store_friend_key(sim.id(0), test_rsa_n(), vec![5; 40])
-            .unwrap();
     }
     let now = sim.now();
     let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
@@ -778,6 +794,7 @@ fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
         loop {
             tries += 1;
             assert!(tries < 10, "RSA enrolment of friend {i} stalls");
+            friend_makes_key(sim, i);
             sim.d(i).words_serve_rsa(&rsa_chip).unwrap();
             if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored
             {
@@ -834,12 +851,6 @@ fn enrol_five_mixed(sim: &mut Sim) -> Vec<String> {
     }
     for i in 1..=5 {
         sim.meet(0, i);
-        if i > 1 {
-            sim.d(i)
-                .node()
-                .words_store_friend_key(sim.id(0), test_rsa_n(), vec![5; 40])
-                .unwrap();
-        }
     }
     let now = sim.now();
     let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
@@ -856,6 +867,7 @@ fn enrol_five_mixed(sim: &mut Sim) -> Vec<String> {
         loop {
             tries += 1;
             assert!(tries < 10, "mixed enrolment of friend {i} stalls");
+            friend_makes_key(sim, i);
             if kind == ExchangeKind::Ecdh {
                 sim.d(i).words_serve(&friend_chip(i)).unwrap();
             } else {
@@ -917,4 +929,55 @@ fn an_enrolment_key_ask_without_a_setup_salt_is_refused() {
             .unwrap();
         assert!(matches!(answer, Packet::Refused));
     }
+}
+
+#[test]
+fn a_friend_makes_a_new_key_for_each_setup_and_refuses_a_bad_one() {
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let owner = sim.id(0);
+    let ask = |salt: u8| Packet::WordsKeyAsk {
+        purpose: WordsPurpose::Enrol,
+        owner,
+        salt: vec![salt; 16],
+    };
+    let answer = |sim: &mut Sim, a: Packet| {
+        sim.d(1)
+            .node()
+            .handle(owner, a, now, &mut Vec::new())
+            .unwrap()
+            .0
+    };
+    // Setup A: the phone is asked, makes a key, and then answers with it.
+    assert!(matches!(answer(&mut sim, ask(1)), Packet::WordsPending));
+    let makes = sim.d(1).node().words_key_makes();
+    assert_eq!(makes.len(), 1);
+    // A bad key (even modulus) is refused and nothing is stored.
+    let mut even = test_rsa_n();
+    let last = even.len() - 1;
+    even[last] &= !1;
+    assert!(sim
+        .d(1)
+        .node()
+        .words_key_made(&makes[0].0, even, vec![5; 40])
+        .is_err());
+    assert_eq!(sim.d(1).node().words_key_makes().len(), 1);
+    friend_makes_key(&mut sim, 1);
+    assert!(matches!(answer(&mut sim, ask(1)), Packet::WordsKey { .. }));
+    // Setup B has another salt: that key is not answered for it.
+    assert!(matches!(answer(&mut sim, ask(2)), Packet::WordsPending));
+    friend_makes_key(&mut sim, 1);
+    assert!(matches!(answer(&mut sim, ask(2)), Packet::WordsKey { .. }));
+    // An unknown request id is refused.
+    assert!(sim
+        .d(1)
+        .node()
+        .words_key_made("no such request", test_rsa_n(), vec![5; 40])
+        .is_err());
+    sim.d(1).node().words_key_make_failed("no such request");
 }

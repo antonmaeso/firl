@@ -313,6 +313,8 @@ pub(crate) struct WordsRuntime {
     pub answers: BTreeMap<(PublicKey, Vec<u8>), Packet>,
     /// The exchange each friend's share uses, from its hold answer (per friend).
     pub hold_kind: BTreeMap<PublicKey, ExchangeKind>,
+    /// Friend side: keys the app must make for enrolments (ADR 0069), by id.
+    pub makes: BTreeMap<String, MakeRequest>,
     /// Until when the friend's help screen is open (a recovery is only
     /// answered then). Unix seconds; 0 when closed.
     pub help_until: u64,
@@ -431,6 +433,10 @@ pub(crate) struct WordsState {
     /// each owner, with its attestation. Public; no secret is kept here.
     #[serde(default)]
     pub friend_keys: BTreeMap<PublicKey, FriendRsaKey>,
+    /// Friend side: the key an owner's previous setup used, kept until the new
+    /// setup's share is stored here (the coordinator's rule, ADR 0069).
+    #[serde(default)]
+    pub retired_keys: BTreeMap<PublicKey, FriendRsaKey>,
 }
 
 /// A friend's RSA public key for one owner, with the attestation chain made
@@ -441,6 +447,19 @@ pub(crate) struct FriendRsaKey {
     pub n: Vec<u8>,
     /// The attestation chain made with the key.
     pub attestation: Vec<u8>,
+    /// The setup's salt the key was made for (empty if it wasn't made for one).
+    #[serde(default)]
+    pub salt: Vec<u8>,
+}
+
+/// A key the app must make for an enrolment (ADR 0069): the challenge it is
+/// made with, and who asked. In memory only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MakeRequest {
+    /// The owner whose setup it is for.
+    pub owner: PublicKey,
+    /// The setup's salt.
+    pub salt: Vec<u8>,
 }
 
 impl WordsState {
@@ -468,9 +487,14 @@ impl crate::node::Node {
     ) -> Result<(), NodeError> {
         firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-        self.words
-            .friend_keys
-            .insert(owner, FriendRsaKey { n, attestation });
+        self.words.friend_keys.insert(
+            owner,
+            FriendRsaKey {
+                n,
+                attestation,
+                salt: Vec::new(),
+            },
+        );
         self.commit(Changes {
             words: true,
             ..Changes::default()
@@ -482,21 +506,40 @@ impl crate::node::Node {
     /// screen is open for a share this phone holds, as for a blinded ask.
     /// Recovery asks are only answered in a meeting (handle() refuses them).
     pub fn words_on_key_ask(
-        &self,
+        &mut self,
         from: PublicKey,
         purpose: WordsPurpose,
         owner: PublicKey,
         salt: &[u8],
         now: u64,
     ) -> Packet {
-        // The setup's salt is bound into the key's challenge (ADR 0069). The
-        // friend's phone makes the key for that salt in step 2; until then a
-        // stored key answers any enrolment ask, as before.
-        let _ = salt;
-        let allowed = match purpose {
-            WordsPurpose::Enrol => {
-                owner == from && self.contacts.contains_key(&from) && salt.len() == 16
+        if purpose == WordsPurpose::Enrol {
+            // Enrolment: only the owner, who is a contact, and a 16-byte salt.
+            // The key must be made for this setup's salt: a stored key for
+            // another setup is not answered; the app makes a new one first.
+            if owner != from || !self.contacts.contains_key(&from) || salt.len() != 16 {
+                return Packet::Refused;
             }
+            if let Some(key) = self.words.friend_keys.get(&owner) {
+                if key.salt == salt {
+                    return Packet::WordsKey {
+                        n: key.n.clone(),
+                        attestation: key.attestation.clone(),
+                    };
+                }
+            }
+            let id = hex_id(&key_challenge_for(self.id(), owner, salt));
+            self.words_rt.makes.insert(
+                id,
+                MakeRequest {
+                    owner,
+                    salt: salt.to_vec(),
+                },
+            );
+            return Packet::WordsPending;
+        }
+        let allowed = match purpose {
+            WordsPurpose::Enrol => false,
             WordsPurpose::Recover => {
                 self.words_rt.help_until >= now
                     && self.words_rt.help_owner == Some(owner)
@@ -664,6 +707,57 @@ impl Node {
                 KeyWait::Save | KeyWait::Open => (id.clone(), RECOVER_KEY_INPUT.to_vec()),
             })
             .collect()
+    }
+
+    /// Friend side: the keys the app must make now, for enrolments asked of
+    /// this phone (ADR 0069). Each comes with the challenge to make it with.
+    pub fn words_key_makes(&self) -> Vec<(String, [u8; 32])> {
+        self.words_rt
+            .makes
+            .iter()
+            .map(|(id, m)| {
+                let challenge = key_challenge_for(self.id(), m.owner, &m.salt);
+                (id.clone(), challenge)
+            })
+            .collect()
+    }
+
+    /// Friend side: the app made the key for request `id`, with its attestation.
+    /// The new key replaces the old one; the old one is kept until the new
+    /// setup's share is stored here. A refused key is not stored.
+    pub fn words_key_made(
+        &mut self,
+        id: &str,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+    ) -> Result<(), NodeError> {
+        let Some(make) = self.words_rt.makes.get(id).cloned() else {
+            return Err(NodeError::Recovery("no key is being made for that"));
+        };
+        firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        self.words_rt.makes.remove(id);
+        if let Some(old) = self.words.friend_keys.remove(&make.owner) {
+            self.words.retired_keys.insert(make.owner, old);
+        }
+        self.words.friend_keys.insert(
+            make.owner,
+            FriendRsaKey {
+                n,
+                attestation,
+                salt: make.salt,
+            },
+        );
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Friend side: the app couldn't make the key for request `id` (declined,
+    /// or the key failed). The owner asks again later.
+    pub fn words_key_make_failed(&mut self, id: &str) {
+        self.words_rt.makes.remove(id);
     }
 
     /// The chip's HMAC for a waiting operation: seals the new setup, or opens
@@ -1198,6 +1292,11 @@ impl Node {
     ) -> Result<Packet, NodeError> {
         if !self.contacts.contains_key(&from) || !(1..=5).contains(&copy.index) {
             return Ok(Packet::Refused);
+        }
+        // The new setup's share is stored: the key of the previous setup goes.
+        let current = self.words.friend_keys.get(&from).map(|k| k.salt.clone());
+        if current.as_deref() == Some(&copy.salt[..]) {
+            self.words.retired_keys.remove(&from);
         }
         self.words.hold(from, copy);
         self.commit(Changes {
@@ -1823,6 +1922,8 @@ impl<T: firl_ports::Transport> Driver<T> {
                     self.node().words_on_key(to, n, attestation, self.now())?;
                     Ok(EnrolStep::Waiting)
                 }
+                // The friend's phone is making its key (ADR 0069): ask again.
+                Packet::WordsPending => Ok(EnrolStep::Waiting),
                 _ => Err(NodeError::Recovery("the friend gave no key")),
             };
         }
@@ -2065,4 +2166,15 @@ mod attestation_gate_tests {
         let none: Option<&()> = None;
         assert!(attest_friend_key(none, owner, friend, &[0; 16], &n, &[], 0).is_err());
     }
+}
+
+/// The attestation challenge of a friend's RSA key for `owner` and `salt`
+/// (ADR 0069), made with the friend's own identity key `friend`.
+fn key_challenge_for(friend: PublicKey, owner: PublicKey, salt: &[u8]) -> [u8; 32] {
+    firl_crypto::rsa_exchange::key_challenge(friend.as_bytes(), owner.as_bytes(), salt)
+}
+
+/// A request id from a challenge: its hex.
+fn hex_id(challenge: &[u8; 32]) -> String {
+    challenge.iter().map(|b| format!("{b:02x}")).collect()
 }

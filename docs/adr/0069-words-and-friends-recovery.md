@@ -333,3 +333,22 @@ salt isn't 16 bytes. Making the key for that salt on the friend's phone, the
 owner's wait and retry in the meeting, and deleting the old key after a new
 enrolment finishes are step 2 (not yet built). Until then the stored key answers
 any enrolment ask with a valid salt.
+
+## The friend makes its key for each setup (part 3, step 2, 2026-12-22)
+
+An enrolment ask (`WordsKeyAsk` with the setup's 16-byte salt) is answered with
+the stored key only if that key was made for the same salt. Otherwise the friend
+queues a key to make (`Node::words_key_makes`: the id and the challenge
+`key_challenge(friend, owner, salt)`) and answers `WordsPending`; the owner waits
+and asks again. The app makes the key with that challenge and reports it with
+`Node::words_key_made(id, n, attestation)`, which checks the modulus and stores
+the key with its salt. The key it replaces is kept in `retired_keys` until the new
+setup's share is stored on this phone (`WordsStore` with the same salt), then
+deleted. The rule is per friend, as the share is. A failed make is reported with
+`words_key_make_failed`.
+
+Tests: an enrolment ask waits while the key is made, the owner's enrolment waits
+on `WordsPending`, a bad modulus is refused and nothing is stored, an unknown
+request is refused, and a new setup's ask is not answered with the old key
+(`a_friend_makes_a_new_key_for_each_setup_and_refuses_a_bad_one`). The deletion of
+the retired key on `WordsStore` is not covered by a test yet.
