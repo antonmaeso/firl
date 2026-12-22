@@ -41,6 +41,7 @@ pub mod vouch;
 pub mod waiting_chat;
 mod wake;
 pub mod watch;
+pub mod words;
 
 pub use directory::MOVED_CARD_SECS;
 /// The relay dev builds use unless told otherwise (ADR 0040).

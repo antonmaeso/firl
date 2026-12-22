@@ -1,0 +1,822 @@
+//! Recovery with words and friends (ADR 0069), the state this phone keeps.
+//!
+//! Two roles, kept apart:
+//! - **Owner** (the phone whose key is protected): one [`OwnerSetup`] while
+//!   setting up. It holds the secret only as ciphertext sealed under the
+//!   chip's HMAC over the slow hash of the words (`sealed`), so restarts and
+//!   days between friends are fine and a stolen phone needs the words too.
+//!   Friends enrolled so far are recorded by key and index.
+//! - **Friend** (a phone chosen to hold a share): a [`WordsShareCopy`] per
+//!   owner: the salt, its index and `share XOR mask`, and nothing else.
+//!
+//! The arithmetic is in `firl_crypto::words_protocol`; this module only holds
+//! the state and says which step is next. Nothing here touches the network.
+//! Serialised state is saved by `persist` (the `me` table, key `words`).
+
+use firl_protocol::records::{Packet, WordsPurpose, WordsShareCopy};
+
+/// The enrolment backstop: 30 days (ADR 0069, proposed default).
+pub const ENROLMENT_BACKSTOP_SECS: u64 = 30 * 24 * 60 * 60;
+use firl_types::PublicKey;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// A friend enrolled in the current setup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct EnrolledFriend {
+    /// The friend's identity key.
+    pub id: PublicKey,
+    /// The friend's Shamir index (1 to 5).
+    pub index: u8,
+}
+
+/// The owner's setup: the words-protected secret and who holds a share.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OwnerSetup {
+    /// The public salt of the setup.
+    pub salt: [u8; 16],
+    /// How many words the account uses (3 to 10).
+    pub word_count: u8,
+    /// How many friends hold a share (N, 3 to 5 in release).
+    pub friends_chosen: u8,
+    /// How many friends are needed (K, ADR 0050).
+    pub friends_needed: u8,
+    /// `nonce ‖ ciphertext ‖ tag` of the secret set, sealed under the chip key.
+    pub sealed: Vec<u8>,
+    /// Friends enrolled so far, in index order.
+    pub enrolled: Vec<EnrolledFriend>,
+    /// Unix seconds when enrolment ends on its own (the 30-day backstop).
+    pub ends_at: u64,
+    /// R = s·G (public; the RecoveryCert names it once enrolment finishes).
+    pub recovery_key: PublicKey,
+    /// Enrolment is over: the secret was erased (ADR 0069 step 5).
+    pub finished: bool,
+}
+
+impl OwnerSetup {
+    /// Enrolment is still open: the secret is still kept.
+    pub fn enrolling(&self) -> bool {
+        !self.finished
+    }
+
+    /// The next friend index to enrol, if there is room.
+    pub fn next_index(&self) -> Option<u8> {
+        if !self.enrolling() || self.enrolled.len() >= usize::from(self.friends_chosen) {
+            return None;
+        }
+        Some(self.enrolled.len() as u8 + 1)
+    }
+
+    /// Records an enrolled friend. Refused if the friend is already in, the
+    /// index isn't the next one, or the setup is closed.
+    pub fn record(&mut self, friend: PublicKey, index: u8) -> Result<(), WordsRefusal> {
+        if self.next_index() != Some(index) {
+            return Err(WordsRefusal::Closed);
+        }
+        if self.enrolled.iter().any(|f| f.id == friend) {
+            return Err(WordsRefusal::AlreadyEnrolled);
+        }
+        self.enrolled.push(EnrolledFriend { id: friend, index });
+        Ok(())
+    }
+
+    /// Recovery works: enough friends are enrolled.
+    pub fn recoverable(&self) -> bool {
+        self.enrolled.len() >= usize::from(self.friends_needed)
+    }
+
+    /// Ends enrolment: the sealed secret is erased from the phone.
+    pub fn finish(&mut self) {
+        self.finished = true;
+        self.sealed.clear();
+    }
+}
+
+/// Why a words step was refused. Carries no secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WordsRefusal {
+    /// Enrolment is finished or the friend count is reached.
+    Closed,
+    /// This friend is already enrolled in the setup.
+    AlreadyEnrolled,
+}
+
+/// How long a friend's request waits for its person's unlock before it is
+/// dropped (requests are safe to repeat, so the owner asks again).
+pub(crate) const REQUEST_LIFE_SECS: u64 = 10 * 60;
+
+/// A chip operation the node is waiting for (the app runs it, then reports).
+#[derive(Clone, Debug)]
+pub(crate) enum KeyWait {
+    /// Sealing a new setup: the chip HMAC over the slow hash of the words.
+    Seal {
+        /// The setup being made, without its sealed secret yet.
+        setup: OwnerSetup,
+        /// The secret set's bytes, to seal.
+        secret: Vec<u8>,
+        /// The Argon2id output the chip HMACs.
+        hmac_input: Vec<u8>,
+    },
+    /// Adding a friend: the chip HMAC, to open the sealed secret.
+    Enrol {
+        /// The friend being added.
+        friend: PublicKey,
+        /// Their index.
+        index: u8,
+        /// The canonical words.
+        words: Vec<u8>,
+        /// The Argon2id output the chip HMACs.
+        hmac_input: Vec<u8>,
+    },
+}
+
+/// The one enrolment under way on this owner's phone, in memory only.
+pub(crate) struct EnrolRun {
+    /// The friend asked.
+    pub friend: PublicKey,
+    /// Their index.
+    pub index: u8,
+    /// The canonical words (kept only while the enrolment runs).
+    pub words: Vec<u8>,
+    /// The blinding and the point sent.
+    pub blinding: firl_crypto::words_protocol::Blinding,
+    /// The friend's share, computed from the opened secret (32 bytes).
+    pub share: [u8; 32],
+    /// The friend's answer came and the copy was sent.
+    pub answered: bool,
+    /// The public salt of the setup.
+    pub salt: [u8; 16],
+}
+
+/// A friend's request waiting for this phone's unlock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FriendOp {
+    /// Who asked.
+    pub from: PublicKey,
+    /// The owner the share belongs to.
+    pub owner: PublicKey,
+    /// Setting up or recovering.
+    pub purpose: firl_protocol::records::WordsPurpose,
+    /// `r * P`, compressed.
+    pub point: Vec<u8>,
+    /// When the request arrived.
+    pub since: u64,
+}
+
+/// In memory only (not saved): what is in progress, and answers to repeat.
+#[derive(Default)]
+pub(crate) struct WordsRuntime {
+    /// Chip operations waiting for the app, by operation id.
+    pub waits: BTreeMap<String, KeyWait>,
+    /// The enrolment under way, if any.
+    pub enrol: Option<EnrolRun>,
+    /// Friend requests waiting for this phone's unlock, by request id.
+    pub friend_ops: BTreeMap<String, FriendOp>,
+    /// Answers already given, by (asker, point), repeated on the next ask.
+    pub answers: BTreeMap<(PublicKey, Vec<u8>), Packet>,
+    /// Until when the friend's help screen is open (a recovery is only
+    /// answered then). Unix seconds; 0 when closed.
+    pub help_until: u64,
+}
+
+/// Where the owner's words-and-friends setup is (a query, holds no secret).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordsProgress {
+    /// Enrolment is over and the secret erased.
+    pub finished: bool,
+    /// Friends enrolled so far.
+    pub enrolled: usize,
+    /// Friends chosen (N).
+    pub chosen: u8,
+    /// Friends needed to recover (K).
+    pub needed: u8,
+    /// Secret words (W).
+    pub words: u8,
+    /// Enough friends are in for recovery (K).
+    pub recoverable: bool,
+}
+
+/// Everything this phone keeps for words-and-friends recovery.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WordsState {
+    /// The owner's setup, if one is under way or finished (until erased).
+    pub setup: Option<OwnerSetup>,
+    /// Friend side: the share this phone holds for each owner.
+    pub holds: BTreeMap<PublicKey, WordsShareCopy>,
+}
+
+impl WordsState {
+    /// Stores a friend's share for `owner`, replacing an older copy (a new
+    /// setup by the owner replaces the old one).
+    pub fn hold(&mut self, owner: PublicKey, copy: WordsShareCopy) {
+        self.holds.insert(owner, copy);
+    }
+
+    /// The share held for `owner`, if any.
+    pub fn held_for(&self, owner: &PublicKey) -> Option<&WordsShareCopy> {
+        self.holds.get(owner)
+    }
+}
+
+use crate::driver::Driver;
+use crate::identity::random_bytes;
+use crate::node::{Node, NodeError};
+use crate::persist::Changes;
+use firl_crypto::words::{self, canonical_words, open_secret, seal_secret, secret_key, slow_hash};
+use firl_crypto::words_protocol::{
+    check_point, owner_blind, owner_finish_enrol, recovery_public_key, SecretSet,
+};
+use firl_protocol::records::recovery_friends_needed;
+
+/// Friends chosen in release builds (ADR 0069).
+pub const FRIENDS_CHOSEN: std::ops::RangeInclusive<u8> = 3..=5;
+
+/// Why a friend's answer or request was refused, as a note for the caller.
+const REFUSED_POINT: &str = "the point doesn't check out";
+
+fn op_id() -> String {
+    let b: [u8; 16] = random_bytes();
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+impl Node {
+    /// Where the owner's setup is: `None` if there is none.
+    pub fn words_progress(&self) -> Option<WordsProgress> {
+        self.words.setup.as_ref().map(|s| WordsProgress {
+            finished: s.finished,
+            enrolled: s.enrolled.len(),
+            chosen: s.friends_chosen,
+            needed: s.friends_needed,
+            words: s.word_count,
+            recoverable: s.recoverable(),
+        })
+    }
+
+    /// Whether this phone holds a friend's share for `owner`.
+    pub fn words_holds(&self, owner: &PublicKey) -> bool {
+        self.words.held_for(owner).is_some()
+    }
+
+    /// Begins a setup (ADR 0069 step 1): `word_count` secret words are made
+    /// and returned for the person to write down; the secret is sealed once
+    /// the chip has answered [`Node::words_key_done`]. Refused if friends are
+    /// already enrolled under the last setup (a new setup then needs that
+    /// setup finished or erased first).
+    pub fn words_begin_setup(
+        &mut self,
+        friends_chosen: u8,
+        word_count: u8,
+        now: u64,
+    ) -> Result<Vec<String>, NodeError> {
+        if !FRIENDS_CHOSEN.contains(&friends_chosen) {
+            return Err(NodeError::Recovery("friends must be 3 to 5"));
+        }
+        if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&usize::from(word_count)) {
+            return Err(NodeError::Recovery("words must be 3 to 10"));
+        }
+        if let Some(old) = &self.words.setup {
+            if !old.enrolled.is_empty() {
+                return Err(NodeError::Recovery("friends are already enrolled"));
+            }
+        }
+        let entropy: [u8; 16] = random_bytes();
+        let words_list = words::words_from_entropy(&entropy, usize::from(word_count))
+            .map_err(|_| NodeError::Recovery("could not make the words"))?;
+        let word_bytes = canonical_words(&words_list)
+            .map_err(|_| NodeError::Recovery("could not make the words"))?;
+        let salt: [u8; 16] = random_bytes();
+        let k = usize::from(recovery_friends_needed(usize::from(friends_chosen)) as u8);
+        let mut draws = Vec::with_capacity(k);
+        for _ in 0..k {
+            loop {
+                let d: [u8; 32] = random_bytes();
+                if words::scalar_from_random(&d).is_some() {
+                    draws.push(d);
+                    break;
+                }
+            }
+        }
+        let set = SecretSet::from_random(&draws, k)
+            .ok_or(NodeError::Recovery("could not make the secret"))?;
+        let recovery_key = recovery_public_key(&set.s);
+        let hmac_input = slow_hash(&word_bytes, &salt)
+            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
+            .to_vec();
+        let setup = OwnerSetup {
+            salt,
+            word_count,
+            friends_chosen,
+            friends_needed: k as u8,
+            sealed: Vec::new(),
+            enrolled: Vec::new(),
+            ends_at: now + ENROLMENT_BACKSTOP_SECS,
+            recovery_key,
+            finished: false,
+        };
+        let id = op_id();
+        self.words_rt.waits.insert(
+            id,
+            KeyWait::Seal {
+                setup,
+                secret: set.encode().to_vec(),
+                hmac_input,
+            },
+        );
+        // Until the seal is done, nothing is kept but the waiting operation.
+        self.words.setup = None;
+        Ok(words_list)
+    }
+
+    /// The chip operations to run, as (operation id, Argon2id output to HMAC).
+    pub fn words_key_waits(&self) -> Vec<(String, Vec<u8>)> {
+        self.words_rt
+            .waits
+            .iter()
+            .map(|(id, w)| match w {
+                KeyWait::Seal { hmac_input, .. } | KeyWait::Enrol { hmac_input, .. } => {
+                    (id.clone(), hmac_input.clone())
+                }
+            })
+            .collect()
+    }
+
+    /// The chip's HMAC for a waiting operation: seals the new setup, or opens
+    /// the sealed secret for an enrolment and starts the blinded exchange.
+    pub fn words_key_done(&mut self, id: &str, hmac: &[u8]) -> Result<(), NodeError> {
+        let Ok(hmac) = <[u8; 32]>::try_from(hmac) else {
+            return Err(NodeError::Recovery(
+                "the chip's answer has the wrong length",
+            ));
+        };
+        let Some(wait) = self.words_rt.waits.remove(id) else {
+            return Err(NodeError::Recovery("no such operation"));
+        };
+        let key = secret_key(&hmac);
+        match wait {
+            KeyWait::Seal {
+                mut setup, secret, ..
+            } => {
+                let nonce: [u8; 12] = random_bytes();
+                setup.sealed = seal_secret(&key, &nonce, &secret)
+                    .map_err(|_| NodeError::Recovery("could not seal the secret"))?;
+                self.words.setup = Some(setup);
+                self.commit(Changes {
+                    words: true,
+                    ..Changes::default()
+                })
+            }
+            KeyWait::Enrol {
+                friend,
+                index,
+                words: word_bytes,
+                ..
+            } => {
+                let setup = self
+                    .words
+                    .setup
+                    .as_ref()
+                    .ok_or(NodeError::Recovery("no setup"))?;
+                let plain = open_secret(&key, &setup.sealed)
+                    .ok_or(NodeError::Recovery("the words don't open this setup"))?;
+                let set = SecretSet::decode(&plain, usize::from(setup.friends_needed))
+                    .ok_or(NodeError::Recovery("the secret is damaged"))?;
+                let salt = setup.salt;
+                let (_, share) = set.share(index);
+                let share = firl_crypto::words::share_bytes(&share);
+                let blinding = loop {
+                    let r: [u8; 32] = random_bytes();
+                    if let Some(b) = owner_blind(&word_bytes, &salt, &r) {
+                        break b;
+                    }
+                };
+                self.words_rt.enrol = Some(EnrolRun {
+                    friend,
+                    index,
+                    words: word_bytes,
+                    blinding,
+                    share,
+                    answered: false,
+                    salt,
+                });
+                Ok(())
+            }
+        }
+    }
+
+    /// Starts enrolling `friend` with the words typed in (ADR 0069 step 3).
+    /// Returns the chip operation id to run; the blinded exchange starts once
+    /// [`Node::words_key_done`] has the HMAC. One enrolment runs at a time.
+    pub fn words_enrol(
+        &mut self,
+        friend: PublicKey,
+        words_list: &[String],
+    ) -> Result<String, NodeError> {
+        if !self.contacts.contains_key(&friend) {
+            return Err(NodeError::NotAContact);
+        }
+        if self.words_rt.enrol.is_some()
+            || self
+                .words_rt
+                .waits
+                .values()
+                .any(|w| matches!(w, KeyWait::Enrol { .. }))
+        {
+            return Err(NodeError::Recovery("an enrolment is already under way"));
+        }
+        let setup = self
+            .words
+            .setup
+            .as_ref()
+            .ok_or(NodeError::Recovery("no setup"))?;
+        let index = setup
+            .next_index()
+            .ok_or(NodeError::Recovery("enrolment is closed"))?;
+        if setup.enrolled.iter().any(|f| f.id == friend) {
+            return Err(NodeError::Recovery("already enrolled"));
+        }
+        if words_list.len() != usize::from(setup.word_count) {
+            return Err(NodeError::Recovery("wrong number of words"));
+        }
+        let word_bytes = canonical_words(words_list)
+            .map_err(|_| NodeError::Recovery("not the words of this setup"))?;
+        let hmac_input = slow_hash(&word_bytes, &setup.salt)
+            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
+            .to_vec();
+        let id = op_id();
+        self.words_rt.waits.insert(
+            id.clone(),
+            KeyWait::Enrol {
+                friend,
+                index,
+                words: word_bytes.to_vec(),
+                hmac_input,
+            },
+        );
+        Ok(id)
+    }
+
+    /// The asks to send now: the enrolment's blinded point to its friend.
+    pub fn words_asks(&self) -> Vec<(PublicKey, Packet)> {
+        let Some(run) = &self.words_rt.enrol else {
+            return Vec::new();
+        };
+        if run.answered {
+            return Vec::new();
+        }
+        vec![(
+            run.friend,
+            Packet::WordsAsk {
+                purpose: WordsPurpose::Enrol,
+                owner: self.id(),
+                point: run.blinding.point.to_vec(),
+            },
+        )]
+    }
+
+    /// A friend's answer to the enrolment ask. `Pending` means ask again
+    /// later. With the answer, returns the copy to send (`WordsStore`).
+    pub fn words_on_answer(
+        &mut self,
+        from: PublicKey,
+        answer: Packet,
+    ) -> Result<Option<(PublicKey, Packet)>, NodeError> {
+        let Some(run) = self.words_rt.enrol.as_mut() else {
+            return Ok(None);
+        };
+        if run.friend != from || run.answered {
+            return Ok(None);
+        }
+        match answer {
+            Packet::WordsPending => Ok(None),
+            Packet::WordsAnswer { x, .. } => {
+                let share = firl_crypto::words::share_from_bytes(&run.share)
+                    .ok_or(NodeError::Recovery("the share is damaged"))?;
+                let masked =
+                    match owner_finish_enrol(&run.words, &run.blinding, &x, run.index, &share) {
+                        Ok(m) => m,
+                        Err(_) => {
+                            self.words_rt.enrol = None;
+                            return Err(NodeError::Recovery(REFUSED_POINT));
+                        }
+                    };
+                run.answered = true;
+                Ok(Some((
+                    from,
+                    Packet::WordsStore(WordsShareCopy {
+                        salt: run.salt,
+                        index: run.index,
+                        masked,
+                    }),
+                )))
+            }
+            _ => Err(NodeError::Recovery("the friend refused")),
+        }
+    }
+
+    /// The friend stored its copy (`Ack`): the enrolment is recorded, and the
+    /// secret is erased once the last friend is in (ADR 0069 step 5).
+    pub fn words_on_stored(&mut self, from: PublicKey) -> Result<(), NodeError> {
+        let Some(run) = self.words_rt.enrol.take() else {
+            return Ok(());
+        };
+        if run.friend != from || !run.answered {
+            self.words_rt.enrol = Some(run);
+            return Ok(());
+        }
+        let setup = self
+            .words
+            .setup
+            .as_mut()
+            .ok_or(NodeError::Recovery("no setup"))?;
+        setup
+            .record(from, run.index)
+            .map_err(|_| NodeError::Recovery("could not record the friend"))?;
+        if setup.next_index().is_none() {
+            setup.finish();
+        }
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Friend side: an ask arrived. Returns the packet to send back.
+    pub fn words_on_ask(
+        &mut self,
+        from: PublicKey,
+        purpose: WordsPurpose,
+        owner: PublicKey,
+        point: Vec<u8>,
+        now: u64,
+    ) -> Result<Packet, NodeError> {
+        if check_point(&point).is_err() {
+            return Ok(Packet::Refused);
+        }
+        match purpose {
+            WordsPurpose::Enrol => {
+                // Only a contact who is the owner, and only for its own share.
+                if owner != from || !self.contacts.contains_key(&from) {
+                    return Ok(Packet::Refused);
+                }
+            }
+            WordsPurpose::Recover => {
+                // Only while the person has the help screen open (ADR 0069),
+                // and only for a share this phone holds.
+                if self.words_rt.help_until < now || self.words.held_for(&owner).is_none() {
+                    return Ok(Packet::Refused);
+                }
+            }
+        }
+        self.words_rt
+            .friend_ops
+            .retain(|_, op| now.saturating_sub(op.since) < REQUEST_LIFE_SECS);
+        if let Some(answer) = self.words_rt.answers.get(&(from, point.clone())) {
+            return Ok(answer.clone());
+        }
+        if self
+            .words_rt
+            .friend_ops
+            .values()
+            .any(|op| op.from == from && op.point == point)
+        {
+            return Ok(Packet::WordsPending);
+        }
+        self.words_rt.friend_ops.insert(
+            op_id(),
+            FriendOp {
+                from,
+                owner,
+                purpose,
+                point,
+                since: now,
+            },
+        );
+        Ok(Packet::WordsPending)
+    }
+
+    /// Requests waiting for this phone's unlock: (request id, asker, purpose).
+    pub fn words_friend_requests(&self) -> Vec<(String, PublicKey, WordsPurpose)> {
+        self.words_rt
+            .friend_ops
+            .iter()
+            .map(|(id, op)| (id.clone(), op.from, op.purpose))
+            .collect()
+    }
+
+    /// The point to run the ECDH on, for a waiting request.
+    pub fn words_agree_point(&self, id: &str) -> Option<Vec<u8>> {
+        self.words_rt.friend_ops.get(id).map(|op| op.point.clone())
+    }
+
+    /// The chip's answer `x(k * point)` for a request: the reply is kept, so
+    /// the asker's next ask gets it.
+    pub fn words_agree_done(&mut self, id: &str, x: [u8; 32]) -> Result<(), NodeError> {
+        let Some(op) = self.words_rt.friend_ops.remove(id) else {
+            return Err(NodeError::Recovery("no such request"));
+        };
+        let stored = match op.purpose {
+            WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
+            WordsPurpose::Enrol => None,
+        };
+        self.words_rt
+            .answers
+            .insert((op.from, op.point), Packet::WordsAnswer { x, stored });
+        Ok(())
+    }
+
+    /// Friend side: the owner's copy arrives. Kept, replacing an older one
+    /// from the same owner.
+    pub fn words_on_store(
+        &mut self,
+        from: PublicKey,
+        copy: WordsShareCopy,
+    ) -> Result<Packet, NodeError> {
+        if !self.contacts.contains_key(&from) || !(1..=5).contains(&copy.index) {
+            return Ok(Packet::Refused);
+        }
+        self.words.hold(from, copy);
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })?;
+        Ok(Packet::Ack)
+    }
+
+    /// Opens the help screen until `until` (unix seconds): a recovery is only
+    /// answered while it is open.
+    pub fn words_open_help(&mut self, until: u64) {
+        self.words_rt.help_until = until;
+    }
+}
+
+/// A friend's chip: the ECDH answer for a point, after the person's unlock.
+pub type FriendChip<'a> = &'a dyn Fn(&[u8]) -> Result<[u8; 32], NodeError>;
+
+/// What the owner's driver did in one enrolment step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnrolStep {
+    /// The friend's copy is stored and the enrolment is recorded.
+    Stored,
+    /// The friend hasn't answered yet (its person hasn't unlocked): ask again.
+    Waiting,
+}
+
+impl<T: firl_ports::Transport> Driver<T> {
+    /// Runs every chip operation the node is waiting for, with `chip`
+    /// standing for the phone's HMAC key (the app does this with a
+    /// `KeyOp::Hmac`, after the person's unlock).
+    pub fn words_run_keys(&self, chip: &dyn Fn(&[u8]) -> [u8; 32]) -> Result<(), NodeError> {
+        let waits = self.node().words_key_waits();
+        for (id, input) in waits {
+            let out = chip(&input);
+            self.node().words_key_done(&id, &out)?;
+        }
+        Ok(())
+    }
+
+    /// Starts a setup: the words come back for the person to write down, and
+    /// the secret is sealed with the chip's HMAC once `chip` answers.
+    pub fn words_setup(
+        &self,
+        friends_chosen: u8,
+        word_count: u8,
+        now: u64,
+        chip: &dyn Fn(&[u8]) -> [u8; 32],
+    ) -> Result<Vec<String>, NodeError> {
+        let words = self
+            .node()
+            .words_begin_setup(friends_chosen, word_count, now)?;
+        self.words_run_keys(chip)?;
+        Ok(words)
+    }
+
+    /// Starts enrolling `friend` with the words typed in. The chip's HMAC opens
+    /// the secret; then [`Driver::words_enrol_step`] runs the exchange.
+    pub fn words_enrol_start(
+        &self,
+        friend: PublicKey,
+        words: &[String],
+        chip: &dyn Fn(&[u8]) -> [u8; 32],
+    ) -> Result<(), NodeError> {
+        let op = self.node().words_enrol(friend, words)?;
+        let waits = self.node().words_key_waits();
+        for (id, input) in waits {
+            if id == op {
+                let out = chip(&input);
+                self.node().words_key_done(&id, &out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One round of the enrolment: asks the friend, and when the answer is
+    /// there, sends its copy and records it. `Waiting` if the friend hasn't
+    /// answered yet.
+    pub async fn words_enrol_step(&self) -> Result<EnrolStep, NodeError> {
+        let Some((to, ask)) = self.node().words_asks().into_iter().next() else {
+            return Ok(EnrolStep::Stored);
+        };
+        let Some(answer) = self.ask(to, ask).await else {
+            return Ok(EnrolStep::Waiting);
+        };
+        let next = self.node().words_on_answer(to, answer)?;
+        match next {
+            None => Ok(EnrolStep::Waiting),
+            Some((friend, store)) => {
+                if !matches!(self.ask(friend, store).await, Some(Packet::Ack)) {
+                    return Err(NodeError::Recovery("the friend didn't store its share"));
+                }
+                self.node().words_on_stored(friend)?;
+                Ok(EnrolStep::Stored)
+            }
+        }
+    }
+
+    /// Friend side: answers every waiting request with the chip's ECDH
+    /// (`chip`, the friend's agreement key, after the person's unlock).
+    pub fn words_serve(&self, chip: FriendChip<'_>) -> Result<usize, NodeError> {
+        let requests = self.node().words_friend_requests();
+        let mut done = 0;
+        for (id, _, _) in requests {
+            let Some(point) = self.node().words_agree_point(&id) else {
+                continue;
+            };
+            let x = chip(&point)?;
+            self.node().words_agree_done(&id, x)?;
+            done += 1;
+        }
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A distinct valid key per `n` (multiples of the generator).
+    fn key(n: u8) -> PublicKey {
+        firl_crypto::words_protocol::recovery_public_key(&p256::Scalar::from(u64::from(n) + 1))
+    }
+
+    fn setup(n: u8, k: u8) -> OwnerSetup {
+        OwnerSetup {
+            salt: [1; 16],
+            word_count: 6,
+            friends_chosen: n,
+            friends_needed: k,
+            sealed: vec![0; 60],
+            enrolled: Vec::new(),
+            ends_at: 1_000,
+            recovery_key: key(9),
+            finished: false,
+        }
+    }
+
+    #[test]
+    fn friends_are_enrolled_one_at_a_time_in_index_order() {
+        let mut s = setup(5, 3);
+        assert_eq!(s.next_index(), Some(1));
+        assert_eq!(
+            s.record(key(1), 2),
+            Err(WordsRefusal::Closed),
+            "index 2 before 1"
+        );
+        s.record(key(1), 1).unwrap();
+        assert_eq!(s.record(key(1), 2), Err(WordsRefusal::AlreadyEnrolled));
+        s.record(key(2), 2).unwrap();
+        assert!(!s.recoverable());
+        s.record(key(3), 3).unwrap();
+        assert!(s.recoverable(), "three of five is enough");
+        assert_eq!(s.next_index(), Some(4), "enrolment stays open until five");
+    }
+
+    #[test]
+    fn enrolment_closes_at_the_chosen_number_and_when_finished() {
+        let mut s = setup(3, 3);
+        for i in 1..=3 {
+            s.record(key(i), i).unwrap();
+        }
+        assert_eq!(s.next_index(), None, "three chosen, all enrolled");
+        let mut t = setup(5, 3);
+        t.finish();
+        assert_eq!(t.next_index(), None, "finished");
+        assert!(t.sealed.is_empty(), "the sealed secret is erased");
+        assert!(!t.enrolling());
+    }
+
+    #[test]
+    fn the_holder_keeps_one_share_per_owner() {
+        let mut st = WordsState::default();
+        let copy = WordsShareCopy {
+            salt: [2; 16],
+            index: 1,
+            masked: [3; 32],
+        };
+        st.hold(key(1), copy.clone());
+        assert_eq!(st.held_for(&key(1)), Some(&copy));
+        assert!(st.held_for(&key(2)).is_none());
+        let bytes = firl_protocol::encode(&st);
+        let back: WordsState = firl_protocol::decode_canonical(&bytes).unwrap();
+        assert_eq!(back, st);
+    }
+}

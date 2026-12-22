@@ -120,6 +120,42 @@ pub struct WordsStatus {
     pub enrolment_ends_at: Option<u64>,
 }
 
+/// Where a words recovery on a new phone is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WordsRecoveryState {
+    /// No recovery under way.
+    NotStarted,
+    /// Collecting friends' answers. Not enough yet.
+    Collecting,
+    /// Enough friends answered: finishing is possible.
+    Ready,
+    /// The move is signed and takes effect after 48 hours.
+    Finished,
+}
+
+/// Progress of a words recovery (a query; holds no word).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct WordsRecoveryStatus {
+    /// Where it is.
+    pub state: WordsRecoveryState,
+    /// Friends whose answers are saved.
+    pub found: u32,
+    /// Friends needed (K).
+    pub needed: u32,
+}
+
+/// The answer to [`FirlNode::ask_friend_for_recovery`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RecoveryAnswer {
+    /// The friend's person hasn't unlocked yet: ask again.
+    Waiting,
+    /// The answer is saved; `found` is the new count.
+    Found {
+        /// Friends whose answers are saved now.
+        found: u32,
+    },
+}
+
 /// A friend's request waiting for this phone's unlock (friend side).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ShareRequest {
@@ -300,21 +336,70 @@ impl FirlNode {
         let _ = id;
     }
 
-    /// Recovers the account on a new phone with the words (ADR 0069,
-    /// Recovery steps 1 to 4). Takes the salt from a friend's copy, asks each
-    /// friend the person meets for its share (each friend unlocks), rebuilds
-    /// the secret, checks it against R from the signed RecoveryCert, and signs
-    /// the move. The move takes effect after 48 hours unless the old phone
-    /// cancels. Network command; it waits for `friends_needed` answers.
+    /// Starts a words recovery on a new phone (ADR 0069, recovery mode). The
+    /// words are kept on this phone only sealed under a chip key that needs an
+    /// unlock, and erased on finish or cancel. Friends are then met one at a
+    /// time, over as long as needed. Local command after the chip key.
     ///
-    /// Errors: `RecoveryFailed` (the words don't match, too few friends
-    /// answered, or no RecoveryCert can be read), `Failed`.
+    /// Errors: `RecoveryFailed` (a recovery is already under way, or the words
+    /// aren't this account's shape), `Failed`.
     ///
     /// Stub: returns `Failed`.
-    pub async fn recover_with_words(&self, words: Vec<String>) -> Result<(), FirlError> {
+    pub fn start_words_recovery(&self, words: Vec<String>) -> Result<(), FirlError> {
         let _ = words;
         Err(not_built_yet())
     }
+
+    /// Where the words recovery is, for the screens: how many friends have
+    /// answered out of how many are needed. Query, in memory. Names of the
+    /// friends are not given: the screens show only counts.
+    ///
+    /// Stub: always `NotStarted`.
+    pub fn words_recovery_status(&self) -> WordsRecoveryStatus {
+        WordsRecoveryStatus {
+            state: WordsRecoveryState::NotStarted,
+            found: 0,
+            needed: 3,
+        }
+    }
+
+    /// Asks one friend (met in person) for its copy and its share, after its
+    /// person unlocks. Returns `Waiting` while the friend hasn't answered, and
+    /// `Found` once its answer is saved. The saved answer is kept sealed until
+    /// finish or cancel, so a restart doesn't lose it. Network command.
+    ///
+    /// Errors: `NotFound` (not a contact), `NotAllowed` (already found, or this
+    /// friend holds no share for this account), `RecoveryFailed` (no recovery
+    /// under way, or the friend refused), `Failed`.
+    ///
+    /// Stub: returns `Failed`.
+    pub async fn ask_friend_for_recovery(
+        &self,
+        contact_id: String,
+    ) -> Result<RecoveryAnswer, FirlError> {
+        let _ = contact_id;
+        Err(not_built_yet())
+    }
+
+    /// Finishes the words recovery once enough friends answered: rebuilds the
+    /// secret, checks it against R (from the friends' copies of the
+    /// RecoveryCert), erases the saved answers, and signs the move. It takes
+    /// effect after 48 hours unless the old phone cancels. Network command.
+    ///
+    /// Errors: `RecoveryFailed` (fewer friends than needed; or the words don't
+    /// match. Then the person meets the friends again, since a corrected word
+    /// needs new answers, ADR 0069), `Failed`.
+    ///
+    /// Stub: returns `Failed`.
+    pub async fn finish_words_recovery(&self) -> Result<(), FirlError> {
+        Err(not_built_yet())
+    }
+
+    /// Cancels the words recovery: erases the sealed words and the saved
+    /// answers. Local command.
+    ///
+    /// Stub: does nothing.
+    pub fn cancel_words_recovery(&self) {}
 }
 
 #[cfg(feature = "dev")]

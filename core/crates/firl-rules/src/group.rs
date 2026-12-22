@@ -1426,10 +1426,11 @@ impl<'a> Replay<'a> {
                 }
             }
             Authority::Words(r) => {
-                // The recovery key the cert names, in a cert that has friends
-                // (a words cert, ADR 0069). The move waits 48 hours, as Friends.
-                let words_cert =
-                    cert.is_some_and(|c| c.recovery == Some(*r) && !c.friends.is_empty());
+                // The recovery key the cert names. The move needs R's signature,
+                // and R can only be rebuilt with the words and K friends, so the
+                // cert needn't list the friends (ADR 0069, privacy). The move waits
+                // 48 hours, as Friends.
+                let words_cert = cert.is_some_and(|c| c.recovery == Some(*r));
                 if !words_cert {
                     return Err(Reject::NoAuthority);
                 }

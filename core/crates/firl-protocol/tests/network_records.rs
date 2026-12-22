@@ -92,6 +92,7 @@ fn packets_round_trip_as_frames() {
         Packet::Refused,
         Packet::WordsAsk {
             purpose: WordsPurpose::Enrol,
+            owner: a.pk,
             point: vec![2; 33],
         },
         Packet::WordsPending,

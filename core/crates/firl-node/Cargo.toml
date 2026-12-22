@@ -20,6 +20,7 @@ host = ["dep:firl-store-sqlcipher", "dep:firl-net-iroh", "dep:tokio", "dep:firl-
 [dependencies]
 firl-types = { path = "../firl-types" }
 firl-crypto = { path = "../firl-crypto" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 firl-protocol = { path = "../firl-protocol" }
 firl-ports = { path = "../firl-ports" }
 firl-rules = { path = "../firl-rules" }
@@ -46,6 +47,10 @@ mainline = { version = "8", default-features = false, features = ["async"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "words"
+required-features = ["dev"]
 
 [[test]]
 name = "node"

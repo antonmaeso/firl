@@ -335,6 +335,11 @@ pub struct Node {
     pub(crate) cert_owed: BTreeSet<PublicKey>,
     /// Three Amigos recovery, saved (ADR 0063).
     pub(crate) amigos: crate::vouch::Amigos,
+    /// Words-and-friends recovery (ADR 0069): the owner's setup and the
+    /// share this phone holds for others.
+    pub(crate) words: crate::words::WordsState,
+    /// Words-and-friends operations in progress (not saved).
+    pub(crate) words_rt: crate::words::WordsRuntime,
     /// As a friend: new phones met whose owner said whose they are (new →
     /// lost key). In memory: a restart needs another word from the owner.
     pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
@@ -413,6 +418,8 @@ impl Node {
             contact_recovery_next: BTreeMap::new(),
             cert_owed: BTreeSet::new(),
             amigos: crate::vouch::Amigos::default(),
+            words: crate::words::WordsState::default(),
+            words_rt: crate::words::WordsRuntime::default(),
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),
@@ -717,6 +724,17 @@ impl Node {
             let (answer, _) = self.on_meet(sig, device_keys, cert, now, &mut out)?;
             return Ok((answer, out));
         }
+        // Words-and-friends recovery (ADR 0069): a recovering phone is not a
+        // contact, so these asks are judged inside (contact, help screen).
+        if let Packet::WordsAsk {
+            purpose,
+            owner,
+            point,
+        } = packet
+        {
+            let answer = self.words_on_ask(from, purpose, owner, point, now)?;
+            return Ok((answer, out));
+        }
         // A removed contact gets what's needed to hear that this phone left
         // (a session, the groups they're still in) and nothing else.
         let contact = self.contacts.contains_key(&from);
@@ -780,6 +798,7 @@ impl Node {
             // Three Amigos recovery (ADR 0063), between people who met.
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
+            Packet::WordsStore(copy) if contact => self.words_on_store(from, copy)?,
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             _ => Packet::Refused,
         };

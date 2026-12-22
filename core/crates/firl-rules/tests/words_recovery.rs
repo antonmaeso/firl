@@ -129,9 +129,9 @@ fn a_key_other_than_the_recovery_key_cannot_move_by_words() {
 }
 
 #[test]
-fn a_recovery_only_cert_without_friends_cannot_move_by_words() {
-    // The words path needs the words cert: the chosen friends are its proof
-    // that the secret was split. A cert with no friends has none.
+fn a_words_cert_without_a_friends_list_moves_by_words() {
+    // ADR 0069 privacy: the cert names only R. The move still needs R's
+    // signature, which needs the words and K friends to rebuild.
     let (a, b, c, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(10));
     let cert = recovery_cert(&a, Some(&r), &[]);
     let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
@@ -139,18 +139,17 @@ fn a_recovery_only_cert_without_friends_cannot_move_by_words() {
     group.insert(create).unwrap();
     let a2 = Key::new(20);
     let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
-    assert_eq!(
-        post(
-            &mut group,
-            g,
-            &b,
-            1,
-            &[(&a, 1)],
-            100 + SOCIAL_RECOVERY_DELAY_SECS,
-            mv
-        ),
-        Err(Reject::NoAuthority)
-    );
+    post(
+        &mut group,
+        g,
+        &b,
+        1,
+        &[(&a, 1)],
+        100 + SOCIAL_RECOVERY_DELAY_SECS,
+        mv,
+    )
+    .unwrap();
+    assert!(group.is_active(a2.pk));
 }
 
 #[test]
