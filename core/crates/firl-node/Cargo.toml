@@ -8,7 +8,7 @@ description = "One phone's firl core: state on a Store, driving the engine, talk
 [features]
 # Dev-only: software keys and the pasted-code meeting (ADR 0033). Never in
 # release builds.
-dev = ["firl-ports/dev", "firl-net-iroh?/dev", "firl-meet/dev", "firl-protocol/dev"]
+dev = ["firl-ports/dev", "firl-net-iroh?/dev", "firl-meet/dev", "firl-protocol/dev", "firl-crypto/dev"]
 # Meeting codes that last an hour, for testing (ADR 0034). Not part of `dev`,
 # and refuses to compile in a release build. Nothing may turn it on by
 # default: scripts/check-deps.py checks.

@@ -455,3 +455,5 @@ Decided by ant in the design thread (2026-12-22): the 24-word `RecoveryKey` reco
 6. The `RecoveryKey` variant stays in the code, documented as reserved, and the docs (`records.md`, `wire-format.md`) say so.
 
 **Status.** Steps 1 and 2 are written and pass their own tests, but they break the 24-word node tests, so they sit on the local branch `protocol3-end-wip`, not on this branch. Steps 3 to 6 are not started.
+
+**Dev-only threshold of one (ant's words, 2026-12-22: "as low as one in dev mode").** `firl-crypto` feature `dev` (turned on only by `firl-node`'s `dev`) lets `SecretSet::from_random` make a threshold of one, where the one friend's share is the secret. Release builds keep the minimum of two in the crypto crate, and the node refuses fewer than three friends (`friends_chosen_allowed`). Tests: `a_threshold_of_one_is_made_in_dev_builds` and `a_threshold_of_one_is_refused_in_release_builds` (firl-crypto), `friends_chosen_allowed` (firl-node), and `a_one_friend_setup_is_made_and_recovers_in_dev` (firl-node, dev).

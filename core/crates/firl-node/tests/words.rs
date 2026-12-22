@@ -1699,3 +1699,50 @@ fn a_friend_that_never_answers_leaves_no_half_made_state() {
     sim.d(0).node().words_meeting_end();
     assert!(sim.d(0).node().words_meeting_peer(sim.now()).is_none());
 }
+
+/// Dev builds only: a setup that chooses one friend, which holds the whole
+/// secret (ADR 0069). That friend is enrolled, and one ask gets the secret
+/// back.
+#[cfg(feature = "dev")]
+#[test]
+fn a_one_friend_setup_is_made_and_recovers_in_dev() {
+    let mut sim = Sim::new();
+    for _ in 0..2 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let words = sim.d(0).words_setup(1, 6, now, &owner_chip).unwrap();
+    sim.d(0)
+        .words_enrol_start(
+            sim.id(1),
+            &words,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the one friend's enrolment stalls");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored {
+            break;
+        }
+    }
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 1);
+    meet_now(&sim, 0, 1);
+    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the one friend's share stalls");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        if block_on(sim.d(0).words_meeting_ask()).unwrap().found == 1 {
+            break;
+        }
+    }
+    sim.d(0).node().words_meeting_end();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().needed, 1);
+}
