@@ -408,3 +408,9 @@ The test asserts the current behaviour and notes it.
 - **The owner's words cert is the recovery cert.** When enrolment finishes (at K friends, or at five), the words cert becomes the owner's recovery cert and is handed to every contact (`publish_words_cert`). Before this, contacts never learned R, so no words move counted for them.
 - **Tests** (`tests/words.rs`, sim): a backdated move counts 48 hours from first sight, not from its signing date; an overwritten slot does not restart the clock; an emptied slot shows no move and starts no clock; a cancel in the slot refuses the move, with a control that the same slot without the cancel is followed; the old phone cancels into the words slot.
 - **Still open:** the republish is covered by the code path, not by a sim scenario with a slot overwritten by a writer; the status is checked daily, not on a timer.
+
+## When the owner's cert takes effect (part 4, 2026-12-22)
+
+- The words cert becomes the owner's recovery cert, and goes to every contact, as soon as K friends are enrolled, even while enrolment is still open (ant's rule: no recovery before three friends). Later friends don't change it.
+- A new setup's cert replaces the old one once its K friends are enrolled. Contacts apply a newer cert after their 48 hours (the cert-update rule), and the old cert keeps working until then.
+- Test: a recovery with exactly three enrolled and enrolment open (`a_recovery_works_with_exactly_three_enrolled_and_enrolment_open`). Not yet tested: a replacement setup's old cert still working during its 48 hours (contact side).

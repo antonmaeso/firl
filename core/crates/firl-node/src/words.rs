@@ -846,20 +846,28 @@ impl Node {
         })
     }
 
-    /// Once enrolment is over, the owner's words cert becomes its recovery
-    /// cert and is handed to every contact (ADR 0069: published only once K
-    /// friends are in). Contacts then know R, so a words move counts for
-    /// them and the old phone watches the words slot.
+    /// The owner's words cert becomes its recovery cert, and goes to every
+    /// contact, as soon as K friends are enrolled (ADR 0069), even while
+    /// enrolment is still open. Later friends don't change the cert. A new
+    /// setup's cert replaces the old one here, and contacts apply it after
+    /// their 48 hours (the cert-update rule); until then the old one works.
     fn publish_words_cert(&mut self) {
         let Some(setup) = self.words.setup.as_ref() else {
             return;
         };
-        if !setup.finished {
+        if !setup.recoverable() {
             return;
         }
         let Some(cert) = setup.cert.clone() else {
             return;
         };
+        if self
+            .my_recovery
+            .as_ref()
+            .is_some_and(|c| c.body.recovery == cert.body.recovery)
+        {
+            return;
+        }
         self.my_recovery = Some(cert);
         self.cert_owed = self.contacts.keys().copied().collect();
     }
@@ -1249,8 +1257,8 @@ impl Node {
             .map_err(|_| NodeError::Recovery("could not record the friend"))?;
         if setup.next_index().is_none() {
             setup.finish();
-            self.publish_words_cert();
         }
+        self.publish_words_cert();
         self.commit(Changes {
             words: true,
             recovery: true,

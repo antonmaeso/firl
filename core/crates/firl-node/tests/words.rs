@@ -8,7 +8,7 @@ use firl_crypto::words_protocol::friend_answer;
 use firl_node::directory;
 use firl_node::NodeError;
 use firl_ports::{Directory, Slot};
-use firl_protocol::records::KeyRotation;
+use firl_protocol::records::{Authority, KeyRotation};
 use firl_types::PublicKey;
 use p256::Scalar;
 
@@ -129,6 +129,12 @@ fn a_friend_stores_only_a_copy_from_a_contact() {
 
 /// Enrols five friends under `words` (the setup of the recovery tests).
 fn enrol_five(sim: &mut Sim) -> Vec<String> {
+    enrol_n(sim, 5)
+}
+
+/// Sets up 5 friends and enrols the first `n` of them; enrolment stays open
+/// when `n` is less than 5.
+fn enrol_n(sim: &mut Sim, n: usize) -> Vec<String> {
     for _ in 0..6 {
         sim.phone(false);
     }
@@ -137,7 +143,7 @@ fn enrol_five(sim: &mut Sim) -> Vec<String> {
     }
     let now = sim.now();
     let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
-    for i in 1..=5 {
+    for i in 1..=n {
         sim.d(0)
             .words_enrol_start(
                 sim.id(i),
@@ -1319,4 +1325,33 @@ fn a_cancelled_words_move_marks_the_new_phones_pending_move() {
         .words_pending_move(sim.now())
         .map(|(_, c)| c);
     assert_eq!(status_ok, Some(true));
+}
+
+/// ant's rule: a recovery works once three friends are enrolled, even if
+/// enrolment is still open. The owner's cert is already with contacts, and
+/// a words move from the owner counts for them.
+#[test]
+fn a_recovery_works_with_exactly_three_enrolled_and_enrolment_open() {
+    let mut sim = Sim::new();
+    let words = enrol_n(&mut sim, 3);
+    // Enrolment is still open: two friends are still to come.
+    let p = sim.d(0).node().words_progress().unwrap();
+    assert!(!p.finished && p.recoverable && p.enrolled == 3);
+    sim.look();
+    sim.later(3 * DAY);
+    sim.look();
+    open_help(&mut sim, 1, 3);
+    let (r, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    let owner = sim.id(0);
+    let (_, rot) = words_move_to_new_phone(&mut sim, &words);
+    assert_eq!(rot.body.authority, Authority::Words(r));
+    publish_words_move(&sim, &rot);
+    let mut contact = sim.d(1).node();
+    let found = words_slot_now(&sim, owner, r);
+    let seen = sim.now();
+    assert_eq!(contact.on_vouched_lookup(owner, &found, seen), None);
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found, seen + 49 * 3600),
+        Some(rot.body.new)
+    );
 }
