@@ -73,9 +73,16 @@ impl Node {
         };
         let friends = cert.body.friends.clone();
         let needed = recovery_friends_needed(friends.len());
+        let words = cert.body.recovery;
         let best = found
             .iter()
-            .flat_map(|(slot, values)| directory::open_vouched(&me, slot, values))
+            .flat_map(|(slot, values)| {
+                let mut moves = directory::open_vouched(&me, slot, values);
+                if let Some(r) = words {
+                    moves.extend(directory::open_words_moves(&me, &r, slot, values));
+                }
+                moves
+            })
             .filter(|r| self.own_move_counts(&friends, needed, r, now))
             .filter(|r| {
                 // Already cancelled by this phone: nothing to ask about.
@@ -104,16 +111,22 @@ impl Node {
         now: u64,
     ) -> bool {
         let b = &rotation.body;
-        let Authority::Friends(ks) = &b.authority else {
-            return false;
-        };
-        rotation.verify().is_ok()
+        let common = rotation.verify().is_ok()
             && b.old == self.id()
             && b.new != self.id()
-            && ks.iter().all(|f| friends.contains(f))
-            && ks.len() >= needed
             && b.created_at <= now.saturating_add(FUTURE_SLACK_SECS)
-            && now < rotation.effective_at()
+            && now < rotation.effective_at();
+        common
+            && match &b.authority {
+                Authority::Friends(ks) => {
+                    ks.iter().all(|f| friends.contains(f)) && ks.len() >= needed
+                }
+                // A words move this phone's own cert names (ADR 0069).
+                Authority::Words(r) => {
+                    self.my_recovery.as_ref().and_then(|c| c.body.recovery) == Some(*r)
+                }
+                _ => false,
+            }
     }
 
     /// The move this phone is asked about, if one is kept.
