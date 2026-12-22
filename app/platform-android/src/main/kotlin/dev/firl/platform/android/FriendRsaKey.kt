@@ -236,6 +236,10 @@ object FriendRsaKey {
 
     private var pending: PendingWindow? = null
 
+    /** The attestation chain of the key for [keyId], leaf first, DER. Empty if there is no key. */
+    fun attestationChain(keyId: String): List<ByteArray> =
+        keyStore().getCertificateChain(alias(keyId))?.map { it.encoded }.orEmpty()
+
     /** Deletes the key for [keyId] (the core's DeleteRsa, when a setup is erased). */
     fun delete(keyId: String) {
         keyStore().deleteEntry(alias(keyId))
