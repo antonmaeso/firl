@@ -172,6 +172,57 @@ pub enum Packet {
     Ack,
     /// The other side won't answer this (not a contact, not a member).
     Refused,
+    /// Words-and-friends recovery (ADR 0069), to a friend's phone: the
+    /// blinded point `r * P`, SEC1 compressed (33 bytes). The friend answers
+    /// with [`Packet::WordsAnswer`] once its person has unlocked, and until
+    /// then with [`Packet::WordsPending`]. Safe to repeat.
+    WordsAsk {
+        /// Why: setting up a friend, or recovering a phone.
+        purpose: WordsPurpose,
+        /// `r * P`, compressed.
+        point: Vec<u8>,
+    },
+    /// The friend has the request and is waiting for its person's unlock.
+    WordsPending,
+    /// The friend's answer: `x(k * r * P)`, and for a recovery the copy of
+    /// its masked share (`stored`), if it holds one.
+    WordsAnswer {
+        /// The x-coordinate of `k * r * P`.
+        x: [u8; 32],
+        /// The friend's stored share, for a recovery.
+        stored: Option<WordsShareCopy>,
+    },
+    /// The owner's phone to a friend, after the blinded exchange: the salt,
+    /// this friend's index and `share XOR mask` (ADR 0069 step 3). The friend
+    /// keeps these and nothing else; it answers [`Packet::Ack`].
+    WordsStore(WordsShareCopy),
+}
+
+/// What a words request is for (ADR 0069).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WordsPurpose {
+    /// The owner is adding this phone as a friend (enrolment).
+    Enrol,
+    /// Someone is recovering the account with the words.
+    Recover,
+}
+
+/// A friend's stored share, as the friend keeps it: the salt, its index, and
+/// `share XOR mask`. Public to nobody but the owner's phone; never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordsShareCopy {
+    /// The public salt of the setup (the words' hash-to-curve input).
+    pub salt: [u8; 16],
+    /// This friend's Shamir index (1 to 5).
+    pub index: u8,
+    /// `share XOR mask`, 32 bytes. Uniform without the words and the answer.
+    pub masked: [u8; 32],
+}
+
+impl std::fmt::Debug for WordsShareCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WordsShareCopy(index {})", self.index)
+    }
 }
 
 // Sync payloads may hold group content: never printed.
@@ -188,6 +239,10 @@ impl std::fmt::Debug for Packet {
             Packet::Meet { .. } => f.write_str("Meet(..)"),
             Packet::LostCert(_) => f.write_str("LostCert(..)"),
             Packet::VouchAsk(_) => f.write_str("VouchAsk(..)"),
+            Packet::WordsAsk { purpose, .. } => write!(f, "WordsAsk({purpose:?}, ..)"),
+            Packet::WordsPending => f.write_str("WordsPending"),
+            Packet::WordsAnswer { .. } => f.write_str("WordsAnswer(..)"),
+            Packet::WordsStore(_) => f.write_str("WordsStore(..)"),
             Packet::Vouch { .. } => f.write_str("Vouch(..)"),
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
