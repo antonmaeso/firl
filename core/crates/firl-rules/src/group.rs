@@ -38,8 +38,8 @@ use crate::policy::{standard_policies, Context};
 use crate::reject::Reject;
 use firl_protocol::records::{
     recovery_friends_needed, Approval, ApprovalRevocation, Authority, Body, CarriedMove,
-    ContactRevocation, Envelope, GroupId, GroupRevocation, GuardianCert, GuardianshipEnd,
-    KeyChange, KeyChangeCancel, MetCert, RecoveryCert, RemovalVote, Sealed,
+    ContactRevocation, EntryRef, Envelope, GroupId, GroupRevocation, GuardianCert, GuardianshipEnd,
+    KeyChange, KeyChangeCancel, KeyRotation, MetCert, RecoveryCert, RemovalVote, Sealed,
     SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_protocol::to_frame;
@@ -113,6 +113,9 @@ struct Derived {
     revs: Vec<(Key, GroupRevocation)>,
     /// Valid cancels of delayed key changes, in order.
     cancels: Vec<KeyChangeCancel>,
+    /// The same cancels, each with its entry's key (ADR 0069, K220: a words
+    /// move's cancel counts when it is ordered before the applying entry).
+    cancel_keys: Vec<(Key, KeyChangeCancel)>,
     /// Valid guardian links carried anywhere in the log, by entry key.
     all_guardians: Vec<GuardianCert>,
 }
@@ -711,8 +714,18 @@ fn concerns(e: &Envelope, member: PublicKey) -> bool {
         }
         Body::KeyChange(KeyChange::Revocation(r)) => r.body.key == member,
         Body::KeyChange(KeyChange::RecoveryUpdate(c)) => c.body.key == member,
-        Body::KeyChange(KeyChange::Cancel(_)) | Body::Chat(_) | Body::Seen | Body::Leave => false,
+        Body::KeyChange(
+            KeyChange::Cancel(_) | KeyChange::WordsSeen(_) | KeyChange::WordsApply(_),
+        )
+        | Body::Chat(_)
+        | Body::Seen
+        | Body::Leave => false,
     }
+}
+
+/// The key of the entry a reference names.
+fn of_key(of: EntryRef) -> Key {
+    (of.author, of.seq)
 }
 
 fn clock_of(clocks: &BTreeMap<Key, Clock>, e: &Envelope) -> Clock {
@@ -775,10 +788,14 @@ fn replay(
     // passes below and the policies only ever see valid ones.
     let mut revs = Vec::new();
     let mut cancels = Vec::new();
+    let mut cancel_keys = Vec::new();
     for k in &order {
         match (&checked[k], &log[&k.0][&k.1].body) {
             (Checked::Ok, Body::Revoke(r)) => revs.push((*k, r.clone())),
-            (Checked::Ok, Body::KeyChange(KeyChange::Cancel(c))) => cancels.push(c.clone()),
+            (Checked::Ok, Body::KeyChange(KeyChange::Cancel(c))) => {
+                cancels.push(c.clone());
+                cancel_keys.push((*k, c.clone()));
+            }
             _ => {}
         }
     }
@@ -796,6 +813,7 @@ fn replay(
         floors,
         revs,
         cancels,
+        cancel_keys,
         all_guardians,
     };
     let ctx = Replay::new(group, log, checked, &derived);
@@ -843,6 +861,8 @@ struct Replay<'a> {
     last_seqs: BTreeMap<PublicKey, u64>,
     /// Valid cancels of delayed key changes, anywhere in the log.
     cancels: &'a [KeyChangeCancel],
+    /// The same cancels with their entry keys (ADR 0069, K220).
+    cancel_keys: &'a [(Key, KeyChangeCancel)],
 }
 
 /// The result of checking the records an entry embeds, done once when the
@@ -896,6 +916,8 @@ fn check_embedded(e: &Envelope) -> Checked {
                 KeyChange::Revocation(r) => r.verify(),
                 KeyChange::Cancel(c) => c.verify(),
                 KeyChange::RecoveryUpdate(c) => c.verify(),
+                // A reference only; its checks happen when it is applied.
+                KeyChange::WordsSeen(_) | KeyChange::WordsApply(_) => Ok(()),
             };
             match result {
                 Ok(()) => Checked::Ok,
@@ -1037,6 +1059,7 @@ impl<'a> Replay<'a> {
                 .map(|(a, m)| (*a, m.keys().next_back().copied().unwrap_or(0)))
                 .collect(),
             cancels: &d.cancels,
+            cancel_keys: &d.cancel_keys,
         }
     }
 
@@ -1425,27 +1448,10 @@ impl<'a> Replay<'a> {
                     Err(Reject::NoAuthority)
                 }
             }
-            Authority::Words(r) => {
-                // The recovery key the cert names. The move needs R's signature,
-                // and R can only be rebuilt with the words and K friends, so the
-                // cert needn't list the friends (ADR 0069, privacy). The move waits
-                // 48 hours, as Friends.
-                let words_cert = cert.is_some_and(|c| c.recovery == Some(*r));
-                if !words_cert {
-                    return Err(Reject::NoAuthority);
-                }
-                if sent_at < effective_at {
-                    return Err(Reject::NotYetEffective);
-                }
-                if self
-                    .cancels
-                    .iter()
-                    .any(|c| c.cancels(key, created_at, effective_at))
-                {
-                    return Err(Reject::Cancelled);
-                }
-                Ok(2)
-            }
+            // A words move in a group is applied only by `WordsApply`, after a
+            // `WordsSeen` from another member (ADR 0069, K220). A words
+            // revocation has no such path, so it has no authority here.
+            Authority::Words(_) => Err(Reject::NoAuthority),
             Authority::Parent(p) => {
                 let is_parent = self.all_guardians.iter().any(|g| {
                     canon(&st.succ, g.body.parent) == canon(&st.succ, *p)
@@ -1497,6 +1503,14 @@ impl<'a> Replay<'a> {
         change: &KeyChange,
     ) -> Result<(), Reject> {
         match change {
+            KeyChange::Rotation { rotation, .. }
+                if matches!(rotation.body.authority, Authority::Words(_)) =>
+            {
+                // Kept, with no effect: `WordsApply` takes it effect later.
+                Err(Reject::AwaitingApply)
+            }
+            KeyChange::WordsSeen(of) => self.words_seen(st, e, k, *of),
+            KeyChange::WordsApply(of) => self.words_apply(st, found, e, k, *of),
             KeyChange::Rotation { rotation, recovery } => {
                 let b = &rotation.body;
                 let rank = self.authority_rank(
@@ -1563,6 +1577,115 @@ impl<'a> Replay<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// The stored words move `of` names, if it is one, is in `from`'s causal
+    /// past, and it is waiting for a `WordsApply` (ADR 0069, K220). Returns
+    /// it with its recovery cert.
+    fn words_move(
+        &self,
+        st: &State,
+        from: Key,
+        of: EntryRef,
+    ) -> Option<(&'a KeyRotation, Option<&'a RecoveryCert>)> {
+        let mk: Key = (of.author, of.seq);
+        if !saw(self.clocks, mk, from)
+            || st.outcomes.get(&mk) != Some(&Outcome::Void(Reject::AwaitingApply))
+        {
+            return None;
+        }
+        match &self.entry(mk).body {
+            Body::KeyChange(KeyChange::Rotation { rotation, recovery })
+                if matches!(rotation.body.authority, Authority::Words(_)) =>
+            {
+                Some((rotation, recovery.as_ref()))
+            }
+            _ => None,
+        }
+    }
+
+    /// `WordsSeen`: a member says it has seen a words move. It changes
+    /// nothing else (ADR 0069, K220).
+    fn words_seen(&self, st: &State, e: &Envelope, k: Key, of: EntryRef) -> Result<(), Reject> {
+        let Some((rotation, _)) = self.words_move(st, k, of) else {
+            return Err(Reject::WordsMoveMissing);
+        };
+        let b = &rotation.body;
+        if e.author == b.old || e.author == b.new {
+            return Err(Reject::NoWitness);
+        }
+        Ok(())
+    }
+
+    /// `WordsApply`: moves the key once another member's `WordsSeen` of the
+    /// same move is in its causal past and was sent at least 48 hours before
+    /// this entry. The old key's cancel stops it if ordered before this entry
+    /// (ADR 0069, K220).
+    fn words_apply(
+        &self,
+        st: &mut State,
+        found: &mut BTreeSet<Cutoff>,
+        e: &Envelope,
+        k: Key,
+        of: EntryRef,
+    ) -> Result<(), Reject> {
+        let Some((rotation, recovery)) = self.words_move(st, k, of) else {
+            return Err(Reject::WordsMoveMissing);
+        };
+        let b = &rotation.body;
+        let Authority::Words(r) = b.authority else {
+            return Err(Reject::WordsMoveMissing);
+        };
+        if e.author == b.old || e.author == b.new {
+            return Err(Reject::NoWitness);
+        }
+        // The cert that counted when the move was signed still names R.
+        let cert = cert_at(self.cancels, st, b.old, b.created_at);
+        if cert.and_then(|c| c.body.recovery) != Some(r) {
+            return Err(Reject::NoAuthority);
+        }
+        let witnessed = self.order.iter().take_while(|s| **s != k).any(|s| {
+            saw(self.clocks, *s, k)
+                && st.outcomes.get(s) == Some(&Outcome::Applied)
+                && matches!(
+                    &self.entry(*s).body,
+                    Body::KeyChange(KeyChange::WordsSeen(w)) if (w.author, w.seq) == of_key(of)
+                )
+                && self
+                    .entry(*s)
+                    .sent_at
+                    .saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
+                    <= e.sent_at
+        });
+        if !witnessed {
+            return Err(Reject::NoWitness);
+        }
+        if self.words_cancelled(b.old, b.created_at, k) {
+            return Err(Reject::Cancelled);
+        }
+        if st.members.contains_key(&b.new) {
+            return Err(Reject::AlreadyMember(b.new));
+        }
+        self.overrule(st, found, b.old, 2, k)?;
+        self.take_out(st, found, b.old, Status::Moved, k);
+        st.succ.insert(b.old, b.new);
+        st.change_rank.insert(b.old, 2);
+        st.members.insert(b.new, Status::Active);
+        if let Some(c) = recovery.filter(|c| c.body.key == b.new) {
+            st.registry.entry(b.new).or_insert_with(|| c.clone());
+        }
+        Ok(())
+    }
+
+    /// Did the old key cancel a words move created at `created_at`, with the
+    /// cancel ordered before `before` (ADR 0069, K220)?
+    fn words_cancelled(&self, old: PublicKey, created_at: u64, before: Key) -> bool {
+        let Some(end) = self.order.iter().position(|x| *x == before) else {
+            return false;
+        };
+        self.cancel_keys.iter().any(|(ck, c)| {
+            c.key == old && created_at <= c.created_at && self.order[..end].contains(ck)
+        })
     }
 
     fn vote(

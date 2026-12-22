@@ -71,4 +71,14 @@ pub enum Reject {
     /// A recovery cert no newer than one the group already has for the key
     /// (ADR 0063).
     StaleRecoveryCert,
+    /// A words move (ADR 0069) takes effect only through a `WordsApply`, so
+    /// the move entry itself has no effect.
+    AwaitingApply,
+    /// A `WordsApply` has no `WordsSeen` from another member for its move in
+    /// its causal past, dated at least 48 hours earlier; or the applier is
+    /// the move's old or new key.
+    NoWitness,
+    /// A `WordsSeen` or `WordsApply` names no stored words move in its
+    /// causal past.
+    WordsMoveMissing,
 }

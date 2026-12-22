@@ -64,6 +64,12 @@ pub enum Reject {
     Backdated,
     /// A recovery cert no newer than the group's (ADR 0063).
     StaleRecoveryCert,
+    /// A words move waits for its `WordsApply` (ADR 0069, K220).
+    AwaitingApply,
+    /// A `WordsApply` has no qualifying sighting from another member.
+    NoWitness,
+    /// A words entry names no stored words move in its causal past.
+    WordsMoveMissing,
     /// Our own device refused to sign the message (nothing was sent).
     SigningFailed(SignError),
     /// Written under a protocol version this phone can't handle.
@@ -98,6 +104,9 @@ impl From<firl_rules::Reject> for Reject {
             R::Cancelled => Reject::Cancelled,
             R::Backdated => Reject::Backdated,
             R::StaleRecoveryCert => Reject::StaleRecoveryCert,
+            R::AwaitingApply => Reject::AwaitingApply,
+            R::NoWitness => Reject::NoWitness,
+            R::WordsMoveMissing => Reject::WordsMoveMissing,
         }
     }
 }
