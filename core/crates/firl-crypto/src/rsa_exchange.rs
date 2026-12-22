@@ -374,6 +374,15 @@ pub fn key_challenge(friend: &[u8], owner: &[u8], salt: &[u8]) -> [u8; 32] {
     *hasher.finalize().as_bytes()
 }
 
+/// The opaque id of a friend's RSA key, made from its attestation challenge
+/// with its own label (ADR 0069). The app names its Keystore key with it, so
+/// one owner's old and new keys can both exist on a phone.
+pub fn key_id(challenge: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("firl/words-rsa-key-id/v1");
+    hasher.update(challenge);
+    *hasher.finalize().as_bytes()
+}
+
 #[cfg(test)]
 mod challenge_tests {
     use super::key_challenge;

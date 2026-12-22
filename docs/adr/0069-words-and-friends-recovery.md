@@ -370,3 +370,29 @@ attestation). The new phone's recovery calls are still stubs.
 and the e-divides-φ(n) refusal in a release build), the friend's phone making a
 key on a real device, and the retired-key deletion on `WordsStore` (see step 2).
 The joint review should cover these.
+
+## Key ids, key deletion and the new phone's recovery (2026-12-22)
+
+- Every friend key made for a setup has an opaque id: `firl_crypto::rsa_exchange::key_id`,
+  a hash of the attestation challenge with its own label. The app names its
+  Keystore key with it. `KeyOp::MakeRsa` and `KeyOp::RsaDecrypt` carry the `key_id`,
+  so one owner's old and new keys can both exist on a phone, and two owners' keys
+  never mix.
+- A replaced key is queued for deletion (`Node::words_keys_to_delete`) once the new
+  setup's share is stored on this phone. The app runs `KeyOp::DeleteRsa` for it
+  (`start_friend_key_deletes`) and the node drops it from the queue when the app
+  reports it deleted. A key superseded before its share arrived is queued at once.
+  Tests: a friend keeps a separate key for each owner; an owner's old key is deleted
+  only after the new share is stored.
+- The new phone's recovery calls are built: `start_words_recovery`,
+  `recovery_hold_in_meeting`, `ask_friend_for_recovery` (only to the friend this
+  phone is confirmed with in person, else `NotAllowed`), `words_recovery_status`,
+  `finish_words_recovery`, `save_words_recovery`, `resume_words_recovery`,
+  `cancel_words_recovery`. Test `a_new_phone_recovers_with_three_of_five_friends`
+  (`tests/recovery_words.rs`, dev): five friends set up, a new phone recovers from
+  three of them, each met by touch, and finishes.
+- `start_owner_ops` is no longer in the exported block.
+
+**Known gap:** after `finish_words_recovery` the status reads `NotStarted`, not
+`Finished` (the move is signed and waits 48 hours, but nothing reports that yet).
+The test asserts the current behaviour and notes it.
