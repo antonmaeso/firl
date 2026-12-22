@@ -363,5 +363,8 @@ fn a_version_3_record_with_the_24_word_path_is_refused() {
     rv.sigs = vec![p.recovery.sign(&rv.body.signing_bytes()).unwrap()];
     assert!(matches!(rv.verify(), Err(RecordError::Malformed(_))));
     // The same record under version 2 is still valid.
-    assert_eq!(p.rotation(Authority::RecoveryKey(p.recovery.pk)).verify(), Ok(()));
+    assert_eq!(
+        p.rotation(Authority::RecoveryKey(p.recovery.pk)).verify(),
+        Ok(())
+    );
 }

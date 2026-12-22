@@ -79,7 +79,10 @@ pub mod dev_vouches {
 /// Version 3 ends the 24-word `Authority::RecoveryKey` path (ADR 0069, part 7):
 /// its variant number stays reserved so that version 1 and 2 logs still
 /// replay exactly, but a version 3 record that uses it is refused.
-fn check_recovery_key_ended(version: ProtocolVersion, authority: &Authority) -> Result<(), RecordError> {
+fn check_recovery_key_ended(
+    version: ProtocolVersion,
+    authority: &Authority,
+) -> Result<(), RecordError> {
     if version >= ProtocolVersion(3) && matches!(authority, Authority::RecoveryKey(_)) {
         return Err(RecordError::Malformed(
             "the 24-word recovery path ended in version 3 (ADR 0069)",

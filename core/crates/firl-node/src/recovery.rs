@@ -46,6 +46,8 @@ pub(crate) struct Waiting {
     pub cert: MetCert,
     /// Their recovery cert, if they sent it.
     pub recovery: Option<RecoveryCert>,
+    /// The name chosen here for the old key, if any: it carries over.
+    pub chosen: Option<String>,
 }
 
 /// How far typed recovery words are, for a screen to say so while they're
@@ -251,8 +253,21 @@ impl Node {
     /// May someone who isn't a contact call (to hand over an old key)?
     /// [`Node::handle`] also checks the recovery is still open.
     pub(crate) fn welcomes_handovers(&self) -> bool {
-        self.recovering_since.is_some()
-            && (self.recovery_secret.is_some() || !self.my_moves.is_empty())
+        self.words_rt.recover.is_some()
+            || self.words.pending_move.is_some()
+            || (self.recovering_since.is_some()
+                && (self.recovery_secret.is_some() || !self.my_moves.is_empty()))
+    }
+
+    /// Whether a hand-over of the old key is answered now: while recovering,
+    /// or for a words move still in its window (ADR 0069).
+    fn welcomes_handovers_at(&self, now: u64) -> bool {
+        self.recovering(now)
+            || self
+                .words
+                .pending_move
+                .as_ref()
+                .is_some_and(|p| p.created_at.saturating_add(directory::MOVED_CARD_SECS) >= now)
     }
 
     /// A contact (or would-be contact) hands this recovered phone its old
@@ -264,7 +279,7 @@ impl Node {
         now: u64,
     ) -> Result<Packet, NodeError> {
         let me = self.id();
-        if !self.recovering(now) {
+        if !self.welcomes_handovers_at(now) {
             return Ok(Packet::Refused);
         }
         // A move the friends vouched for (ADR 0063): to anyone who proves
@@ -289,7 +304,21 @@ impl Node {
                 ..ProofSet::default()
             }));
         }
-        let Some(r) = self.my_recovery.as_ref().and_then(|c| c.body.recovery) else {
+        // The recovery key: this phone's own cert's, or the one a words move
+        // was signed with (ADR 0069).
+        let Some(r) = self
+            .my_recovery
+            .as_ref()
+            .and_then(|c| c.body.recovery)
+            .or_else(|| {
+                self.my_moves
+                    .iter()
+                    .find_map(|m| match m.rotation.body.authority {
+                        Authority::Words(r) => Some(r),
+                        _ => None,
+                    })
+            })
+        else {
             return Ok(Packet::Refused);
         };
         // The old key's cert, signed by this phone's recovery key.
@@ -364,11 +393,19 @@ impl Node {
             .iter()
             .find(|x| x.body.key == from && x.verify().is_ok())
             .cloned();
+        // The old key's contact is the one this MetCert was made with.
+        let chosen = self
+            .contacts
+            .iter()
+            .find(|(_, c)| c.cert.body.signing_bytes() == met.body.signing_bytes())
+            .filter(|(k, c)| c.name != first_name(k))
+            .map(|(_, c)| c.name.clone());
         self.waiting.insert(
             from,
             Waiting {
                 cert: met,
                 recovery: theirs,
+                chosen,
             },
         );
         c.waiting.insert(from);
@@ -405,7 +442,9 @@ impl Node {
         let contact = Contact {
             name: self
                 .name_of(who)
-                .map_or_else(|| first_name(&who), str::to_string),
+                .map(str::to_string)
+                .or(w.chosen.clone())
+                .unwrap_or_else(|| first_name(&who)),
             cert: w.cert,
             keys: card.keys,
             endpoint: Some(card.endpoint),
@@ -528,14 +567,24 @@ impl Node {
         let mut contact = self.contacts.remove(&old).ok_or(NodeError::NotAContact)?;
         // Met in person already (a friend who vouched, ADR 0063): that
         // meeting stays.
-        if let std::collections::btree_map::Entry::Vacant(e) = self.contacts.entry(new) {
-            contact.keys = card.keys.clone();
-            contact.endpoint = Some(card.endpoint.clone());
-            // Not a name anyone chose: the next meeting may replace it.
-            if contact.name == first_name(&old) {
-                contact.name = first_name(&new);
+        match self.contacts.entry(new) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                contact.keys = card.keys.clone();
+                contact.endpoint = Some(card.endpoint.clone());
+                // Not a name anyone chose: the next meeting may replace it.
+                if contact.name == first_name(&old) {
+                    contact.name = first_name(&new);
+                }
+                e.insert(contact);
             }
-            e.insert(contact);
+            std::collections::btree_map::Entry::Occupied(mut e) => {
+                // The new key is already known here under its default name:
+                // a name the person chose for the old key carries over (ADR
+                // 0065), so the profile they send can't replace it.
+                if e.get().name == first_name(&new) && contact.name != first_name(&old) {
+                    e.get_mut().name = contact.name.clone();
+                }
+            }
         }
         self.contact_recovery.remove(&old);
         self.contact_recovery_next.remove(&old);
