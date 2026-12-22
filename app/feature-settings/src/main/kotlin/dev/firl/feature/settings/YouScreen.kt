@@ -59,6 +59,7 @@ fun YouScreen(
     onFriends: () -> Unit = {},
     onLost: () -> Unit = {},
     onKeyCheck: ((String) -> Unit) -> Unit = {},
+    onRecoveryDemo: (() -> Unit)? = null,
 ) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
@@ -131,6 +132,9 @@ fun YouScreen(
                 }
                 if (ui.vouchesNeeded != null) {
                     var keyCheck by rememberSaveable { mutableStateOf("Not run yet") }
+                    onRecoveryDemo?.let { demo ->
+                        Entry("Recovery screens (demo)", "A fake phone to click through. Nothing is recovered", demo)
+                    }
                     Entry(
                         "Key check (ADR 0069)",
                         "$keyCheck. Tap to run; it asks for your unlock twice",
