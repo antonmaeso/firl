@@ -1,6 +1,5 @@
 package dev.firl.feature.settings
 
-import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.runtime.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -60,6 +58,7 @@ fun YouScreen(
     onRecover: () -> Unit = {},
     onFriends: () -> Unit = {},
     onLost: () -> Unit = {},
+    onKeyCheck: ((String) -> Unit) -> Unit = {},
 ) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
@@ -132,11 +131,10 @@ fun YouScreen(
                 }
                 if (ui.vouchesNeeded != null) {
                     var keyCheck by rememberSaveable { mutableStateOf("Not run yet") }
-                    val activity = LocalContext.current as? Activity
                     Entry(
                         "Key check (ADR 0069)",
                         "$keyCheck. Tap to run; it asks for your unlock twice",
-                        activity?.let { act -> { KeyCheck.run(act) { keyCheck = it } } },
+                        { onKeyCheck { keyCheck = it } },
                     )
                 }
             }

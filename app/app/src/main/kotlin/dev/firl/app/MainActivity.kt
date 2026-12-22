@@ -2,6 +2,7 @@ package dev.firl.app
 
 import android.content.Context
 import android.content.Intent
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -56,6 +57,7 @@ import dev.firl.platform.PhoneTouch
 import dev.firl.platform.PhotoPicker
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import dev.firl.platform.android.KeyCheck
 import dev.firl.platform.android.UnlockPrompt
 import dev.firl.platform.android.UnlockState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -284,6 +286,7 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 onRecover = { nav.navigate(Routes.RECOVER) },
                 onFriends = { nav.navigate(Routes.FRIENDS) },
                 onLost = { nav.navigate(Routes.LOST) },
+                onKeyCheck = { done -> (context as? Activity)?.let { KeyCheck.run(it, done) } },
             )
         }
         composable(Routes.MEET) {

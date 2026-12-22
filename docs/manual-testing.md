@@ -159,9 +159,9 @@ model, Android version, and what **You → Security → Your key** says.
 
 ## Dev key check for words and friends (ADR 0069, dev builds only)
 
-Run once per phone from **You → Security → Dev key check**. It asks for the
-unlock once per step: two for ECDH, one for the off-curve point, per key
-(StrongBox, then TEE). Write the whole report down, with the model. Clearing
+Run once per phone from **You → Key check (ADR 0069)**. It asks for the
+unlock once per step: two for ECDH, one for the off-curve point, two for
+HMAC, per key (StrongBox and TEE, each for ECDH and HMAC). Write the whole report down, with the model. Clearing
 the app's data resets the check. Do this on three phones, at least two models.
 
 | # | Steps | Expected |
@@ -171,6 +171,7 @@ the app's data resets the check. Do this on three phones, at least two models.
 | K3 🔒 | After K1: restart the phone, open firl, run the check | As K2: same output after restart: true |
 | K4 🔒 | After K1: ECDH before any unlock, and ECDH with no new unlock | Both "failed"; no output |
 | K5 🔒 | Dismiss the first unlock prompt | "unlock not confirmed" for that step; no key saved for later steps |
+| K5b 🔒 | HMAC blocks (TEE and StrongBox): "HMAC after unlock 1: ok, 32 bytes"; "same output as unlock 1: true"; "HMAC with no new unlock: failed". Restart as K3 also checks the HMAC digest | HMAC is the chip operation the owner's secret key needs (ADR 0069); a failure here stops that part of the design |
 | K6 🔒 | Off-curve point after unlock | "failed", not "ok". An "ok" means the app must check the point before any use (open risk) |
 | K7 🔒 | Phone with no StrongBox | TEE block only; StrongBox says not available |
 | K8 🔒 | Clear the app's data, run again | New key, new saved result; no "KEY LOST" |
