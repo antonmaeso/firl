@@ -82,6 +82,7 @@ impl People {
             Authority::RecoveryKey(self.recovery.pk),
             Authority::Friends(self.three_friends()),
             Authority::Parent(self.mum.pk),
+            Authority::Words(self.recovery.pk),
         ]
     }
 }
@@ -97,6 +98,34 @@ fn rotation_is_valid_for_every_authority() {
         let back: KeyRotation = from_frame(&to_frame(&r)).unwrap();
         assert_eq!(back, r);
     }
+}
+
+#[test]
+fn words_move_waits_48_hours_and_only_the_recovery_key_signs_it() {
+    // ADR 0069: a words move is signed by R alone and waits as Friends do.
+    let p = people();
+    let r = p.rotation(Authority::Words(p.recovery.pk));
+    assert_eq!(r.effective_at(), 1_000 + SOCIAL_RECOVERY_DELAY_SECS);
+    assert_eq!(r.authority_sigs.len(), 1);
+    // Mallory's signature doesn't stand for R.
+    let mut forged = r.clone();
+    forged.authority_sigs = vec![p.mallory.sign(&forged.body.signing_bytes()).unwrap()];
+    assert_eq!(forged.verify(), Err(RecordError::BadSignature));
+}
+
+#[test]
+fn words_move_by_the_old_key_itself_is_malformed() {
+    // An authority can't be one of the keys the record is about.
+    let p = people();
+    let body = RotationBody {
+        version: ProtocolVersion::CURRENT,
+        old: p.old.pk,
+        new: p.new.pk,
+        created_at: 1_000,
+        authority: Authority::Words(p.old.pk),
+    };
+    let r = KeyRotation::sign(body, |k, b| p.sign_as(k, b));
+    assert!(r.is_err() || r.unwrap().verify().is_err());
 }
 
 #[test]

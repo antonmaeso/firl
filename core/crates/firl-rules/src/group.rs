@@ -951,7 +951,7 @@ fn carried_rank(m: &CarriedMove, sent_at: u64) -> Option<u8> {
             .filter(|c| c.body.key == b.old && c.body.recovery == Some(*r))
             .filter(|c| c.verify().is_ok())
             .map(|_| 2),
-        Authority::Friends(_) | Authority::Parent(_) => None,
+        Authority::Friends(_) | Authority::Words(_) | Authority::Parent(_) => None,
     }
 }
 
@@ -1424,6 +1424,26 @@ impl<'a> Replay<'a> {
                 } else {
                     Err(Reject::NoAuthority)
                 }
+            }
+            Authority::Words(r) => {
+                // The recovery key the cert names, in a cert that has friends
+                // (a words cert, ADR 0069). The move waits 48 hours, as Friends.
+                let words_cert =
+                    cert.is_some_and(|c| c.recovery == Some(*r) && !c.friends.is_empty());
+                if !words_cert {
+                    return Err(Reject::NoAuthority);
+                }
+                if sent_at < effective_at {
+                    return Err(Reject::NotYetEffective);
+                }
+                if self
+                    .cancels
+                    .iter()
+                    .any(|c| c.cancels(key, created_at, effective_at))
+                {
+                    return Err(Reject::Cancelled);
+                }
+                Ok(2)
             }
             Authority::Parent(p) => {
                 let is_parent = self.all_guardians.iter().any(|g| {

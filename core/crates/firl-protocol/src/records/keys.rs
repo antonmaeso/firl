@@ -93,6 +93,11 @@ pub enum Authority {
     Friends(Vec<PublicKey>),
     /// A parent of a supervised child.
     Parent(PublicKey),
+    /// The recovery key `R` of the key's cert, signing a move made with the
+    /// words and K friends' phones (ADR 0069). Takes effect after
+    /// [`SOCIAL_RECOVERY_DELAY_SECS`], like `Friends`, and the old key can
+    /// cancel it. Protocol version 3.
+    Words(PublicKey),
 }
 
 impl Authority {
@@ -101,7 +106,7 @@ impl Authority {
     fn signers(&self, subject: PublicKey) -> Vec<PublicKey> {
         match self {
             Authority::Device => vec![subject],
-            Authority::RecoveryKey(k) | Authority::Parent(k) => vec![*k],
+            Authority::RecoveryKey(k) | Authority::Parent(k) | Authority::Words(k) => vec![*k],
             Authority::Friends(ks) => ks.clone(),
         }
     }
@@ -109,7 +114,7 @@ impl Authority {
     /// How long after signing the change takes effect.
     pub fn delay_secs(&self) -> u64 {
         match self {
-            Authority::Friends(_) => SOCIAL_RECOVERY_DELAY_SECS,
+            Authority::Friends(_) | Authority::Words(_) => SOCIAL_RECOVERY_DELAY_SECS,
             _ => 0,
         }
     }
@@ -119,7 +124,9 @@ impl Authority {
     fn check_shape(&self, involved: &[PublicKey]) -> Result<(), RecordError> {
         let outsiders = match self {
             Authority::Device => return Ok(()),
-            Authority::RecoveryKey(k) | Authority::Parent(k) => std::slice::from_ref(k),
+            Authority::RecoveryKey(k) | Authority::Parent(k) | Authority::Words(k) => {
+                std::slice::from_ref(k)
+            }
             Authority::Friends(ks) => {
                 if ks.len() < min_recovery_friends() {
                     return Err(RecordError::Malformed("too few recovery friends"));
