@@ -194,6 +194,7 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
     is FirlException.MeetingFailed -> FirlProblem(FirlProblem.Kind.MEETING_FAILED, reason)
     is FirlException.CatchingUp -> FirlProblem(FirlProblem.Kind.CATCHING_UP, "catching up")
     is FirlException.RecoveryFailed -> FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, reason)
+    is FirlException.UnlockNeeded -> FirlProblem(FirlProblem.Kind.UNLOCK_NEEDED, "unlock needed")
     is FirlException.Failed -> FirlProblem(FirlProblem.Kind.FAILED, reason)
 }
 

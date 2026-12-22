@@ -1,0 +1,170 @@
+package dev.firl.domain
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import uniffi.firl_ffi.FirlException
+import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.RecoveryAnswer as CoreAnswer
+import uniffi.firl_ffi.ShareKind as CoreShareKind
+import uniffi.firl_ffi.ShareRequest as CoreShareRequest
+import uniffi.firl_ffi.WordsRecoveryState as CoreRecoveryState
+import uniffi.firl_ffi.WordsShape as CoreShape
+import uniffi.firl_ffi.WordsState as CoreState
+import uniffi.firl_ffi.WordsStatus as CoreStatus
+import uniffi.firl_ffi.checkSecretWords
+
+/**
+ * [WordsRecovery] over the real core (ADR 0069). Built against the release
+ * library, so the dev build and the release build run the same recovery.
+ *
+ * Each call is one FFI command. Words go in and out only as the arguments the
+ * core names; nothing here logs them, and exception text never carries them.
+ *
+ * Not built yet in the core (they answer "not built yet", so the screens show
+ * a plain failure): setting the shape, beginning and finishing setup, enrolling
+ * a friend, declining a request. Not in the core's FFI yet at all: the old
+ * phone's pending move and cancel, and contact cards; [pendingMove] is null
+ * and [contactCards] empty until the core thread names them.
+ *
+ * [clock] gives Unix seconds for the meeting dates, which the core does not
+ * return yet (see [meetings]).
+ */
+class FirlWordsRecovery(
+    private val node: FirlNodeInterface,
+    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+) : WordsRecovery {
+    private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    override val changes: Flow<Unit> = changed.asSharedFlow()
+
+    override fun progress(): WordsProgress = node.wordsStatus().toDomain()
+
+    override fun setShape(shape: WordsShape) {
+        translate {
+            node.setWordsShape(CoreShape(shape.friendsChosen.toUInt(), shape.wordCount.toUInt()))
+        }
+        changedNow()
+    }
+
+    override suspend fun beginSetup(): List<String> = translate { node.beginWordsSetup() }.also { changedNow() }
+
+    override suspend fun enrolFriend(contactId: String, words: List<String>) {
+        recovery(RecoveryProblem.WRONG_WORDS) { node.enrolFriend(contactId, words) }
+        changedNow()
+    }
+
+    override suspend fun finishEnrolment() {
+        recovery(RecoveryProblem.CANNOT_RECOVER) { node.finishEnrolment() }
+        changedNow()
+    }
+
+    override fun shareRequests(): List<ShareRequest> = node.shareRequests().map { it.toDomain() }
+
+    override fun answerShareRequest(id: String) {
+        translate { node.answerShareRequest(id) }
+    }
+
+    override fun declineShareRequest(id: String) {
+        translate { node.declineShareRequest(id) }
+        changedNow()
+    }
+
+    override fun inRecoveryMode(): Boolean = node.wordsRecoveryStatus().state != CoreRecoveryState.NotStarted
+
+    /** The screens enter recovery mode by the words (see [enterRecoveryWords]); nothing is held before that. */
+    override fun startRecoveryMode() = Unit
+
+    override fun meetings(): RecoveryMeetings {
+        val status = node.wordsRecoveryStatus()
+        val needed = status.needed.toInt()
+        val found = status.found.toInt()
+        // The core keeps counts, not dates, so a met friend shows the day of this
+        // read; the first `found` slots are the friends answered so far.
+        return RecoveryMeetings(needed, List(needed) { i -> if (i < found) clock() else null })
+    }
+
+    override suspend fun enterRecoveryWords(words: List<String>) {
+        recovery(RecoveryProblem.WRONG_WORDS) { node.startWordsRecovery(words) }
+        changedNow()
+    }
+
+    /**
+     * Holds the meeting, then asks the friend met in person for its share. The
+     * friend's person unlocks on their phone; a `Waiting` answer means ask again
+     * in the same meeting.
+     */
+    override suspend fun meetFriend() {
+        recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryHoldInMeeting() }
+        val answer = recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryAskInMeeting() }
+        if (answer is CoreAnswer.Found) {
+            // Keep the answer sealed under the chip so a restart doesn't lose it.
+            translate { node.saveWordsRecovery() }
+        }
+        changedNow()
+    }
+
+    /** The old phone's pending move is not in the core's FFI yet (see the class note). */
+    override fun pendingMove(): PendingMove? = null
+
+    override suspend fun cancelMove() {
+        notBuilt("cancelling the move on the old phone")
+    }
+
+    /** Contact cards are not in the core's FFI yet (see the class note). */
+    override fun contactCards(): List<ContactCard> = emptyList()
+
+    override fun acceptContactCard(id: String) {
+        notBuilt("accepting a contact card")
+    }
+
+    override fun checkWords(words: List<String>, wanted: Int): WordsEntry {
+        val check = checkSecretWords(words, wanted.toUInt())
+        return WordsEntry(
+            wanted = check.wanted.toInt(),
+            unknown = check.unknown.map { it.toInt() },
+            complete = check.complete,
+        )
+    }
+
+    private fun changedNow() {
+        changed.tryEmit(Unit)
+    }
+
+    private fun notBuilt(what: String): Nothing =
+        throw FirlProblem(FirlProblem.Kind.FAILED, "$what is not built yet (ADR 0069)")
+}
+
+/**
+ * Runs one recovery call. A core refusal of the recovery itself becomes a
+ * [WordsRecoveryProblem] with [onRefused] for the screen; anything else goes
+ * through the usual [FirlProblem] mapping.
+ */
+private inline fun <T> recovery(onRefused: RecoveryProblem, f: () -> T): T = try {
+    f()
+} catch (e: FirlException.RecoveryFailed) {
+    throw WordsRecoveryProblem(onRefused)
+} catch (e: FirlException) {
+    throw e.toProblem()
+}
+
+private fun CoreStatus.toDomain() = WordsProgress(
+    phase = when (state) {
+        CoreState.NotSetUp -> WordsPhase.NOT_SET_UP
+        CoreState.Enrolling -> WordsPhase.ENROLLING
+        CoreState.Ready -> WordsPhase.READY
+    },
+    shape = WordsShape(friendsChosen = shape.friendsChosen.toInt(), wordCount = shape.wordCount.toInt()),
+    friendsEnrolled = friendsEnrolled.toInt(),
+    friendsNeeded = friendsNeeded.toInt(),
+    enrolmentEndsAt = enrolmentEndsAt?.toLong(),
+)
+
+private fun CoreShareRequest.toDomain() = ShareRequest(
+    id = id,
+    askerName = askerName,
+    kind = when (kind) {
+        CoreShareKind.Enrol -> ShareKind.ENROL
+        CoreShareKind.Recover -> ShareKind.RECOVER
+    },
+)

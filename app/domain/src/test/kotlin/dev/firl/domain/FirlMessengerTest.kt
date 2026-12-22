@@ -65,6 +65,12 @@ private class FakeNode : FirlNodeInterface {
     override fun setWordsShape(shape: uniffi.firl_ffi.WordsShape) = Unit
     override fun shareRequests(): List<uniffi.firl_ffi.ShareRequest> = emptyList()
     override fun startWordsRecovery(words: List<String>) = Unit
+    override suspend fun recoveryHoldInMeeting() = Unit
+    override suspend fun recoveryAskInMeeting() = uniffi.firl_ffi.RecoveryAnswer.Waiting
+    override fun openHelpFor(ownerId: String) = Unit
+    override fun closeHelp() = Unit
+    override fun saveWordsRecovery() = Unit
+    override fun resumeWordsRecovery() = Unit
     override fun wordsRecoveryStatus(): uniffi.firl_ffi.WordsRecoveryStatus = throw NotImplementedError("not used here")
     override fun wordsStatus(): uniffi.firl_ffi.WordsStatus = throw NotImplementedError("not used here")
 

@@ -233,6 +233,9 @@ class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reaso
         /** Recovery couldn't be set up or begun (e.g. a typo in the words, or this phone isn't new). */
         RECOVERY_FAILED,
 
+        /** The person must unlock the phone first, then try again (ADR 0069). */
+        UNLOCK_NEEDED,
+
         /** Anything else. */
         FAILED,
     }

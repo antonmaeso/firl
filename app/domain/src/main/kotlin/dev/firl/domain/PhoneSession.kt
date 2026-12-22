@@ -70,6 +70,7 @@ fun Throwable.forPeople(): String = when (this) {
         FirlProblem.Kind.MEETING_FAILED -> "Meeting failed: $reason"
         FirlProblem.Kind.CATCHING_UP -> "Catching up, try again in a moment"
         FirlProblem.Kind.RECOVERY_FAILED -> recoveryProblem(reason)
+        FirlProblem.Kind.UNLOCK_NEEDED -> "Unlock the phone, then try again"
         FirlProblem.Kind.FAILED -> "Something went wrong: $reason"
     }
     else -> "Something went wrong: ${message ?: javaClass.simpleName}"
