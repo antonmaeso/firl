@@ -44,7 +44,12 @@ fn friends_enrol_one_at_a_time_and_the_secret_is_erased_at_five() {
 
     for i in 1..=5 {
         sim.d(0)
-            .words_enrol_start(sim.id(i), &words, &owner_chip)
+            .words_enrol_start(
+                sim.id(i),
+                &words,
+                firl_protocol::records::ExchangeKind::Ecdh,
+                &owner_chip,
+            )
             .unwrap();
         // The friend's person unlocks; the owner asks until it has the answer.
         let mut tries = 0;
@@ -79,7 +84,12 @@ fn wrong_words_do_not_open_the_setup() {
     wrong[5] = "abstract".into();
     assert!(sim
         .d(0)
-        .words_enrol_start(sim.id(1), &wrong, &owner_chip)
+        .words_enrol_start(
+            sim.id(1),
+            &wrong,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip
+        )
         .is_err());
 }
 
@@ -94,7 +104,12 @@ fn only_a_contact_can_be_enrolled() {
     let words = sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
     assert!(sim
         .d(0)
-        .words_enrol_start(sim.id(2), &words, &owner_chip)
+        .words_enrol_start(
+            sim.id(2),
+            &words,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip
+        )
         .is_err());
 }
 
@@ -120,7 +135,12 @@ fn enrol_five(sim: &mut Sim) -> Vec<String> {
     let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
     for i in 1..=5 {
         sim.d(0)
-            .words_enrol_start(sim.id(i), &words, &owner_chip)
+            .words_enrol_start(
+                sim.id(i),
+                &words,
+                firl_protocol::records::ExchangeKind::Ecdh,
+                &owner_chip,
+            )
             .unwrap();
         let mut tries = 0;
         loop {
@@ -659,7 +679,6 @@ fn rsa_chip(m: &[u8], n: &[u8]) -> Result<[u8; 256], NodeError> {
 
 #[test]
 fn an_rsa_enrolment_gives_the_friend_a_share_it_keeps() {
-    use firl_protocol::records::ExchangeKind;
     let mut sim = Sim::new();
     for _ in 0..4 {
         sim.phone(false);
@@ -673,12 +692,14 @@ fn an_rsa_enrolment_gives_the_friend_a_share_it_keeps() {
         .words_store_friend_key(owner, test_rsa_n(), vec![5; 40])
         .unwrap();
     let now = sim.now();
-    let words = sim
-        .d(0)
-        .words_setup_kind(3, 6, now, ExchangeKind::Rsa, &owner_chip)
-        .unwrap();
+    let words = sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
     sim.d(0)
-        .words_enrol_start(sim.id(1), &words, &owner_chip)
+        .words_enrol_start(
+            sim.id(1),
+            &words,
+            firl_protocol::records::ExchangeKind::Rsa,
+            &owner_chip,
+        )
         .unwrap();
     let mut tries = 0;
     loop {
@@ -694,7 +715,7 @@ fn an_rsa_enrolment_gives_the_friend_a_share_it_keeps() {
 
 #[test]
 fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
-    use firl_protocol::records::{ExchangeKind, Packet};
+    use firl_protocol::records::Packet;
     let mut sim = Sim::new();
     for _ in 0..3 {
         sim.phone(false);
@@ -703,12 +724,14 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
         sim.meet(0, i);
     }
     let now = sim.now();
-    let words = sim
-        .d(0)
-        .words_setup_kind(3, 6, now, ExchangeKind::Rsa, &owner_chip)
-        .unwrap();
+    let words = sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
     sim.d(0)
-        .words_enrol_start(sim.id(1), &words, &owner_chip)
+        .words_enrol_start(
+            sim.id(1),
+            &words,
+            firl_protocol::records::ExchangeKind::Rsa,
+            &owner_chip,
+        )
         .unwrap();
     let mut even = test_rsa_n();
     let last = even.len() - 1;
@@ -727,7 +750,6 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
 
 /// Enrols five friends under RSA (the Android exchange), with their keys stored.
 fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
-    use firl_protocol::records::ExchangeKind;
     for _ in 0..6 {
         sim.phone(false);
     }
@@ -739,13 +761,15 @@ fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
             .unwrap();
     }
     let now = sim.now();
-    let words = sim
-        .d(0)
-        .words_setup_kind(5, 6, now, ExchangeKind::Rsa, &owner_chip)
-        .unwrap();
+    let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
     for i in 1..=5 {
         sim.d(0)
-            .words_enrol_start(sim.id(i), &words, &owner_chip)
+            .words_enrol_start(
+                sim.id(i),
+                &words,
+                firl_protocol::records::ExchangeKind::Rsa,
+                &owner_chip,
+            )
             .unwrap();
         let mut tries = 0;
         loop {
@@ -789,6 +813,70 @@ fn three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes() {
     hold(&mut sim, 1, 3);
     sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends_rsa(&mut sim, 1, 3).unwrap();
+    assert_eq!(
+        sim.d(0).node().words_recovery_progress().unwrap().found,
+        3,
+        "three of five found"
+    );
+    sim.d(0).node().words_recovery_check().unwrap();
+    assert!(sim.d(0).node().words_recovery_progress().is_none());
+}
+
+/// Enrols five friends with a mix of exchanges (ADR 0069): friend 1 answers
+/// with ECDH, friends 2 to 5 with RSA. Each friend's kind is kept per friend.
+fn enrol_five_mixed(sim: &mut Sim) -> Vec<String> {
+    use firl_protocol::records::ExchangeKind;
+    for _ in 0..6 {
+        sim.phone(false);
+    }
+    for i in 1..=5 {
+        sim.meet(0, i);
+        if i > 1 {
+            sim.d(i)
+                .node()
+                .words_store_friend_key(sim.id(0), test_rsa_n(), vec![5; 40])
+                .unwrap();
+        }
+    }
+    let now = sim.now();
+    let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
+    for i in 1..=5 {
+        let kind = if i == 1 {
+            ExchangeKind::Ecdh
+        } else {
+            ExchangeKind::Rsa
+        };
+        sim.d(0)
+            .words_enrol_start(sim.id(i), &words, kind, &owner_chip)
+            .unwrap();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "mixed enrolment of friend {i} stalls");
+            if kind == ExchangeKind::Ecdh {
+                sim.d(i).words_serve(&friend_chip(i)).unwrap();
+            } else {
+                sim.d(i).words_serve_rsa(&rsa_chip).unwrap();
+            }
+            if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored
+            {
+                break;
+            }
+        }
+    }
+    words
+}
+
+#[test]
+fn a_setup_with_mixed_exchanges_rebuilds_the_secret_and_the_check_passes() {
+    let mut sim = Sim::new();
+    let words = enrol_five_mixed(&mut sim);
+    open_help(&mut sim, 1, 5);
+    hold(&mut sim, 1, 3);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    // Friend 1 answers with ECDH, friends 2 and 3 with RSA.
+    ask_friends(&mut sim, 1, 1).unwrap();
+    ask_friends_rsa(&mut sim, 2, 3).unwrap();
     assert_eq!(
         sim.d(0).node().words_recovery_progress().unwrap().found,
         3,

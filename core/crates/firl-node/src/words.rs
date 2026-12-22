@@ -30,6 +30,9 @@ use std::collections::BTreeMap;
 pub(crate) struct EnrolledFriend {
     /// The friend's identity key.
     pub id: PublicKey,
+    /// The exchange this friend's share was made with (per friend, ADR 0069).
+    #[serde(default = "default_exchange")]
+    pub kind: ExchangeKind,
     /// The friend's Shamir index (1 to 5).
     pub index: u8,
 }
@@ -56,10 +59,6 @@ pub(crate) struct OwnerSetup {
     /// Enrolment is over: the secret was erased (ADR 0069 step 5).
     pub finished: bool,
     /// The owner's words cert, signed during setup by the device key and by
-    /// The exchange this setup's friends use (ADR 0069). Android is RSA; a
-    /// setup stored before RSA existed is ECDH.
-    #[serde(default = "default_exchange")]
-    pub kind: ExchangeKind,
     /// s (R's signature). Copied to each friend at enrolment; never published
     /// to ordinary contacts before K friends are in (ADR 0069).
     pub cert: Option<RecoveryCert>,
@@ -81,14 +80,23 @@ impl OwnerSetup {
 
     /// Records an enrolled friend. Refused if the friend is already in, the
     /// index isn't the next one, or the setup is closed.
-    pub fn record(&mut self, friend: PublicKey, index: u8) -> Result<(), WordsRefusal> {
+    pub fn record(
+        &mut self,
+        friend: PublicKey,
+        index: u8,
+        kind: ExchangeKind,
+    ) -> Result<(), WordsRefusal> {
         if self.next_index() != Some(index) {
             return Err(WordsRefusal::Closed);
         }
         if self.enrolled.iter().any(|f| f.id == friend) {
             return Err(WordsRefusal::AlreadyEnrolled);
         }
-        self.enrolled.push(EnrolledFriend { id: friend, index });
+        self.enrolled.push(EnrolledFriend {
+            id: friend,
+            kind,
+            index,
+        });
         Ok(())
     }
 
@@ -137,6 +145,8 @@ pub(crate) enum KeyWait {
     Enrol {
         /// The friend being added.
         friend: PublicKey,
+        /// The exchange for this friend (ADR 0069).
+        kind: ExchangeKind,
         /// Their index.
         index: u8,
         /// The canonical words.
@@ -179,9 +189,16 @@ pub(crate) struct RsaEnrolRun {
     pub m: [u8; 256],
 }
 
-/// The setup's exchange when none is stored (before RSA existed).
+/// The exchange of a friend when none is stored (before RSA existed).
 fn default_exchange() -> ExchangeKind {
     ExchangeKind::Ecdh
+}
+
+/// Whether this build accepts `kind` (ADR 0069). A release build on Android
+/// accepts RSA only, so a friend can't force the other kind; dev builds accept
+/// both.
+pub(crate) fn kind_allowed(kind: ExchangeKind) -> bool {
+    cfg!(feature = "dev") || kind == ExchangeKind::Rsa
 }
 
 /// The attestation check on a friend's RSA key (ADR 0069, part 3). Not built
@@ -223,6 +240,8 @@ pub(crate) struct WordsRuntime {
     pub friend_ops: BTreeMap<String, FriendOp>,
     /// Answers already given, by (asker, point), repeated on the next ask.
     pub answers: BTreeMap<(PublicKey, Vec<u8>), Packet>,
+    /// The exchange each friend's share uses, from its hold answer (per friend).
+    pub hold_kind: BTreeMap<PublicKey, ExchangeKind>,
     /// Until when the friend's help screen is open (a recovery is only
     /// answered then). Unix seconds; 0 when closed.
     pub help_until: u64,
@@ -242,8 +261,6 @@ pub(crate) struct WordsRuntime {
 pub struct HoldFacts {
     /// The old key whose account is recovered.
     pub owner: PublicKey,
-    /// The exchange the friends' shares use (all friends must agree).
-    pub kind: ExchangeKind,
     /// The setup's public salt.
     pub salt: [u8; 16],
     /// Friends needed (K).
@@ -479,17 +496,6 @@ impl Node {
         word_count: u8,
         now: u64,
     ) -> Result<Vec<String>, NodeError> {
-        self.words_begin_setup_kind(friends_chosen, word_count, now, ExchangeKind::Ecdh)
-    }
-
-    /// As [`Node::words_begin_setup`], with the exchange the friends use.
-    pub fn words_begin_setup_kind(
-        &mut self,
-        friends_chosen: u8,
-        word_count: u8,
-        now: u64,
-        kind: ExchangeKind,
-    ) -> Result<Vec<String>, NodeError> {
         if !FRIENDS_CHOSEN.contains(&friends_chosen) {
             return Err(NodeError::Recovery("friends must be 3 to 5"));
         }
@@ -547,7 +553,6 @@ impl Node {
             word_count,
             friends_chosen,
             friends_needed: k as u8,
-            kind,
             sealed: Vec::new(),
             enrolled: Vec::new(),
             ends_at: now + ENROLMENT_BACKSTOP_SECS,
@@ -652,6 +657,7 @@ impl Node {
             }
             KeyWait::Enrol {
                 friend,
+                kind,
                 index,
                 words: word_bytes,
                 ..
@@ -666,7 +672,6 @@ impl Node {
                 let set = SecretSet::decode(&plain, usize::from(setup.friends_needed))
                     .ok_or(NodeError::Recovery("the secret is damaged"))?;
                 let salt = setup.salt;
-                let kind = setup.kind;
                 let (_, share) = set.share(index);
                 let share = firl_crypto::words::share_bytes(&share);
                 let blinding = match kind {
@@ -702,7 +707,11 @@ impl Node {
         &mut self,
         friend: PublicKey,
         words_list: &[String],
+        kind: ExchangeKind,
     ) -> Result<String, NodeError> {
+        if !kind_allowed(kind) {
+            return Err(NodeError::Recovery("this build doesn't use that exchange"));
+        }
         if !self.contacts.contains_key(&friend) {
             return Err(NodeError::NotAContact);
         }
@@ -739,6 +748,7 @@ impl Node {
             id.clone(),
             KeyWait::Enrol {
                 friend,
+                kind,
                 index,
                 words: word_bytes.to_vec(),
                 hmac_input,
@@ -932,7 +942,7 @@ impl Node {
             .as_mut()
             .ok_or(NodeError::Recovery("no setup"))?;
         setup
-            .record(from, run.index)
+            .record(from, run.index, run.kind)
             .map_err(|_| NodeError::Recovery("could not record the friend"))?;
         if setup.next_index().is_none() {
             setup.finish();
@@ -1185,9 +1195,11 @@ impl Node {
         if !(floor..=5).contains(&needed) {
             return Err(NodeError::Recovery("the friend's K is out of range"));
         }
+        if !kind_allowed(kind) {
+            return Err(NodeError::Recovery("this build doesn't use that exchange"));
+        }
         let facts = HoldFacts {
             owner,
-            kind,
             salt,
             needed,
             recovery_key,
@@ -1213,6 +1225,7 @@ impl Node {
             }
         }
         self.words_rt.hold_facts.insert(from, facts.clone());
+        self.words_rt.hold_kind.insert(from, kind);
         Ok(facts)
     }
 
@@ -1257,6 +1270,7 @@ impl Node {
     /// The ask to send `friend` for its share: a fresh blinding per ask, kept
     /// while the friend is pending. Only for a friend whose facts agree.
     pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Packet, NodeError> {
+        let rsa = self.words_rt.hold_kind.get(&friend) == Some(&ExchangeKind::Rsa);
         let run = self
             .words_rt
             .recover
@@ -1273,7 +1287,7 @@ impl Node {
             Some(f) if *f == agreed => {}
             _ => return Err(NodeError::Recovery("this friend has not agreed the facts")),
         }
-        if agreed.kind == ExchangeKind::Rsa {
+        if rsa {
             // RSA: the friend's key first (WordsKeyAsk), then the blinded ask.
             return Ok(match run.rsa.get(&friend) {
                 Some(ask) => Packet::WordsAsk {
@@ -1319,12 +1333,7 @@ impl Node {
         n: Vec<u8>,
         attestation: Vec<u8>,
     ) -> Result<(), NodeError> {
-        let agreed_ok = self
-            .words_rt
-            .recover
-            .as_ref()
-            .and_then(|r| r.agreed.clone())
-            .is_some_and(|a| a.kind == ExchangeKind::Rsa);
+        let agreed_ok = self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa);
         let facts_ok = |agreed: &HoldFacts, held: Option<&HoldFacts>| held == Some(agreed);
         let agreed = self
             .words_rt
@@ -1418,13 +1427,7 @@ impl Node {
         from: PublicKey,
         answer: Packet,
     ) -> Result<WordsRecoveryProgress, NodeError> {
-        let rsa = self
-            .words_rt
-            .recover
-            .as_ref()
-            .and_then(|r| r.agreed.as_ref())
-            .is_some_and(|a| a.kind == ExchangeKind::Rsa);
-        if rsa {
+        if self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa) {
             return self.words_recovery_on_rsa_answer(from, answer);
         }
         let run = self
@@ -1690,31 +1693,16 @@ impl<T: firl_ports::Transport> Driver<T> {
         Ok(words)
     }
 
-    /// As [`Driver::words_setup`], with the exchange the friends use.
-    pub fn words_setup_kind(
-        &self,
-        friends_chosen: u8,
-        word_count: u8,
-        now: u64,
-        kind: ExchangeKind,
-        chip: &dyn Fn(&[u8]) -> [u8; 32],
-    ) -> Result<Vec<String>, NodeError> {
-        let words = self
-            .node()
-            .words_begin_setup_kind(friends_chosen, word_count, now, kind)?;
-        self.words_run_keys(chip)?;
-        Ok(words)
-    }
-
     /// Starts enrolling `friend` with the words typed in. The chip's HMAC opens
     /// the secret; then [`Driver::words_enrol_step`] runs the exchange.
     pub fn words_enrol_start(
         &self,
         friend: PublicKey,
         words: &[String],
+        kind: ExchangeKind,
         chip: &dyn Fn(&[u8]) -> [u8; 32],
     ) -> Result<(), NodeError> {
-        let op = self.node().words_enrol(friend, words)?;
+        let op = self.node().words_enrol(friend, words, kind)?;
         let waits = self.node().words_key_waits();
         for (id, input) in waits {
             if id == op {
@@ -1793,6 +1781,7 @@ impl<T: firl_ports::Transport> Driver<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use firl_protocol::records::ExchangeKind;
 
     /// A distinct valid key per `n` (multiples of the generator).
     fn key(n: u8) -> PublicKey {
@@ -1801,7 +1790,6 @@ mod tests {
 
     fn setup(n: u8, k: u8) -> OwnerSetup {
         OwnerSetup {
-            kind: ExchangeKind::Ecdh,
             cert: None,
             salt: [1; 16],
             word_count: 6,
@@ -1820,15 +1808,18 @@ mod tests {
         let mut s = setup(5, 3);
         assert_eq!(s.next_index(), Some(1));
         assert_eq!(
-            s.record(key(1), 2),
+            s.record(key(1), 2, ExchangeKind::Ecdh),
             Err(WordsRefusal::Closed),
             "index 2 before 1"
         );
-        s.record(key(1), 1).unwrap();
-        assert_eq!(s.record(key(1), 2), Err(WordsRefusal::AlreadyEnrolled));
-        s.record(key(2), 2).unwrap();
+        s.record(key(1), 1, ExchangeKind::Ecdh).unwrap();
+        assert_eq!(
+            s.record(key(1), 2, ExchangeKind::Ecdh),
+            Err(WordsRefusal::AlreadyEnrolled)
+        );
+        s.record(key(2), 2, ExchangeKind::Ecdh).unwrap();
         assert!(!s.recoverable());
-        s.record(key(3), 3).unwrap();
+        s.record(key(3), 3, ExchangeKind::Ecdh).unwrap();
         assert!(s.recoverable(), "three of five is enough");
         assert_eq!(s.next_index(), Some(4), "enrolment stays open until five");
     }
@@ -1837,7 +1828,7 @@ mod tests {
     fn enrolment_closes_at_the_chosen_number_and_when_finished() {
         let mut s = setup(3, 3);
         for i in 1..=3 {
-            s.record(key(i), i).unwrap();
+            s.record(key(i), i, ExchangeKind::Ecdh).unwrap();
         }
         assert_eq!(s.next_index(), None, "three chosen, all enrolled");
         let mut t = setup(5, 3);
@@ -1935,5 +1926,17 @@ mod answer_kind_tests {
         assert!(ecdh_answer(ExchangeKind::Ecdh, &[7; 31]).is_err());
         assert!(ecdh_answer(ExchangeKind::Ecdh, &[7; 256]).is_err());
         assert!(ecdh_answer(ExchangeKind::Rsa, &[7; 32]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod kind_policy_tests {
+    use super::kind_allowed;
+    use firl_protocol::records::ExchangeKind;
+
+    #[test]
+    fn rsa_is_always_accepted_and_ecdh_only_in_dev_builds() {
+        assert!(kind_allowed(ExchangeKind::Rsa));
+        assert_eq!(kind_allowed(ExchangeKind::Ecdh), cfg!(feature = "dev"));
     }
 }
