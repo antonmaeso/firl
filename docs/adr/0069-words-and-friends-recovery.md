@@ -38,3 +38,15 @@ Keystore has no failed-attempt limit that the pages read describe; the unlock is
 
 ## Affected modules
 firl-protocol (records, version 3), firl-rules (authority, wait, cancel), firl-node (enrollment, recovery), firl-ffi, Android screens (enrollment, recovery, "no recovery until 3 friends").
+
+## FFI surface (stubs, 2026-12-22)
+The Android thread builds against these, in `core/crates/firl-ffi/src/words_recovery.rs`. Every command returns `Failed` ("not built yet") and every query returns "not set up" until the core lands. Shapes may gain fields; meanings may not change without a note here.
+
+- `FriendKey` (app implements; second hardware port): `create_key()`, `public_key()`, `agree(point)` = x-coordinate of `k * point`, after a per-use unlock.
+- Owner: `set_words_shape(WordsShape)`, `begin_words_setup()` → words once, `enrol_friend(contact, words)`, `finish_enrolment()`, `words_status()`, `recover_with_words(words)`, `check_secret_words(words, wanted)`.
+- Friend: `attach_friend_key(FriendKey)`, `share_requests()`, `answer_share_request(id)`, `decline_share_request(id)`.
+- Dev only (ADR 0066): `set_dev_friends_needed(n)`.
+
+Points for the reviewer:
+1. `FriendKey.agree` may block until the person unlocks. This is the only key call that waits for a person; the app must call `answer_share_request` only after the person asked for help. The existing `HardwareKey.sign` rule (never wait) stays for identity signing.
+2. The owner's phone keeps the secret encrypted under a key from the words and salt. Open point (raised by the coordinator): one unlock could expose that ciphertext to offline guessing at 3 words. The fix is to derive that key from the owner's own chip (an HMAC over a slow hash of the words), never sent to a friend. Not decided here; it changes the storage design, so it comes back to ant before code.

@@ -168,3 +168,6 @@ behind `dev`; typed errors, no panics across the FFI).
   throws, Rust's default panic hook prints the Kotlin exception's message and
   stack to stderr before the panic is caught: only what the app's own code
   put in it (seen in `aThrowingListenerKeepsGettingEvents`).
+
+## Words and friends recovery (ADR 0069, stubs)
+`src/words_recovery.rs`: `FriendKey` (second hardware port), `WordsShape`, `WordsStatus`, `ShareRequest`, `check_secret_words`, and the commands `set_words_shape`, `begin_words_setup`, `enrol_friend`, `finish_enrolment`, `recover_with_words`, `attach_friend_key`, `answer_share_request`, `decline_share_request`, plus dev-only `set_dev_friends_needed`. Stubs return `Failed` ("not built yet") until the core lands.
