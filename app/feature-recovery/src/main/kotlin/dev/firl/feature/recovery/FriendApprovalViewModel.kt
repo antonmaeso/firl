@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** What a friend's phone says when it is too old to keep a piece (ADR 0069). */
+const val TOO_OLD_FOR_FRIEND = "This phone is too old to keep a recovery piece for a friend. Choose another friend."
+
 /** One request on a friend's phone, and where it stands. */
 data class FriendRequestState(val request: ShareRequest, val waiting: Boolean = false, val outcome: String? = null)
 
@@ -22,6 +25,8 @@ data class FriendRequestState(val request: ShareRequest, val waiting: Boolean = 
 data class FriendApprovalState(
     val requests: List<FriendRequestState> = emptyList(),
     val problem: String? = null,
+    /** This phone is Android 9 or 10: it can't keep a piece for a friend (ADR 0069). */
+    val tooOld: Boolean = false,
 )
 
 /**
@@ -50,8 +55,10 @@ class FriendApprovalViewModel(
         viewModelScope.launch {
             try {
                 val requests = withContext(io) { recovery.shareRequests() }
+                val canKeep = withContext(io) { recovery.friendCanKeepPiece() }
                 state.update { old ->
                     old.copy(
+                        tooOld = !canKeep,
                         requests = requests.map { r ->
                             val before = old.requests.firstOrNull { it.request.id == r.id }
                             before?.copy(request = r) ?: FriendRequestState(r)
@@ -67,6 +74,10 @@ class FriendApprovalViewModel(
 
     /** The person asked for help: the phone's unlock starts. */
     fun help(id: String) = act(id) {
+        if (state.value.tooOld) {
+            mark(id) { it.copy(outcome = TOO_OLD_FOR_FRIEND) }
+            return@act
+        }
         recovery.answerShareRequest(id)
         mark(id) { it.copy(waiting = true, outcome = null) }
     }

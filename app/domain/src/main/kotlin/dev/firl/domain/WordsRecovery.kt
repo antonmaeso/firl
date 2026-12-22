@@ -80,6 +80,12 @@ interface WordsRecovery {
     /** The person checked the card and chose to wait the 48 hours. */
     fun acceptContactCard(id: String)
 
+    /**
+     * Whether this phone can keep a recovery piece for a friend: Android 11 or later (ADR 0069). A friend
+     * whose phone can't is refused before the answer, so the request screen can say so.
+     */
+    fun friendCanKeepPiece(): Boolean
+
     /** Checks typed words one by one; pure. */
     fun checkWords(words: List<String>, wanted: Int): WordsEntry
 

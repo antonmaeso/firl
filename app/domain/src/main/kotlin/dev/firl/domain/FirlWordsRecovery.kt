@@ -33,6 +33,8 @@ import uniffi.firl_ffi.checkSecretWords
 class FirlWordsRecovery(
     private val node: FirlNodeInterface,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** The platform's answer for this phone (Android 11 or later). Supplied by the app. */
+    private val keepsPieces: () -> Boolean = { true },
 ) : WordsRecovery {
     private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
@@ -132,6 +134,8 @@ class FirlWordsRecovery(
     override fun acceptContactCard(id: String) {
         notBuilt("accepting a contact card")
     }
+
+    override fun friendCanKeepPiece(): Boolean = keepsPieces()
 
     /** The core's setup check is not wired yet: the answer is always "not available", so nothing is sent. */
     override fun wordsFitSetup(words: List<String>): SetupWordsCheck = SetupWordsCheck.NOT_AVAILABLE

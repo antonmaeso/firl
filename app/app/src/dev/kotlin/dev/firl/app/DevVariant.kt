@@ -2,6 +2,7 @@ package dev.firl.app
 
 import android.content.Context
 import dev.firl.domain.FirlWordsRecovery
+import dev.firl.platform.android.FriendRsaKey
 import dev.firl.domain.DevClock
 import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.DevMail
@@ -67,7 +68,7 @@ class DevPhoneOpener(
         val clock = NodeClock(node, context)
         clock.restore()
         // The real recovery port (ADR 0069) for the dev route; the screens reach it through DI.
-        recovery.port = FirlWordsRecovery(node)
+        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() })
         return FirlMessenger(node, NodeCodes(node), devClock = clock, devMail = NodeMail(node))
     }
 }

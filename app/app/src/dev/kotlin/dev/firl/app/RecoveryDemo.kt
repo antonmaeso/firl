@@ -260,6 +260,7 @@ private fun FriendDemo(phone: WordsRecovery) {
     } else {
         FriendRequestScreen(
             askerName = req.request.askerName,
+            tooOld = ui.tooOld,
             waiting = req.waiting,
             outcome = req.outcome,
             onApprove = {
@@ -391,6 +392,8 @@ private class DemoRecovery : WordsRecovery {
     override suspend fun keepPendingMove() { moveNow = null }
     override fun contactCards(): List<ContactCard> = cards.toList()
     override fun acceptContactCard(id: String) { cards.removeAll { it.id == id } }
+    override fun friendCanKeepPiece(): Boolean = true
+
     override fun wordsFitSetup(words: List<String>): SetupWordsCheck =
         if (words == ownerWords) SetupWordsCheck.FITS else SetupWordsCheck.NOT_THESE_WORDS
 

@@ -248,6 +248,8 @@ fun FriendRequestScreen(
     outcome: String?,
     onApprove: () -> Unit,
     onNotNow: () -> Unit,
+    /** This phone is too old to keep a piece: approval is replaced by the reason (ADR 0069). */
+    tooOld: Boolean = false,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -263,7 +265,11 @@ fun FriendRequestScreen(
             outcome != null -> Body(outcome)
             waiting -> Body("Waiting for your unlock…", RecoveryPalette.Muted)
             else -> {
-                WideButton("Approve with fingerprint", onClick = onApprove, modifier = Modifier.fillMaxWidth())
+                if (tooOld) {
+                    Panel { Body(TOO_OLD_FOR_FRIEND) }
+                } else {
+                    WideButton("Approve with fingerprint", onClick = onApprove, modifier = Modifier.fillMaxWidth())
+                }
                 WideOutlinedButton("Not now", onClick = onNotNow, modifier = Modifier.fillMaxWidth())
             }
         }

@@ -142,6 +142,11 @@ class FakeWordsRecovery : WordsRecovery {
         cards.removeAll { it.id == id }
     }
 
+    /** Set by a test: this phone is too old to keep a friend's piece. */
+    var friendTooOld = false
+
+    override fun friendCanKeepPiece(): Boolean = !friendTooOld
+
     /** Set by a test to stand for the core not answering the setup check yet. */
     var checkNotAvailable = false
 

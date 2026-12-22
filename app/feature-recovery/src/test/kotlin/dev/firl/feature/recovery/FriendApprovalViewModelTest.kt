@@ -22,6 +22,14 @@ class FriendApprovalViewModelTest {
     private fun model() = FriendApprovalViewModel(phone, main.dispatcher)
 
     @Test
+    fun aPhoneThatIsTooOldRefusesToHelpAndSaysWhy() {
+        phone.friendTooOld = true
+        val model = model()
+        model.refresh()
+        assertTrue(model.ui.value.tooOld)
+    }
+
+    @Test
     fun requestsAreListedWithTheirKind() {
         val model = model()
         assertEquals(listOf("r1", "r2"), model.ui.value.requests.map { it.request.id })
