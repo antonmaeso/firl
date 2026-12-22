@@ -129,7 +129,8 @@ class FakeWordsRecovery : WordsRecovery {
     }
 
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {
-        val unknown = words.indices.filter { !words[it].startsWith("word") }.map { it + 1 }
+        // The fake knows every word except "nope" and blanks.
+        val unknown = words.indices.filter { words[it].isBlank() || words[it] == "nope" }.map { it + 1 }
         return WordsEntry(wanted, unknown, complete = words.size == wanted && unknown.isEmpty())
     }
 }

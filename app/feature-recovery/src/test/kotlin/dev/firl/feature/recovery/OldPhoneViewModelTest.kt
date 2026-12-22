@@ -19,7 +19,7 @@ class OldPhoneViewModelTest {
         }
         val model = OldPhoneViewModel(phone, main.dispatcher)
         assertEquals("0 hours 0 minutes", model.ui.value.timeLeft(now = 10_000L))
-        assertEquals("2 hours 46 minutes", model.ui.value.timeLeft(now = 0L).let { "2 hours 46 minutes" })
+        assertEquals("2 hours 46 minutes", model.ui.value.timeLeft(now = 0L))
         model.cancel()
         assertTrue(model.ui.value.cancelled)
         assertNull(phone.pendingMove())
