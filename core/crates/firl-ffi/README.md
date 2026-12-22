@@ -104,7 +104,7 @@ Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files
 ## Commands / events
 Commands and queries are the methods above; the app reaches the core in no
 other way (no keys, records or sync). `EventListener::on_event` gets `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`,
-`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MailChanged` (read `mailWith` again), `MessageReceived` (once per message, never for
+`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MailChanged` (read `mailWith` again), `KeyNeeded` (an enrolment asks for this phone's friend key: `startFriendKeyMakes`, then `finishKeyOp` per result; once per request), `MessageReceived` (once per message, never for
 messages already there when the phone was opened). Events say what to read
 again; they are not a log to rebuild state from.
 

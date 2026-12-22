@@ -33,6 +33,9 @@ pub enum Event {
     /// Something about holding mail between this phone and a contact
     /// changed (ADR 0043): asked, answered or stopped, by either side.
     MailChanged(PublicKey),
+    /// An enrolment asks this phone for its friend key (ADR 0069): make it
+    /// now (`words_key_makes`), under the unlock. Once per request.
+    KeyNeeded,
 }
 
 #[derive(Default, PartialEq)]
@@ -66,6 +69,8 @@ pub struct Watcher {
     waiting: BTreeMap<u64, bool>,
     /// Contacts with whom there is something about mail.
     mail: BTreeMap<PublicKey, Mail>,
+    /// Friend-key requests already reported (operation ids).
+    keys: BTreeSet<String>,
 }
 
 impl Watcher {
@@ -78,6 +83,7 @@ impl Watcher {
             meeting: None,
             waiting: BTreeMap::new(),
             mail: BTreeMap::new(),
+            keys: BTreeSet::new(),
         };
         w.changes(node);
         w
@@ -210,6 +216,15 @@ impl Watcher {
             }
         }
         self.mail = mail;
+        let keys: BTreeSet<String> = node
+            .words_key_makes()
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        if keys.iter().any(|id| !self.keys.contains(id)) {
+            events.push(Event::KeyNeeded);
+        }
+        self.keys = keys;
         events
     }
 }
