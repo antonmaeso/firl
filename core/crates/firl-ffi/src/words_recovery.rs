@@ -244,20 +244,6 @@ impl FirlNode {
         }
     }
 
-    /// Starts the chip operations the node is waiting for: the owner's HMAC
-    /// (sealing or opening the recovery), with the friend key's prompt.
-    fn start_owner_ops(&self) -> Result<(), FirlError> {
-        let key = lock_key(&self.friend_key)
-            .clone()
-            .ok_or(FirlError::Failed {
-                reason: "no friend key attached".into(),
-            })?;
-        for (id, input) in self.phone.node().words_key_waits() {
-            key.start_op(id, KeyOp::Hmac { input });
-        }
-        Ok(())
-    }
-
     /// Chooses how many friends hold a share and how many words the account
     /// uses (Settings). Only before a setup begins; a setup in progress keeps
     /// the shape it began with. Local command.
@@ -543,6 +529,22 @@ impl FirlNode {
     /// answers. Local command.
     pub fn cancel_words_recovery(&self) {
         self.phone.node().words_recovery_cancel();
+    }
+}
+
+impl FirlNode {
+    /// Starts the chip operations the node is waiting for: the owner's HMAC
+    /// (sealing or opening the recovery), with the friend key's prompt.
+    fn start_owner_ops(&self) -> Result<(), FirlError> {
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        for (id, input) in self.phone.node().words_key_waits() {
+            key.start_op(id, KeyOp::Hmac { input });
+        }
+        Ok(())
     }
 }
 
