@@ -1,7 +1,8 @@
 # ADR 0063: Three Amigos recovery: friends vouch in person and publish the move; words optional
 
-- **Status:** proposed (waiting for the user's approval; nothing is built.
-  Number may change when parallel branches merge)
+- **Status:** accepted (approved by the user; built and merged in PR 96,
+  merged to main 2026-12-18). Part 7 (K153, the old phone's
+  cancel) is built: core, FFI and the You screen (2026-12-20).
 - **Date:** 2026-12-16
 - **Consensus-critical:** yes (part 6 changes which recovery cert counts in
   a group; the rest uses existing records)
@@ -118,6 +119,13 @@ lookups of random slots.
    group and publishes it next to the card in each slot; contacts that see
    it refuse the move. (A thief holding the phone can cancel too, K14:
    the words, which have no wait, are the answer to that.)
+   Built in `firl-node` (`own_move.rs`, K153, 2026-12-20): the look-up runs
+   daily; the person decides (`pending_move`, `keep_move`, `cancel_move`); the
+   cancel goes into every shared group and is published in the vouched slots
+   (sealed under its own key), where contacts refuse the move. The kept move
+   is saved, so a restart keeps it. FFI: `pendingMove`, `keepMove`,
+   `cancelMove`. The You screen shows the move with "Cancel the move" and
+   "It's me" (Android, not yet built here: CI builds it).
 
 ## Alternatives considered
 - **Email to a trusted address** (the user's first idea): whoever reads the

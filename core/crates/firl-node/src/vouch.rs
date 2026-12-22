@@ -525,10 +525,20 @@ impl Node {
         found: &[(Slot, Vec<Vec<u8>>)],
         now: u64,
     ) -> Option<PublicKey> {
+        // K153: a cancel the old key posted during the wait stops the move.
+        let cancels: Vec<_> = found
+            .iter()
+            .flat_map(|(slot, values)| directory::open_vouched_cancels(&k, slot, values))
+            .collect();
         let best = found
             .iter()
             .flat_map(|(slot, values)| directory::open_vouched(&k, slot, values))
             .filter(|r| self.vouched_move_counts(k, r, now))
+            .filter(|r| {
+                !cancels
+                    .iter()
+                    .any(|c| c.cancels(k, r.body.created_at, r.effective_at()))
+            })
             .max_by_key(|r| r.body.created_at)?;
         let new = best.body.new;
         self.vouch_found.insert(k, best);

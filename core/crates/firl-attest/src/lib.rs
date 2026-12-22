@@ -9,7 +9,10 @@
 //! certificate chain. [`verify`] checks, offline:
 //! 1. each certificate is signed by the next, names chained, and the last
 //!    one's key is a trusted root ([`Anchors`]: Google's two hardware
-//!    attestation roots by default; others can be added);
+//!    attestation roots by default; others can be added), and every
+//!    certificate above the leaf was valid when the key was made (the
+//!    creation time in the attestation, or the time handed in if that is
+//!    absent or later; the root's dates from our own copy when we hold it);
 //! 2. no serial number in the chain is on the [`Policy::revoked`] list;
 //! 3. only the first (leaf) certificate holds an attestation extension, so
 //!    a hardware key that signs a fake certificate below itself is refused;
@@ -23,9 +26,9 @@
 //! 6. the app that made it is the policy's ([`Policy::app`]): the same
 //!    package and signing certificates as this phone's own app.
 //!
-//! Sans-IO: no network, clock or randomness. Certificate dates aren't
-//! checked (Android writes unreliable ones); revocation is the list the
-//! caller hands in.
+//! Sans-IO: no network, clock or randomness. The time is handed in. The
+//! leaf's dates aren't checked (Android writes unreliable ones; revocation
+//! is the check for a leaf that should no longer count).
 //!
 //! The checks run behind [`Verifier`], so another kind of proof (Apple App
 //! Attest, ADR 0038) or other roots fit without changing the meeting.
@@ -105,25 +108,28 @@ fn decode_android(proof: &[u8]) -> Result<Vec<&[u8]>, Refusal> {
     }
 }
 
-/// Root keys a chain may end in, each with a name to show.
+/// Root keys a chain may end in, each with a name to show and, when we
+/// hold the root's certificate, its validity (Unix seconds).
 #[derive(Clone, Debug)]
 pub struct Anchors {
-    keys: Vec<(String, Vec<u8>)>,
+    keys: Vec<Anchor>,
 }
+
+/// One trusted root: its name, its key (SPKI) and its validity, if known.
+type Anchor = (String, Vec<u8>, Option<(i64, i64)>);
 
 impl Anchors {
     /// Google's hardware attestation roots: every Google-certified Android
     /// phone (and GrapheneOS on Pixels) chains to one of them.
     pub fn google() -> Anchors {
-        let spki = |der: &[u8]| {
-            Cert::parse(der)
-                .map(|c| c.spki.to_vec())
-                .expect("the built-in root certificates parse (tested)")
+        let root = |name: &str, der: &[u8]| {
+            let c = Cert::parse(der).expect("the built-in root certificates parse (tested)");
+            (name.into(), c.spki.to_vec(), c.validity)
         };
         Anchors {
             keys: vec![
-                ("Google (RSA)".into(), spki(GOOGLE_RSA_ROOT)),
-                ("Google Key Attestation CA1".into(), spki(GOOGLE_EC_ROOT)),
+                root("Google (RSA)", GOOGLE_RSA_ROOT),
+                root("Google Key Attestation CA1", GOOGLE_EC_ROOT),
             ],
         }
     }
@@ -136,15 +142,16 @@ impl Anchors {
     /// Also trusts the root key `spki` (a DER SubjectPublicKeyInfo), shown
     /// as `name`: e.g. a phone maker that runs its own attestation root.
     pub fn with(mut self, name: &str, spki: Vec<u8>) -> Anchors {
-        self.keys.push((name.into(), spki));
+        self.keys.push((name.into(), spki, None));
         self
     }
 
-    fn find(&self, spki: &[u8]) -> Option<&str> {
+    /// The anchor's name and, when known, its validity.
+    fn find(&self, spki: &[u8]) -> Option<(&str, Option<(i64, i64)>)> {
         self.keys
             .iter()
-            .find(|(_, k)| k == spki)
-            .map(|(n, _)| n.as_str())
+            .find(|(_, k, _)| k == spki)
+            .map(|(n, _, v)| (n.as_str(), *v))
     }
 }
 
@@ -211,6 +218,9 @@ pub enum Refusal {
     UnknownRoot,
     /// A certificate in the chain was revoked.
     Revoked,
+    /// A CA certificate (not the leaf) is expired or not yet valid, or its
+    /// dates can't be read.
+    Expired,
     /// The attestation is about another key.
     OtherKey,
     /// The leaf has no attestation, or a certificate above it has one.
@@ -243,6 +253,7 @@ impl Refusal {
             Refusal::BrokenChain => "the certificate chain is broken",
             Refusal::UnknownRoot => "the chain doesn't end in a trusted root",
             Refusal::Revoked => "a certificate in the chain was revoked",
+            Refusal::Expired => "a certificate above the leaf is expired or not yet valid",
             Refusal::OtherKey => "the attestation is about another key",
             Refusal::NoAttestation => {
                 "the certificate holds no attestation (or holds it in the wrong place)"
@@ -275,8 +286,14 @@ const BOOT_VERIFIED: u64 = 0;
 const BOOT_SELF_SIGNED: u64 = 1;
 
 /// Does `proof` show that `key` lives in secure hardware, as `policy`
-/// asks? See the crate docs for every check.
-pub fn verify(policy: &Policy, key: &PublicKey, proof: &[u8]) -> Result<Verified, Refusal> {
+/// asks, at the time `now` (Unix seconds, from the caller's clock)? See
+/// the crate docs for every check.
+pub fn verify(
+    policy: &Policy,
+    key: &PublicKey,
+    proof: &[u8],
+    now: u64,
+) -> Result<Verified, Refusal> {
     let ders = decode_android(proof)?;
     let certs = ders
         .iter()
@@ -291,7 +308,39 @@ pub fn verify(policy: &Policy, key: &PublicKey, proof: &[u8]) -> Result<Verified
         }
     }
     let top = certs.last().ok_or(Refusal::Malformed)?;
-    let root = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
+    let (root, root_valid) = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
+    // 1b. Dates, as they were when the key was made: the creation time the
+    //     Keystore writes in the attestation (software list), or now if it is
+    //     absent or later than now. Every certificate between the leaf and
+    //     the root must be valid then, by the dates the phone sent. The root
+    //     is judged by our own copy when we hold one (the phone's copy may be
+    //     an old one that has expired), otherwise by the phone's copy. The
+    //     leaf's dates aren't used (see the crate docs and ADR 0060).
+    let now = i64::try_from(now).unwrap_or(i64::MAX);
+    let made = match certs[0].key_description {
+        Some(ext) => KeyDescription::parse(ext)
+            .map_err(|_| Refusal::Malformed)?
+            .software
+            .int(tag::CREATION_DATETIME)
+            .map_err(|_| Refusal::Malformed)?
+            .and_then(|ms| i64::try_from(ms / 1000).ok()),
+        None => None,
+    };
+    let at = made.map_or(now, |m| m.min(now));
+    let intermediates = certs.get(1..certs.len().saturating_sub(1)).unwrap_or(&[]);
+    for ca in intermediates {
+        let (not_before, not_after) = ca.validity.ok_or(Refusal::Malformed)?;
+        if at < not_before || at > not_after {
+            return Err(Refusal::Expired);
+        }
+    }
+    let (not_before, not_after) = match root_valid {
+        Some(dates) => dates,
+        None => top.validity.ok_or(Refusal::Malformed)?,
+    };
+    if at < not_before || at > not_after {
+        return Err(Refusal::Expired);
+    }
     // 2. Revocation.
     if certs
         .iter()
@@ -371,8 +420,9 @@ pub fn verify(policy: &Policy, key: &PublicKey, proof: &[u8]) -> Result<Verified
 /// Checks a proof that a key lives in secure hardware. The meeting asks
 /// one of these; [`AndroidKeyAttestation`] is today's only kind.
 pub trait Verifier: Send + Sync {
-    /// Does `proof` show that `key` lives in secure hardware?
-    fn verify(&self, key: &PublicKey, proof: &[u8]) -> Result<Verified, Refusal>;
+    /// Does `proof` show that `key` lives in secure hardware, at `now`
+    /// (Unix seconds)?
+    fn verify(&self, key: &PublicKey, proof: &[u8], now: u64) -> Result<Verified, Refusal>;
 }
 
 /// [`Verifier`] for Android Key Attestation chains, under a [`Policy`].
@@ -380,8 +430,8 @@ pub trait Verifier: Send + Sync {
 pub struct AndroidKeyAttestation(pub Policy);
 
 impl Verifier for AndroidKeyAttestation {
-    fn verify(&self, key: &PublicKey, proof: &[u8]) -> Result<Verified, Refusal> {
-        verify(&self.0, key, proof)
+    fn verify(&self, key: &PublicKey, proof: &[u8], now: u64) -> Result<Verified, Refusal> {
+        verify(&self.0, key, proof, now)
     }
 }
 

@@ -59,7 +59,7 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0053](0053-replay-round-bound-is-a-rule.md) | The 8-round bound on cut-off replay is part of the rules, and tests record the rounds used (K7) | yes (documents an existing rule) |
 | [0062](0062-onboarding-and-recovery-in-the-app.md) | Onboarding and recovery in the app: words once, checked, replaceable until the first meeting (proposed; number may change) | no |
 | [0060](0060-hardware-keys-and-attestation-on-android.md) | Hardware keys on Android (Keystore, StrongBox → TEE, unlock window), the wrapped storage key, and the key attestation check (`firl-attest`, Google roots by default; proposed, number may change) | no |
-| [0063](0063-three-amigos-recovery.md) | Three Amigos recovery: friends vouch in person and publish the move in the DHT; words optional; contacts look the middle way; a later recovery cert counts after 48 h (proposed; number may change) | yes |
+| [0063](0063-three-amigos-recovery.md) | Three Amigos recovery: friends vouch in person and publish the move in the DHT; words optional; contacts look the middle way; a later recovery cert counts after 48 h (accepted; part 7 K153 to come; number may change) | yes |
 | [0064](0064-waiting-chats.md) | A chat whose members' phones don't answer waits and is made later (`waiting_chats`) | no |
 | [0065](0065-names-and-photos-at-the-meeting.md) | Names and photos are swapped at the meeting, inside the card (proposed) | no |
 | [0066](0066-dev-fewer-vouches.md) | Dev builds can lower how many friends must vouch (1 or 2), set in the app; release builds never (Three Amigos testing) | yes |

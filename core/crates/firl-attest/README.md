@@ -14,7 +14,11 @@ network, and also checks the phone's own key when it opens.
 - `encode_android`: the proof's bytes (format 1: kind, count, 2-byte length
   + DER per certificate, leaf first; at most 8 certificates, 16 KiB).
 - `verify(policy, key, proof)`: the chain (signatures, chained names,
-  trusted root by public key), revocation list, extension only in the leaf,
+  trusted root by public key), every certificate above the leaf valid when
+  the key was made (the creation time in the attestation, or the time given
+  if absent or later; the root by our own copy of its dates when we hold
+  one; the leaf's dates are not used, ADR 0060), revocation list,
+  extension only in the leaf,
   leaf key = identity key, attestation version ≥ 3, TEE or StrongBox for
   both levels, challenge `firl/identity/1`, generated (not imported) EC
   P-256 signing key that needs user authentication, locked bootloader and a
@@ -33,14 +37,15 @@ network, and also checks the phone's own key when it opens.
   `firl_meet::Attestation`).
 
 ## Public API
-- `verify(&Policy, &PublicKey, &[u8]) -> Result<Verified, Refusal>`.
+- `verify(&Policy, &PublicKey, &[u8], now: u64) -> Result<Verified, Refusal>`
+  (`now` in Unix seconds, from the caller's clock).
 - `Policy { anchors, app, os_keys, revoked }`, `Policy::google()`,
   `Policy::for_app(AppId)`.
 - `Anchors::google()`, `Anchors::none()`, `Anchors::with(name, spki)`.
 - `Verified { level, root, stock_os, app }`, `Level` (`Software`,
   `TrustedEnvironment`, `StrongBox`), `AppId { packages, signatures }`.
 - `Refusal` (`reason()`, `Display`): `Missing`, `Malformed`, `BrokenChain`,
-  `UnknownRoot`, `Revoked`, `OtherKey`, `NoAttestation`, `TooOld`,
+  `UnknownRoot`, `Revoked`, `Expired`, `OtherKey`, `NoAttestation`, `TooOld`,
   `Software`, `WrongChallenge`, `WrongKind`, `NoUserAuth`, `UntrustedOs`,
   `OtherApp`.
 - `encode_android`, `CHALLENGE`, `MAX_PROOF`, `MAX_CHAIN`,
@@ -67,6 +72,7 @@ None.
 
 ## Invariants & security guarantees
 - 🔒 A chain from an unknown root is refused (`a_chain_from_an_unknown_root_is_refused`); a tampered certificate or names that don't chain are refused (`a_broken_chain_is_refused`).
+- 🔒 A CA certificate that is expired or not yet valid is refused, and the dates are inclusive (`an_expired_or_not_yet_valid_ca_is_refused`, `a_ca_is_valid_exactly_between_its_dates`); a CA with unreadable dates is refused (`a_ca_with_unreadable_dates_is_refused`). The leaf's dates are not used (`an_expired_leaf_is_not_checked_for_dates`). A root is judged by our copy of its dates, so an old copy a phone sends does not refuse it (`a_root_is_judged_by_our_own_copy_of_its_dates`). A key made while its chain was valid stays accepted after expiry (`a_key_made_while_its_chain_was_valid_stays_accepted`).
 - 🔒 A made-up certificate signed by a genuine hardware key is refused (`a_fake_leaf_signed_by_a_genuine_hardware_key_is_refused`).
 - 🔒 Someone else's proof with your key is refused (`a_proof_for_another_key_is_refused`); revoked certificates are refused (`a_revoked_certificate_is_refused`).
 - 🔒 Software keys, old attestation, another challenge, imported keys, non-P-256 or non-signing keys, keys without user authentication, unlocked bootloaders, unverified or unlisted OSes and other apps are refused (`what_the_hardware_says_must_be_right`); a listed OS key is accepted (`another_os_is_accepted_only_if_the_policy_lists_its_boot_key`).
