@@ -297,8 +297,11 @@ hardware, locked and verified OS, the app). For the RSA key it also requires:
   2048 bits;
 - decryption only, no padding (`WrongUse` otherwise);
 - no validity window (`TimeWindow`);
-- the owner's unlock for each use (`NoUserAuth` otherwise), or on Android 9
-  and 10 only, at most 5 seconds after one unlock (`TimeWindow` otherwise).
+- the owner's unlock for each use (`NoUserAuth` otherwise), on every phone.
+  Android 9 and 10 can bind a use to a strong fingerprint only; without one the
+  phone can't keep a piece and refuses before any meeting starts. No unlock
+  window is used anywhere (decided 2026-12-22: ant accepted that very old
+  phones may not recover).
 - challenge: `firl_crypto::rsa_exchange::key_challenge(friend, owner, salt)`,
   a hash of the label, the friend's identity key, the owner's identity key
   and the setup's salt.

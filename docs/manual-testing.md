@@ -196,8 +196,7 @@ it says two phones.
 | FD3 🔒 | Friend waits past the prompt's time out | Screen says "took too long, try again". The owner's phone shows "waiting" |
 | FD4 | Friend's phone has no screen lock | Screen says a screen lock is needed to help a friend. The key is not used |
 | FD5 🔒 | Friend adds a new fingerprint, then helps | Still answers; the friend's piece is not lost. If it says the key is gone, the owner must choose a new friend |
-| FD6 | Android 9 or 10 with no strong fingerprint or face, screen lock set | Friend's screen asks to confirm with the screen lock. After that the answer is given within 5 seconds. Waiting longer than 5 seconds says the unlock ran out and to try again |
-| FD8 | Android 9 or 10, friend taps Cancel on the screen-lock check | "Not answered" on the friend's screen; nothing is shared |
+| FD6 | Android 9 or 10 with no strong fingerprint, screen lock set | Before any meeting, the phone says it is too old to keep a recovery piece, on both sides. Nothing starts and nothing is sent |
 | FD7 | Friend helps owner A, then owner B on the same screen | Each answer is for the owner picked; owner B's answer needs the help screen opened for B |
 
 ## Recovery on the real core (dev build, ADR 0069)

@@ -39,9 +39,9 @@ sealed interface FriendAnswer {
  * Limits (set by the core thread, 2026-12-22): in the TEE, never StrongBox
  * (ADR 0069: RSA decryption failed often there on some phones); decrypt only, no
  * padding, e = 65537, 2048 bits; user authentication required. An unlock is
- * needed for every use, except on Android 9 and 10 without a strong biometric,
- * where the window is at most [FALLBACK_WINDOW_SECONDS]. A new fingerprint
- * doesn't invalidate either key.
+ * needed for every use, on every phone that can keep a piece. Android 9 and 10
+ * need a strong fingerprint for that; without one the phone refuses (ADR 0069).
+ * A new fingerprint doesn't invalidate either key.
  *
  * Operations that need an unlock queue a [FriendPrompts] request and return;
  * the answer comes to the callback once. Nothing here logs or returns a result
@@ -51,8 +51,8 @@ object FriendRsaKey {
     private const val PREFIX = "firl.friend.rsa."
     private const val OWNER_HMAC_ALIAS = "firl.owner.hmac"
 
-    /** The longest unlock window allowed, on Android 9 and 10 without a strong biometric. */
-    const val FALLBACK_WINDOW_SECONDS = 5
+    /** Said before a meeting, and when an operation is refused for this reason. */
+    const val TOO_OLD = "This phone is too old to keep a recovery piece: it needs Android 11, or a strong fingerprint on Android 9 or 10."
 
     /** Name of the key for [keyId] in the Keystore. */
     fun alias(keyId: String): String = PREFIX + keyId
@@ -78,8 +78,7 @@ object FriendRsaKey {
 
     /**
      * Decrypts [blinded] with the key for [keyId] (RSA, no padding: the raw
-     * operation the blind signature needs). One unlock per use, or the window on
-     * Android 9 and 10 without a strong biometric. Answers [onAnswer] once.
+     * operation the blind signature needs). One unlock per use. Answers [onAnswer] once.
      */
     fun decrypt(
         context: Context,
@@ -94,8 +93,8 @@ object FriendRsaKey {
             return
         }
         val once = Once(onAnswer)
-        if (windowSeconds(strongBiometric) > 0) {
-            unlockWindow(context, once) { decryptInWindow(keyId, blinded) }
+        if (tooOldForPieces(strongBiometric)) {
+            once.answer(FriendAnswer.Failed(TOO_OLD))
             return
         }
         val cipher = try {
@@ -127,8 +126,7 @@ object FriendRsaKey {
     }
 
     /**
-     * HMAC-SHA-256 of [input] under the owner's key, one unlock per use (or the
-     * window on Android 9 and 10 without a strong biometric). Answers once.
+     * HMAC-SHA-256 of [input] under the owner's key, one unlock per use. Answers once.
      */
     fun hmac(
         context: Context,
@@ -142,8 +140,8 @@ object FriendRsaKey {
             return
         }
         val once = Once(onAnswer)
-        if (windowSeconds(strongBiometric) > 0) {
-            unlockWindow(context, once) { macInWindow(input) }
+        if (tooOldForPieces(strongBiometric)) {
+            once.answer(FriendAnswer.Failed(TOO_OLD))
             return
         }
         val mac = try {
@@ -185,10 +183,9 @@ object FriendRsaKey {
             .setIsStrongBoxBacked(false)
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(false)
-        val window = windowSeconds(strongBiometric)
-        if (window > 0) {
-            builder.setUserAuthenticationValidityDurationSeconds(window)
-        } else if (Build.VERSION.SDK_INT >= 30) {
+        if (tooOldForPieces(strongBiometric)) throw IllegalStateException(TOO_OLD)
+        // One unlock per use, on every phone that can keep a piece (see tooOldForPieces).
+        if (Build.VERSION.SDK_INT >= 30) {
             builder.setUserAuthenticationParameters(
                 0,
                 KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
@@ -205,51 +202,11 @@ object FriendRsaKey {
         keyStore().deleteEntry(alias(keyId))
     }
 
-    /** The unlock window for this phone, in seconds; -1 means one unlock per use. */
-    fun windowSeconds(strongBiometric: Boolean): Int =
-        if (Build.VERSION.SDK_INT < 30 && !strongBiometric) FALLBACK_WINDOW_SECONDS else -1
-
     /**
-     * The 5-second window: the phone's own screen-lock check opens the key for
-     * [FALLBACK_WINDOW_SECONDS], then [inWindow] runs at once. A cancelled check
-     * answers Cancelled; a passed one that comes too late answers that the unlock ran out.
+     * Android 9 and 10 can bind a key to one unlock only with a strong fingerprint. Without one, the phone
+     * can't keep a recovery piece: it refuses before any meeting starts (ADR 0069). No time window is used.
      */
-    private fun unlockWindow(context: Context, once: Once, inWindow: () -> FriendAnswer) {
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
-        val intent = keyguard?.createConfirmDeviceCredentialIntent(
-            "Help a friend recover",
-            "Confirm to answer one recovery request",
-        )
-        if (intent == null) {
-            once.answer(FriendAnswer.NoScreenLock)
-            return
-        }
-        FriendPrompts.enqueue(
-            FriendPrompts.Request.Credential(intent) { passed ->
-                once.answer(if (passed) inWindow() else FriendAnswer.Cancelled)
-            },
-        )
-    }
-
-    private fun decryptInWindow(keyId: String, blinded: ByteArray): FriendAnswer = try {
-        FriendAnswer.Done(rsaCipher(keyId).doFinal(blinded))
-    } catch (e: UserNotAuthenticatedException) {
-        FriendAnswer.Failed("the unlock ran out before the answer: try again")
-    } catch (e: KeyPermanentlyInvalidatedException) {
-        FriendAnswer.Failed("this friend key is gone: the owner must choose a new friend")
-    } catch (e: Exception) {
-        FriendAnswer.Failed("could not decrypt: ${e.javaClass.simpleName}")
-    }
-
-    private fun macInWindow(input: ByteArray): FriendAnswer = try {
-        FriendAnswer.Done(hmacInstance().doFinal(input))
-    } catch (e: UserNotAuthenticatedException) {
-        FriendAnswer.Failed("the unlock ran out before the answer: try again")
-    } catch (e: KeyPermanentlyInvalidatedException) {
-        FriendAnswer.Failed("the owner's key is gone: the words must be set up again")
-    } catch (e: Exception) {
-        FriendAnswer.Failed("the owner's key could not run: ${e.javaClass.simpleName}")
-    }
+    fun tooOldForPieces(strongBiometric: Boolean): Boolean = Build.VERSION.SDK_INT < 30 && !strongBiometric
 
     private fun rsaCipher(keyId: String): Cipher {
         val key = keyStore().getKey(alias(keyId), null) as? PrivateKey
@@ -292,10 +249,8 @@ object FriendRsaKey {
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(false)
             .setAttestationChallenge(attestationChallenge)
-        val window = windowSeconds(strongBiometric)
-        if (window > 0) {
-            builder.setUserAuthenticationValidityDurationSeconds(window)
-        } else if (Build.VERSION.SDK_INT >= 30) {
+        if (tooOldForPieces(strongBiometric)) throw IllegalStateException(TOO_OLD)
+        if (Build.VERSION.SDK_INT >= 30) {
             // One unlock per use; the phone's PIN counts on Android 11 and up.
             builder.setUserAuthenticationParameters(
                 0,
