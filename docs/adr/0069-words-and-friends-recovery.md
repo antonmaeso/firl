@@ -16,7 +16,7 @@ ADR 0063 (Three Amigos recovery) moves a key after friends vouch in person. Its 
 5. **Moves.** The words path signs a KeyRotation with a new authority (friends plus words). It takes effect 48 hours after it is posted, unless the old key cancels, as for Friends moves (ADR 0063, part 6). Its rank is above Friends and below RecoveryKey, as today.
 6. **Changing friends** is a new setup (new s, new R). The RecoveryCert update takes effect after 48 hours (ADR 0063, part 6).
 7. **Protocol version 3.** The new authority changes the record encoding, so every phone must update together.
-8. **Open:** whether the 24-word RecoveryKey path is removed or only not preferred (the user's card). Until decided, it keeps its current rules and gets no wait.
+8. **The 24-word RecoveryKey path is removed** in protocol 3 (user decision, 2026-12-22). The words path is the only recovery. About 35 files across core and app change.
 
 ## Alternatives considered
 - Keep s on the phone for good: a thief with an unlocked phone would then hold the recovery key. Rejected.
