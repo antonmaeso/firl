@@ -157,6 +157,25 @@ model, Android version, and what **You → Security → Your key** says.
 | H11 🔒 | `adb backup` / device transfer of the app (Android 12+: `adb shell bmgr backupnow dev.firl.dev`) | Nothing of firl is backed up (`no_backup`); the storage key file is in the no-backup files and useless without this phone's keystore |
 | H12 🔒 | Phone with a screen lock: close firl (swipe it away), wait 6 minutes, open firl | The unlock prompt shows over the set-up screen; after unlocking, the chats screen (no "Couldn't start"). Again, but dismiss the prompt: "Couldn't start: unlock the phone, then tap Start"; **Start** at once: the prompt shows again (not kept quiet); unlock, the chats screen |
 
+## Dev key check for words and friends (ADR 0069, dev builds only)
+
+Run once per phone from **You → Security → Dev key check**. It asks for the
+unlock once per step: two for ECDH, one for the off-curve point, per key
+(StrongBox, then TEE). Write the whole report down, with the model. Clearing
+the app's data resets the check. Do this on three phones, at least two models.
+
+| # | Steps | Expected |
+|---|---|---|
+| K1 🔒 | Fresh install, screen lock set, run the check | "StrongBox" and "TEE" blocks; a StrongBox missing says "not available (not a failure)". Each key shows a security level |
+| K2 🔒 | After K1: run the check again, with the phone not restarted | "earlier run found" and "same output as the earlier run: true" for each key |
+| K3 🔒 | After K1: restart the phone, open firl, run the check | As K2: same output after restart: true |
+| K4 🔒 | After K1: ECDH before any unlock, and ECDH with no new unlock | Both "failed"; no output |
+| K5 🔒 | Dismiss the first unlock prompt | "unlock not confirmed" for that step; no key saved for later steps |
+| K6 🔒 | Off-curve point after unlock | "failed", not "ok". An "ok" means the app must check the point before any use (open risk) |
+| K7 🔒 | Phone with no StrongBox | TEE block only; StrongBox says not available |
+| K8 🔒 | Clear the app's data, run again | New key, new saved result; no "KEY LOST" |
+| K9 🔒 | After K1: remove the screen lock and set it again (this clears the phone's keys), then run the check | "KEY LOST" for each key, with no new key made by the check. A new setup is then needed (point 5) |
+
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.
