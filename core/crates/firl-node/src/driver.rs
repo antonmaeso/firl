@@ -526,6 +526,26 @@ impl<T: Transport> Driver<T> {
                 self.flush(out).await;
             }
         }
+        // K153: this phone's own vouched slots, once a day (or on every
+        // round in tests with `all`). Bound first: a guard in a `for` head
+        // would live across the awaits.
+        let now = self.now();
+        let me = self.node().id();
+        let due = all
+            || !lock(&self.looked_up)
+                .get(&me)
+                .is_some_and(|t| now < t + crate::own_move::OWN_MOVE_EVERY_SECS);
+        if due {
+            lock(&self.looked_up).insert(me, now);
+            let slots = self.node().own_move_slots();
+            let mut found = Vec::new();
+            for slot in slots {
+                if let Ok(values) = dir.lookup(slot).await {
+                    found.push((slot, values));
+                }
+            }
+            let _ = self.node().on_own_move_found(&found, now);
+        }
         let now = self.now();
         let slots = self.node().moved_slots();
         for (contact, slot) in slots {
@@ -561,6 +581,24 @@ impl<T: Transport> Driver<T> {
                 self.flush(out).await;
             }
         }
+    }
+
+    /// K153: cancels the move this phone was asked about (see
+    /// `Node::cancel_move`), and sends the cancel to the groups it reached.
+    /// Returns how many groups got it.
+    pub async fn cancel_move(&self) -> Result<usize, NodeError> {
+        let now = self.now();
+        let (posted, out) = self.node().cancel_move(now)?;
+        self.flush(out).await;
+        // Next to the friends' cards, so contacts outside the shared groups
+        // refuse the move too (K153). Bound first: no guard across awaits.
+        if let Some(dir) = self.dir() {
+            let values = self.node().own_cancel_values();
+            for (slot, value) in values {
+                let _ = dir.publish(slot, value).await;
+            }
+        }
+        Ok(posted)
     }
 
     /// The node, for queries and local commands. Don't hold it across an

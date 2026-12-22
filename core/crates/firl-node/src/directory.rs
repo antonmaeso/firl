@@ -22,7 +22,9 @@ use crate::identity::random_bytes;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use firl_ports::{Slot, MAX_DIRECTORY_VALUE};
-use firl_protocol::records::{DeviceKeys, EndpointCert, KeyRotation, RecoveryCert};
+use firl_protocol::records::{
+    DeviceKeys, EndpointCert, KeyChangeCancel, KeyRotation, RecoveryCert,
+};
 use firl_protocol::{decode_canonical, encode, ProtocolVersion};
 use firl_types::PublicKey;
 use serde::{Deserialize, Serialize};
@@ -164,6 +166,36 @@ pub fn open_vouched(lost: &PublicKey, slot: &Slot, values: &[Vec<u8>]) -> Vec<Ke
         .filter(|c| c.version.check().is_ok())
         .map(|c| c.rotation)
         .filter(|r| r.body.old == *lost && r.verify().is_ok())
+        .collect()
+}
+
+fn vouched_cancel_cipher(lost: &PublicKey) -> ChaCha20Poly1305 {
+    let k = firl_crypto::hash(&[b"firl/directory/vouched-cancel-seal/v1", lost.as_bytes()]);
+    ChaCha20Poly1305::new(&k.into())
+}
+
+/// `cancel` (the old key's cancel of a move from `lost`, K153) sealed for
+/// the vouched slot of `lost` and `friend`. Its own key, so the rotations
+/// and the cancels in those slots never open as each other.
+pub fn seal_vouched_cancel(
+    friend: &PublicKey,
+    lost: &PublicKey,
+    cancel: &KeyChangeCancel,
+) -> Option<(Slot, Vec<u8>)> {
+    let slot = vouched_slot(lost, friend);
+    let value = seal_raw(&vouched_cancel_cipher(lost), &slot, &encode(cancel))?;
+    Some((slot, value))
+}
+
+/// The cancels of `lost` found in `slot` that open and verify on their own.
+pub fn open_vouched_cancels(
+    lost: &PublicKey,
+    slot: &Slot,
+    values: &[Vec<u8>],
+) -> Vec<KeyChangeCancel> {
+    open_raw(&vouched_cancel_cipher(lost), slot, values)
+        .filter_map(|plain| decode_canonical::<KeyChangeCancel>(&plain).ok())
+        .filter(|c| c.key == *lost && c.verify().is_ok())
         .collect()
 }
 
