@@ -240,7 +240,12 @@ impl Replica {
         let now = now.max(self.inner.latest_time());
         let env = self.forge(me, now, body).map_err(Reject::SigningFailed)?;
         let mut trial = self.inner.clone();
-        trial.insert(env.clone())?;
+        // A words move is kept with no effect until its `WordsApply` (ADR
+        // 0069, K220): posting it is fine, so only other refusals stop it.
+        match trial.insert(env.clone()) {
+            Ok(()) | Err(firl_rules::Reject::AwaitingApply) => {}
+            Err(e) => return Err(e.into()),
+        }
         self.inner = trial;
         Ok(env)
     }
