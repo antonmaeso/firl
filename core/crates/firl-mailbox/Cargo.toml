@@ -6,6 +6,9 @@ publish.workspace = true
 description = "Friend mailboxes, holder side: sealed text held for a friend within size limits (ADR 0043 section 8)"
 
 [dependencies]
+# HPKE (RFC 9180): X25519, HKDF-SHA256, ChaCha20-Poly1305, as in firl-wake.
+# Already in the tree through vodozemac; no ML-KEM or NIST curves.
+hpke = { version = "0.14", default-features = false, features = ["alloc", "x25519", "chacha", "getrandom"] }
 
 [lints]
 workspace = true

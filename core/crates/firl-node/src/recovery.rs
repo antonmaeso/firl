@@ -521,10 +521,6 @@ impl Node {
         // The contact, under the new key; the MetCert with the old key
         // counts for it wherever the move is known.
         let mut contact = self.contacts.remove(&old).ok_or(NodeError::NotAContact)?;
-        // Mail held under the old key can't be picked up any more.
-        if self.mail.drop_slot(&old) > 0 {
-            self.mail_dirty = true;
-        }
         // Met in person already (a friend who vouched, ADR 0063): that
         // meeting stays.
         if let std::collections::btree_map::Entry::Vacant(e) = self.contacts.entry(new) {
@@ -556,6 +552,9 @@ impl Node {
             c.outbox_delete.push((old, n));
         }
         c.sessions = true;
+        // Mail held under the old key can't be picked up any more, and the
+        // new phone has to be asked again.
+        self.forget_mail_of(old, &mut c, &mut out);
         self.pair(new, &mut c, &mut out);
         self.commit(c)?;
         // Into every group where the old key is still active.

@@ -1,8 +1,9 @@
 //! # firl-mailbox
 //!
-//! The holder side of friend mailboxes (ADR 0043, section 8). A friend who
-//! agreed to hold mail keeps sealed messages for someone else until that
-//! person picks them up, within size limits the holder sets in Settings.
+//! Friend mailboxes (ADR 0043, section 8): how mail is sealed (`seal.rs`),
+//! and what a holder keeps. A friend who agreed to hold mail keeps sealed
+//! messages for someone else until that person picks them up, within size
+//! limits the holder sets in Settings.
 //!
 //! What a holder keeps is opaque: a blob padded to one of
 //! [`PADDING_BUCKETS`] and sealed by the sender to the receiver's mailbox key.
@@ -27,6 +28,13 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+mod seal;
+
+pub use seal::{
+    max_letter_in, open_deposit, open_letter, seal_deposit, seal_letter, MailboxPublicKey,
+    MailboxSecretKey, SealError, MAX_DEPOSIT, MAX_LETTER, SLOT_LEN,
+};
 
 use std::collections::BTreeMap;
 

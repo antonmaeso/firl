@@ -146,7 +146,9 @@ pub fn packet(data: &[u8]) {
         | Packet::MailboxFetch { .. }
         | Packet::MailboxBlobs(_)
         | Packet::MailboxAck { .. }
-        | Packet::MailboxKept { .. } => {}
+        | Packet::MailboxKept { .. }
+        | Packet::MailboxPass { .. }
+        | Packet::MailboxPassed { .. } => {}
     }
 }
 

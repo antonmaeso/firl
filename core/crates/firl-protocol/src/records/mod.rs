@@ -18,7 +18,9 @@ mod network;
 mod recovery;
 mod revocations;
 
-pub use device::{DeviceKeys, Direct, DirectBody, DirectPlain};
+pub use device::{
+    DeviceKeys, Direct, DirectBody, DirectPlain, Holder, MailboxList, RelayNote, MAX_HOLDERS,
+};
 pub use guardian::{Approval, GuardianBody, GuardianCert};
 #[cfg(feature = "dev")]
 pub use keys::dev_vouches;

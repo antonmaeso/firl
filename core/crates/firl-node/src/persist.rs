@@ -24,13 +24,18 @@
 //! | `waiting` | identity key | someone who handed over this phone's old key, until their card is found |
 //! | `waiting_chats` | number (big-endian) | a [`WaitingChat`]: a chat to make once a member's phone answers (ADR 0064) |
 //! | `me` | `next_waiting_chat` | the last waiting chat's number |
+//! | `me` | `relay` | who holds mail for whom, this phone's mailbox key, contacts' holders (ADR 0043) |
+//! | `mail` | number (big-endian) | slot ‖ sender ‖ time ‖ sealed letter held for a friend |
+//! | `letters` | number (big-endian) | a [`Letter`]: what waits, sealed, for a contact out of reach |
 //!
 //! Only what a command changed is written (K25), in one batch, before the
 //! command's output leaves the phone (K32).
 
 use crate::identity::Identity;
+use crate::mailbox::Letter;
 use crate::node::{Contact, Node};
 use crate::recovery::Waiting;
+use crate::relay::Relay;
 use crate::unfriend::Removed;
 use crate::unsent::Unsent;
 use crate::waiting_chat::WaitingChat;
@@ -89,6 +94,10 @@ pub(crate) struct Changes {
     /// Waiting chats added, changed or gone (ADR 0064).
     pub waiting_chats: BTreeSet<u64>,
     pub next_waiting_chat: bool,
+    /// Who holds mail for whom (ADR 0043).
+    pub relay: bool,
+    /// Letters written, left with someone or done with.
+    pub letters: BTreeSet<u64>,
 }
 
 /// A contact as saved.
@@ -207,7 +216,6 @@ fn outbox_key(peer: PublicKey, n: u64) -> Vec<u8> {
     k
 }
 
-/// The batch that writes `changes`.
 /// Bytes before a blob in a saved mail entry: slot, sender, time.
 const MAIL_HEAD: usize = 2 * firl_types::PUBLIC_KEY_LEN + 8;
 
@@ -227,6 +235,7 @@ pub(crate) fn with_mail(node: &Node, mut b: Batch) -> Batch {
     b
 }
 
+/// The batch that writes `changes`.
 pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
     let mut b = Batch::new();
     if changes.device {
@@ -332,6 +341,16 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
         b = match node.waiting_chats.get(n) {
             Some(w) => b.put("waiting_chats", key, encode(w)),
             None => b.delete("waiting_chats", key),
+        };
+    }
+    if changes.relay {
+        b = b.put("me", *b"relay", encode(&node.relay));
+    }
+    for n in &changes.letters {
+        let key = n.to_be_bytes().to_vec();
+        b = match node.letters.get(n) {
+            Some(l) => b.put("letters", key, encode(l)),
+            None => b.delete("letters", key),
         };
     }
     if changes.next_waiting_chat {
@@ -455,6 +474,15 @@ pub(crate) fn load(
             deposited_at: u64::from_be_bytes(v[at..at + 8].try_into().unwrap()),
             sealed: v[at + 8..].to_vec(),
         });
+    }
+    let relay: Relay = match store.get("me", b"relay")? {
+        Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("friend mailboxes"))?,
+        None => Relay::default(),
+    };
+    let mut letters = BTreeMap::new();
+    for (k, v) in store.scan("letters", b"")? {
+        let l: Letter = decode_canonical(&v).map_err(|_| LoadError::Damaged("letter"))?;
+        letters.insert(u64_of(&k)?, l);
     }
     let mut removed = BTreeMap::new();
     for (_, v) in store.scan("removed", b"")? {
@@ -616,8 +644,14 @@ pub(crate) fn load(
         made_chats: BTreeMap::new(),
         ack_owed: BTreeMap::new(),
         opened: Default::default(),
-        mail: firl_mailbox::Holder::restore(firl_mailbox::Limits::default(), stored_mail),
+        mail: firl_mailbox::Holder::restore(relay.limits(), stored_mail),
         mail_dirty: false,
+        relay,
+        letters,
+        passes: Vec::new(),
+        passing: BTreeMap::new(),
+        no_way: BTreeMap::new(),
+        mail_tried: BTreeMap::new(),
         revision: 0,
         held_ahead: BTreeMap::new(),
         push,

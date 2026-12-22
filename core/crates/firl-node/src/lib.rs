@@ -34,6 +34,7 @@ pub mod notes;
 mod opened;
 mod persist;
 mod recovery;
+mod relay;
 pub mod replica;
 mod unfriend;
 mod unread;
@@ -62,6 +63,7 @@ pub use node::{
 };
 pub use persist::LoadError;
 pub use recovery::{check_recovery_words, WordsCheck};
+pub use relay::Helper;
 pub use unread::Summary;
 pub use unsent::Unsent;
 pub use vouch::LostKey;

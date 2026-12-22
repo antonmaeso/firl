@@ -10,7 +10,7 @@
 //! it no longer counts as a member there. So it keeps a list of
 //! **farewells**: members to poke until they ask for that group once.
 
-use crate::node::{Contact, Node, NodeError};
+use crate::node::{Contact, Node, NodeError, Outgoing};
 use crate::persist::Changes;
 use crate::replica::ComposeError;
 use firl_protocol::records::{Body, ContactRevocation, EndpointCert, GroupId, GroupRevocation};
@@ -44,10 +44,6 @@ impl Node {
         let Some(contact) = self.contacts.remove(&other) else {
             return Ok(());
         };
-        // Mail this phone held for them goes too (K213).
-        if self.mail.drop_slot(&other) > 0 {
-            self.mail_dirty = true;
-        }
         let back = contact.clone();
         self.removed.insert(other, Removed { contact, unfriend });
         // Someone removed is never woken by this phone again.
@@ -55,9 +51,14 @@ impl Node {
         let mut c = Changes::default();
         c.contacts.insert(other);
         c.wake_tokens.insert(other);
+        // Mail for or through them stops too. The new list of holders waits
+        // in the outbox, which `step` delivers.
+        let relay = self.relay.clone();
+        self.forget_mail_of(other, &mut c, &mut Outgoing::default());
         if let Err(e) = self.commit(c) {
             // Not saved, so not removed: the caller is told.
             self.removed.remove(&other);
+            self.relay = relay;
             self.contacts.insert(other, back);
             if let Some(t) = token {
                 self.wake_tokens.insert(other, t);

@@ -1,6 +1,6 @@
 # ADR 0007: No mailbox; stateless wake-up server with sealed tokens
 
-- **Status:** accepted
+- **Status:** accepted; partly superseded by ADR 0043 (friends' phones may hold sealed mail; firl's servers still hold nothing)
 - **Date:** 2026-12-11
 - **Consensus-critical:** no
 

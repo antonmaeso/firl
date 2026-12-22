@@ -1062,6 +1062,9 @@ dependencies = [
 [[package]]
 name = "firl-mailbox"
 version = "0.1.0"
+dependencies = [
+ "hpke",
+]
 
 [[package]]
 name = "firl-meet"

@@ -91,8 +91,15 @@ fn packets_round_trip_as_frames() {
         Packet::Ack,
         Packet::Refused,
         Packet::MailboxDeposit {
-            slot: a.pk,
-            sealed: vec![7; 1024],
+            deposit: vec![7; 1024],
+        },
+        Packet::MailboxPass {
+            holder: a.pk,
+            deposit: vec![7; 1024],
+        },
+        Packet::MailboxPassed {
+            deposit: [4; 32],
+            receipt: Some((1_000, a.sign(b"receipt").unwrap())),
         },
         Packet::MailboxFetch { slot: a.pk },
         Packet::MailboxBlobs(vec![MailboxBlob {

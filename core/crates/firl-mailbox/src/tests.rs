@@ -300,3 +300,73 @@ fn a_receipt_message_covers_the_time_and_the_exact_bytes() {
     changed[0] ^= 1;
     assert_ne!(m, receipt_message(&changed, 100), "the bytes are covered");
 }
+
+#[test]
+fn a_letter_opens_only_for_its_receiver_and_is_padded() {
+    let (bob, eve) = (MailboxSecretKey::generate(), MailboxSecretKey::generate());
+    for (len, size) in [
+        (0, KB),
+        (max_letter_in(KB), KB),
+        (max_letter_in(KB) + 1, 4 * KB),
+        (MAX_LETTER, 16 * KB),
+    ] {
+        let message = vec![7u8; len];
+        let letter = seal_letter(bob.public(), &message).unwrap();
+        assert_eq!(letter.len(), size, "{len} bytes");
+        assert_eq!(open_letter(&bob, &letter).unwrap(), message);
+        assert_eq!(open_letter(&eve, &letter), Err(SealError::Forged));
+    }
+    let long = vec![0; MAX_LETTER + 1];
+    assert_eq!(seal_letter(bob.public(), &long), Err(SealError::TooLong));
+}
+
+#[test]
+fn a_changed_or_made_up_letter_doesnt_open() {
+    let bob = MailboxSecretKey::generate();
+    let letter = seal_letter(bob.public(), b"hi").unwrap();
+    for i in [0, 40, letter.len() - 1] {
+        let mut bad = letter.clone();
+        bad[i] ^= 1;
+        assert_eq!(open_letter(&bob, &bad), Err(SealError::Forged), "{i}");
+    }
+    for bad in [vec![], vec![1; 31], vec![1; KB]] {
+        assert_eq!(open_letter(&bob, &bad), Err(SealError::Forged));
+    }
+}
+
+#[test]
+fn a_deposit_hides_the_slot_from_everyone_but_the_holder() {
+    let (bob, carol, dan) = (
+        MailboxSecretKey::generate(),
+        MailboxSecretKey::generate(),
+        MailboxSecretKey::generate(),
+    );
+    let slot = [2u8; SLOT_LEN];
+    let letter = seal_letter(bob.public(), b"hi").unwrap();
+    let deposit = seal_deposit(carol.public(), &slot, &letter).unwrap();
+    assert!(deposit.len() <= MAX_DEPOSIT);
+    assert_eq!(
+        open_deposit(&carol, &deposit).unwrap(),
+        (slot, letter.clone())
+    );
+    // The go-between can't open it, and the slot isn't in it.
+    assert_eq!(open_deposit(&dan, &deposit), Err(SealError::Forged));
+    assert!(!deposit.windows(SLOT_LEN).any(|w| w == slot));
+    // One seal isn't the other: a letter to Carol isn't a deposit.
+    let to_carol = seal_letter(carol.public(), b"hi").unwrap();
+    assert_eq!(open_deposit(&carol, &to_carol), Err(SealError::Forged));
+    // Two deposits of the same letter don't look alike.
+    assert_ne!(
+        deposit,
+        seal_deposit(carol.public(), &slot, &letter).unwrap()
+    );
+}
+
+#[test]
+fn a_mailbox_key_survives_saving_and_is_never_printed() {
+    let key = MailboxSecretKey::generate();
+    let back = MailboxSecretKey::from_bytes(&key.to_bytes()).unwrap();
+    assert_eq!(back.public(), key.public());
+    let secret = format!("{:?}", key.to_bytes());
+    assert!(!format!("{key:?}").contains(secret.trim_matches(['[', ']'])));
+}

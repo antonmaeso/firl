@@ -172,15 +172,14 @@ pub enum Packet {
     Ack,
     /// The other side won't answer this (not a contact, not a member).
     Refused,
-    /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves a
-    /// sealed blob for `slot`, a friend of the answerer. The blob is padded
-    /// and sealed to `slot`'s mailbox key; the answerer can't read it.
-    /// Answered `Ack` when kept, `Refused` when not.
+    /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves
+    /// mail with a holder. Only the holder can open the deposit, which
+    /// names whose mail it is and holds a letter the holder can't read
+    /// (`firl_mailbox::seal_deposit`). Answered [`Packet::MailboxKept`], or
+    /// `Refused`.
     MailboxDeposit {
-        /// Whose mail it is (a contact of the answerer).
-        slot: PublicKey,
-        /// The padded, sealed blob.
-        sealed: Vec<u8>,
+        /// The sealed deposit.
+        deposit: Vec<u8>,
     },
     /// `slot`'s own phone asks for the mail kept for it. Answered with
     /// [`Packet::MailboxBlobs`], or `Refused` unless `slot` is the caller.
@@ -207,6 +206,25 @@ pub enum Packet {
         held_until: u64,
         /// The holder's identity-key signature over the receipt message.
         sig: Signature,
+    },
+    /// A sender to a go-between: pass this deposit to `holder`, so the
+    /// holder doesn't see who it is from. Answered `Ack` when the
+    /// go-between knows the holder and will try ([`Packet::MailboxPassed`]
+    /// says how it went), or `Refused`.
+    MailboxPass {
+        /// Who should hold it.
+        holder: PublicKey,
+        /// The deposit, sealed to the holder.
+        deposit: Vec<u8>,
+    },
+    /// The go-between to the sender: what became of a deposit. Answered
+    /// `Ack`.
+    MailboxPassed {
+        /// Which deposit (`firl_node::mailbox::deposit_hash`).
+        deposit: [u8; 32],
+        /// The holder's receipt, as in [`Packet::MailboxKept`]; `None`: the
+        /// holder refused or couldn't be reached.
+        receipt: Option<(u64, Signature)>,
     },
 }
 
@@ -244,8 +262,14 @@ impl std::fmt::Debug for Packet {
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
             Packet::Refused => f.write_str("Refused"),
-            Packet::MailboxDeposit { slot, sealed } => {
-                write!(f, "MailboxDeposit({slot:?}, {} bytes)", sealed.len())
+            Packet::MailboxDeposit { deposit } => {
+                write!(f, "MailboxDeposit({} bytes)", deposit.len())
+            }
+            Packet::MailboxPass { holder, deposit } => {
+                write!(f, "MailboxPass({holder:?}, {} bytes)", deposit.len())
+            }
+            Packet::MailboxPassed { receipt, .. } => {
+                write!(f, "MailboxPassed(kept: {})", receipt.is_some())
             }
             Packet::MailboxFetch { slot } => write!(f, "MailboxFetch({slot:?})"),
             Packet::MailboxBlobs(blobs) => write!(f, "MailboxBlobs({} blobs)", blobs.len()),
