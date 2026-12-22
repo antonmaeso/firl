@@ -8,7 +8,6 @@ import uniffi.firl_ffi.FirlNodeInterface
 import uniffi.firl_ffi.RecoveryAnswer as CoreAnswer
 import uniffi.firl_ffi.ShareKind as CoreShareKind
 import uniffi.firl_ffi.ShareRequest as CoreShareRequest
-import uniffi.firl_ffi.WordsRecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.WordsShape as CoreShape
 import uniffi.firl_ffi.WordsState as CoreState
 import uniffi.firl_ffi.WordsStatus as CoreStatus
@@ -70,7 +69,8 @@ class FirlWordsRecovery(
         changedNow()
     }
 
-    override fun inRecoveryMode(): Boolean = node.wordsRecoveryStatus().state != CoreRecoveryState.NotStarted
+    /** The core reports `needed` as 0 when no recovery is under way (it has no other way to say so here). */
+    override fun inRecoveryMode(): Boolean = node.wordsRecoveryStatus().needed > 0u
 
     /** The screens enter recovery mode by the words (see [enterRecoveryWords]); nothing is held before that. */
     override fun startRecoveryMode() = Unit
@@ -150,9 +150,9 @@ private inline fun <T> recovery(onRefused: RecoveryProblem, f: () -> T): T = try
 
 private fun CoreStatus.toDomain() = WordsProgress(
     phase = when (state) {
-        CoreState.NotSetUp -> WordsPhase.NOT_SET_UP
-        CoreState.Enrolling -> WordsPhase.ENROLLING
-        CoreState.Ready -> WordsPhase.READY
+        CoreState.NOT_SET_UP -> WordsPhase.NOT_SET_UP
+        CoreState.ENROLLING -> WordsPhase.ENROLLING
+        CoreState.READY -> WordsPhase.READY
     },
     shape = WordsShape(friendsChosen = shape.friendsChosen.toInt(), wordCount = shape.wordCount.toInt()),
     friendsEnrolled = friendsEnrolled.toInt(),
@@ -164,7 +164,7 @@ private fun CoreShareRequest.toDomain() = ShareRequest(
     id = id,
     askerName = askerName,
     kind = when (kind) {
-        CoreShareKind.Enrol -> ShareKind.ENROL
-        CoreShareKind.Recover -> ShareKind.RECOVER
+        CoreShareKind.ENROL -> ShareKind.ENROL
+        CoreShareKind.RECOVER -> ShareKind.RECOVER
     },
 )
