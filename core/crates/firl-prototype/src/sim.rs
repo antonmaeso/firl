@@ -20,8 +20,9 @@ use firl_engine::sessions::{Received, Sessions};
 use firl_ports::Store;
 use firl_protocol::records::{
     ApprovalRevocation, Authority, CarriedMove, ContactRevocation, DeviceKeys, Direct,
-    GroupRevocation, GuardianshipEnd, KeyChange, KeyRevocation, KeyRotation, RecoveryBody,
-    RecoveryCert, RemovalVote, RevocationBody, RotationBody, Sealed,
+    GroupRevocation, GuardianshipEnd, KeyChange, KeyChangeCancel, KeyRevocation, KeyRotation,
+    RecoveryBody, RecoveryCert, RemovalVote, RevocationBody, RotationBody, Sealed,
+    SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -749,7 +750,98 @@ impl Sim {
             for g in groups {
                 self.ack(&name, g);
             }
+            // Words moves (ADR 0069, K220): sight each, then apply 48 hours
+            // after this phone's own sighting.
+            let mut all: Vec<GroupId> = self.phones[wi].groups.keys().copied().collect();
+            all.sort();
+            for g in all {
+                for change in self.words_actions(wi, g) {
+                    let _ = self.compose(&name, g, Body::KeyChange(change));
+                }
+            }
         }
+    }
+
+    /// The words moves `wi` still owes in `group` (ADR 0069, K220). The same
+    /// rule as `firl-node`'s `words_actions`.
+    fn words_actions(&self, wi: usize, group: GroupId) -> Vec<KeyChange> {
+        let me = self.phones[wi].identity.id();
+        let now = self.clock(wi);
+        let Some(g) = self.phones[wi]
+            .groups
+            .get(&group)
+            .filter(|g| g.is_active(me))
+        else {
+            return Vec::new();
+        };
+        g.rules()
+            .words_awaiting()
+            .into_iter()
+            .filter(|w| w.old != me && w.new != me)
+            .filter(|w| g.is_active(w.old) && g.rules().status(w.new).is_none())
+            .filter_map(|w| match g.rules().words_seen_by(me, w.of) {
+                None => Some(KeyChange::WordsSeen(w.of)),
+                Some(seen)
+                    if now >= seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
+                        && !g.rules().cancelled_since(w.old, w.created_at) =>
+                {
+                    Some(KeyChange::WordsApply(w.of))
+                }
+                Some(_) => None,
+            })
+            .collect()
+    }
+
+    /// Takes a phone offline or back online (it posts and receives nothing
+    /// while offline).
+    pub fn set_online(&mut self, who: &str, online: bool) {
+        let i = self.idx(who);
+        self.phones[i].online = online;
+    }
+
+    /// The words move of `who`'s key to `new_key`, signed with the recovery
+    /// key that `words` restore, claiming `created_at` (the thief may
+    /// backdate it). A member of the group posts it with [`Sim::compose`].
+    pub fn words_move(
+        &self,
+        who: &str,
+        words: &str,
+        new_key: &Identity,
+        created_at: u64,
+    ) -> Result<KeyChange, RecoverError> {
+        let secret = RecoverySecret::from_words(words).map_err(RecoverError::Words)?;
+        let r = secret.public_key();
+        let body = RotationBody {
+            version: ProtocolVersion::CURRENT,
+            old: self.id(who),
+            new: new_key.id(),
+            created_at,
+            authority: Authority::Words(r),
+        };
+        let rotation = KeyRotation::sign(body, |key, bytes| {
+            if key == r {
+                Ok(secret.sign(bytes).expect("infallible"))
+            } else {
+                new_key.sign(bytes)
+            }
+        })
+        .map_err(|_| RecoverError::SigningFailed)?;
+        Ok(KeyChange::Rotation {
+            rotation,
+            recovery: None,
+        })
+    }
+
+    /// `who`'s old key cancels a pending change of its key (ADR 0069, K220),
+    /// posted into `group`.
+    pub fn cancel_key_change(&mut self, who: &str, group: GroupId) -> Result<(), Reject> {
+        let i = self.idx(who);
+        let at = self.clock(i);
+        let cancel = KeyChangeCancel::sign(self.phones[i].identity.id(), at, |b| {
+            self.phones[i].identity.sign(b)
+        })
+        .map_err(Reject::SigningFailed)?;
+        self.compose(who, group, Body::KeyChange(KeyChange::Cancel(cancel)))
     }
 
     /// `who` leaves `group`.
@@ -872,7 +964,10 @@ impl Sim {
             let key = match &change {
                 KeyChange::Rotation { rotation, .. } => rotation.body.old,
                 KeyChange::Revocation(r) => r.body.key,
-                KeyChange::Cancel(_) | KeyChange::RecoveryUpdate(_) => continue,
+                KeyChange::Cancel(_)
+                | KeyChange::RecoveryUpdate(_)
+                | KeyChange::WordsSeen(_)
+                | KeyChange::WordsApply(_) => continue,
             };
             for g in &groups {
                 let rep = &self.phones[wi].groups[g];

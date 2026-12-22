@@ -22,6 +22,12 @@
 #![deny(missing_docs)]
 
 pub mod fixture;
+
+/// The record-test helpers of `firl-rules` (keys, MetCerts, rotations), shared
+/// so the group fuzz target builds the same records as the rule tests.
+#[allow(missing_docs)]
+#[path = "../../crates/firl-rules/tests/common/mod.rs"]
+pub mod rules_common;
 pub mod seeds;
 pub mod snap;
 pub mod targets;

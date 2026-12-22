@@ -104,7 +104,12 @@ pub fn compose(
         .envelope(group.id(), seq, deps, now, body)
         .map_err(|_| ComposeError::Signing)?;
     let mut trial = group.clone();
-    trial.insert(env.clone())?;
+    // A words move is kept with no effect until its `WordsApply` (ADR 0069,
+    // K220): posting it is fine, so only other refusals stop it.
+    match trial.insert(env.clone()) {
+        Ok(()) | Err(Reject::AwaitingApply) => {}
+        Err(e) => return Err(e.into()),
+    }
     *group = trial;
     Ok(env)
 }

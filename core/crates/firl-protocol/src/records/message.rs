@@ -127,6 +127,15 @@ pub struct CarriedMove {
     pub old_cert: Option<RecoveryCert>,
 }
 
+/// A reference to one entry of a group log: its author and message number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EntryRef {
+    /// The entry's author.
+    pub author: PublicKey,
+    /// The entry's message number.
+    pub seq: u64,
+}
+
 /// A key change carried into a group.
 #[allow(clippy::large_enum_variant)] // see `Body`
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +152,15 @@ pub enum KeyChange {
     Revocation(KeyRevocation),
     /// The old key stops a pending friends-signed change.
     Cancel(KeyChangeCancel),
+    /// Says the author has seen the words move `of` (ADR 0069, K220). It
+    /// changes nothing by itself: it starts the 48 hours that the applying
+    /// entry must wait. Posted by an active member who isn't the move's old
+    /// or new key.
+    WordsSeen(EntryRef),
+    /// Applies the words move `of` once a [`KeyChange::WordsSeen`] for it is
+    /// in its causal past and at least 48 hours older (ADR 0069, K220).
+    /// Posted by an active member who isn't the move's old or new key.
+    WordsApply(EntryRef),
     /// The author's newer recovery cert (protocol version 2, ADR 0063): who
     /// may recover the key from now on. Counts 48 hours
     /// ([`SOCIAL_RECOVERY_DELAY_SECS`]) after its message's `sent_at`,
