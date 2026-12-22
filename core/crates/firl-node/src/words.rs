@@ -242,6 +242,8 @@ pub(crate) struct WordsRuntime {
 pub struct HoldFacts {
     /// The old key whose account is recovered.
     pub owner: PublicKey,
+    /// The exchange the friends' shares use (all friends must agree).
+    pub kind: ExchangeKind,
     /// The setup's public salt.
     pub salt: [u8; 16],
     /// Friends needed (K).
@@ -255,6 +257,9 @@ pub struct HoldFacts {
 /// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
 /// only for now: sealing its progress under the chip is not built yet.
 pub(crate) struct RecoverRun {
+    /// RSA: per friend, the key, the blinding and the message of the ask
+    /// pending (not kept across a restart: the key is asked again).
+    pub rsa: BTreeMap<PublicKey, RsaRecoverAsk>,
     /// The canonical words typed in (kept only while the recovery runs).
     pub words: Vec<u8>,
     /// The facts the friends agreed on, from the first passing hold answer.
@@ -263,6 +268,17 @@ pub(crate) struct RecoverRun {
     pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
     /// The shares found so far, by friend: (Shamir index, share bytes).
     pub found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+}
+
+/// One RSA ask of a recovery, pending: the friend's key, the blinding and the
+/// message sent (ADR 0069).
+pub(crate) struct RsaRecoverAsk {
+    /// The friend's public key for the owner, checked before use.
+    pub key: firl_crypto::rsa_exchange::FriendKey,
+    /// The blinding for this ask.
+    pub blinding: firl_crypto::rsa_exchange::Blinding,
+    /// `m = h * r^e mod n`, the message sent.
+    pub m: [u8; 256],
 }
 
 /// A recovery's progress, sealed under the chip key (ADR 0069): it survives
@@ -616,6 +632,7 @@ impl Node {
                 self.words_rt.recover = Some(RecoverRun {
                     words: saved.words,
                     agreed: saved.agreed,
+                    rsa: BTreeMap::new(),
                     blindings: BTreeMap::new(),
                     found: saved.found,
                 });
@@ -1116,6 +1133,7 @@ impl Node {
         match self.words.held_for(&owner) {
             Some(copy) => Packet::WordsHoldAnswer {
                 owner,
+                kind: copy.kind,
                 salt: copy.salt,
                 needed: copy.needed,
                 recovery_key: copy.recovery_key,
@@ -1139,6 +1157,7 @@ impl Node {
     ) -> Result<HoldFacts, NodeError> {
         let Packet::WordsHoldAnswer {
             owner,
+            kind,
             salt,
             needed,
             recovery_key,
@@ -1168,6 +1187,7 @@ impl Node {
         }
         let facts = HoldFacts {
             owner,
+            kind,
             salt,
             needed,
             recovery_key,
@@ -1215,6 +1235,7 @@ impl Node {
         self.words_rt.recover = Some(RecoverRun {
             words: words.to_vec(),
             agreed,
+            rsa: BTreeMap::new(),
             blindings: BTreeMap::new(),
             found: BTreeMap::new(),
         });
@@ -1252,6 +1273,21 @@ impl Node {
             Some(f) if *f == agreed => {}
             _ => return Err(NodeError::Recovery("this friend has not agreed the facts")),
         }
+        if agreed.kind == ExchangeKind::Rsa {
+            // RSA: the friend's key first (WordsKeyAsk), then the blinded ask.
+            return Ok(match run.rsa.get(&friend) {
+                Some(ask) => Packet::WordsAsk {
+                    purpose: WordsPurpose::Recover,
+                    owner: agreed.owner,
+                    kind: ExchangeKind::Rsa,
+                    point: ask.m.to_vec(),
+                },
+                None => Packet::WordsKeyAsk {
+                    purpose: WordsPurpose::Recover,
+                    owner: agreed.owner,
+                },
+            });
+        }
         // Keep the blinding while the friend is pending, so a repeat ask asks
         // for the same point and gets the same answer.
         if !run.blindings.contains_key(&friend) {
@@ -1274,6 +1310,106 @@ impl Node {
         })
     }
 
+    /// The friend's RSA key for a recovery, checked (modulus, then attestation)
+    /// before anything is blinded with it. The friend must agree with the
+    /// facts, and not be found already.
+    pub fn words_recovery_on_key(
+        &mut self,
+        from: PublicKey,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+    ) -> Result<(), NodeError> {
+        let agreed_ok = self
+            .words_rt
+            .recover
+            .as_ref()
+            .and_then(|r| r.agreed.clone())
+            .is_some_and(|a| a.kind == ExchangeKind::Rsa);
+        let facts_ok = |agreed: &HoldFacts, held: Option<&HoldFacts>| held == Some(agreed);
+        let agreed = self
+            .words_rt
+            .recover
+            .as_ref()
+            .and_then(|r| r.agreed.clone())
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        if !agreed_ok || !facts_ok(&agreed, self.words_rt.hold_facts.get(&from)) {
+            return Err(NodeError::Recovery("this friend has not agreed the facts"));
+        }
+        let key = firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        check_friend_attestation(&n, &attestation)?;
+        let random: [u8; 64] = random_bytes();
+        let blinding = firl_crypto::rsa_exchange::blinding(&random, &key)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let m = firl_crypto::rsa_exchange::blind(&run.words, &agreed.salt, &key, &blinding)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        run.rsa.insert(from, RsaRecoverAsk { key, blinding, m });
+        Ok(())
+    }
+
+    /// A friend's RSA answer to a recovery ask: unblinds `y` and unmasks the
+    /// share with the copy's index. `WordsPending` keeps the ask open.
+    fn words_recovery_on_rsa_answer(
+        &mut self,
+        from: PublicKey,
+        answer: Packet,
+    ) -> Result<WordsRecoveryProgress, NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let agreed = run
+            .agreed
+            .clone()
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        match answer {
+            Packet::WordsPending => Ok(WordsRecoveryProgress {
+                found: run.found.len(),
+                needed: agreed.needed,
+            }),
+            Packet::WordsAnswer {
+                kind: ExchangeKind::Rsa,
+                answer,
+                stored,
+            } => {
+                let ask = run
+                    .rsa
+                    .remove(&from)
+                    .ok_or(NodeError::Recovery("no RSA ask for this friend"))?;
+                let y: [u8; 256] = answer
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                let x = firl_crypto::rsa_exchange::unblind(&ask.key, &ask.m, &y, &ask.blinding)
+                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                let copy = stored.ok_or(NodeError::Recovery("the friend holds no share"))?;
+                let fits = copy.kind == ExchangeKind::Rsa
+                    && copy.salt == agreed.salt
+                    && copy.recovery_key == agreed.recovery_key
+                    && copy.needed == agreed.needed
+                    && (1..=5).contains(&copy.index)
+                    && !run.found.values().any(|(i, _)| *i == copy.index);
+                if !fits {
+                    return Err(NodeError::Recovery("the friend's copy doesn't fit"));
+                }
+                let mask = firl_crypto::rsa_exchange::mask_rsa(&run.words, &x, copy.index);
+                let share = words::xor32(&copy.masked, &mask);
+                run.found.insert(from, (copy.index, share));
+                Ok(WordsRecoveryProgress {
+                    found: run.found.len(),
+                    needed: agreed.needed,
+                })
+            }
+            _ => Err(NodeError::Recovery("the friend refused")),
+        }
+    }
+
     /// A friend's answer to a recovery ask. `WordsPending` keeps the ask open;
     /// an answer with the friend's copy adds its share once unmasked. A copy
     /// that doesn't fit the agreed facts, or repeats an index, is refused.
@@ -1282,6 +1418,15 @@ impl Node {
         from: PublicKey,
         answer: Packet,
     ) -> Result<WordsRecoveryProgress, NodeError> {
+        let rsa = self
+            .words_rt
+            .recover
+            .as_ref()
+            .and_then(|r| r.agreed.as_ref())
+            .is_some_and(|a| a.kind == ExchangeKind::Rsa);
+        if rsa {
+            return self.words_recovery_on_rsa_answer(from, answer);
+        }
         let run = self
             .words_rt
             .recover
@@ -1464,7 +1609,19 @@ impl<T: firl_ports::Transport> Driver<T> {
             .words_meeting_peer(self.now())
             .ok_or(NodeError::Meet("no confirmed meeting"))?;
         let ask = self.node().words_recovery_ask(friend)?;
+        let key_ask = matches!(ask, Packet::WordsKeyAsk { .. });
         let (_, answer) = self.words_meeting_send(ask).await?;
+        if key_ask {
+            return match answer {
+                Packet::WordsKey { n, attestation } => {
+                    self.node().words_recovery_on_key(friend, n, attestation)?;
+                    self.node()
+                        .words_recovery_progress()
+                        .ok_or(NodeError::Recovery("no recovery under way"))
+                }
+                _ => Err(NodeError::Recovery("the friend gave no key")),
+            };
+        }
         self.node().words_recovery_on_answer(friend, answer)
     }
 

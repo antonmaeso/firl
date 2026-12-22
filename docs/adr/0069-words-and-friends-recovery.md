@@ -265,3 +265,16 @@ release build and accepts it only in dev builds, so an RSA enrolment can't finis
 in a release build until part 3 lands. Dev builds skip the check, as for identity
 keys; that means dev builds don't have this protection. Recovery with RSA (part
 2c) is next.
+
+## Recovery with RSA (part 2c, 2026-12-22)
+
+The hold answer now says the exchange (`WordsHoldAnswer.kind`), and the facts
+include it, so all friends must agree on it, as on K and R. An RSA recovery
+asks each friend for its key first (`WordsKeyAsk`, in a meeting), checks it
+(modulus, attestation: a stub, see part 3), blinds with a fresh `r`, sends `m`,
+checks the answer (`y^e == m`), unblinds, and unmasks the share with
+`mask_rsa(words, x, index)`. The copy's index, salt, K and R must fit the agreed
+facts and its kind must be RSA. The rebuilt secret is checked against R
+(`words_recovery_check`), so a wrong share is found. Pending RSA asks are kept in
+memory only, so after a restart the key is asked again. Tested with three of five
+software friends (`three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes`).

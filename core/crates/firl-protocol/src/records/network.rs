@@ -232,6 +232,8 @@ pub enum Packet {
     WordsHoldAnswer {
         /// The owner the friend holds for (the old key).
         owner: PublicKey,
+        /// The exchange the friend's share was made with (ADR 0069).
+        kind: ExchangeKind,
         /// The setup's public salt.
         salt: [u8; 16],
         /// Friends needed (K).

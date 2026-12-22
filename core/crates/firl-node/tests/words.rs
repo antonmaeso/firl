@@ -316,6 +316,7 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
     // Friend 3 says a different salt for the same owner.
     let Packet::WordsHoldAnswer {
         owner,
+        kind,
         needed,
         recovery_key,
         cert,
@@ -326,6 +327,7 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
     };
     let lie = Packet::WordsHoldAnswer {
         owner,
+        kind,
         salt: [9; 16],
         needed,
         recovery_key,
@@ -347,6 +349,7 @@ fn k_below_the_minimum_or_above_five_is_refused() {
     for bad in [0u8, 6] {
         let Packet::WordsHoldAnswer {
             owner,
+            kind,
             salt,
             recovery_key,
             cert,
@@ -357,6 +360,7 @@ fn k_below_the_minimum_or_above_five_is_refused() {
         };
         let answer = Packet::WordsHoldAnswer {
             owner,
+            kind,
             salt,
             needed: bad,
             recovery_key,
@@ -719,4 +723,77 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
         sim.d(0).node().words_asks().first().map(|(_, p)| p),
         Some(Packet::WordsKeyAsk { .. })
     ));
+}
+
+/// Enrols five friends under RSA (the Android exchange), with their keys stored.
+fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
+    use firl_protocol::records::ExchangeKind;
+    for _ in 0..6 {
+        sim.phone(false);
+    }
+    for i in 1..=5 {
+        sim.meet(0, i);
+        sim.d(i)
+            .node()
+            .words_store_friend_key(sim.id(0), test_rsa_n(), vec![5; 40])
+            .unwrap();
+    }
+    let now = sim.now();
+    let words = sim
+        .d(0)
+        .words_setup_kind(5, 6, now, ExchangeKind::Rsa, &owner_chip)
+        .unwrap();
+    for i in 1..=5 {
+        sim.d(0)
+            .words_enrol_start(sim.id(i), &words, &owner_chip)
+            .unwrap();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "RSA enrolment of friend {i} stalls");
+            sim.d(i).words_serve_rsa(&rsa_chip).unwrap();
+            if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored
+            {
+                break;
+            }
+        }
+    }
+    words
+}
+
+/// As [`ask_friends`], for RSA: each friend's chip answers the RSA asks.
+fn ask_friends_rsa(sim: &mut Sim, from: usize, to: usize) -> Result<(), NodeError> {
+    for i in from..=to {
+        meet_now(sim, 0, i);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "RSA recovery from friend {i} stalls");
+            sim.d(i).words_serve_rsa(&rsa_chip).unwrap();
+            let before = sim.d(0).node().words_recovery_progress().unwrap().found;
+            let p = block_on(sim.d(0).words_meeting_ask())?;
+            if p.found > before {
+                break;
+            }
+        }
+        sim.d(0).node().words_meeting_end();
+    }
+    Ok(())
+}
+
+#[test]
+fn three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes() {
+    let mut sim = Sim::new();
+    let words = enrol_five_rsa(&mut sim);
+    open_help(&mut sim, 1, 5);
+    hold(&mut sim, 1, 3);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    ask_friends_rsa(&mut sim, 1, 3).unwrap();
+    assert_eq!(
+        sim.d(0).node().words_recovery_progress().unwrap().found,
+        3,
+        "three of five found"
+    );
+    sim.d(0).node().words_recovery_check().unwrap();
+    assert!(sim.d(0).node().words_recovery_progress().is_none());
 }
