@@ -1,14 +1,33 @@
 package dev.firl.platform.android
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.security.KeyPairGenerator
 import java.security.spec.RSAKeyGenParameterSpec
 import java.security.KeyStore
 import java.security.PrivateKey
 import javax.crypto.Cipher
+
+/** The outcome of one friend-side decrypt, for the friend's screen. */
+sealed interface FriendAnswer {
+    /** The decrypted value. Never log it. */
+    class Done(val output: ByteArray) : FriendAnswer
+    /** The person dismissed the prompt. */
+    data object Cancelled : FriendAnswer
+    /** The prompt timed out. Ask the person to try again. */
+    data object TimedOut : FriendAnswer
+    /** The phone has no screen lock: a recovery friend needs one. */
+    data object NoScreenLock : FriendAnswer
+    /** Something else failed; [reason] is for the screen, never the data. */
+    class Failed(val reason: String) : FriendAnswer
+}
 
 /**
  * A friend's RSA key for recovery (ADR 0069), one per owner being helped.
@@ -64,6 +83,92 @@ object FriendRsaKey {
         val key = keyStore().getKey(alias(ownerId), null) as? PrivateKey
             ?: throw IllegalStateException("no friend key for this owner")
         return Cipher.getInstance("RSA/ECB/NoPadding").apply { init(Cipher.DECRYPT_MODE, key) }
+    }
+
+    /**
+     * Decrypts [blinded] with the owner's key under one unlock: a strong
+     * fingerprint or face, or the phone's PIN on Android 11 and up. Calls
+     * [onAnswer] on the main thread, once. The output is passed only there; it
+     * is never logged. Cancel, timeout and a missing screen lock each get their
+     * own answer, so the friend's screen can say what to do.
+     *
+     * The 5-second window for Android 9 and 10 without a strong biometric is not
+     * built yet (it needs the phone's own credential check, which returns to the
+     * activity), so there it answers [FriendAnswer.Failed] rather than guessing.
+     */
+    fun decrypt(
+        activity: Activity,
+        ownerId: String,
+        blinded: ByteArray,
+        strongBiometric: Boolean,
+        onAnswer: (FriendAnswer) -> Unit,
+    ) {
+        val keyguard = activity.getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isDeviceSecure != true) {
+            onAnswer(FriendAnswer.NoScreenLock)
+            return
+        }
+        if (windowSeconds(strongBiometric) > 0) {
+            onAnswer(FriendAnswer.Failed("the 5-second window on this Android version is not built yet"))
+            return
+        }
+        val cipher = try {
+            decryptCipher(ownerId)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            onAnswer(FriendAnswer.Failed("this friend key is gone: the owner must choose a new friend"))
+            return
+        } catch (e: Exception) {
+            onAnswer(FriendAnswer.Failed("no friend key for this owner"))
+            return
+        }
+        val executor = activity.mainExecutor
+        var answered = false
+        fun answer(a: FriendAnswer) {
+            if (answered) return
+            answered = true
+            onAnswer(a)
+        }
+        val builder = BiometricPrompt.Builder(activity)
+            .setTitle("Help a friend recover")
+            .setDescription("Confirm to answer one recovery request")
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            )
+        } else {
+            builder.setNegativeButton("Cancel", executor) { _, _ -> answer(FriendAnswer.Cancelled) }
+        }
+        builder.build().authenticate(
+            BiometricPrompt.CryptoObject(cipher),
+            CancellationSignal(),
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val used = result.cryptoObject?.cipher
+                    if (used == null) {
+                        answer(FriendAnswer.Failed("the unlock gave no key"))
+                        return
+                    }
+                    try {
+                        answer(FriendAnswer.Done(used.doFinal(blinded)))
+                    } catch (e: Exception) {
+                        answer(FriendAnswer.Failed("the key could not decrypt: ${e.javaClass.simpleName}"))
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    answer(
+                        when (errorCode) {
+                            BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+                            BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON,
+                            BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> FriendAnswer.Cancelled
+                            BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> FriendAnswer.TimedOut
+                            else -> FriendAnswer.Failed("the unlock failed (code $errorCode)")
+                        },
+                    )
+                }
+            },
+        )
     }
 
     /** Deletes the key for [ownerId] (the owner removed the recovery). */
