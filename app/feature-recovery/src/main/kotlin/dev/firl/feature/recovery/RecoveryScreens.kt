@@ -330,6 +330,21 @@ fun RecoveryWaitScreen(move: PendingMove, timeLeft: String?, onBack: () -> Unit)
     }
 }
 
+/** The old phone cancelled the move: this recovery has stopped, and nothing changed on the account. */
+@Composable
+fun RecoveryCancelledScreen(onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("STEP 3 OF 3 · STOPPED", "The old phone cancelled this")
+        Body("Recovery has stopped. Nothing changed on your account, and the old phone keeps it.")
+        Body("To try again, start a new recovery and meet your friends again.")
+        Spacer(Modifier.weight(1f))
+        WideOutlinedButton("Back", onClick = onBack, modifier = Modifier.fillMaxWidth())
+    }
+}
+
 /** Screen 8 of 11: the old phone's warning and cancel. */
 @Composable
 fun OldPhoneCancelScreen(

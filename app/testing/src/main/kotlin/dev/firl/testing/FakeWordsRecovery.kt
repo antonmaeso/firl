@@ -116,6 +116,11 @@ class FakeWordsRecovery : WordsRecovery {
 
     override fun pendingMove(): PendingMove? = moveNow
 
+    /** Set by a test to stand for the old phone's cancel. */
+    var cancelledNow = false
+
+    override fun moveCancelled(): Boolean = cancelledNow
+
     override suspend fun cancelMove() {
         maybeFail()
         moveNow = null

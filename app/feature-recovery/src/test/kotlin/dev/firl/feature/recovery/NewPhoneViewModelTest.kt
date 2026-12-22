@@ -95,4 +95,14 @@ class NewPhoneViewModelTest {
         assertEquals(RecoveryProblem.FRIEND_CANNOT_HELP, model.ui.value.problem)
         assertEquals(1, model.ui.value.meetings.friendsMet)
     }
+
+    @Test
+    fun anOldPhoneCancelShowsTheCancelledState() {
+        val phone = FakeWordsRecovery()
+        val model = NewPhoneViewModel(phone, main.dispatcher)
+        assertFalse(model.ui.value.cancelled)
+        phone.cancelledNow = true
+        model.refresh()
+        assertTrue(model.ui.value.cancelled)
+    }
 }

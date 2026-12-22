@@ -65,6 +65,9 @@ interface WordsRecovery {
     /** The move to this account, waiting out its 48 hours, if one is pending (new phone or old phone). */
     fun pendingMove(): PendingMove?
 
+    /** The old phone cancelled the move: this recovery has stopped (the core's Cancelled state). */
+    fun moveCancelled(): Boolean
+
     /** The old phone cancels the pending move. Needs the phone's unlock; the adapter asks for it. */
     suspend fun cancelMove()
 

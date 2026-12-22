@@ -28,6 +28,8 @@ data class NewPhoneState(
     val meetings: RecoveryMeetings = RecoveryMeetings(friendsNeeded = 3, metOn = listOf(null, null, null)),
     /** The 48-hour move, once three friends have met. */
     val move: PendingMove? = null,
+    /** The old phone cancelled the move: recovery stopped. */
+    val cancelled: Boolean = false,
     val problem: RecoveryProblem? = null,
     /** A plain-words note when a problem has no kind (for example, no network). */
     val note: String? = null,
@@ -72,9 +74,16 @@ class NewPhoneViewModel(
     fun refresh() {
         viewModelScope.launch {
             val snapshot = withContext(io) {
-                Triple(recovery.inRecoveryMode(), recovery.meetings(), recovery.pendingMove())
+                Refreshed(recovery.inRecoveryMode(), recovery.meetings(), recovery.pendingMove(), recovery.moveCancelled())
             }
-            state.update { it.copy(inRecovery = snapshot.first, meetings = snapshot.second, move = snapshot.third) }
+            state.update {
+                it.copy(
+                    inRecovery = snapshot.inRecovery,
+                    meetings = snapshot.meetings,
+                    move = snapshot.move,
+                    cancelled = snapshot.cancelled,
+                )
+            }
         }
     }
 
@@ -128,3 +137,11 @@ class NewPhoneViewModel(
         }
     }
 }
+
+/** What one refresh reads from the port. */
+private data class Refreshed(
+    val inRecovery: Boolean,
+    val meetings: RecoveryMeetings,
+    val move: PendingMove?,
+    val cancelled: Boolean,
+)

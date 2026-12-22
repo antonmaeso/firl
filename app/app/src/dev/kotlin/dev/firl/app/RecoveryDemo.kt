@@ -50,6 +50,7 @@ import dev.firl.feature.recovery.OldPhoneViewModel
 import dev.firl.feature.recovery.RecoveryMeetingsScreen
 import dev.firl.feature.recovery.RecoveryProblemsScreen
 import dev.firl.feature.recovery.RecoveryStartScreen
+import dev.firl.feature.recovery.RecoveryCancelledScreen
 import dev.firl.feature.recovery.RecoveryWaitScreen
 import dev.firl.feature.recovery.RecoveryWordsScreen
 import dev.firl.feature.recovery.SetUpWordsScreen
@@ -214,7 +215,9 @@ private fun WaitDemo(phone: WordsRecovery) {
     val vm = remember(phone) { NewPhoneViewModel(phone) }
     val ui by vm.ui.collectAsState()
     val move = ui.move
-    if (move == null) {
+    if (ui.cancelled) {
+        RecoveryCancelledScreen(onBack = {})
+    } else if (move == null) {
         Column(Modifier.fillMaxSize().padding(24.dp)) {
             Text("No move yet: meet three friends first (demo).", color = MaterialTheme.colorScheme.onBackground)
         }
@@ -364,6 +367,7 @@ private class DemoRecovery : WordsRecovery {
         if (meetingsNow.allMet) moveNow = PendingMove(takesEffectAt = System.currentTimeMillis() / 1000 + 48 * 3600, newKeyFingerprint = "7F3A 91C2 B4E0 (demo)")
     }
     override fun pendingMove(): PendingMove? = moveNow
+    override fun moveCancelled(): Boolean = false
     override suspend fun cancelMove() { moveNow = null }
     override fun contactCards(): List<ContactCard> = cards.toList()
     override fun acceptContactCard(id: String) { cards.removeAll { it.id == id } }

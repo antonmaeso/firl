@@ -110,6 +110,8 @@ class FirlWordsRecovery(
      * takes effect (`waitEndsAt`). The new key's fingerprint isn't in the status
      * yet, so it is empty here.
      */
+    override fun moveCancelled(): Boolean = node.wordsRecoveryStatus().state == CoreRecoveryState.CANCELLED
+
     override fun pendingMove(): PendingMove? {
         val status = node.wordsRecoveryStatus()
         val ends = status.waitEndsAt ?: return null
