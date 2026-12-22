@@ -513,7 +513,7 @@ object KeyCheck {
     /** The keystore's own error text, walked down the cause chain: wrappers first, then the cause. */
     private fun causes(e: Throwable): String {
         val chain = generateSequence(e) { it.cause }.toList()
-        val code = chain.filterIsInstance<KeyStoreException>().firstOrNull()?.errorCode
+        val code = chain.filterIsInstance<KeyStoreException>().firstOrNull()?.numericErrorCode
         return chain.joinToString(" > ") { "${it.javaClass.simpleName}(${it.message})" } +
             (code?.let { " [keystore error code $it]" } ?: "")
     }
