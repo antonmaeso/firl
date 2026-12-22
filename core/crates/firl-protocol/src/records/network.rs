@@ -179,6 +179,8 @@ pub enum Packet {
     WordsAsk {
         /// Why: setting up a friend, or recovering a phone.
         purpose: WordsPurpose,
+        /// The owner's key the share belongs to (the old key, for a recovery).
+        owner: PublicKey,
         /// `r * P`, compressed.
         point: Vec<u8>,
     },

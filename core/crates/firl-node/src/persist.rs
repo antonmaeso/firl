@@ -18,6 +18,7 @@
 //! | `me` | `recovery` / `moves` / `recovering` | own recovery cert (frame), own moves, when a recovery began (ADR 0047) |
 //! | `contact_recovery` | identity key | a contact's recovery cert (frame) |
 //! | `contact_recovery_next` | identity key | a contact's newer recovery cert (frame) and when it arrived: counts 48 h later (ADR 0063) |
+//! | `me` | `words` | Words-and-friends recovery (ADR 0069): the owner's sealed setup and the share this phone holds for others |
 //! | `me` | `amigos` | Three Amigos recovery: rotations signed and to publish, a recovery under way, when contacts were last heard from and looked up (ADR 0063) |
 //! | `me` | `cert_owed` | contacts not yet handed this phone's latest recovery cert (ADR 0063) |
 //! | `contact_moves` | identity key | a contact's moves from old keys |
@@ -84,6 +85,8 @@ pub(crate) struct Changes {
     pub cert_owed: bool,
     /// Three Amigos recovery state changed (ADR 0063).
     pub amigos: bool,
+    /// Words-and-friends recovery state (ADR 0069).
+    pub words: bool,
     /// Hand-overs added or completed.
     pub waiting: BTreeSet<PublicKey>,
     /// Waiting chats added, changed or gone (ADR 0064).
@@ -342,6 +345,9 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
     if changes.amigos {
         b = b.put("me", *b"amigos", encode(&node.amigos));
     }
+    if changes.words {
+        b = b.put("me", *b"words", encode(&node.words));
+    }
     if changes.cert_owed {
         b = b.put("me", *b"cert_owed", encode(&node.cert_owed));
     }
@@ -507,6 +513,10 @@ pub(crate) fn load(
         Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("cert owed"))?,
         None => BTreeSet::new(),
     };
+    let words: crate::words::WordsState = match store.get("me", b"words")? {
+        Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("words"))?,
+        None => crate::words::WordsState::default(),
+    };
     let amigos: crate::vouch::Amigos = match store.get("me", b"amigos")? {
         Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("three amigos"))?,
         None => crate::vouch::Amigos::default(),
@@ -593,6 +603,8 @@ pub(crate) fn load(
         contact_recovery_next,
         cert_owed,
         amigos,
+        words,
+        words_rt: crate::words::WordsRuntime::default(),
         vouch_open: BTreeMap::new(),
         vouch_found: BTreeMap::new(),
         contact_moves,

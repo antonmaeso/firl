@@ -1163,6 +1163,7 @@ dependencies = [
  "firl-wake",
  "getrandom 0.4.4",
  "mainline",
+ "p256",
  "serde",
  "tempfile",
  "tokio",

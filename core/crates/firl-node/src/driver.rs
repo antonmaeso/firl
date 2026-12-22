@@ -637,7 +637,7 @@ impl<T: Transport> Driver<T> {
     }
 
     /// Sends one packet to contact `peer`.
-    async fn ask(&self, peer: PublicKey, p: Packet) -> Option<Packet> {
+    pub(crate) async fn ask(&self, peer: PublicKey, p: Packet) -> Option<Packet> {
         let to = self.node().reach(peer)?.clone();
         self.exchange(&to, p).await
     }
