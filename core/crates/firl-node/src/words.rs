@@ -125,17 +125,9 @@ pub(crate) enum KeyWait {
         hmac_input: Vec<u8>,
     },
     /// Saving the recovery under way: the chip HMAC seals its progress.
-    Save {
-        /// The Argon2id output the chip HMACs.
-        hmac_input: Vec<u8>,
-        /// The salt this save uses.
-        salt: [u8; 16],
-    },
+    Save,
     /// Resuming a recovery: the chip HMAC opens its saved progress.
-    Open {
-        /// The Argon2id output the chip HMACs.
-        hmac_input: Vec<u8>,
-    },
+    Open,
     /// Adding a friend: the chip HMAC, to open the sealed secret.
     Enrol {
         /// The friend being added.
@@ -239,12 +231,15 @@ pub(crate) struct RecoverRun {
 /// a restart, and needs the words and the chip to open.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RecoverSealed {
-    /// The public salt of this save (the chip key is over the slow hash of
-    /// the words and this salt).
-    pub salt: [u8; 16],
-    /// `nonce ‖ ciphertext ‖ tag` of the saved progress.
+    /// `nonce ‖ ciphertext ‖ tag` of the saved progress, which holds the
+    /// words. The chip key is unlocked by the person (not by the words), so
+    /// a restart resumes with an unlock, not by retyping (ADR 0069).
     pub sealed: Vec<u8>,
 }
+
+/// The chip input that keys the saved recovery: the chip's HMAC over this
+/// label, which needs the person's unlock.
+pub(crate) const RECOVER_KEY_INPUT: &[u8] = b"firl/recovery-progress/v1";
 
 /// What a sealed recovery holds, before it is sealed.
 #[derive(Serialize, Deserialize)]
@@ -439,10 +434,10 @@ impl Node {
             .waits
             .iter()
             .map(|(id, w)| match w {
-                KeyWait::Seal { hmac_input, .. }
-                | KeyWait::Enrol { hmac_input, .. }
-                | KeyWait::Save { hmac_input, .. }
-                | KeyWait::Open { hmac_input } => (id.clone(), hmac_input.clone()),
+                KeyWait::Seal { hmac_input, .. } | KeyWait::Enrol { hmac_input, .. } => {
+                    (id.clone(), hmac_input.clone())
+                }
+                KeyWait::Save | KeyWait::Open => (id.clone(), RECOVER_KEY_INPUT.to_vec()),
             })
             .collect()
     }
@@ -460,7 +455,7 @@ impl Node {
         };
         let key = secret_key(&hmac);
         match wait {
-            KeyWait::Save { salt, .. } => {
+            KeyWait::Save => {
                 let run = self
                     .words_rt
                     .recover
@@ -476,13 +471,13 @@ impl Node {
                 let nonce: [u8; 12] = random_bytes();
                 let sealed = seal_secret(&key, &nonce, &plain)
                     .map_err(|_| NodeError::Recovery("could not seal the recovery"))?;
-                self.words.recover = Some(RecoverSealed { salt, sealed });
+                self.words.recover = Some(RecoverSealed { sealed });
                 self.commit(Changes {
                     words: true,
                     ..Changes::default()
                 })
             }
-            KeyWait::Open { .. } => {
+            KeyWait::Open => {
                 let sealed = self
                     .words
                     .recover
@@ -604,48 +599,25 @@ impl Node {
     }
 
     /// Recovery: asks the chip to seal the recovery under way (its progress,
-    /// not the words). Returns the chip operation to run.
+    /// the words included). Returns the chip operation to run.
     pub fn words_recovery_save_wait(&mut self) -> Result<String, NodeError> {
         if self.words_rt.recover.is_none() {
             return Err(NodeError::Recovery("no recovery under way"));
         }
-        let salt: [u8; 16] = random_bytes();
-        let words_bytes = self
-            .words_rt
-            .recover
-            .as_ref()
-            .map(|r| r.words.clone())
-            .unwrap_or_default();
-        let hmac_input = slow_hash(&words_bytes, &salt)
-            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
-            .to_vec();
         let id = op_id();
-        self.words_rt
-            .waits
-            .insert(id.clone(), KeyWait::Save { hmac_input, salt });
+        self.words_rt.waits.insert(id.clone(), KeyWait::Save);
         Ok(id)
     }
 
-    /// Recovery: asks the chip to open the saved recovery with `words` typed
-    /// in again (after a restart). Returns the chip operation to run.
-    pub fn words_recovery_resume_wait(
-        &mut self,
-        words_list: &[String],
-    ) -> Result<String, NodeError> {
-        let saved = self
-            .words
-            .recover
-            .clone()
-            .ok_or(NodeError::Recovery("no saved recovery"))?;
-        let word_bytes = canonical_words(words_list)
-            .map_err(|_| NodeError::Recovery("could not read the words"))?;
-        let hmac_input = slow_hash(&word_bytes, &saved.salt)
-            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
-            .to_vec();
+    /// Recovery: asks the chip to open the saved recovery (after a restart).
+    /// The person unlocks; the words are not typed again. Returns the chip
+    /// operation to run.
+    pub fn words_recovery_resume_wait(&mut self) -> Result<String, NodeError> {
+        if self.words.recover.is_none() {
+            return Err(NodeError::Recovery("no saved recovery"));
+        }
         let id = op_id();
-        self.words_rt
-            .waits
-            .insert(id.clone(), KeyWait::Open { hmac_input });
+        self.words_rt.waits.insert(id.clone(), KeyWait::Open);
         Ok(id)
     }
 
@@ -1228,12 +1200,8 @@ impl<T: firl_ports::Transport> Driver<T> {
     }
 
     /// Recovery: resumes a saved recovery with the words and `chip`.
-    pub fn words_recovery_resume(
-        &self,
-        words: &[String],
-        chip: &dyn Fn(&[u8]) -> [u8; 32],
-    ) -> Result<(), NodeError> {
-        let _ = self.node().words_recovery_resume_wait(words)?;
+    pub fn words_recovery_resume(&self, chip: &dyn Fn(&[u8]) -> [u8; 32]) -> Result<(), NodeError> {
+        let _ = self.node().words_recovery_resume_wait()?;
         self.words_run_keys(chip)
     }
 

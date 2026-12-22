@@ -407,11 +407,8 @@ fn a_recovery_survives_a_restart_and_resumes_with_the_words() {
     // The phone restarts: nothing in memory, only the sealed progress.
     sim.restart(0);
     assert!(sim.d(0).node().words_recovery_progress().is_none());
-    // Wrong words don't open it.
-    let mut wrong = words.clone();
-    wrong[5] = "abstract".into();
-    assert!(sim.d(0).words_recovery_resume(&wrong, &owner_chip).is_err());
-    sim.d(0).words_recovery_resume(&words, &owner_chip).unwrap();
+    // The words are not typed again: an unlock (the chip) resumes it.
+    sim.d(0).words_recovery_resume(&owner_chip).unwrap();
     assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
     // And it goes on: two more friends (their facts first), then the check passes.
     hold(&mut sim, 2, 3);
@@ -430,7 +427,7 @@ fn a_cancelled_recovery_is_gone_after_a_restart() {
     sim.d(0).words_recovery_save(&owner_chip).unwrap();
     sim.d(0).node().words_recovery_cancel();
     sim.restart(0);
-    assert!(sim.d(0).words_recovery_resume(&words, &owner_chip).is_err());
+    assert!(sim.d(0).words_recovery_resume(&owner_chip).is_err());
 }
 
 #[test]
