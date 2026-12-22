@@ -155,6 +155,15 @@ fn ask_friends(sim: &mut Sim, from: usize, to: usize) -> Result<(), NodeError> {
     Ok(())
 }
 
+/// What friend `friend` answers to a hold ask: the real packet, from its
+/// own copy (the help screen is opened for the owner, phone 0).
+fn real_hold(sim: &mut Sim, friend: usize) -> firl_protocol::records::Packet {
+    let now = sim.now();
+    let owner = sim.id(0);
+    sim.d(friend).node().words_open_help(owner, now + 3600);
+    sim.d(friend).node().words_on_hold_ask(owner, now)
+}
+
 /// The hold step with friends `from..=to`: each says what it holds.
 fn hold(sim: &mut Sim, from: usize, to: usize) {
     for i in from..=to {
@@ -238,13 +247,23 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
     hold(&mut sim, 1, 2);
-    let (r, _) = sim.d(0).node().words_recovery_facts().unwrap();
     // Friend 3 says a different salt for the same owner.
+    let Packet::WordsHoldAnswer {
+        owner,
+        needed,
+        recovery_key,
+        cert,
+        ..
+    } = real_hold(&mut sim, 3)
+    else {
+        panic!("the friend should answer");
+    };
     let lie = Packet::WordsHoldAnswer {
-        owner: sim.id(0),
+        owner,
         salt: [9; 16],
-        needed: 3,
-        recovery_key: r,
+        needed,
+        recovery_key,
+        cert,
     };
     let err = sim.d(0).node().words_on_hold_answer(sim.id(3), lie);
     assert!(err.is_err(), "a disagreeing copy is not kept");
@@ -259,13 +278,23 @@ fn k_below_the_minimum_or_above_five_is_refused() {
     use firl_protocol::records::Packet;
     let mut sim = Sim::new();
     enrol_five(&mut sim);
-    let (r, _) = sim.d(0).node().words_recovery_facts().unwrap();
     for bad in [0u8, 6] {
+        let Packet::WordsHoldAnswer {
+            owner,
+            salt,
+            recovery_key,
+            cert,
+            ..
+        } = real_hold(&mut sim, 1)
+        else {
+            panic!("the friend should answer");
+        };
         let answer = Packet::WordsHoldAnswer {
-            owner: sim.id(0),
-            salt: [1; 16],
+            owner,
+            salt,
             needed: bad,
-            recovery_key: r,
+            recovery_key,
+            cert,
         };
         assert!(sim
             .d(0)
@@ -280,4 +309,36 @@ fn a_recovery_needs_a_held_friend_first() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     assert!(sim.d(0).node().words_recovery_begin(&words).is_err());
+}
+
+#[test]
+fn a_hold_answer_whose_cert_names_another_key_is_refused() {
+    use firl_protocol::records::Packet;
+    let mut sim = Sim::new();
+    enrol_five(&mut sim);
+    let Packet::WordsHoldAnswer {
+        owner,
+        salt,
+        needed,
+        cert,
+        ..
+    } = real_hold(&mut sim, 1)
+    else {
+        panic!("the friend should answer");
+    };
+    // The cert names the true R; a lying R (the key of another owner) is refused.
+    let other = sim.id(2);
+    let lie = Packet::WordsHoldAnswer {
+        owner,
+        salt,
+        needed,
+        recovery_key: other,
+        cert,
+    };
+    assert!(sim
+        .d(0)
+        .node()
+        .words_on_hold_answer(sim.id(1), lie)
+        .is_err());
+    assert!(sim.d(0).node().words_recovery_progress().is_none());
 }

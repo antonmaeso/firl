@@ -13,7 +13,7 @@
 //! the state and says which step is next. Nothing here touches the network.
 //! Serialised state is saved by `persist` (the `me` table, key `words`).
 
-use firl_protocol::records::{Packet, WordsPurpose, WordsShareCopy};
+use firl_protocol::records::{Packet, RecoveryBody, RecoveryCert, WordsPurpose, WordsShareCopy};
 
 /// The enrolment backstop: 30 days (ADR 0069, proposed default).
 pub const ENROLMENT_BACKSTOP_SECS: u64 = 30 * 24 * 60 * 60;
@@ -51,6 +51,10 @@ pub(crate) struct OwnerSetup {
     pub recovery_key: PublicKey,
     /// Enrolment is over: the secret was erased (ADR 0069 step 5).
     pub finished: bool,
+    /// The owner's words cert, signed during setup by the device key and by
+    /// s (R's signature). Copied to each friend at enrolment; never published
+    /// to ordinary contacts before K friends are in (ADR 0069).
+    pub cert: Option<RecoveryCert>,
 }
 
 impl OwnerSetup {
@@ -111,7 +115,7 @@ pub(crate) enum KeyWait {
     /// Sealing a new setup: the chip HMAC over the slow hash of the words.
     Seal {
         /// The setup being made, without its sealed secret yet.
-        setup: OwnerSetup,
+        setup: Box<OwnerSetup>,
         /// The secret set's bytes, to seal.
         secret: Vec<u8>,
         /// The Argon2id output the chip HMACs.
@@ -187,8 +191,9 @@ pub(crate) struct WordsRuntime {
     pub recover: Option<RecoverRun>,
 }
 
-/// What a friend said it holds for an owner (ADR 0069, recovery). Public.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a friend said it holds for an owner (ADR 0069, recovery). Unproven
+/// until the cert checks and the other friends agree.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoldFacts {
     /// The old key whose account is recovered.
     pub owner: PublicKey,
@@ -198,6 +203,8 @@ pub struct HoldFacts {
     pub needed: u8,
     /// R = s·G.
     pub recovery_key: PublicKey,
+    /// The owner's signed words cert, verified before the facts are kept.
+    pub cert: RecoveryCert,
 }
 
 /// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
@@ -211,6 +218,8 @@ pub(crate) struct RecoverRun {
     pub salt: [u8; 16],
     /// R = s·G, from the agreed copies.
     pub recovery_key: PublicKey,
+    /// The owner's verified words cert (for the signed move, not built yet).
+    pub cert: RecoveryCert,
     /// Friends needed (K).
     pub needed: u8,
     /// The blinding of each ask not yet answered, by friend.
@@ -348,6 +357,28 @@ impl Node {
         let set = SecretSet::from_random(&draws, k)
             .ok_or(NodeError::Recovery("could not make the secret"))?;
         let recovery_key = recovery_public_key(&set.s);
+        // The owner's words cert: the device key and s sign it now, while s
+        // is in memory. If either signing fails nothing is kept.
+        let body = RecoveryBody {
+            version: firl_protocol::ProtocolVersion::CURRENT,
+            key: self.id(),
+            recovery: Some(recovery_key),
+            friends: Vec::new(),
+            created_at: now,
+        };
+        let identity = self.identity.clone();
+        let cert = RecoveryCert::sign(
+            body,
+            |b| {
+                identity
+                    .sign(b)
+                    .map_err(|_| NodeError::Recovery("could not sign the cert"))
+            },
+            |b| {
+                firl_crypto::words_protocol::sign_with_secret(&set.s, b)
+                    .ok_or(NodeError::Recovery("could not sign the cert"))
+            },
+        )?;
         let hmac_input = slow_hash(&word_bytes, &salt)
             .map_err(|_| NodeError::Recovery("the slow hash failed"))?
             .to_vec();
@@ -361,12 +392,13 @@ impl Node {
             ends_at: now + ENROLMENT_BACKSTOP_SECS,
             recovery_key,
             finished: false,
+            cert: Some(cert),
         };
         let id = op_id();
         self.words_rt.waits.insert(
             id,
             KeyWait::Seal {
-                setup,
+                setup: Box::new(setup),
                 secret: set.encode().to_vec(),
                 hmac_input,
             },
@@ -408,7 +440,7 @@ impl Node {
                 let nonce: [u8; 12] = random_bytes();
                 setup.sealed = seal_secret(&key, &nonce, &secret)
                     .map_err(|_| NodeError::Recovery("could not seal the secret"))?;
-                self.words.setup = Some(setup);
+                self.words.setup = Some(*setup);
                 self.commit(Changes {
                     words: true,
                     ..Changes::default()
@@ -529,11 +561,11 @@ impl Node {
         from: PublicKey,
         answer: Packet,
     ) -> Result<Option<(PublicKey, Packet)>, NodeError> {
-        let Some((needed, recovery_key)) = self
+        let Some((needed, recovery_key, cert)) = self
             .words
             .setup
             .as_ref()
-            .map(|s| (s.friends_needed, s.recovery_key))
+            .map(|s| (s.friends_needed, s.recovery_key, s.cert.clone()))
         else {
             return Ok(None);
         };
@@ -565,6 +597,7 @@ impl Node {
                         masked,
                         needed,
                         recovery_key,
+                        cert,
                     }),
                 )))
             }
@@ -733,6 +766,7 @@ impl Node {
                 salt: copy.salt,
                 needed: copy.needed,
                 recovery_key: copy.recovery_key,
+                cert: copy.cert.clone(),
             },
             None => Packet::Refused,
         }
@@ -754,6 +788,7 @@ impl Node {
             salt,
             needed,
             recovery_key,
+            cert,
         } = answer
         else {
             return Err(NodeError::Recovery(
@@ -765,11 +800,24 @@ impl Node {
         if !(floor..=5).contains(&needed) {
             return Err(NodeError::Recovery("the friend's K is out of range"));
         }
+        // The cert must check, name this owner and R, and have no friends list.
+        let cert = cert.ok_or(NodeError::Recovery("the friend sent no cert"))?;
+        cert.verify()
+            .map_err(|_| NodeError::Recovery("the friend's cert doesn't check"))?;
+        if cert.body.key != owner
+            || cert.body.recovery != Some(recovery_key)
+            || !cert.body.friends.is_empty()
+        {
+            return Err(NodeError::Recovery(
+                "the friend's cert names something else",
+            ));
+        }
         let facts = HoldFacts {
             owner,
             salt,
             needed,
             recovery_key,
+            cert,
         };
         if self
             .words_rt
@@ -781,7 +829,7 @@ impl Node {
                 "the friends' copies disagree: meet the friend with a different copy again",
             ));
         }
-        self.words_rt.hold_facts.insert(from, facts);
+        self.words_rt.hold_facts.insert(from, facts.clone());
         Ok(facts)
     }
 
@@ -792,7 +840,7 @@ impl Node {
         if self.words_rt.recover.is_some() {
             return Err(NodeError::Recovery("a recovery is already under way"));
         }
-        let Some(facts) = self.words_rt.hold_facts.values().next().copied() else {
+        let Some(facts) = self.words_rt.hold_facts.values().next().cloned() else {
             return Err(NodeError::Recovery("no friend has said what it holds yet"));
         };
         if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&words_list.len()) {
@@ -805,6 +853,7 @@ impl Node {
             words: words.to_vec(),
             salt: facts.salt,
             recovery_key: facts.recovery_key,
+            cert: facts.cert,
             needed: facts.needed,
             blindings: BTreeMap::new(),
             found: BTreeMap::new(),
@@ -921,7 +970,7 @@ impl Node {
     /// checks it against R. The recovery is erased either way (a wrong try
     /// needs new meetings, ADR 0069). Returns the secret's 32 bytes for the
     /// signed move, which is not built yet; the caller must not keep them.
-    pub(crate) fn words_recovery_finish(&mut self) -> Result<[u8; 32], NodeError> {
+    pub(crate) fn words_recovery_finish(&mut self) -> Result<([u8; 32], RecoveryCert), NodeError> {
         let run = self
             .words_rt
             .recover
@@ -945,7 +994,7 @@ impl Node {
         .ok_or(NodeError::Recovery(
             "the words or the friends' shares don't match",
         ))?;
-        Ok(words::share_bytes(&s))
+        Ok((words::share_bytes(&s), run.cert))
     }
 
     /// Cancels the recovery and erases what it kept.
@@ -1107,6 +1156,7 @@ mod tests {
 
     fn setup(n: u8, k: u8) -> OwnerSetup {
         OwnerSetup {
+            cert: None,
             salt: [1; 16],
             word_count: 6,
             friends_chosen: n,
@@ -1160,6 +1210,7 @@ mod tests {
             masked: [3; 32],
             needed: 3,
             recovery_key: key(9),
+            cert: None,
         };
         st.hold(key(1), copy.clone());
         assert_eq!(st.held_for(&key(1)), Some(&copy));

@@ -108,6 +108,7 @@ fn packets_round_trip_as_frames() {
                 masked: [9; 32],
                 needed: 3,
                 recovery_key: a.pk,
+                cert: None,
             }),
         },
         Packet::WordsStore(WordsShareCopy {
@@ -116,6 +117,7 @@ fn packets_round_trip_as_frames() {
             masked: [5; 32],
             needed: 3,
             recovery_key: a.pk,
+            cert: None,
         }),
         Packet::WordsHoldAsk,
         Packet::WordsHoldAnswer {
@@ -123,6 +125,7 @@ fn packets_round_trip_as_frames() {
             salt: [4; 16],
             needed: 3,
             recovery_key: a.pk,
+            cert: None,
         },
     ];
     for p in packets {

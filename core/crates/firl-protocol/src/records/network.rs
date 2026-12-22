@@ -214,6 +214,8 @@ pub enum Packet {
         needed: u8,
         /// R = s·G.
         recovery_key: PublicKey,
+        /// The owner's signed words cert (see [`WordsShareCopy::cert`]).
+        cert: Option<RecoveryCert>,
     },
 }
 
@@ -240,6 +242,9 @@ pub struct WordsShareCopy {
     pub needed: u8,
     /// R = s·G: the key the rebuilt secret must match (the recovery cert names it).
     pub recovery_key: PublicKey,
+    /// The owner's signed words cert (made during setup, device key and s):
+    /// the new phone verifies it before it relies on R.
+    pub cert: Option<RecoveryCert>,
 }
 
 impl std::fmt::Debug for WordsShareCopy {
