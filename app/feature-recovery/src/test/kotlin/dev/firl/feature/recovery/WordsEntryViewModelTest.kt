@@ -95,4 +95,15 @@ class WordsEntryViewModelTest {
         assertEquals(0, model.ui.value.progress.friendsEnrolled)
         assertEquals(6, model.ui.value.typed.size, "the words stay for another friend")
     }
+
+    @Test
+    fun checkingBeforeTheMeetingRunsTheCallbackAndEnrolsNobody() {
+        val (_, model) = readyPhone()
+        var ready = false
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.checkTypedWords { ready = true }
+        assertTrue(ready)
+        assertEquals(0, model.ui.value.progress.friendsEnrolled)
+        assertEquals(6, model.ui.value.typed.size, "the words wait for the meeting")
+    }
 }
