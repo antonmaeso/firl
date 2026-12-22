@@ -13,7 +13,10 @@
 //! the state and says which step is next. Nothing here touches the network.
 //! Serialised state is saved by `persist` (the `me` table, key `words`).
 
-use firl_protocol::records::{Packet, RecoveryBody, RecoveryCert, WordsPurpose, WordsShareCopy};
+use firl_protocol::records::{
+    Authority, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody, WordsPurpose,
+    WordsShareCopy,
+};
 
 /// The enrolment backstop: 30 days (ADR 0069, proposed default).
 pub const ENROLMENT_BACKSTOP_SECS: u64 = 30 * 24 * 60 * 60;
@@ -1124,6 +1127,50 @@ impl Node {
             "the words or the friends' shares don't match",
         ))?;
         Ok((words::share_bytes(&s), agreed.cert))
+    }
+
+    /// Finishes the recovery and makes the signed move (ADR 0069): the
+    /// words' R signs it (`Authority::Words`), and this phone's new key
+    /// signs too. The move takes effect after 48 hours, and the
+    /// old key's holders can cancel it until then. The move is kept in
+    /// `my_moves` with the owner's words cert, and the secret is erased.
+    pub fn words_recovery_move(&mut self, now: u64) -> Result<KeyRotation, NodeError> {
+        let (s_bytes, cert) = self.words_recovery_finish()?;
+        let s = words::share_from_bytes(&s_bytes)
+            .ok_or(NodeError::Recovery("the secret is damaged"))?;
+        let r = cert
+            .body
+            .recovery
+            .ok_or(NodeError::Recovery("the cert names no recovery key"))?;
+        let body = RotationBody {
+            version: firl_protocol::ProtocolVersion::CURRENT,
+            old: cert.body.key,
+            new: self.id(),
+            created_at: now,
+            authority: Authority::Words(r),
+        };
+        let identity = self.identity.clone();
+        let rotation = KeyRotation::sign(body, |key, bytes| {
+            if key == r {
+                firl_crypto::words_protocol::sign_with_secret(&s, bytes)
+                    .ok_or(NodeError::Recovery("could not sign the move"))
+            } else {
+                // The new key signs as well, as for any move (recovery.rs).
+                identity.sign(bytes).map_err(NodeError::Sign)
+            }
+        })?;
+        rotation
+            .verify()
+            .map_err(|_| NodeError::Recovery("the move doesn't check"))?;
+        self.my_moves.push(firl_protocol::records::CarriedMove {
+            rotation: rotation.clone(),
+            old_cert: Some(cert),
+        });
+        self.commit(Changes {
+            recovery: true,
+            ..Changes::default()
+        })?;
+        Ok(rotation)
     }
 
     /// Cancels the recovery and erases what it kept.

@@ -432,3 +432,42 @@ fn a_cancelled_recovery_is_gone_after_a_restart() {
     sim.restart(0);
     assert!(sim.d(0).words_recovery_resume(&words, &owner_chip).is_err());
 }
+
+#[test]
+fn a_recovery_makes_a_signed_move_from_the_old_key_to_the_new_phone() {
+    use firl_protocol::records::Authority;
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    open_help(&mut sim, 1, 5);
+    // The new phone is a fresh install: its own key.
+    let (new, _) = sim.phone(false);
+    let (r, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    let owner = sim.id(0);
+    sim.d(new).node().words_recovery_begin(&words).unwrap();
+    for i in 1..=3 {
+        meet_now(&sim, new, i);
+        block_on(sim.d(new).words_meeting_hold()).unwrap();
+        sim.d(new).node().words_meeting_end();
+    }
+    for i in 1..=3 {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "friend {i} stalls");
+            meet_now(&sim, new, i);
+            sim.d(i).words_serve(&friend_chip(i)).unwrap();
+            let before = sim.d(new).node().words_recovery_progress().unwrap().found;
+            let p = block_on(sim.d(new).words_meeting_ask()).unwrap();
+            sim.d(new).node().words_meeting_end();
+            if p.found > before {
+                break;
+            }
+        }
+    }
+    let now = sim.now();
+    let rot = sim.d(new).node().words_recovery_move(now).unwrap();
+    assert_eq!(rot.body.old, owner, "the move is from the old key");
+    assert_eq!(rot.body.new, sim.id(new), "to the new phone");
+    assert_eq!(rot.body.authority, Authority::Words(r));
+    assert!(rot.verify().is_ok());
+}
