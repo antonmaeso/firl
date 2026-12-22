@@ -5,7 +5,11 @@ mod amigos_world;
 
 use amigos_world::*;
 use firl_crypto::words_protocol::friend_answer;
+use firl_node::directory;
 use firl_node::NodeError;
+use firl_ports::{Directory, Slot};
+use firl_protocol::records::KeyRotation;
+use firl_types::PublicKey;
 use p256::Scalar;
 
 /// The owner's chip HMAC, a stand-in for the Keystore key in tests.
@@ -1087,4 +1091,232 @@ fn an_owners_old_key_is_deleted_only_once_the_new_share_is_stored() {
     sim.d(1).node().words_key_deleted(&old).unwrap();
     assert!(sim.d(1).node().words_keys_to_delete().is_empty());
     assert_eq!(sim.d(1).node().words_owner_key_id(owner), Some(new));
+}
+
+/// The owner's words move to a new phone, signed as in
+/// `a_recovery_makes_a_signed_move_from_the_old_key_to_the_new_phone`.
+/// Returns the new phone's index and the move.
+fn words_move_to_new_phone(sim: &mut Sim, words: &[String]) -> (usize, KeyRotation) {
+    let (new, _) = sim.phone(false);
+    let owner = sim.id(0);
+    sim.d(new).node().words_recovery_begin(words).unwrap();
+    for i in 1..=3 {
+        meet_now(sim, new, i);
+        block_on(sim.d(new).words_meeting_hold()).unwrap();
+        sim.d(new).node().words_meeting_end();
+    }
+    for i in 1..=3 {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "friend {i} stalls");
+            meet_now(sim, new, i);
+            sim.d(i).words_serve(&friend_chip(i)).unwrap();
+            let before = sim.d(new).node().words_recovery_progress().unwrap().found;
+            let p = block_on(sim.d(new).words_meeting_ask()).unwrap();
+            sim.d(new).node().words_meeting_end();
+            if p.found > before {
+                break;
+            }
+        }
+    }
+    let now = sim.now();
+    let rot = sim.d(new).node().words_recovery_move(now).unwrap();
+    assert_eq!(rot.body.old, owner);
+    (new, rot)
+}
+
+/// The owner's words move published in its words-move slot.
+fn publish_words_move(sim: &Sim, rot: &KeyRotation) {
+    let (slot, value) = directory::seal_words_move(rot).unwrap();
+    block_on(sim.dir.publish(slot, value)).unwrap();
+}
+
+/// What is in the owner's words-move slot now, for contact phones to read.
+fn words_slot_now(sim: &Sim, owner: PublicKey, r: PublicKey) -> Vec<(Slot, Vec<Vec<u8>>)> {
+    let slot = directory::words_move_slot(&owner, &r);
+    vec![(slot, block_on(sim.dir.lookup(slot)).unwrap())]
+}
+
+/// Sets up a words recovery and a new phone's signed move, with contact
+/// phone 1 knowing the owner's cert (its recovery key).
+fn setup_move() -> (Sim, KeyRotation, PublicKey, PublicKey) {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    // Contacts take the owner's new cert after its 48 hours, so the move is
+    // signed only once they hold it.
+    sim.look();
+    sim.later(3 * DAY);
+    sim.look();
+    open_help(&mut sim, 1, 5);
+    let (r, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    let owner = sim.id(0);
+    let (_, rot) = words_move_to_new_phone(&mut sim, &words);
+    (sim, rot, owner, r)
+}
+
+#[test]
+fn a_contact_counts_a_backdated_words_move_only_from_when_it_first_sees_it() {
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, r) = setup_move();
+    // The move is signed, then published three days later: backdated.
+    sim.later(3 * DAY);
+    publish_words_move(&sim, &rot);
+    let found = words_slot_now(&sim, owner, r);
+    let seen = sim.now();
+    let mut contact = sim.d(1).node();
+    assert_eq!(contact.on_vouched_lookup(owner, &found, seen), None);
+    // 47 hours after first sight: still waiting, even though the signing
+    // date is long past.
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found, seen + 47 * HOUR),
+        None
+    );
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found, seen + 49 * HOUR),
+        Some(rot.body.new)
+    );
+}
+
+#[test]
+fn an_overwritten_words_slot_does_not_restart_the_48_hours() {
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, r) = setup_move();
+    publish_words_move(&sim, &rot);
+    let t0 = sim.now();
+    let first = words_slot_now(&sim, owner, r);
+    let mut contact = sim.d(1).node();
+    assert_eq!(contact.on_vouched_lookup(owner, &first, t0), None);
+    // The slot is overwritten with other values: the move is not there.
+    let gone: Vec<(Slot, Vec<Vec<u8>>)> = vec![(first[0].0, vec![vec![0u8; 4]])];
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &gone, t0 + 20 * HOUR),
+        None
+    );
+    // The move is published again, 30 hours after the first sight: it
+    // counts from the first sight, not from the new one.
+    let again = words_slot_now(&sim, owner, r);
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &again, t0 + 30 * HOUR),
+        None
+    );
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &again, t0 + 49 * HOUR),
+        Some(rot.body.new)
+    );
+}
+
+#[test]
+fn an_emptied_words_slot_shows_no_move_and_starts_no_clock() {
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, r) = setup_move();
+    // Nothing published yet: the slot is empty, and no clock starts.
+    let empty = words_slot_now(&sim, owner, r);
+    let mut contact = sim.d(1).node();
+    assert_eq!(contact.on_vouched_lookup(owner, &empty, sim.now()), None);
+    // The move appears 10 hours later: its clock starts then, not before.
+    let later = sim.now() + 10 * HOUR;
+    publish_words_move(&sim, &rot);
+    let found = words_slot_now(&sim, owner, r);
+    assert_eq!(contact.on_vouched_lookup(owner, &found, later), None);
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found, later + 47 * HOUR),
+        None
+    );
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found, later + 49 * HOUR),
+        Some(rot.body.new)
+    );
+}
+
+#[test]
+fn a_cancel_in_the_words_slot_stops_the_move_for_a_contact() {
+    use firl_protocol::records::KeyChangeCancel;
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, r) = setup_move();
+    let old_key = sim.phones[0].identity.clone();
+    let cancel =
+        KeyChangeCancel::sign(owner, sim.now(), |b| Ok::<_, ()>(old_key.sign(b).unwrap())).unwrap();
+    publish_words_move(&sim, &rot);
+    let (slot, value) = firl_node::directory::seal_words_cancel(&owner, &r, &cancel).unwrap();
+    block_on(sim.dir.publish(slot, value)).unwrap();
+    let found = words_slot_now(&sim, owner, r);
+    // The contact first sees the move now; its 48 hours count from here.
+    let seen = sim.now();
+    let t = seen + 49 * HOUR;
+    // Control: the move alone (the same slot, without the cancel) is followed.
+    assert_eq!(sim.d(1).node().on_vouched_lookup(owner, &found, seen), None);
+    let without: Vec<(Slot, Vec<Vec<u8>>)> = vec![(
+        found[0].0,
+        found[0]
+            .1
+            .iter()
+            .filter(|v| !v.is_empty() && open_cancel_count(&found[0].0, v, &owner, &r) == 0)
+            .cloned()
+            .collect(),
+    )];
+    assert_eq!(
+        sim.d(1).node().on_vouched_lookup(owner, &without, t),
+        Some(rot.body.new)
+    );
+    // With the cancel in the slot, the contact refuses the move.
+    assert_eq!(sim.d(1).node().on_vouched_lookup(owner, &found, t), None);
+}
+
+/// How many cancels of `owner` under `r` open from `value` in `slot`.
+fn open_cancel_count(slot: &Slot, value: &[u8], owner: &PublicKey, r: &PublicKey) -> usize {
+    directory::open_words_cancels(owner, r, slot, &[value.to_vec()]).len()
+}
+
+/// The old phone (the owner) sees the signed move in its words slot, keeps
+/// it, and cancels it: its cancel is sealed for the words slot too, so a
+/// republish puts it where contacts look (ADR 0069, item 3).
+#[test]
+fn the_old_phone_cancels_a_words_move_into_the_words_slot() {
+    let (sim, rot, owner, r) = setup_move();
+    publish_words_move(&sim, &rot);
+    let now = sim.now();
+    let found = words_slot_now(&sim, owner, r);
+    assert!(sim.d(0).node().on_own_move_found(&found, now).unwrap());
+    block_on(sim.d(0).cancel_move()).unwrap();
+    let slot = directory::words_move_slot(&owner, &r);
+    assert!(sim
+        .d(0)
+        .node()
+        .own_cancel_values()
+        .iter()
+        .any(|(s, _)| *s == slot));
+    let values = block_on(sim.dir.lookup(slot)).unwrap();
+    assert!(values
+        .iter()
+        .any(|v| open_cancel_count(&slot, v, &owner, &r) == 1));
+}
+
+#[test]
+fn a_cancelled_words_move_marks_the_new_phones_pending_move() {
+    use firl_protocol::records::KeyChangeCancel;
+    let (sim, rot, owner, r) = setup_move();
+    let new = (0..sim.phones.len())
+        .find(|&i| sim.id(i) == rot.body.new)
+        .unwrap();
+    let old_key = sim.phones[0].identity.clone();
+    // The new phone keeps its move; the old phone cancels it in the slot.
+    let found_before = words_slot_now(&sim, owner, r);
+    assert_eq!(found_before[0].1.len(), 0);
+    assert_eq!(
+        sim.d(new).node().pending_words_slot(),
+        Some(directory::words_move_slot(&owner, &r))
+    );
+    let cancel =
+        KeyChangeCancel::sign(owner, sim.now(), |b| Ok::<_, ()>(old_key.sign(b).unwrap())).unwrap();
+    let (slot, value) = directory::seal_words_cancel(&owner, &r, &cancel).unwrap();
+    block_on(sim.dir.publish(slot, value)).unwrap();
+    let found = words_slot_now(&sim, owner, r);
+    assert!(sim.d(new).node().on_pending_words_found(&found).unwrap());
+    let status_ok = sim
+        .d(new)
+        .node()
+        .words_pending_move(sim.now())
+        .map(|(_, c)| c);
+    assert_eq!(status_ok, Some(true));
 }

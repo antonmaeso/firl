@@ -559,6 +559,19 @@ impl<T: Transport> Driver<T> {
                 }
             }
             let _ = self.node().on_own_move_found(&found, now);
+            // The cancel stays published for as long as contacts might still
+            // look for the move, not only during its 48 hours (ADR 0069).
+            let cancel_values = self.node().own_cancel_values();
+            for (slot, value) in cancel_values {
+                let _ = dir.publish(slot, value).await;
+            }
+            // A move this phone signed: is it cancelled in its words slot?
+            let pending = self.node().pending_words_slot();
+            if let Some(slot) = pending {
+                if let Ok(values) = dir.lookup(slot).await {
+                    let _ = self.node().on_pending_words_found(&[(slot, values)]);
+                }
+            }
         }
         let now = self.now();
         let slots = self.node().moved_slots();
