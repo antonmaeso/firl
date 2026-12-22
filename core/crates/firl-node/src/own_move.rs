@@ -44,11 +44,17 @@ impl Node {
             return Vec::new();
         };
         let me = self.id();
-        cert.body
+        let mut slots: Vec<Slot> = cert
+            .body
             .friends
             .iter()
             .map(|f| directory::vouched_slot(&me, f))
-            .collect()
+            .collect();
+        // A words move from this key goes to its words-move slot (ADR 0069).
+        if let Some(r) = cert.body.recovery {
+            slots.push(directory::words_move_slot(&me, &r));
+        }
+        slots
     }
 
     /// What was found in this phone's own vouched slots. Keeps the newest
