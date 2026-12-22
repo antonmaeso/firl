@@ -11,7 +11,7 @@ the single place where that rule lives (ADR 0019).
 
 ## Responsibilities
 
-- `rsa_exchange`: the RSA-2048 blinded exchange for words recovery (ADR 0069, exchange kind RSA): full-domain hash of the words, salt and the friend's key; blind with a fresh r; check the friend's answer against e; unblind; mask each share. Refuses any key that is not an odd 2048-bit modulus with e = 65537.
+- `rsa_exchange`: the RSA-2048 blinded exchange for words recovery (ADR 0069, exchange kind RSA): full-domain hash of the words, salt and the friend's key; blind with a fresh r; check the friend's answer against e; unblind; mask each share. Refuses any key that is not an odd 2048-bit modulus with e = 65537. `key_challenge(friend, owner, salt)` is the attestation challenge a friend's key is made with (a hash of the label, both identity keys and the salt).
 - Verify ECDSA P-256 signatures over SHA-256, **low S only**.
 - Parse SEC1 public keys (standard prefixes only) into compressed form.
 - Convert hardware signatures (DER from Android, raw from iPhone) into the canonical low-S `r ‖ s`.

@@ -1,9 +1,11 @@
 //! Recovery with words and friends (ADR 0069): the FFI surface the Android
-//! app builds against. **Stubs.** Every command returns
-//! [`FirlError::Failed`] with reason `"not built yet (ADR 0069)"`, and every
-//! query returns "not set up", until the core behind them lands. The shapes
-//! here are the contract; they may gain fields before the first release, but
-//! not change meaning without a note in ADR 0069.
+//! app builds against. Built: the owner's setup (shape, words, enrolment,
+//! finish, status), the friend's key making and answers, and the challenge
+//! (tested in `tests/enrolment.rs`). Still stubs, returning `Failed` with
+//! "not built yet (ADR 0069)": the new phone's recovery calls (ask a friend,
+//! finish) and the dev-only friend count. The shapes here are the contract;
+//! they may gain fields before the first release, but not change meaning
+//! without a note in ADR 0069.
 //!
 //! Who calls what:
 //! - Owner's phone: [`FirlNode::set_words_shape`], [`FirlNode::begin_words_setup`]
@@ -21,8 +23,23 @@
 //! Sans-IO rule: none of the words, salts, blinded points or shares cross
 //! into this layer except as the arguments named above. Nothing here logs.
 
-use crate::{run, FirlError, FirlNode, KeyError};
+use crate::{now, run, FirlError, FirlNode, KeyError};
+use firl_node::words::EnrolStep;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How long enrolment waits for the owner's chip and the friend's answer.
+const ENROL_WAIT: Duration = Duration::from_secs(120);
+/// How often the chip's answer and the friend's answer are checked.
+const CHIP_POLL: Duration = Duration::from_millis(100);
+const ASK_POLL: Duration = Duration::from_millis(500);
+
+fn lock_shape(
+    slot: &std::sync::Mutex<Option<WordsShape>>,
+) -> std::sync::MutexGuard<'_, Option<WordsShape>> {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// The phone's second hardware key, for recovery (ADR 0069). P-256 keys in
 /// the Keystore that need a fresh unlock for every operation (`BiometricPrompt`
@@ -66,6 +83,22 @@ pub enum KeyOp {
     Hmac {
         /// The bytes to authenticate.
         input: Vec<u8>,
+    },
+    /// RSA: `message^d mod n` for a friend's request, 256 bytes big-endian
+    /// (ADR 0069). `message` comes from the owner's blinded ask. Used on a
+    /// friend's phone, under an unlock per use.
+    RsaDecrypt {
+        /// The blinded message, 256 bytes.
+        message: Vec<u8>,
+    },
+    /// Makes this phone's RSA key for an enrolment (ADR 0069), with the
+    /// attestation challenge set when the key is made. The output is the
+    /// modulus (256 bytes, big-endian) followed by the attestation chain.
+    /// Used on a friend's phone; the app starts it with
+    /// [`FirlNode::start_friend_key_makes`].
+    MakeRsa {
+        /// The attestation challenge (32 bytes), from [`FirlNode::words_key_challenge`].
+        challenge: Vec<u8>,
     },
 }
 
@@ -212,6 +245,22 @@ fn is_secret_word(_word: &str) -> bool {
     false
 }
 
+impl FirlNode {
+    /// Starts the chip operations the node is waiting for: the owner's HMAC
+    /// (sealing or opening the recovery), with the friend key's prompt.
+    fn start_owner_ops(&self) -> Result<(), FirlError> {
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        for (id, input) in self.phone.node().words_key_waits() {
+            key.start_op(id, KeyOp::Hmac { input });
+        }
+        Ok(())
+    }
+}
+
 #[uniffi::export]
 impl FirlNode {
     /// Gives this phone its friend key (the second port, ADR 0069). Call it
@@ -225,24 +274,80 @@ impl FirlNode {
 
     /// The app's answer to a [`FriendKey::start_op`]. Local command; the
     /// core matches `request_id` to the waiting operation. An answer for an
-    /// unknown or timed-out request is ignored.
-    ///
-    /// Stub: does nothing.
+    /// unknown or timed-out request is ignored. A failed operation keeps its
+    /// wait (the app may ask again), except a failed key making, which is
+    /// dropped (the owner asks again later).
     pub fn finish_key_op(&self, result: KeyOpResult) {
         let mut node = self.phone.node();
-        // An answer for a friend's request (ECDH), or for the owner's chip
-        // (HMAC). A failed operation keeps its wait: the app may ask again.
-        let Some(output) = result.error.is_none().then_some(result.output) else {
+        let id = result.request_id;
+        if result.error.is_some() {
+            node.words_key_make_failed(&id);
             return;
-        };
-        if node.words_agree_point(&result.request_id).is_some() {
+        }
+        let output = result.output;
+        if node.words_rsa_request(&id).is_some() {
+            // A friend's RSA answer: y, 256 bytes.
+            if let Ok(y) = <[u8; 256]>::try_from(output.as_slice()) {
+                let _ = node.words_rsa_done(&id, y);
+            }
+        } else if node.words_key_makes().iter().any(|(m, _)| *m == id) {
+            // A made key: the modulus, then the attestation.
+            if output.len() > 256 {
+                let (n, attestation) = output.split_at(256);
+                let _ = node.words_key_made(&id, n.to_vec(), attestation.to_vec());
+            } else {
+                node.words_key_make_failed(&id);
+            }
+        } else if node.words_agree_point(&id).is_some() {
             if let Ok(x) = <[u8; 32]>::try_from(output.as_slice()) {
-                let _ = node.words_agree_done(&result.request_id, x);
+                let _ = node.words_agree_done(&id, x);
             }
         } else {
-            let _ = node.words_key_done(&result.request_id, &output);
+            let _ = node.words_key_done(&id, &output);
         }
     }
+
+    /// Friend side: starts the key making for each enrolment this phone was
+    /// asked for (ADR 0069). The app shows its unlock prompt, then reports the
+    /// result with [`FirlNode::finish_key_op`]. Call it when a share request or
+    /// an enrolment is waiting. Local command; returns at once.
+    ///
+    /// Errors: `Failed` (no friend key attached).
+    pub fn start_friend_key_makes(&self) -> Result<(), FirlError> {
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        let makes = self.phone.node().words_key_makes();
+        for (id, challenge) in makes {
+            key.start_op(
+                id,
+                KeyOp::MakeRsa {
+                    challenge: challenge.to_vec(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// The attestation challenge a friend's key for this owner and this setup's
+    /// salt is made with (ADR 0069), for the app's key making and its tests.
+    /// A query: no I/O.
+    ///
+    /// Errors: `NotFound` (not a contact), `Failed` (the salt isn't 16 bytes).
+    pub fn words_key_challenge(
+        &self,
+        owner_id: String,
+        salt: Vec<u8>,
+    ) -> Result<Vec<u8>, FirlError> {
+        let owner = self.contact(&owner_id)?;
+        let salt: [u8; 16] = salt.try_into().map_err(|_| FirlError::Failed {
+            reason: "the salt is 16 bytes".into(),
+        })?;
+        Ok(self.phone.node().words_key_challenge(owner, &salt).to_vec())
+    }
+
 
     /// Chooses how many friends hold a share and how many words the account
     /// uses (Settings). Only before a setup begins; a setup in progress keeps
@@ -252,10 +357,29 @@ impl FirlNode {
     /// 5 and words 3 to 10 in release; dev builds also 1 and 2 friends),
     /// `Failed` (a setup is in progress).
     ///
-    /// Stub: validates the range, then returns `Failed` (not built yet).
     pub fn set_words_shape(&self, shape: WordsShape) -> Result<(), FirlError> {
-        let _ = shape;
-        Err(not_built_yet())
+        if !(3..=5).contains(&shape.friends_chosen) {
+            return Err(FirlError::NotAllowed {
+                reason: "friends must be 3 to 5".into(),
+            });
+        }
+        if !(3..=10).contains(&shape.word_count) {
+            return Err(FirlError::NotAllowed {
+                reason: "words must be 3 to 10".into(),
+            });
+        }
+        if self
+            .phone
+            .node()
+            .words_progress()
+            .is_some_and(|p| !p.finished)
+        {
+            return Err(FirlError::Failed {
+                reason: "a setup is in progress".into(),
+            });
+        }
+        *lock_shape(&self.words_shape) = Some(shape);
+        Ok(())
     }
 
     /// Makes the secret words for a new setup and returns them once (ADR 0069
@@ -266,24 +390,57 @@ impl FirlNode {
     /// Local command. Errors: `RecoveryFailed` (the setup can't be begun now,
     /// e.g. a recovery is under way), `Failed`.
     ///
-    /// Stub: returns `Failed`.
     pub fn begin_words_setup(&self) -> Result<Vec<String>, FirlError> {
-        Err(not_built_yet())
+        if lock_key(&self.friend_key).is_none() {
+            return Err(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            });
+        }
+        let shape = self.words_shape_or_default();
+        let words = self.phone.node().words_begin_setup(
+            shape.friends_chosen as u8,
+            shape.word_count as u8,
+            now(),
+        )?;
+        // The secret is sealed under the owner's chip key once it answers.
+        self.start_owner_ops()?;
+        Ok(words)
+    }
+
+    /// The shape in force, or the default (5 friends, 6 words) before one is
+    /// chosen.
+    fn words_shape_or_default(&self) -> WordsShape {
+        lock_shape(&self.words_shape).unwrap_or(WordsShape {
+            friends_chosen: 5,
+            word_count: 6,
+        })
     }
 
     /// The state of words-and-friends recovery on this phone. Query, in memory.
     ///
-    /// Stub: always `NotSetUp` with the default shape (5 friends, 6 words).
     pub fn words_status(&self) -> WordsStatus {
-        WordsStatus {
-            state: WordsState::NotSetUp,
-            shape: WordsShape {
-                friends_chosen: 5,
-                word_count: 6,
+        match self.phone.node().words_progress() {
+            None => WordsStatus {
+                state: WordsState::NotSetUp,
+                shape: self.words_shape_or_default(),
+                friends_enrolled: 0,
+                friends_needed: 3,
+                enrolment_ends_at: None,
             },
-            friends_enrolled: 0,
-            friends_needed: 3,
-            enrolment_ends_at: None,
+            Some(p) => WordsStatus {
+                state: if p.finished {
+                    WordsState::Ready
+                } else {
+                    WordsState::Enrolling
+                },
+                shape: WordsShape {
+                    friends_chosen: u32::from(p.chosen),
+                    word_count: u32::from(p.words),
+                },
+                friends_enrolled: p.enrolled as u32,
+                friends_needed: u32::from(p.needed),
+                enrolment_ends_at: None,
+            },
         }
     }
 
@@ -299,14 +456,44 @@ impl FirlNode {
     /// (the words don't match this setup, or enrolment is closed), `Failed`
     /// (the friend's key answered badly or was declined).
     ///
-    /// Stub: returns `Failed`.
     pub async fn enrol_friend(
         &self,
         contact_id: String,
         words: Vec<String>,
     ) -> Result<(), FirlError> {
-        let _ = (contact_id, words);
-        Err(not_built_yet())
+        let friend = self.contact(&contact_id)?;
+        if lock_key(&self.friend_key).is_none() {
+            return Err(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            });
+        }
+        let phone = self.phone.clone();
+        let op = phone.node().words_enrol_rsa(friend, &words)?;
+        // The owner's chip seals the words for this friend first.
+        self.start_owner_ops()?;
+        run(async move {
+            let end = std::time::Instant::now() + ENROL_WAIT;
+            while phone.node().words_key_waits().iter().any(|(id, _)| *id == op) {
+                if std::time::Instant::now() >= end {
+                    return Err(FirlError::RecoveryFailed {
+                        reason: "the owner's key didn't answer".into(),
+                    });
+                }
+                tokio::time::sleep(CHIP_POLL).await;
+            }
+            loop {
+                if phone.words_enrol_step().await? == EnrolStep::Stored {
+                    return Ok(());
+                }
+                if std::time::Instant::now() >= end {
+                    return Err(FirlError::RecoveryFailed {
+                        reason: "the friend's phone is making its key, or hasn't answered: ask again in the same meeting".into(),
+                    });
+                }
+                tokio::time::sleep(ASK_POLL).await;
+            }
+        })
+        .await
     }
 
     /// Ends enrolment: erases the secret and the polynomial from this phone,
@@ -317,9 +504,9 @@ impl FirlNode {
     /// Network command. Errors: `RecoveryFailed` (fewer than the needed number
     /// enrolled), `Failed`.
     ///
-    /// Stub: returns `Failed`.
     pub async fn finish_enrolment(&self) -> Result<(), FirlError> {
-        Err(not_built_yet())
+        self.phone.node().words_end_enrolment()?;
+        Ok(())
     }
 
     /// Opens this phone's help screen for the owner the person picked, for
@@ -365,19 +552,23 @@ impl FirlNode {
     /// Errors: `NotFound` (no such request, or it expired), `Failed` (no
     /// friend key attached, or the key is gone; the app shows which).
     ///
-    /// Stub: returns `Failed`.
     pub fn answer_share_request(&self, id: String) -> Result<(), FirlError> {
-        let point = self
-            .phone
-            .node()
-            .words_agree_point(&id)
-            .ok_or(FirlError::NotFound)?;
+        let op = {
+            let node = self.phone.node();
+            if let Some(point) = node.words_agree_point(&id) {
+                KeyOp::Agree { point }
+            } else if let Some((message, _n)) = node.words_rsa_request(&id) {
+                KeyOp::RsaDecrypt { message }
+            } else {
+                return Err(FirlError::NotFound);
+            }
+        };
         let key = lock_key(&self.friend_key)
             .clone()
             .ok_or(FirlError::Failed {
                 reason: "no friend key attached".into(),
             })?;
-        key.start_op(id, KeyOp::Agree { point });
+        key.start_op(id, op);
         Ok(())
     }
 
@@ -529,22 +720,6 @@ impl FirlNode {
     /// answers. Local command.
     pub fn cancel_words_recovery(&self) {
         self.phone.node().words_recovery_cancel();
-    }
-}
-
-impl FirlNode {
-    /// Starts the chip operations the node is waiting for: the owner's HMAC
-    /// (sealing or opening the recovery), with the friend key's prompt.
-    fn start_owner_ops(&self) -> Result<(), FirlError> {
-        let key = lock_key(&self.friend_key)
-            .clone()
-            .ok_or(FirlError::Failed {
-                reason: "no friend key attached".into(),
-            })?;
-        for (id, input) in self.phone.node().words_key_waits() {
-            key.start_op(id, KeyOp::Hmac { input });
-        }
-        Ok(())
     }
 }
 

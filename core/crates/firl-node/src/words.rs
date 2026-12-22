@@ -30,6 +30,9 @@ use std::collections::BTreeMap;
 pub(crate) struct EnrolledFriend {
     /// The friend's identity key.
     pub id: PublicKey,
+    /// The exchange this friend's share was made with (per friend, ADR 0069).
+    #[serde(default = "default_exchange")]
+    pub kind: ExchangeKind,
     /// The friend's Shamir index (1 to 5).
     pub index: u8,
 }
@@ -77,14 +80,23 @@ impl OwnerSetup {
 
     /// Records an enrolled friend. Refused if the friend is already in, the
     /// index isn't the next one, or the setup is closed.
-    pub fn record(&mut self, friend: PublicKey, index: u8) -> Result<(), WordsRefusal> {
+    pub fn record(
+        &mut self,
+        friend: PublicKey,
+        index: u8,
+        kind: ExchangeKind,
+    ) -> Result<(), WordsRefusal> {
         if self.next_index() != Some(index) {
             return Err(WordsRefusal::Closed);
         }
         if self.enrolled.iter().any(|f| f.id == friend) {
             return Err(WordsRefusal::AlreadyEnrolled);
         }
-        self.enrolled.push(EnrolledFriend { id: friend, index });
+        self.enrolled.push(EnrolledFriend {
+            id: friend,
+            kind,
+            index,
+        });
         Ok(())
     }
 
@@ -133,6 +145,8 @@ pub(crate) enum KeyWait {
     Enrol {
         /// The friend being added.
         friend: PublicKey,
+        /// The exchange for this friend (ADR 0069).
+        kind: ExchangeKind,
         /// Their index.
         index: u8,
         /// The canonical words.
@@ -150,14 +164,118 @@ pub(crate) struct EnrolRun {
     pub index: u8,
     /// The canonical words (kept only while the enrolment runs).
     pub words: Vec<u8>,
-    /// The blinding and the point sent.
-    pub blinding: firl_crypto::words_protocol::Blinding,
+    /// The exchange (from the setup).
+    pub kind: ExchangeKind,
+    /// ECDH: the blinding and the point sent.
+    pub blinding: Option<firl_crypto::words_protocol::Blinding>,
+    /// RSA: the friend's key and this ask's blinding, once the key came.
+    pub rsa: Option<RsaEnrolRun>,
     /// The friend's share, computed from the opened secret (32 bytes).
     pub share: [u8; 32],
     /// The friend's answer came and the copy was sent.
     pub answered: bool,
     /// The public salt of the setup.
     pub salt: [u8; 16],
+}
+
+/// The RSA side of an enrolment round: the friend's key, the blinding, and
+/// the message `m` sent (ADR 0069).
+pub(crate) struct RsaEnrolRun {
+    /// The friend's public key for this owner, checked by `rsa_exchange`.
+    pub key: firl_crypto::rsa_exchange::FriendKey,
+    /// The blinding `r` for this ask (fresh per ask).
+    pub blinding: firl_crypto::rsa_exchange::Blinding,
+    /// `m = h * r^e mod n`, the message sent.
+    pub m: [u8; 256],
+}
+
+/// The exchange of a friend when none is stored (before RSA existed).
+fn default_exchange() -> ExchangeKind {
+    ExchangeKind::Ecdh
+}
+
+/// Whether this build accepts `kind` (ADR 0069). A release build on Android
+/// accepts RSA only, so a friend can't force the other kind; dev builds accept
+/// both.
+pub(crate) fn kind_allowed(kind: ExchangeKind) -> bool {
+    cfg!(feature = "dev") || kind == ExchangeKind::Rsa
+}
+
+/// Why a friend's RSA key was refused for lack of attestation.
+const NOT_ATTESTED: &str = "the friend's key isn't attested";
+
+impl crate::node::Node {
+    /// Owner side: the friend's RSA key must be attested before anything is
+    /// blinded with it (ADR 0069). Dev builds skip the check, as for identity
+    /// keys; every other build runs [`attest_friend_key`].
+    pub(crate) fn check_friend_attestation(
+        &self,
+        owner: PublicKey,
+        friend: PublicKey,
+        salt: &[u8],
+        n: &[u8],
+        attestation: &[u8],
+        now: u64,
+    ) -> Result<(), NodeError> {
+        if cfg!(feature = "dev") {
+            return Ok(());
+        }
+        #[cfg(feature = "host")]
+        let policy = self.words_rt.attest.as_ref();
+        #[cfg(not(feature = "host"))]
+        let policy: Option<&()> = None;
+        attest_friend_key(policy, owner, friend, salt, n, attestation, now)
+    }
+
+    /// Sets the policy that checks friends' RSA keys (the app's own, ADR 0069).
+    #[cfg(feature = "host")]
+    pub fn words_set_attestation(&mut self, policy: firl_attest::Policy) {
+        self.words_rt.attest = Some(policy);
+    }
+}
+
+/// Checks that `attestation` proves the RSA key `n` is a decryption key in
+/// the friend's hardware, made for this friend, this owner and this salt (ADR
+/// 0069). Without a policy, or without the `host` feature, every key is
+/// refused. Nothing is blinded with `n` until this passes.
+#[cfg(feature = "host")]
+pub(crate) fn attest_friend_key(
+    policy: Option<&firl_attest::Policy>,
+    owner: PublicKey,
+    friend: PublicKey,
+    salt: &[u8],
+    n: &[u8],
+    attestation: &[u8],
+    now: u64,
+) -> Result<(), NodeError> {
+    let policy = policy.ok_or(NodeError::Recovery(NOT_ATTESTED))?;
+    let challenge =
+        firl_crypto::rsa_exchange::key_challenge(friend.as_bytes(), owner.as_bytes(), salt);
+    firl_attest::verify_rsa_decrypt(
+        policy,
+        n,
+        u64::from(firl_crypto::rsa_exchange::RSA_E),
+        &challenge,
+        attestation,
+        now,
+    )
+    .map(|_| ())
+    .map_err(|_| NodeError::Recovery(NOT_ATTESTED))
+}
+
+/// Without the `host` feature there is no attestation check: every key is
+/// refused.
+#[cfg(not(feature = "host"))]
+pub(crate) fn attest_friend_key(
+    _policy: Option<&()>,
+    _owner: PublicKey,
+    _friend: PublicKey,
+    _salt: &[u8],
+    _n: &[u8],
+    _attestation: &[u8],
+    _now: u64,
+) -> Result<(), NodeError> {
+    Err(NodeError::Recovery(NOT_ATTESTED))
 }
 
 /// A friend's request waiting for this phone's unlock.
@@ -169,8 +287,10 @@ pub(crate) struct FriendOp {
     pub owner: PublicKey,
     /// Setting up or recovering.
     pub purpose: firl_protocol::records::WordsPurpose,
-    /// `r * P`, compressed.
+    /// The blinded point, as asked (`r * P`, or `m` for RSA).
     pub point: Vec<u8>,
+    /// The exchange asked for.
+    pub kind: ExchangeKind,
     /// When the request arrived.
     pub since: u64,
 }
@@ -178,6 +298,11 @@ pub(crate) struct FriendOp {
 /// In memory only (not saved): what is in progress, and answers to repeat.
 #[derive(Default)]
 pub(crate) struct WordsRuntime {
+    /// How friends' RSA keys are checked (ADR 0069): the app's own policy,
+    /// set when the node opens. Without one, a release build refuses every
+    /// friend's key.
+    #[cfg(feature = "host")]
+    pub attest: Option<firl_attest::Policy>,
     /// Chip operations waiting for the app, by operation id.
     pub waits: BTreeMap<String, KeyWait>,
     /// The enrolment under way, if any.
@@ -186,6 +311,10 @@ pub(crate) struct WordsRuntime {
     pub friend_ops: BTreeMap<String, FriendOp>,
     /// Answers already given, by (asker, point), repeated on the next ask.
     pub answers: BTreeMap<(PublicKey, Vec<u8>), Packet>,
+    /// The exchange each friend's share uses, from its hold answer (per friend).
+    pub hold_kind: BTreeMap<PublicKey, ExchangeKind>,
+    /// Friend side: keys the app must make for enrolments (ADR 0069), by id.
+    pub makes: BTreeMap<String, MakeRequest>,
     /// Until when the friend's help screen is open (a recovery is only
     /// answered then). Unix seconds; 0 when closed.
     pub help_until: u64,
@@ -218,6 +347,9 @@ pub struct HoldFacts {
 /// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
 /// only for now: sealing its progress under the chip is not built yet.
 pub(crate) struct RecoverRun {
+    /// RSA: per friend, the key, the blinding and the message of the ask
+    /// pending (not kept across a restart: the key is asked again).
+    pub rsa: BTreeMap<PublicKey, RsaRecoverAsk>,
     /// The canonical words typed in (kept only while the recovery runs).
     pub words: Vec<u8>,
     /// The facts the friends agreed on, from the first passing hold answer.
@@ -226,6 +358,17 @@ pub(crate) struct RecoverRun {
     pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
     /// The shares found so far, by friend: (Shamir index, share bytes).
     pub found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+}
+
+/// One RSA ask of a recovery, pending: the friend's key, the blinding and the
+/// message sent (ADR 0069).
+pub(crate) struct RsaRecoverAsk {
+    /// The friend's public key for the owner, checked before use.
+    pub key: firl_crypto::rsa_exchange::FriendKey,
+    /// The blinding for this ask.
+    pub blinding: firl_crypto::rsa_exchange::Blinding,
+    /// `m = h * r^e mod n`, the message sent.
+    pub m: [u8; 256],
 }
 
 /// A recovery's progress, sealed under the chip key (ADR 0069): it survives
@@ -286,6 +429,37 @@ pub(crate) struct WordsState {
     pub holds: BTreeMap<PublicKey, WordsShareCopy>,
     /// The new phone's recovery under way, sealed (none if not saved).
     pub recover: Option<RecoverSealed>,
+    /// Friend side (RSA, ADR 0069): the RSA public key this phone made for
+    /// each owner, with its attestation. Public; no secret is kept here.
+    #[serde(default)]
+    pub friend_keys: BTreeMap<PublicKey, FriendRsaKey>,
+    /// Friend side: the key an owner's previous setup used, kept until the new
+    /// setup's share is stored here (the coordinator's rule, ADR 0069).
+    #[serde(default)]
+    pub retired_keys: BTreeMap<PublicKey, FriendRsaKey>,
+}
+
+/// A friend's RSA public key for one owner, with the attestation chain made
+/// with it (ADR 0069, WordsKey).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FriendRsaKey {
+    /// The modulus, 256 big-endian bytes.
+    pub n: Vec<u8>,
+    /// The attestation chain made with the key.
+    pub attestation: Vec<u8>,
+    /// The setup's salt the key was made for (empty if it wasn't made for one).
+    #[serde(default)]
+    pub salt: Vec<u8>,
+}
+
+/// A key the app must make for an enrolment (ADR 0069): the challenge it is
+/// made with, and who asked. In memory only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MakeRequest {
+    /// The owner whose setup it is for.
+    pub owner: PublicKey,
+    /// The setup's salt.
+    pub salt: Vec<u8>,
 }
 
 impl WordsState {
@@ -298,6 +472,87 @@ impl WordsState {
     /// The share held for `owner`, if any.
     pub fn held_for(&self, owner: &PublicKey) -> Option<&WordsShareCopy> {
         self.holds.get(owner)
+    }
+}
+
+impl crate::node::Node {
+    /// Friend side: stores the RSA key this phone made for `owner`, after
+    /// checking the modulus (2048 bits, odd, e = 65537). Replaces an older key
+    /// for the same owner. Refused keys are not stored.
+    pub fn words_store_friend_key(
+        &mut self,
+        owner: PublicKey,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+    ) -> Result<(), NodeError> {
+        firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        self.words.friend_keys.insert(
+            owner,
+            FriendRsaKey {
+                n,
+                attestation,
+                salt: Vec::new(),
+            },
+        );
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Friend side: the answer to a [`Packet::WordsKeyAsk`]. Enrolment is
+    /// only for a contact who is the owner; recovery only while the help
+    /// screen is open for a share this phone holds, as for a blinded ask.
+    /// Recovery asks are only answered in a meeting (handle() refuses them).
+    pub fn words_on_key_ask(
+        &mut self,
+        from: PublicKey,
+        purpose: WordsPurpose,
+        owner: PublicKey,
+        salt: &[u8],
+        now: u64,
+    ) -> Packet {
+        if purpose == WordsPurpose::Enrol {
+            // Enrolment: only the owner, who is a contact, and a 16-byte salt.
+            // The key must be made for this setup's salt: a stored key for
+            // another setup is not answered; the app makes a new one first.
+            if owner != from || !self.contacts.contains_key(&from) || salt.len() != 16 {
+                return Packet::Refused;
+            }
+            if let Some(key) = self.words.friend_keys.get(&owner) {
+                if key.salt == salt {
+                    return Packet::WordsKey {
+                        n: key.n.clone(),
+                        attestation: key.attestation.clone(),
+                    };
+                }
+            }
+            let id = hex_id(&key_challenge_for(self.id(), owner, salt));
+            self.words_rt.makes.insert(
+                id,
+                MakeRequest {
+                    owner,
+                    salt: salt.to_vec(),
+                },
+            );
+            return Packet::WordsPending;
+        }
+        let allowed = match purpose {
+            WordsPurpose::Enrol => false,
+            WordsPurpose::Recover => {
+                self.words_rt.help_until >= now
+                    && self.words_rt.help_owner == Some(owner)
+                    && self.words.held_for(&owner).is_some()
+            }
+        };
+        match self.words.friend_keys.get(&owner) {
+            Some(key) if allowed => Packet::WordsKey {
+                n: key.n.clone(),
+                attestation: key.attestation.clone(),
+            },
+            _ => Packet::Refused,
+        }
     }
 }
 
@@ -454,6 +709,87 @@ impl Node {
             .collect()
     }
 
+    /// The attestation challenge this phone's friend key for `owner` and `salt`
+    /// is made with (ADR 0069). A query: no I/O.
+    pub fn words_key_challenge(&self, owner: PublicKey, salt: &[u8]) -> [u8; 32] {
+        key_challenge_for(self.id(), owner, salt)
+    }
+
+    /// Friend side: the keys the app must make now, for enrolments asked of
+    /// this phone (ADR 0069). Each comes with the challenge to make it with.
+    pub fn words_key_makes(&self) -> Vec<(String, [u8; 32])> {
+        self.words_rt
+            .makes
+            .iter()
+            .map(|(id, m)| {
+                let challenge = key_challenge_for(self.id(), m.owner, &m.salt);
+                (id.clone(), challenge)
+            })
+            .collect()
+    }
+
+    /// Friend side: the app made the key for request `id`, with its attestation.
+    /// The new key replaces the old one; the old one is kept until the new
+    /// setup's share is stored here. A refused key is not stored.
+    pub fn words_key_made(
+        &mut self,
+        id: &str,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+    ) -> Result<(), NodeError> {
+        let Some(make) = self.words_rt.makes.get(id).cloned() else {
+            return Err(NodeError::Recovery("no key is being made for that"));
+        };
+        firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        self.words_rt.makes.remove(id);
+        if let Some(old) = self.words.friend_keys.remove(&make.owner) {
+            self.words.retired_keys.insert(make.owner, old);
+        }
+        self.words.friend_keys.insert(
+            make.owner,
+            FriendRsaKey {
+                n,
+                attestation,
+                salt: make.salt,
+            },
+        );
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Owner side: ends enrolment early, with at least K friends enrolled
+    /// (ADR 0069 step 5). Erases the sealed secret from this phone. Friends
+    /// are also added until `friends_chosen`, when it ends by itself.
+    pub fn words_end_enrolment(&mut self) -> Result<(), NodeError> {
+        let setup = self
+            .words
+            .setup
+            .as_mut()
+            .ok_or(NodeError::Recovery("no setup"))?;
+        if setup.finished {
+            return Ok(());
+        }
+        if !setup.recoverable() {
+            return Err(NodeError::Recovery(
+                "recovery needs this many friends enrolled first",
+            ));
+        }
+        setup.finish();
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Friend side: the app couldn't make the key for request `id` (declined,
+    /// or the key failed). The owner asks again later.
+    pub fn words_key_make_failed(&mut self, id: &str) {
+        self.words_rt.makes.remove(id);
+    }
+
     /// The chip's HMAC for a waiting operation: seals the new setup, or opens
     /// the sealed secret for an enrolment and starts the blinded exchange.
     pub fn words_key_done(&mut self, id: &str, hmac: &[u8]) -> Result<(), NodeError> {
@@ -503,6 +839,7 @@ impl Node {
                 self.words_rt.recover = Some(RecoverRun {
                     words: saved.words,
                     agreed: saved.agreed,
+                    rsa: BTreeMap::new(),
                     blindings: BTreeMap::new(),
                     found: saved.found,
                 });
@@ -522,6 +859,7 @@ impl Node {
             }
             KeyWait::Enrol {
                 friend,
+                kind,
                 index,
                 words: word_bytes,
                 ..
@@ -538,17 +876,23 @@ impl Node {
                 let salt = setup.salt;
                 let (_, share) = set.share(index);
                 let share = firl_crypto::words::share_bytes(&share);
-                let blinding = loop {
-                    let r: [u8; 32] = random_bytes();
-                    if let Some(b) = owner_blind(&word_bytes, &salt, &r) {
-                        break b;
-                    }
+                let blinding = match kind {
+                    ExchangeKind::Ecdh => Some(loop {
+                        let r: [u8; 32] = random_bytes();
+                        if let Some(b) = owner_blind(&word_bytes, &salt, &r) {
+                            break b;
+                        }
+                    }),
+                    // RSA waits for the friend's key first (WordsKeyAsk).
+                    ExchangeKind::Rsa => None,
                 };
                 self.words_rt.enrol = Some(EnrolRun {
                     friend,
                     index,
                     words: word_bytes,
+                    kind,
                     blinding,
+                    rsa: None,
                     share,
                     answered: false,
                     salt,
@@ -558,6 +902,15 @@ impl Node {
         }
     }
 
+    /// Enrols a friend with the RSA exchange (the Android exchange, ADR 0069).
+    pub fn words_enrol_rsa(
+        &mut self,
+        friend: PublicKey,
+        words_list: &[String],
+    ) -> Result<String, NodeError> {
+        self.words_enrol(friend, words_list, ExchangeKind::Rsa)
+    }
+
     /// Starts enrolling `friend` with the words typed in (ADR 0069 step 3).
     /// Returns the chip operation id to run; the blinded exchange starts once
     /// [`Node::words_key_done`] has the HMAC. One enrolment runs at a time.
@@ -565,7 +918,11 @@ impl Node {
         &mut self,
         friend: PublicKey,
         words_list: &[String],
+        kind: ExchangeKind,
     ) -> Result<String, NodeError> {
+        if !kind_allowed(kind) {
+            return Err(NodeError::Recovery("this build doesn't use that exchange"));
+        }
         if !self.contacts.contains_key(&friend) {
             return Err(NodeError::NotAContact);
         }
@@ -602,6 +959,7 @@ impl Node {
             id.clone(),
             KeyWait::Enrol {
                 friend,
+                kind,
                 index,
                 words: word_bytes.to_vec(),
                 hmac_input,
@@ -634,6 +992,46 @@ impl Node {
     }
 
     /// The asks to send now: the enrolment's blinded point to its friend.
+    /// The friend's RSA key for an RSA enrolment: checked (modulus and
+    /// attestation) before anything is blinded with it. Refusals leave the
+    /// enrolment as it was.
+    pub fn words_on_key(
+        &mut self,
+        from: PublicKey,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+        now: u64,
+    ) -> Result<(), NodeError> {
+        let salt = {
+            let Some(run) = self.words_rt.enrol.as_ref() else {
+                return Err(NodeError::Recovery("no enrolment under way"));
+            };
+            if run.friend != from
+                || run.answered
+                || run.kind != ExchangeKind::Rsa
+                || run.rsa.is_some()
+            {
+                return Err(NodeError::Recovery("the key isn't expected"));
+            }
+            run.salt
+        };
+        let key = firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        let owner = self.id();
+        self.check_friend_attestation(owner, from, &salt, &n, &attestation, now)?;
+        let random: [u8; 64] = random_bytes();
+        let blinding = firl_crypto::rsa_exchange::blinding(&random, &key)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        let Some(run) = self.words_rt.enrol.as_mut() else {
+            return Err(NodeError::Recovery("no enrolment under way"));
+        };
+        let m = firl_crypto::rsa_exchange::blind(&run.words, &run.salt, &key, &blinding)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        run.rsa = Some(RsaEnrolRun { key, blinding, m });
+        Ok(())
+    }
+
+    /// The enrolment's next request: the key (RSA) or the blinded ask.
     pub fn words_asks(&self) -> Vec<(PublicKey, Packet)> {
         let Some(run) = &self.words_rt.enrol else {
             return Vec::new();
@@ -641,15 +1039,27 @@ impl Node {
         if run.answered {
             return Vec::new();
         }
-        vec![(
-            run.friend,
-            Packet::WordsAsk {
+        let packet = match (run.kind, &run.blinding, &run.rsa) {
+            (ExchangeKind::Ecdh, Some(blinding), _) => Packet::WordsAsk {
                 purpose: WordsPurpose::Enrol,
                 owner: self.id(),
                 kind: ExchangeKind::Ecdh,
-                point: run.blinding.point.to_vec(),
+                point: blinding.point.to_vec(),
             },
-        )]
+            (ExchangeKind::Rsa, _, None) => Packet::WordsKeyAsk {
+                purpose: WordsPurpose::Enrol,
+                owner: self.id(),
+                salt: run.salt.to_vec(),
+            },
+            (ExchangeKind::Rsa, _, Some(rsa)) => Packet::WordsAsk {
+                purpose: WordsPurpose::Enrol,
+                owner: self.id(),
+                kind: ExchangeKind::Rsa,
+                point: rsa.m.to_vec(),
+            },
+            _ => return Vec::new(),
+        };
+        vec![(run.friend, packet)]
     }
 
     /// A friend's answer to the enrolment ask. `Pending` means ask again
@@ -675,18 +1085,52 @@ impl Node {
         }
         match answer {
             Packet::WordsPending => Ok(None),
+            Packet::WordsAnswer {
+                kind: ExchangeKind::Rsa,
+                answer,
+                ..
+            } => {
+                let y: [u8; 256] = answer
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                let rsa = run
+                    .rsa
+                    .as_ref()
+                    .ok_or(NodeError::Recovery("no key for this friend"))?;
+                let x = firl_crypto::rsa_exchange::unblind(&rsa.key, &rsa.m, &y, &rsa.blinding)
+                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                let mask = firl_crypto::rsa_exchange::mask_rsa(&run.words, &x, run.index);
+                let masked = words::xor32(&mask, &run.share);
+                run.answered = true;
+                Ok(Some((
+                    from,
+                    Packet::WordsStore(WordsShareCopy {
+                        salt: run.salt,
+                        index: run.index,
+                        masked,
+                        needed,
+                        kind: ExchangeKind::Rsa,
+                        recovery_key,
+                        cert,
+                    }),
+                )))
+            }
             Packet::WordsAnswer { kind, answer, .. } => {
                 let x = ecdh_answer(kind, &answer)?;
+                let blinding = run
+                    .blinding
+                    .as_ref()
+                    .ok_or(NodeError::Recovery("no blinding for this friend"))?;
                 let share = firl_crypto::words::share_from_bytes(&run.share)
                     .ok_or(NodeError::Recovery("the share is damaged"))?;
-                let masked =
-                    match owner_finish_enrol(&run.words, &run.blinding, &x, run.index, &share) {
-                        Ok(m) => m,
-                        Err(_) => {
-                            self.words_rt.enrol = None;
-                            return Err(NodeError::Recovery(REFUSED_POINT));
-                        }
-                    };
+                let masked = match owner_finish_enrol(&run.words, blinding, &x, run.index, &share) {
+                    Ok(m) => m,
+                    Err(_) => {
+                        self.words_rt.enrol = None;
+                        return Err(NodeError::Recovery(REFUSED_POINT));
+                    }
+                };
                 run.answered = true;
                 Ok(Some((
                     from,
@@ -721,7 +1165,7 @@ impl Node {
             .as_mut()
             .ok_or(NodeError::Recovery("no setup"))?;
         setup
-            .record(from, run.index)
+            .record(from, run.index, run.kind)
             .map_err(|_| NodeError::Recovery("could not record the friend"))?;
         if setup.next_index().is_none() {
             setup.finish();
@@ -742,8 +1186,17 @@ impl Node {
         point: Vec<u8>,
         now: u64,
     ) -> Result<Packet, NodeError> {
-        // Only the ECDH exchange is answered so far; RSA asks are refused.
-        if kind != ExchangeKind::Ecdh || check_point(&point).is_err() {
+        // A point is checked for its exchange: ECDH a curve point; RSA a
+        // message below this friend's modulus, which the friend holds for
+        // this owner (ADR 0069).
+        let point_ok = match kind {
+            ExchangeKind::Ecdh => check_point(&point).is_ok(),
+            ExchangeKind::Rsa => self.words.friend_keys.get(&owner).is_some_and(|k| {
+                firl_crypto::rsa_exchange::friend_key(&k.n, firl_crypto::rsa_exchange::RSA_E)
+                    .is_ok_and(|key| firl_crypto::rsa_exchange::check_message(&key, &point).is_ok())
+            }),
+        };
+        if !point_ok {
             return Ok(Packet::Refused);
         }
         match purpose {
@@ -785,6 +1238,7 @@ impl Node {
                 owner,
                 purpose,
                 point,
+                kind,
                 since: now,
             },
         );
@@ -802,7 +1256,46 @@ impl Node {
 
     /// The point to run the ECDH on, for a waiting request.
     pub fn words_agree_point(&self, id: &str) -> Option<Vec<u8>> {
-        self.words_rt.friend_ops.get(id).map(|op| op.point.clone())
+        self.words_rt
+            .friend_ops
+            .get(id)
+            .filter(|op| op.kind == ExchangeKind::Ecdh)
+            .map(|op| op.point.clone())
+    }
+
+    /// For a waiting RSA request: the message `m` and this friend's modulus
+    /// for the owner, which the chip decrypts with.
+    pub fn words_rsa_request(&self, id: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+        let op = self.words_rt.friend_ops.get(id)?;
+        if op.kind != ExchangeKind::Rsa {
+            return None;
+        }
+        let key = self.words.friend_keys.get(&op.owner)?;
+        Some((op.point.clone(), key.n.clone()))
+    }
+
+    /// The RSA chip's answer `y = m^d mod n` for a waiting RSA request. The
+    /// reply is kept for the asker's next ask, as for ECDH.
+    pub fn words_rsa_done(&mut self, id: &str, y: [u8; 256]) -> Result<(), NodeError> {
+        let Some(op) = self.words_rt.friend_ops.remove(id) else {
+            return Err(NodeError::Recovery("no such request"));
+        };
+        if op.kind != ExchangeKind::Rsa {
+            return Err(NodeError::Recovery("the request isn't an RSA one"));
+        }
+        let stored = match op.purpose {
+            WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
+            WordsPurpose::Enrol => None,
+        };
+        self.words_rt.answers.insert(
+            (op.from, op.point),
+            Packet::WordsAnswer {
+                kind: ExchangeKind::Rsa,
+                answer: y.to_vec(),
+                stored,
+            },
+        );
+        Ok(())
     }
 
     /// The chip's answer `x(k * point)` for a request: the reply is kept, so
@@ -811,6 +1304,9 @@ impl Node {
         let Some(op) = self.words_rt.friend_ops.remove(id) else {
             return Err(NodeError::Recovery("no such request"));
         };
+        if op.kind != ExchangeKind::Ecdh {
+            return Err(NodeError::Recovery("the request isn't an ECDH one"));
+        }
         let stored = match op.purpose {
             WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
             WordsPurpose::Enrol => None,
@@ -835,6 +1331,11 @@ impl Node {
     ) -> Result<Packet, NodeError> {
         if !self.contacts.contains_key(&from) || !(1..=5).contains(&copy.index) {
             return Ok(Packet::Refused);
+        }
+        // The new setup's share is stored: the key of the previous setup goes.
+        let current = self.words.friend_keys.get(&from).map(|k| k.salt.clone());
+        if current.as_deref() == Some(&copy.salt[..]) {
+            self.words.retired_keys.remove(&from);
         }
         self.words.hold(from, copy);
         self.commit(Changes {
@@ -870,6 +1371,7 @@ impl Node {
         match self.words.held_for(&owner) {
             Some(copy) => Packet::WordsHoldAnswer {
                 owner,
+                kind: copy.kind,
                 salt: copy.salt,
                 needed: copy.needed,
                 recovery_key: copy.recovery_key,
@@ -893,6 +1395,7 @@ impl Node {
     ) -> Result<HoldFacts, NodeError> {
         let Packet::WordsHoldAnswer {
             owner,
+            kind,
             salt,
             needed,
             recovery_key,
@@ -919,6 +1422,9 @@ impl Node {
         let floor = if cfg!(feature = "dev") { 1 } else { 3 };
         if !(floor..=5).contains(&needed) {
             return Err(NodeError::Recovery("the friend's K is out of range"));
+        }
+        if !kind_allowed(kind) {
+            return Err(NodeError::Recovery("this build doesn't use that exchange"));
         }
         let facts = HoldFacts {
             owner,
@@ -947,6 +1453,7 @@ impl Node {
             }
         }
         self.words_rt.hold_facts.insert(from, facts.clone());
+        self.words_rt.hold_kind.insert(from, kind);
         Ok(facts)
     }
 
@@ -969,6 +1476,7 @@ impl Node {
         self.words_rt.recover = Some(RecoverRun {
             words: words.to_vec(),
             agreed,
+            rsa: BTreeMap::new(),
             blindings: BTreeMap::new(),
             found: BTreeMap::new(),
         });
@@ -990,6 +1498,7 @@ impl Node {
     /// The ask to send `friend` for its share: a fresh blinding per ask, kept
     /// while the friend is pending. Only for a friend whose facts agree.
     pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Packet, NodeError> {
+        let rsa = self.words_rt.hold_kind.get(&friend) == Some(&ExchangeKind::Rsa);
         let run = self
             .words_rt
             .recover
@@ -1005,6 +1514,22 @@ impl Node {
         match self.words_rt.hold_facts.get(&friend) {
             Some(f) if *f == agreed => {}
             _ => return Err(NodeError::Recovery("this friend has not agreed the facts")),
+        }
+        if rsa {
+            // RSA: the friend's key first (WordsKeyAsk), then the blinded ask.
+            return Ok(match run.rsa.get(&friend) {
+                Some(ask) => Packet::WordsAsk {
+                    purpose: WordsPurpose::Recover,
+                    owner: agreed.owner,
+                    kind: ExchangeKind::Rsa,
+                    point: ask.m.to_vec(),
+                },
+                None => Packet::WordsKeyAsk {
+                    purpose: WordsPurpose::Recover,
+                    owner: agreed.owner,
+                    salt: Vec::new(),
+                },
+            });
         }
         // Keep the blinding while the friend is pending, so a repeat ask asks
         // for the same point and gets the same answer.
@@ -1028,6 +1553,102 @@ impl Node {
         })
     }
 
+    /// The friend's RSA key for a recovery, checked (modulus, then attestation)
+    /// before anything is blinded with it. The friend must agree with the
+    /// facts, and not be found already.
+    pub fn words_recovery_on_key(
+        &mut self,
+        from: PublicKey,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+        now: u64,
+    ) -> Result<(), NodeError> {
+        let agreed_ok = self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa);
+        let facts_ok = |agreed: &HoldFacts, held: Option<&HoldFacts>| held == Some(agreed);
+        let agreed = self
+            .words_rt
+            .recover
+            .as_ref()
+            .and_then(|r| r.agreed.clone())
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        if !agreed_ok || !facts_ok(&agreed, self.words_rt.hold_facts.get(&from)) {
+            return Err(NodeError::Recovery("this friend has not agreed the facts"));
+        }
+        let key = firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        self.check_friend_attestation(agreed.owner, from, &agreed.salt, &n, &attestation, now)?;
+        let random: [u8; 64] = random_bytes();
+        let blinding = firl_crypto::rsa_exchange::blinding(&random, &key)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let m = firl_crypto::rsa_exchange::blind(&run.words, &agreed.salt, &key, &blinding)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        run.rsa.insert(from, RsaRecoverAsk { key, blinding, m });
+        Ok(())
+    }
+
+    /// A friend's RSA answer to a recovery ask: unblinds `y` and unmasks the
+    /// share with the copy's index. `WordsPending` keeps the ask open.
+    fn words_recovery_on_rsa_answer(
+        &mut self,
+        from: PublicKey,
+        answer: Packet,
+    ) -> Result<WordsRecoveryProgress, NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let agreed = run
+            .agreed
+            .clone()
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        match answer {
+            Packet::WordsPending => Ok(WordsRecoveryProgress {
+                found: run.found.len(),
+                needed: agreed.needed,
+            }),
+            Packet::WordsAnswer {
+                kind: ExchangeKind::Rsa,
+                answer,
+                stored,
+            } => {
+                let ask = run
+                    .rsa
+                    .remove(&from)
+                    .ok_or(NodeError::Recovery("no RSA ask for this friend"))?;
+                let y: [u8; 256] = answer
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                let x = firl_crypto::rsa_exchange::unblind(&ask.key, &ask.m, &y, &ask.blinding)
+                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                let copy = stored.ok_or(NodeError::Recovery("the friend holds no share"))?;
+                let fits = copy.kind == ExchangeKind::Rsa
+                    && copy.salt == agreed.salt
+                    && copy.recovery_key == agreed.recovery_key
+                    && copy.needed == agreed.needed
+                    && (1..=5).contains(&copy.index)
+                    && !run.found.values().any(|(i, _)| *i == copy.index);
+                if !fits {
+                    return Err(NodeError::Recovery("the friend's copy doesn't fit"));
+                }
+                let mask = firl_crypto::rsa_exchange::mask_rsa(&run.words, &x, copy.index);
+                let share = words::xor32(&copy.masked, &mask);
+                run.found.insert(from, (copy.index, share));
+                Ok(WordsRecoveryProgress {
+                    found: run.found.len(),
+                    needed: agreed.needed,
+                })
+            }
+            _ => Err(NodeError::Recovery("the friend refused")),
+        }
+    }
+
     /// A friend's answer to a recovery ask. `WordsPending` keeps the ask open;
     /// an answer with the friend's copy adds its share once unmasked. A copy
     /// that doesn't fit the agreed facts, or repeats an index, is refused.
@@ -1036,6 +1657,9 @@ impl Node {
         from: PublicKey,
         answer: Packet,
     ) -> Result<WordsRecoveryProgress, NodeError> {
+        if self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa) {
+            return self.words_recovery_on_rsa_answer(from, answer);
+        }
         let run = self
             .words_rt
             .recover
@@ -1218,7 +1842,20 @@ impl<T: firl_ports::Transport> Driver<T> {
             .words_meeting_peer(self.now())
             .ok_or(NodeError::Meet("no confirmed meeting"))?;
         let ask = self.node().words_recovery_ask(friend)?;
+        let key_ask = matches!(ask, Packet::WordsKeyAsk { .. });
         let (_, answer) = self.words_meeting_send(ask).await?;
+        if key_ask {
+            return match answer {
+                Packet::WordsKey { n, attestation } => {
+                    self.node()
+                        .words_recovery_on_key(friend, n, attestation, self.now())?;
+                    self.node()
+                        .words_recovery_progress()
+                        .ok_or(NodeError::Recovery("no recovery under way"))
+                }
+                _ => Err(NodeError::Recovery("the friend gave no key")),
+            };
+        }
         self.node().words_recovery_on_answer(friend, answer)
     }
 
@@ -1245,6 +1882,9 @@ impl<T: firl_ports::Transport> Driver<T> {
 
 /// A friend's chip: the ECDH answer for a point, after the person's unlock.
 pub type FriendChip<'a> = &'a dyn Fn(&[u8]) -> Result<[u8; 32], NodeError>;
+
+/// The friend's RSA chip: `m` and the modulus `n` in, `m^d mod n` out.
+pub type RsaFriendChip<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<[u8; 256], NodeError>;
 
 /// What the owner's driver did in one enrolment step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1290,9 +1930,10 @@ impl<T: firl_ports::Transport> Driver<T> {
         &self,
         friend: PublicKey,
         words: &[String],
+        kind: ExchangeKind,
         chip: &dyn Fn(&[u8]) -> [u8; 32],
     ) -> Result<(), NodeError> {
-        let op = self.node().words_enrol(friend, words)?;
+        let op = self.node().words_enrol(friend, words, kind)?;
         let waits = self.node().words_key_waits();
         for (id, input) in waits {
             if id == op {
@@ -1310,9 +1951,21 @@ impl<T: firl_ports::Transport> Driver<T> {
         let Some((to, ask)) = self.node().words_asks().into_iter().next() else {
             return Ok(EnrolStep::Stored);
         };
+        let key_ask = matches!(ask, Packet::WordsKeyAsk { .. });
         let Some(answer) = self.ask(to, ask).await else {
             return Ok(EnrolStep::Waiting);
         };
+        if key_ask {
+            return match answer {
+                Packet::WordsKey { n, attestation } => {
+                    self.node().words_on_key(to, n, attestation, self.now())?;
+                    Ok(EnrolStep::Waiting)
+                }
+                // The friend's phone is making its key (ADR 0069): ask again.
+                Packet::WordsPending => Ok(EnrolStep::Waiting),
+                _ => Err(NodeError::Recovery("the friend gave no key")),
+            };
+        }
         let next = self.node().words_on_answer(to, answer)?;
         match next {
             None => Ok(EnrolStep::Waiting),
@@ -1326,8 +1979,23 @@ impl<T: firl_ports::Transport> Driver<T> {
         }
     }
 
-    /// Friend side: answers every waiting request with the chip's ECDH
-    /// (`chip`, the friend's agreement key, after the person's unlock).
+    /// Friend side: answers every waiting RSA request with the chip's decryption
+    /// `y = m^d mod n` (`chip` gets `m` and the modulus `n`).
+    pub fn words_serve_rsa(&self, chip: RsaFriendChip<'_>) -> Result<usize, NodeError> {
+        let requests = self.node().words_friend_requests();
+        let mut done = 0;
+        for (id, _, _) in requests {
+            let Some((m, n)) = self.node().words_rsa_request(&id) else {
+                continue;
+            };
+            let y = chip(&m, &n)?;
+            self.node().words_rsa_done(&id, y)?;
+            done += 1;
+        }
+        Ok(done)
+    }
+
+    /// Friend side: answers every waiting ECDH request with the chip's agreement.
     pub fn words_serve(&self, chip: FriendChip<'_>) -> Result<usize, NodeError> {
         let requests = self.node().words_friend_requests();
         let mut done = 0;
@@ -1346,6 +2014,7 @@ impl<T: firl_ports::Transport> Driver<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use firl_protocol::records::ExchangeKind;
 
     /// A distinct valid key per `n` (multiples of the generator).
     fn key(n: u8) -> PublicKey {
@@ -1372,15 +2041,18 @@ mod tests {
         let mut s = setup(5, 3);
         assert_eq!(s.next_index(), Some(1));
         assert_eq!(
-            s.record(key(1), 2),
+            s.record(key(1), 2, ExchangeKind::Ecdh),
             Err(WordsRefusal::Closed),
             "index 2 before 1"
         );
-        s.record(key(1), 1).unwrap();
-        assert_eq!(s.record(key(1), 2), Err(WordsRefusal::AlreadyEnrolled));
-        s.record(key(2), 2).unwrap();
+        s.record(key(1), 1, ExchangeKind::Ecdh).unwrap();
+        assert_eq!(
+            s.record(key(1), 2, ExchangeKind::Ecdh),
+            Err(WordsRefusal::AlreadyEnrolled)
+        );
+        s.record(key(2), 2, ExchangeKind::Ecdh).unwrap();
         assert!(!s.recoverable());
-        s.record(key(3), 3).unwrap();
+        s.record(key(3), 3, ExchangeKind::Ecdh).unwrap();
         assert!(s.recoverable(), "three of five is enough");
         assert_eq!(s.next_index(), Some(4), "enrolment stays open until five");
     }
@@ -1389,7 +2061,7 @@ mod tests {
     fn enrolment_closes_at_the_chosen_number_and_when_finished() {
         let mut s = setup(3, 3);
         for i in 1..=3 {
-            s.record(key(i), i).unwrap();
+            s.record(key(i), i, ExchangeKind::Ecdh).unwrap();
         }
         assert_eq!(s.next_index(), None, "three chosen, all enrolled");
         let mut t = setup(5, 3);
@@ -1488,4 +2160,60 @@ mod answer_kind_tests {
         assert!(ecdh_answer(ExchangeKind::Ecdh, &[7; 256]).is_err());
         assert!(ecdh_answer(ExchangeKind::Rsa, &[7; 32]).is_err());
     }
+}
+
+#[cfg(test)]
+mod kind_policy_tests {
+    use super::kind_allowed;
+    use firl_protocol::records::ExchangeKind;
+
+    #[test]
+    fn rsa_is_always_accepted_and_ecdh_only_in_dev_builds() {
+        assert!(kind_allowed(ExchangeKind::Rsa));
+        assert_eq!(kind_allowed(ExchangeKind::Ecdh), cfg!(feature = "dev"));
+    }
+}
+
+#[cfg(test)]
+mod attestation_gate_tests {
+    use super::attest_friend_key;
+
+    /// A 2048-bit modulus with 65537 dividing (p - 1) for its factor p (here
+    /// 131075 = 2 * 65537 + 1), so e divides the totient: the case the
+    /// attestation keeps out (ADR 0069). Not a real key; the refusal must come
+    /// from the missing attestation, whatever the modulus looks like.
+    const E_DIVIDES_TOTIENT_N: &str = "8000c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b7a4e69fbcbf";
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_key_is_refused_before_anything_is_blinded_when_no_policy_is_set() {
+        let key = |n: u64| firl_crypto::words_protocol::recovery_public_key(&p256::Scalar::from(n));
+        let (owner, friend) = (key(1), key(2));
+        let n = hex(E_DIVIDES_TOTIENT_N);
+        assert!(
+            firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E).is_ok()
+        );
+        #[cfg(feature = "host")]
+        let none = None;
+        #[cfg(not(feature = "host"))]
+        let none: Option<&()> = None;
+        assert!(attest_friend_key(none, owner, friend, &[0; 16], &n, &[], 0).is_err());
+    }
+}
+
+/// The attestation challenge of a friend's RSA key for `owner` and `salt`
+/// (ADR 0069), made with the friend's own identity key `friend`.
+fn key_challenge_for(friend: PublicKey, owner: PublicKey, salt: &[u8]) -> [u8; 32] {
+    firl_crypto::rsa_exchange::key_challenge(friend.as_bytes(), owner.as_bytes(), salt)
+}
+
+/// A request id from a challenge: its hex.
+fn hex_id(challenge: &[u8; 32]) -> String {
+    challenge.iter().map(|b| format!("{b:02x}")).collect()
 }

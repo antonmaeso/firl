@@ -893,6 +893,8 @@ pub struct FirlNode {
     /// The friend key (ADR 0069), attached once after opening. Runs the
     /// recovery's chip operations (the owner's HMAC, a friend's ECDH).
     friend_key: Mutex<Option<Arc<dyn words_recovery::FriendKey>>>,
+    /// The words shape chosen in Settings (None: the default, 5 friends, 6 words).
+    words_shape: Mutex<Option<words_recovery::WordsShape>>,
     /// How the identity key fared under the release check (ADR 0060);
     /// none for dev phones with software keys.
     key_check: Option<KeyCheck>,
@@ -1098,6 +1100,7 @@ impl FirlNode {
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
                 friend_key: Mutex::default(),
+                words_shape: Mutex::default(),
                 key_check: Some(check),
             }))
         })
@@ -2131,6 +2134,7 @@ impl FirlNode {
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
                 friend_key: Mutex::default(),
+                words_shape: Mutex::default(),
                 key_check: None,
             }))
         })

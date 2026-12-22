@@ -100,6 +100,7 @@ fn packets_round_trip_as_frames() {
         Packet::WordsKeyAsk {
             purpose: WordsPurpose::Enrol,
             owner: a.pk,
+            salt: vec![7; 16],
         },
         Packet::WordsKey {
             n: vec![9; 256],
@@ -135,6 +136,7 @@ fn packets_round_trip_as_frames() {
         Packet::WordsHoldAsk,
         Packet::WordsHoldAnswer {
             owner: a.pk,
+            kind: ExchangeKind::Ecdh,
             salt: [4; 16],
             needed: 3,
             recovery_key: a.pk,

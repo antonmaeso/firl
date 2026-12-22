@@ -216,6 +216,9 @@ pub enum Packet {
         purpose: WordsPurpose,
         /// The owner's key the friend's key belongs to.
         owner: PublicKey,
+        /// The setup's salt (16 bytes) at enrolment, so the friend's key is
+        /// made for this setup only; empty at recovery (ADR 0069).
+        salt: Vec<u8>,
     },
     /// The friend's RSA public modulus for the owner (256 bytes; e is 65537),
     /// with the attestation chain made with the key. The new phone checks the
@@ -232,6 +235,8 @@ pub enum Packet {
     WordsHoldAnswer {
         /// The owner the friend holds for (the old key).
         owner: PublicKey,
+        /// The exchange the friend's share was made with (ADR 0069).
+        kind: ExchangeKind,
         /// The setup's public salt.
         salt: [u8; 16],
         /// Friends needed (K).

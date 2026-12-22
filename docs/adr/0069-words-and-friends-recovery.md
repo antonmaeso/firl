@@ -230,3 +230,143 @@ friend's identity key, the old key and the salt. Dev builds skip that check, as
 for identity keys; dev builds therefore don't have this protection. The check
 itself and the node side are the next steps; the records are in place and
 tested for round trip.
+
+## Friend side of the RSA key (part 2a, 2026-12-22)
+
+A friend stores the RSA public key it made for each owner, with its
+attestation chain (`WordsState.friend_keys`, public, no secret). `WordsKeyAsk`
+is answered with `WordsKey` under the same gates as a blinded ask: enrolment
+only for a contact who is the owner; recovery only in a meeting, while the help
+screen is open for a share the phone holds (`handle()` refuses recovery key asks
+outside a meeting). A modulus that isn't a 2048-bit odd number with e = 65537 is
+refused and not stored. Not yet: the chip makes the key and does the RSA
+decryption (FFI), and the owner's side and the attestation check (parts 2b to 3).
+
+## Friend side of the RSA ask (part 2b, 2026-12-22)
+
+A blinded RSA ask (`WordsAsk` with `kind: Rsa`) is accepted when the friend holds
+a key for that owner and `m` is in range (`rsa_exchange::check_message`: 256
+bytes, at least 2, below `n`); otherwise it's refused. The chip's decryption is
+`y = m^d mod n` (`Node::words_rsa_request` gives `m` and `n`, the chip answers,
+`words_rsa_done` keeps the `WordsAnswer`). The software stand-in for the chip
+(`rsa_exchange::software_chip`) exists only behind the `software-chip` feature,
+enabled for tests. The owner's RSA enrolment (2c) is next.
+
+## Owner side of the RSA enrolment (part 2b-owner, 2026-12-22)
+
+The exchange is chosen **per friend**, at enrolment (`words_enrol_start(friend,
+words, kind, chip)`), and stored with that friend's share (`EnrolledFriend.kind`;
+older records are ECDH). There is no setup-wide kind: a setup can mix ECDH and
+RSA friends. A release build refuses ECDH (`kind_allowed`): RSA only, so a friend
+can't force the other kind; dev builds accept both. An RSA enrolment asks for the friend's key first
+(`WordsKeyAsk`), checks it (modulus, then attestation), blinds the words-and-salt
+point with a fresh `r`, asks with the message `m`, checks the friend's answer
+(`y^e == m`), unblinds to `h^d`, and sends the share masked with
+`mask_rsa(words, x, index)`, stored with kind RSA. The attestation check is
+**not built yet** (part 3): `check_friend_attestation` refuses every key in a
+release build and accepts it only in dev builds, so an RSA enrolment can't finish
+in a release build until part 3 lands. Dev builds skip the check, as for identity
+keys; that means dev builds don't have this protection. Recovery with RSA (part
+2c) is next.
+
+## Recovery with RSA (part 2c, 2026-12-22)
+
+The hold answer says the exchange of that friend's share (`WordsHoldAnswer.kind`).
+It is kept per friend (`hold_kind`), not in the agreed facts, so a setup with
+mixed exchanges recovers (tested with one ECDH and two RSA friends in
+`a_setup_with_mixed_exchanges_rebuilds_the_secret_and_the_check_passes`). An RSA recovery
+asks each friend for its key first (`WordsKeyAsk`, in a meeting), checks it
+(modulus, attestation: a stub, see part 3), blinds with a fresh `r`, sends `m`,
+checks the answer (`y^e == m`), unblinds, and unmasks the share with
+`mask_rsa(words, x, index)`. The copy's index, salt, K and R must fit the agreed
+facts; the kind comes from that friend's hold answer. The rebuilt secret is checked against R
+(`words_recovery_check`), so a wrong share is found. Pending RSA asks are kept in
+memory only, so after a restart the key is asked again. Tested with three of five
+software friends (`three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes`).
+
+## Attestation of a friend's RSA key (part 3, 2026-12-22)
+
+Built in `firl-attest` as `verify_rsa_decrypt`, and checked by the owner (at
+enrolment and at recovery) before any blinded value is made with the key, so
+none leaves the owner's phone for an unattested key. The check reuses the
+identity keys' chain code (chain signatures, roots, dates as of creation,
+revocation, the attestation only in the leaf, version 3 or later, secure
+hardware, locked and verified OS, the app). For the RSA key it also requires:
+
+- the leaf's key is the offered modulus and exponent, with e = 65537 and
+  2048 bits;
+- decryption only, no padding (`WrongUse` otherwise);
+- no validity window (`TimeWindow`);
+- the owner's unlock for each use (`NoUserAuth` otherwise), or on Android 9
+  and 10 only, at most 5 seconds after one unlock (`TimeWindow` otherwise).
+- challenge: `firl_crypto::rsa_exchange::key_challenge(friend, owner, salt)`,
+  a hash of the label, the friend's identity key, the owner's identity key
+  and the setup's salt.
+
+Tests: 12 chain tests in `firl-attest` (accepted; software; wrong challenge;
+sign or padded use; wrong size or exponent; no unlock; window; unlock windows
+on Android 9, 10 and 11; another modulus; unknown root; missing or identity
+proof). `firl-crypto` tests the challenge. Dates are judged as of the key's
+creation, as for identity keys (PR 101).
+
+**Release gate.** `check_friend_attestation` skips the check only in dev builds
+(as for identity keys). Every other build calls `attest_friend_key`, which
+refuses every key when the app has set no policy (`Node::words_set_attestation`)
+or when the build has no `host` feature. A unit test checks that a modulus with
+65537 dividing (p - 1) is refused without a policy (the case where e divides
+the totient). That test is not a real key: the refusal comes from the missing
+attestation whatever the modulus looks like.
+
+**Open, to decide with the Android part (e).** The challenge includes the
+setup's salt, but a friend's key is stored before the setup (the tests store
+it first). A key made before the setup can't carry the salt. Options: the friend's
+phone makes the key when the owner's enrolment asks for it, with the salt sent
+in the key ask (a packet change), or the challenge drops the salt. Not decided;
+the current code follows the coordinator's spec (salt in the challenge).
+
+## Salt in the enrolment key ask (part 3, step 1, 2026-12-22)
+
+Per the coordinator's decision: `WordsKeyAsk` carries the setup's 16-byte salt
+at enrolment (empty at recovery, where the friend returns the stored key), so a
+friend's key belongs to one setup. The friend refuses an enrolment ask whose
+salt isn't 16 bytes. Making the key for that salt on the friend's phone, the
+owner's wait and retry in the meeting, and deleting the old key after a new
+enrolment finishes are step 2 (not yet built). Until then the stored key answers
+any enrolment ask with a valid salt.
+
+## The friend makes its key for each setup (part 3, step 2, 2026-12-22)
+
+An enrolment ask (`WordsKeyAsk` with the setup's 16-byte salt) is answered with
+the stored key only if that key was made for the same salt. Otherwise the friend
+queues a key to make (`Node::words_key_makes`: the id and the challenge
+`key_challenge(friend, owner, salt)`) and answers `WordsPending`; the owner waits
+and asks again. The app makes the key with that challenge and reports it with
+`Node::words_key_made(id, n, attestation)`, which checks the modulus and stores
+the key with its salt. The key it replaces is kept in `retired_keys` until the new
+setup's share is stored on this phone (`WordsStore` with the same salt), then
+deleted. The rule is per friend, as the share is. A failed make is reported with
+`words_key_make_failed`.
+
+Tests: an enrolment ask waits while the key is made, the owner's enrolment waits
+on `WordsPending`, a bad modulus is refused and nothing is stored, an unknown
+request is refused, and a new setup's ask is not answered with the old key
+(`a_friend_makes_a_new_key_for_each_setup_and_refuses_a_bad_one`). The deletion of
+the retired key on `WordsStore` is not covered by a test yet.
+
+## FFI calls for the setup (part 3, step 3, 2026-12-22)
+
+Built in `firl-ffi/src/words_recovery.rs`, tested by `tests/enrolment.rs` with
+software keys (dev build): `set_words_shape` (3 to 5 friends, 3 to 10 words; the
+shape is kept in memory for this session, not saved yet), `begin_words_setup`
+(needs a friend key attached; starts the owner's chip seal), `enrol_friend`
+(RSA; waits for the owner's chip, then steps the enrolment until the friend has
+answered; a timeout says the friend's phone is making its key or hasn't answered),
+`finish_enrolment` (needs K friends; ends by itself at N), `words_status`,
+`words_key_challenge` and `start_friend_key_makes`, with `KeyOp::RsaDecrypt`
+(the friend's answer) and `KeyOp::MakeRsa` (the key, output: modulus then
+attestation). The new phone's recovery calls are still stubs.
+
+**Not covered:** the release path end to end (attestation of the friend's key
+and the e-divides-φ(n) refusal in a release build), the friend's phone making a
+key on a real device, and the retired-key deletion on `WordsStore` (see step 2).
+The joint review should cover these.

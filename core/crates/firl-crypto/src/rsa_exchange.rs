@@ -76,6 +76,32 @@ pub fn friend_key(n: &[u8], e: u32) -> Result<FriendKey, RsaError> {
     Ok(FriendKey { value, n, n_bytes })
 }
 
+/// The friend's check of a blinded message `m` before its chip answers: `m`
+/// must be 256 bytes and below `n`, and at least 2.
+pub fn check_message(key: &FriendKey, m: &[u8]) -> Result<(), RsaError> {
+    if m.len() != RSA_BYTES {
+        return Err(RsaError::Range);
+    }
+    let value = BoxedUint::from_be_slice(m, RSA_BITS).map_err(|_| RsaError::Range)?;
+    if value < BoxedUint::from(2u32) || value >= key.value {
+        return Err(RsaError::Range);
+    }
+    Ok(())
+}
+
+/// A software stand-in for a friend's chip: `y = m^d mod n` after the range
+/// check. Only for tests (feature `software-chip`); a phone's chip does this.
+#[cfg(any(test, feature = "software-chip"))]
+pub fn software_chip(key: &FriendKey, d: &[u8], m: &[u8]) -> Result<[u8; RSA_BYTES], RsaError> {
+    check_message(key, m)?;
+    let d = BoxedUint::from_be_slice(d, RSA_BITS).map_err(|_| RsaError::Range)?;
+    let m = BoxedUint::from_be_slice(m, RSA_BITS).map_err(|_| RsaError::Range)?;
+    let y = m.pow_mod(&d, &key.n);
+    let mut out = [0u8; RSA_BYTES];
+    out.copy_from_slice(&y.to_be_bytes());
+    Ok(out)
+}
+
 fn expand(label: &str, parts: &[&[u8]], len: usize) -> Vec<u8> {
     let mut hasher = blake3::Hasher::new_derive_key(label);
     for part in parts {
@@ -110,6 +136,15 @@ fn point(words: &[u8], salt: &[u8; 16], key: &FriendKey) -> BoxedUint {
         WIDE_BYTES,
     );
     reduce(&wide, &key.value)
+}
+
+/// The point `h` for these words, salt and friend key, as bytes. It is public:
+/// the owner and the friend's chip both compute it.
+pub fn point_bytes(words: &[u8], salt: &[u8; 16], key: &FriendKey) -> [u8; RSA_BYTES] {
+    let h = point(words, salt, key);
+    let mut out = [0u8; RSA_BYTES];
+    out.copy_from_slice(&h.to_be_bytes());
+    out
 }
 
 /// A fresh blinding `r` (invertible mod `n`) from 64 random bytes.
@@ -284,6 +319,19 @@ mod tests {
     }
 
     #[test]
+    fn a_message_must_be_below_n_and_at_least_two() {
+        let key = test_key();
+        assert!(check_message(&key, &[0xff; RSA_BYTES]).is_err());
+        let mut two = [0u8; RSA_BYTES];
+        two[RSA_BYTES - 1] = 2;
+        assert!(check_message(&key, &two).is_ok());
+        let mut one = [0u8; RSA_BYTES];
+        one[RSA_BYTES - 1] = 1;
+        assert!(check_message(&key, &one).is_err());
+        assert!(check_message(&key, &[2u8; 255]).is_err());
+    }
+
+    #[test]
     fn a_key_with_another_exponent_is_refused() {
         assert!(friend_key(&hex(TEST_N), 3).is_err());
     }
@@ -306,6 +354,41 @@ mod tests {
         assert_eq!(
             mask,
             "939a4e7074a8a3f703713c03373cc2c1f98049c0d044796480c45c0b0332291f"
+        );
+    }
+}
+
+/// The label the friends' RSA keys are made under (ADR 0069).
+pub const KEY_LABEL: &[u8] = b"firl/words-rsa-key/v1";
+
+/// The attestation challenge for a friend's RSA key (ADR 0069): a hash of the
+/// key's label, the friend's identity key, the owner's identity key and the
+/// setup's salt, each with its length in front. The key can then only be used
+/// for this friend, this owner and this setup.
+pub fn key_challenge(friend: &[u8], owner: &[u8], salt: &[u8]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("firl/words-rsa-key-challenge/v1");
+    for part in [KEY_LABEL, friend, owner, salt] {
+        hasher.update(&(part.len() as u64).to_be_bytes());
+        hasher.update(part);
+    }
+    *hasher.finalize().as_bytes()
+}
+
+#[cfg(test)]
+mod challenge_tests {
+    use super::key_challenge;
+
+    #[test]
+    fn the_challenge_names_the_friend_the_owner_and_the_salt() {
+        let base = key_challenge(b"friend", b"owner", b"salt");
+        assert_eq!(base, key_challenge(b"friend", b"owner", b"salt"));
+        assert_ne!(base, key_challenge(b"other", b"owner", b"salt"));
+        assert_ne!(base, key_challenge(b"friend", b"other", b"salt"));
+        assert_ne!(base, key_challenge(b"friend", b"owner", b"other"));
+        // Lengths are part of the hash: shifting bytes between fields changes it.
+        assert_ne!(
+            key_challenge(b"ab", b"c", b"d"),
+            key_challenge(b"a", b"bc", b"d")
         );
     }
 }
