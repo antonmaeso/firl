@@ -502,7 +502,7 @@ impl Node {
             // Already done: only an Olm message may be new.
             let olm = s.olm.take();
             if let Some(d) = olm {
-                self.take_direct(peer, &d, &mut c, out);
+                self.take_direct(peer, &d, now, &mut c, out);
                 c.sessions = true;
                 self.commit(c)?;
             }
@@ -566,7 +566,7 @@ impl Node {
         c.sessions = true;
         let hello = self.pair(peer, &mut c, out);
         if let Some(d) = olm {
-            self.take_direct(peer, &d, &mut c, out);
+            self.take_direct(peer, &d, now, &mut c, out);
         }
         self.commit(c)?;
         if let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() {

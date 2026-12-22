@@ -132,6 +132,61 @@ pub enum DirectBody {
         /// The encoded reply (`firl_engine::sync::Response`).
         payload: Vec<u8>,
     },
+    /// Friends holding mail for each other (ADR 0043). Nothing in a group
+    /// depends on it: a phone that doesn't know it drops the message.
+    Relay(RelayNote),
+}
+
+/// Most holders one person may name ([`MailboxList::holders`]).
+pub const MAX_HOLDERS: usize = 3;
+
+/// What two friends tell each other about relaying and holding mail
+/// (ADR 0043 §1, §8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RelayNote {
+    /// "Will you hold my mail?" The receiver's owner decides.
+    Ask,
+    /// The owner's answer: yes, with the holder's mailbox key, or no. A no
+    /// after a yes means "no longer".
+    Answer {
+        /// The X25519 key deposits for this holder are sealed to.
+        key: Option<[u8; 32]>,
+    },
+    /// From the one who asked: "you needn't any more".
+    Stop,
+    /// Where to leave mail for the sender of this note.
+    Mailbox(MailboxList),
+}
+
+/// Who holds someone's mail, and the key to seal it to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxList {
+    /// Goes up with every change; an older list never replaces a newer one.
+    pub revision: u64,
+    /// The owner's X25519 mailbox key: letters are sealed to it.
+    pub key: [u8; 32],
+    /// At most [`MAX_HOLDERS`], in the order to try. Empty: leave no mail.
+    pub holders: Vec<Holder>,
+}
+
+/// One friend who holds mail.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    /// Their identity key.
+    pub id: PublicKey,
+    /// Their X25519 mailbox key: deposits are sealed to it, so a go-between
+    /// doesn't see whose mail it passes on.
+    pub key: [u8; 32],
+}
+
+impl MailboxList {
+    /// At most [`MAX_HOLDERS`], none twice, and not `owner` themselves.
+    pub fn is_valid(&self, owner: PublicKey) -> bool {
+        let ids: Vec<_> = self.holders.iter().map(|h| h.id).collect();
+        ids.len() <= MAX_HOLDERS
+            && !ids.contains(&owner)
+            && ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id))
+    }
 }
 
 // Session keys are secrets: never printed.
@@ -143,6 +198,7 @@ impl std::fmt::Debug for DirectBody {
             DirectBody::Sync { group, payload } => {
                 write!(f, "Sync({group:?}, {} bytes)", payload.len())
             }
+            DirectBody::Relay(note) => write!(f, "Relay({note:?})"),
         }
     }
 }

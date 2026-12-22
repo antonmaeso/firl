@@ -19,7 +19,7 @@ Decisions marked **[DECIDE]** need your call. Each has a recommendation.
 4. Any key, approval or contact can be **revoked**, and the revocation spreads to every phone.
 5. Messages are **end-to-end encrypted**. Nobody in between (relay, push service, network) can read them.
 6. No phone numbers, emails, usernames or real-name verification.
-7. **Make the internet safer and not controlled by big companies** (the user, 2026-12-14): no company, firl included, should be able to read, stop or block people talking. Friends' devices do the work where they can (ADR 0043, proposed).
+7. **Make the internet safer and not controlled by big companies** (the user, 2026-12-14): no company, firl included, should be able to read, stop or block people talking. Friends' devices do the work where they can (ADR 0043).
 
 ### Who we defend against
 
@@ -355,9 +355,9 @@ ways by camera. This is slower but works everywhere.
 | Need | Technology |
 |---|---|
 | Internet P2P | **iroh** (Rust, QUIC, hole punching), running inside the core |
-| Relay fallback | **Self-hosted `iroh-relay`** in 2–3 regions (small VPS each). Never use someone else's relays in production. *Proposed (ADR 0043): friends you met can relay for you, by request, with firl's relays last* |
+| Relay fallback | **Self-hosted `iroh-relay`** in 2–3 regions (small VPS each). Never use someone else's relays in production. *Accepted, not built yet (ADR 0043): friends you met can relay for you, by request, with firl's relays last* |
 | Nearby / offline | **Bluetooth LE** with L2CAP channels for speed. Native code feeds bytes into the core through a `Transport` trait |
-| Phone was offline | Phones catch each other up (the existing sync planner). No mailbox (decided) |
+| Phone was offline | Phones catch each other up (the existing sync planner). No mailbox on a server (decided); friends' phones may hold sealed mail (ADR 0043) |
 | Waking a sleeping iPhone | **APNs** push. A **Notification Service Extension** runs the Rust core briefly to fetch and decrypt, then shows the notification. Android: **FCM** data message |
 
 ### The wake-up server (stateless, holds no data). DECIDED: no mailbox
@@ -404,7 +404,7 @@ online, it waits. This is reduced by:
 - **Mailbox-ready protocol:** messages are self-contained encrypted blobs, so an
   optional mailbox can be added later without changing the protocol.
 
-### Friend relays and mailboxes (proposed, ADR 0043, not yet accepted)
+### Friend relays and mailboxes (ADR 0043; mailboxes built in the core, relaying live traffic not yet)
 People can relay for friends they met, by request: a friend asks, you accept,
 decline or stop. A relay forwards only between people its owner accepted.
 **Phones only** (the user, 2026-12-18: no home Pi or PC relays): a phone
@@ -420,10 +420,10 @@ it is. Alice gets a receipt and sees "waiting with a friend". The holder's
 app shows nothing about it (one ask covers relaying and mail). Where
 possible Alice hands it over through a go-between, another friend, so the
 holder doesn't learn it's from her; its device still learns that someone
-left something for Bob, and when he picked it up. Capped (1 MB per friend, 20 MB in total
-on a phone; 14 days; full means refused, never dropped). firl's servers
+left something for Bob, and when he picked it up. Capped (1 MB per friend, 5 MB in total
+on a phone by default, set in Settings; 14 days; full means refused, never dropped). firl's servers
 still hold nothing. Hard-to-block, company-free delivery is a goal (goal 7);
-the rest of it gets its own ADR. Still open: Q1, Q3, Q5, Q6 in the ADR.
+the rest of it gets its own ADR.
 
 ### Protocol versioning
 Phones update at different times. Every message and handshake carries a
@@ -629,7 +629,7 @@ Android phones, through a Raspberry Pi relay) comes first: `ROADMAP.md` §1a.
 | 4 | Olm/Megolm vs MLS | ✅ **Decided: vodozemac (Olm + Megolm)**; group sessions rotate every 100 messages or 7 days, and on every membership change |
 | 5 | One device per person, or several (phone + tablet)? | ✅ **Decided: one device per person.** A new phone = key rotation (3.5) |
 | 6 | Recovery method | ✅ **Decided: recovery QR/words, or a majority of your chosen friends, at least 3 (3 of 5; ADR 0050), in person (48 h waiting period); one parent for a child.** Recovers identity, contacts and all groups (3.5) |
-| 7 | Store-and-forward mailbox server | ✅ **Decided: no mailbox.** Stateless wake-up server only; members relay for each other. *Proposed change (ADR 0043): friends' devices may hold sealed mail for each other; firl's servers still hold nothing* |
+| 7 | Store-and-forward mailbox server | ✅ **Decided: no mailbox.** Stateless wake-up server only; members relay for each other. *Changed by ADR 0043: friends' devices may hold sealed mail for each other; firl's servers still hold nothing* |
 | 8 | Who can remove group members | ✅ **Decided: majority vote** (more than half of the other members); anyone can leave |
 | 9 | Unfriending someone you share groups with | ✅ **Decided: one-sided unfriend is enough; the person who unfriended leaves the shared groups** |
 | 10 | Revoked approval for a child | ✅ **Decided: the child leaves every group containing that contact** |
@@ -640,7 +640,7 @@ Android phones, through a Raspberry Pi relay) comes first: `ROADMAP.md` §1a.
 | 15 | Crate granularity | ✅ **Decided: start with fewer crates (17.3) and split along the documented boundaries as they grow** |
 | 16 | Dependency injection (Kotlin) | ✅ **Decided: Koin** (works with Kotlin Multiplatform) |
 | 17 | Documentation and testing | ✅ **Decided: every module documented; interaction docs kept current; unit + integration + e2e tests required; enforced by CI and `CLAUDE.md`** (sections 18, 19) |
-| 18 | Friends relaying and holding mail for each other | **Proposed (ADR 0043):** opt-in, by request, only between people who met; friends' phones only, no home relays; the public relay last; friends hold sealed, text-only mail, a few MB set in the app. All open questions answered (2026-12-18); the ADR still needs acceptance |
+| 18 | Friends relaying and holding mail for each other | ✅ **Decided (ADR 0043, 2026-12-20):** opt-in, by request, only between people who met; friends' phones only, no home relays; the public relay last; friends hold sealed, text-only mail, a few MB set in the app. |
 
 ---
 

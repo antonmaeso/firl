@@ -3,6 +3,8 @@ package dev.firl.feature.contacts
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.MailHelp
+import dev.firl.domain.MailWith
 import dev.firl.domain.Person
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
@@ -55,6 +57,60 @@ class PersonViewModelTest {
         assertTrue(model.ui.value.gone)
         assertEquals(listOf(bo), phone.contacts())
         assertEquals(listOf("bo only"), phone.chats().filter { it.active }.map { it.name })
+    }
+
+    /** 🔒 ADR 0043: their mail is held only after the owner read what it means and said yes. */
+    @Test
+    fun holdingTheirMailNeedsAReadQuestionAndAYes() = runTest(main.dispatcher) {
+        phone.mail[ana.id] = MailWith(asksMe = true)
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        model.answerMail(true)
+        runCurrent()
+        assertFalse(phone.mailWith(ana.id).iHold, "the question wasn't open")
+        model.readMailRequest()
+        model.answerMailLater()
+        runCurrent()
+        assertEquals(MailWith(asksMe = true), phone.mailWith(ana.id))
+        model.readMailRequest()
+        model.answerMail(true)
+        runCurrent()
+        assertEquals(MailWith(iHold = true), model.ui.value.mail)
+        model.stopHolding()
+        runCurrent()
+        assertEquals(MailWith(), model.ui.value.mail)
+    }
+
+    @Test
+    fun aQuestionTakenBackClosesTheDialog() = runTest(main.dispatcher) {
+        phone.mail[ana.id] = MailWith(asksMe = true)
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        model.readMailRequest()
+        phone.mail[ana.id] = MailWith()
+        phone.emit(Change.MailChanged(ana))
+        runCurrent()
+        assertFalse(model.ui.value.answeringMail)
+    }
+
+    @Test
+    fun askingThemToHoldMailAndStopping() = runTest(main.dispatcher) {
+        val model = PersonViewModel(phone, ana.id, main.dispatcher)
+        runCurrent()
+        model.askToHold()
+        runCurrent()
+        assertEquals(MailHelp.ASKED, model.ui.value.mail.they)
+        phone.mail[ana.id] = MailWith(they = MailHelp.YES)
+        phone.emit(Change.MailChanged(ana))
+        runCurrent()
+        assertEquals(MailHelp.YES, model.ui.value.mail.they)
+        model.stopAsking()
+        runCurrent()
+        assertEquals(MailHelp.STOPPED, model.ui.value.mail.they)
+        phone.refuse = FirlProblem(FirlProblem.Kind.OUT_OF_REACH, "Ana")
+        model.askToHold()
+        runCurrent()
+        assertNotNull(model.ui.value.problem)
     }
 
     @Test

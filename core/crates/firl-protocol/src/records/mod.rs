@@ -18,7 +18,9 @@ mod network;
 mod recovery;
 mod revocations;
 
-pub use device::{DeviceKeys, Direct, DirectBody, DirectPlain};
+pub use device::{
+    DeviceKeys, Direct, DirectBody, DirectPlain, Holder, MailboxList, RelayNote, MAX_HOLDERS,
+};
 pub use guardian::{Approval, GuardianBody, GuardianCert};
 #[cfg(feature = "dev")]
 pub use keys::dev_vouches;
@@ -28,7 +30,7 @@ pub use keys::{
 };
 pub use message::{Body, CarriedMove, Envelope, GroupId, GroupRevocation, KeyChange, Sealed};
 pub use metcert::{CertBody, MetCert};
-pub use network::{EndpointCert, Packet, PacketFrame, ProofSet, MAX_RELAY_URL};
+pub use network::{EndpointCert, MailboxBlob, Packet, PacketFrame, ProofSet, MAX_RELAY_URL};
 pub use recovery::{KeyChangeCancel, RecoveryBody, RecoveryCert};
 pub use revocations::{
     ApprovalRevocation, ContactRevocation, GuardianshipEnd, RemovalVote, VOTE_LIFETIME_SECS,

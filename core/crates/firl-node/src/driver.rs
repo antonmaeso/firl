@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
 
+mod mail;
+pub use mail::PICK_UP_EVERY_SECS;
+
 /// The time now, in unix seconds (a port: tests pass a fake clock).
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
@@ -229,6 +232,10 @@ pub struct Driver<T: Transport> {
     /// When each waiting chat is due another try (ADR 0064). Not saved: a
     /// restarted phone tries them all at once.
     waiting_chats: Mutex<BTreeMap<u64, (u64, u64)>>,
+    /// When each contact last answered: who may pass mail on. Not saved.
+    answered: Mutex<BTreeMap<PublicKey, u64>>,
+    /// When this phone's mail was last picked up. Not saved.
+    picked_up: Mutex<Option<u64>>,
     /// Told whenever the node changed or background work came in (K39).
     changes: Signal,
 }
@@ -320,6 +327,8 @@ impl<T: Transport> Driver<T> {
             published: Mutex::new(None),
             vouched_published: Mutex::new(None),
             waiting_chats: Mutex::new(BTreeMap::new()),
+            answered: Mutex::new(BTreeMap::new()),
+            picked_up: Mutex::new(None),
             changes: Signal::default(),
         }
     }
@@ -631,20 +640,25 @@ impl<T: Transport> Driver<T> {
     /// When [`Driver::step`] has work without news: acknowledgements that
     /// come due, and pairwise messages still waiting for someone (tried
     /// again every [`RETRY_MAX_SECS`] at most). `None`: nothing until
-    /// [`Driver::changes`] says so. Pokes waiting to be served are due now.
+    /// [`Driver::changes`] says so. Pokes waiting to be served, and mail to
+    /// pass on, are due now.
     pub fn step_due(&self) -> Option<u64> {
         let now = self.now();
         if !lock(&self.poked).is_empty() || !lock(&self.checks).is_empty() {
             return Some(now);
         }
         let node = self.node.lock().unwrap_or_else(|e| e.into_inner());
+        if node.has_passes() {
+            return Some(now);
+        }
         let outbox = (!node.outbox_peers().is_empty()).then(|| now + RETRY_MAX_SECS);
         [node.tick_due(now), outbox].into_iter().flatten().min()
     }
 
     /// When [`Driver::retry`] has work next: a contact's next try, unsent
-    /// messages after an error, a waiting chat's next try, a recovery cert
-    /// someone met hasn't got yet. `None`: nothing
+    /// messages after an error, a waiting chat's next try, the next pick-up
+    /// of mail friends hold (ADR 0043), a recovery cert someone met hasn't
+    /// got yet. `None`: nothing
     /// until [`Driver::changes`] says so.
     pub fn retry_due(&self) -> Option<u64> {
         let now = self.now();
@@ -657,6 +671,7 @@ impl<T: Transport> Driver<T> {
             .filter(|w| w.problem.is_none())
             .map(|w| times.get(&w.n).map_or(now, |(due, _)| *due))
             .min();
+        let mail = self.pick_up_due(now, &node);
         let certs = node.recovery_cert().and_then(|_| {
             let waits = lock(&self.cert_backoff);
             let owed = node.recovery_cert_owed();
@@ -664,7 +679,10 @@ impl<T: Transport> Driver<T> {
                 .map(|p| waits.get(p).map_or(now, |b| b.due))
                 .min()
         });
-        [contacts, unsent, chats, certs].into_iter().flatten().min()
+        [contacts, unsent, chats, mail, certs]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// The transport.
@@ -690,7 +708,14 @@ impl<T: Transport> Driver<T> {
     /// Sends one packet to contact `peer`.
     async fn ask(&self, peer: PublicKey, p: Packet) -> Option<Packet> {
         let to = self.node().reach(peer)?.clone();
-        self.exchange(&to, p).await
+        let answer = self.exchange(&to, p).await;
+        let now = self.now();
+        let mut answered = lock(&self.answered);
+        match answer {
+            Some(_) => answered.insert(peer, now),
+            None => answered.remove(&peer),
+        };
+        answer
     }
 
     /// Delivers waiting pairwise messages to `peer` (as many as get through).
@@ -743,10 +768,12 @@ impl<T: Transport> Driver<T> {
     /// **apart from [`Driver::step`]**: a phone out of reach takes a whole
     /// timeout, which mustn't delay messages from the others. Contacts are
     /// tried side by side for the same reason.
-    /// Unsent messages are sent alongside ([`Driver::send_queued`]), and
-    /// people met since get this phone's recovery cert.
+    /// Unsent messages are sent alongside ([`Driver::send_queued`]), people met
+    /// since get this phone's recovery cert, and mail friends hold is picked up
+    /// when due (ADR 0043).
     pub async fn retry(&self) {
         let now = self.now();
+        self.node().drop_old_mail(now);
         let due: Vec<PublicKey> = lock(&self.retries)
             .iter()
             .filter(|(_, r)| r.backoff.due <= now)
@@ -761,6 +788,13 @@ impl<T: Transport> Driver<T> {
         }
         work.push(Box::pin(self.give_recovery_cert()));
         work.push(Box::pin(self.try_waiting_chats(false)));
+        let mail_due = {
+            let node = self.node();
+            self.pick_up_due(now, &node).is_some_and(|due| due <= now)
+        };
+        if mail_due {
+            work.push(Box::pin(self.pick_up()));
+        }
         join_all(work).await;
     }
 
@@ -769,13 +803,18 @@ impl<T: Transport> Driver<T> {
         let until = self.now().saturating_add(RETRY_ROUND_SECS);
         let reached = self.retry_pokes(peer, until).await && self.retry_syncs(peer, until).await;
         let now = self.now();
-        let mut retries = lock(&self.retries);
-        if let Some(r) = retries.get_mut(&peer) {
-            if !reached {
-                r.backoff.failed(now);
-            } else if r.pokes.is_empty() && r.syncs.is_empty() {
-                retries.remove(&peer);
+        {
+            let mut retries = lock(&self.retries);
+            if let Some(r) = retries.get_mut(&peer) {
+                if !reached {
+                    r.backoff.failed(now);
+                } else if r.pokes.is_empty() && r.syncs.is_empty() {
+                    retries.remove(&peer);
+                }
             }
+        }
+        if !reached {
+            self.leave_mail(peer).await;
         }
     }
 
@@ -982,7 +1021,9 @@ impl<T: Transport> Driver<T> {
     /// Sends the messages that wait (K134), then syncs every group with
     /// every member in reach, members side by side:
     /// one out of reach costs the others nothing. Two members may both send
-    /// the same missing messages; that's the price.
+    /// the same missing messages; that's the price. Mail friends hold is
+    /// picked up alongside, and what someone out of reach is missing is left
+    /// with the friends who hold theirs (ADR 0043).
     pub async fn catch_up(&self) {
         // What waited (for the network, or for an unlock: K134) goes first.
         *lock(&self.queue_backoff) = Backoff::default();
@@ -1000,6 +1041,8 @@ impl<T: Transport> Driver<T> {
             }
         }
         let until = self.now().saturating_add(RETRY_ROUND_SECS);
+        let away: Mutex<BTreeSet<PublicKey>> = Mutex::new(BTreeSet::new());
+        let away_ref = &away;
         let each = |(peer, groups): (PublicKey, Vec<GroupId>)| {
             Box::pin(async move {
                 // As in `step`: without a waiting Hello they'd refuse.
@@ -1007,6 +1050,7 @@ impl<T: Transport> Driver<T> {
                 for group in groups {
                     let r = self.sync_from(group, peer, until).await;
                     if r.unreachable.contains(&peer) {
+                        lock(away_ref).insert(peer);
                         break;
                     }
                 }
@@ -1014,7 +1058,12 @@ impl<T: Transport> Driver<T> {
         };
         let mut work: Vec<BoxFuture<'_, ()>> = shared.into_iter().map(each).collect();
         work.push(Box::pin(self.try_waiting_chats(true)));
+        work.push(Box::pin(self.pick_up()));
         join_all(work).await;
+        // Afterwards: by now it's known who is online to pass it on.
+        let away = away.into_inner().unwrap_or_else(|e| e.into_inner());
+        let leave = |peer| Box::pin(self.leave_mail(peer)) as BoxFuture<'_, ()>;
+        join_all(away.into_iter().map(leave).collect()).await;
     }
 
     /// Syncs, then posts a chat message and delivers its keys and pokes.
@@ -1338,7 +1387,8 @@ impl<T: Transport> Driver<T> {
     }
 
     /// Background work, every few seconds: syncs groups contacts poked
-    /// about, tries the outbox, posts acknowledgements that came due. A
+    /// about, tries the outbox, posts acknowledgements that came due, passes
+    /// on mail friends handed it (ADR 0043). A
     /// poker who can't be reached is left to [`Driver::retry`] (K36).
     /// Groups, delivery checks and outboxes are worked on side by side
     /// (K38): someone out of reach holds up nothing but their own part, and
@@ -1375,6 +1425,7 @@ impl<T: Transport> Driver<T> {
                 lock(reports).push((group, r));
             }));
         }
+        work.push(Box::pin(self.pass_on()));
         join_all(work).await;
         let peers = self.node().outbox_peers();
         join_all(
@@ -1488,9 +1539,10 @@ impl<T: Transport> Inbound for Driver<T> {
         let from = node.accept_cert(&endpoint, &cert)?;
         let mut to_sync = Vec::new();
         let (answer, out) = node.handle(from, request, now, &mut to_sync).ok()?;
+        let passes = node.has_passes();
         drop(node);
         // Pairwise replies wait in the outbox; `step` delivers them.
-        let work = !to_sync.is_empty() || !out.checks.is_empty();
+        let work = !to_sync.is_empty() || !out.checks.is_empty() || passes;
         lock(&self.poked).extend(to_sync);
         lock(&self.checks).extend(out.checks);
         if work {

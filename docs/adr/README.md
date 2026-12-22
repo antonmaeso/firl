@@ -46,7 +46,7 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0040](0040-public-test-relay-in-dev-builds.md) | Dev builds use a public test relay unless told otherwise | no |
 | [0041](0041-notifications-and-catching-up.md) | Notifications, and catching up every 15 minutes | no |
 | [0042](0042-writing-a-message-queues-it.md) | Writing a message keeps it on the phone; it's sent in the background | no |
-| [0043](0043-friend-relays.md) | Friends relay and hold mail for each other, by request and opt-in (proposed) | no |
+| [0043](0043-friend-relays.md) | Friends relay and hold mail for each other, by request and opt-in | no |
 | [0044](0044-byte-pipe-framing.md) | Exchanges over a byte pipe (Bluetooth), framed in `firl-ports` | no |
 | [0045](0045-meeting-handshake-noise-xx.md) | Meeting handshake: Noise XX with a key commitment over iroh (Android) | no |
 | [0046](0046-wake-up-tokens-and-server.md) | Wake-up tokens sealed to the server's key, and the stateless wake-up server (proposed: handing tokens over needs approval) | no (handing over: a `DirectBody` variant) |

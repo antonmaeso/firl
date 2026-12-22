@@ -13,8 +13,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Someone met, and how many chats they share with this phone's owner now. */
-data class Friend(val person: Person, val sharedChats: Int)
+/**
+ * Someone met, how many chats they share with this phone's owner now, and
+ * whether they ask to have their mail held here (ADR 0043).
+ */
+data class Friend(val person: Person, val sharedChats: Int, val asksToHold: Boolean = false)
 
 /** What the people screen shows. [friends] is null until read. */
 data class PeopleState(val friends: List<Friend>? = null, val problem: String? = null)
@@ -45,9 +48,10 @@ class PeopleViewModel(
         state.value = try {
             withContext(io) {
                 val chats = messenger.chats().filter { it.active }
+                val asks = messenger.mailRequests().map { it.id }.toSet()
                 PeopleState(
                     messenger.contacts().sortedBy { it.name.lowercase() }.map { p ->
-                        Friend(p, chats.count { c -> c.members.any { it.id == p.id } })
+                        Friend(p, chats.count { c -> c.members.any { it.id == p.id } }, p.id in asks)
                     },
                 )
             }

@@ -141,7 +141,14 @@ pub fn packet(data: &[u8]) {
         | Packet::Poke { .. }
         | Packet::ProofsAsk { .. }
         | Packet::Ack
-        | Packet::Refused => {}
+        | Packet::Refused
+        | Packet::MailboxDeposit { .. }
+        | Packet::MailboxFetch { .. }
+        | Packet::MailboxBlobs(_)
+        | Packet::MailboxAck { .. }
+        | Packet::MailboxKept { .. }
+        | Packet::MailboxPass { .. }
+        | Packet::MailboxPassed { .. } => {}
     }
 }
 

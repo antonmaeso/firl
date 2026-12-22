@@ -3,7 +3,7 @@
 use firl_engine::sessions::{
     OpenError, Received, SessionError, Sessions, ROTATE_AFTER_MESSAGES, ROTATE_AFTER_SECS,
 };
-use firl_protocol::records::{DeviceKeys, Direct, GroupId};
+use firl_protocol::records::{DeviceKeys, Direct, GroupId, RelayNote};
 use firl_types::{PublicKey, Signature};
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature as EcdsaSignature, SigningKey};
@@ -357,4 +357,16 @@ fn a_key_still_owed_survives_a_restart() {
     let shares = a.s.reshare(b.pk);
     assert_eq!(shares.len(), 1, "K22 share still owed after the restart");
     deliver(&shares, &mut [&mut b]);
+}
+
+#[test]
+fn a_relay_note_reaches_only_the_peer_it_is_for() {
+    let (mut a, mut b, mut c) = three();
+    let d = a.s.seal_relay(b.pk, RelayNote::Ask).unwrap();
+    assert!(matches!(c.s.receive(&d), Err(SessionError::NotForMe)));
+    let Ok(Received::Relay(note)) = b.s.receive(&d) else {
+        panic!("a relay note should arrive as one");
+    };
+    assert_eq!(note, RelayNote::Ask);
+    assert!(b.s.receive(&d).is_err(), "a replay is refused");
 }

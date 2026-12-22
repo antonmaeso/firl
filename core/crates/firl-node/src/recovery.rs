@@ -556,6 +556,9 @@ impl Node {
             c.outbox_delete.push((old, n));
         }
         c.sessions = true;
+        // Mail held under the old key can't be picked up any more, and the
+        // new phone has to be asked again.
+        self.forget_mail_of(old, &mut c, &mut out);
         self.pair(new, &mut c, &mut out);
         self.commit(c)?;
         // Into every group where the old key is still active.

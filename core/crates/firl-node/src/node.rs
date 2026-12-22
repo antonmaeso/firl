@@ -26,6 +26,10 @@ use firl_rules::Group;
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// Most mail bytes one pick-up answer carries: half a packet's 1 MiB limit,
+/// leaving room for the rest of the frame.
+pub const MAILBOX_ANSWER_BYTES: usize = 512 << 10;
+
 /// After receiving a membership change, wait this long for a chat message
 /// to carry the acknowledgement before posting a `Seen` (K9).
 pub const ACK_DELAY_SECS: u64 = 60;
@@ -257,6 +261,18 @@ impl SyncRun {
     }
 }
 
+/// What became of a message someone sent ([`Node::take_message`]).
+pub(crate) enum Taken {
+    /// In the group, or waiting there for the ones before it.
+    Stored,
+    /// Dated too far in the future (K29).
+    TooEarly,
+    /// Too many wait already.
+    TurnedAway,
+    /// It can't be part of the group.
+    Rejected,
+}
+
 /// What a command produced that must leave the phone. The node has already
 /// saved everything (including these, in its outbox) before returning.
 #[derive(Debug, Default)]
@@ -312,6 +328,26 @@ pub struct Node {
     pub(crate) ack_owed: BTreeMap<GroupId, u64>,
     /// Chat texts already decrypted (K39). Not saved.
     pub(crate) opened: crate::opened::Opened,
+    /// Mail this phone holds for friends (ADR 0043 §8).
+    pub(crate) mail: firl_mailbox::Holder<PublicKey, PublicKey>,
+    /// Whether the held mail changed since it was last written.
+    pub(crate) mail_dirty: bool,
+    /// Who holds mail for whom, as agreed (ADR 0043 §1).
+    pub(crate) relay: crate::relay::Relay,
+    /// What waits, sealed, for contacts out of reach, by number.
+    pub(crate) letters: BTreeMap<u64, crate::mailbox::Letter>,
+    /// Deposits friends asked this phone to pass on. Not saved: the sender
+    /// tries another way.
+    pub(crate) passes: Vec<crate::mailbox::Pass>,
+    /// This phone's deposits with a go-between, by hash. Not saved.
+    pub(crate) passing: BTreeMap<[u8; 32], crate::mailbox::Passing>,
+    /// Which go-between couldn't reach which holder, and when. Not saved.
+    pub(crate) no_way: BTreeMap<(PublicKey, PublicKey), u64>,
+    /// When a contact's holders were last tried. Not saved.
+    pub(crate) mail_tried: BTreeMap<PublicKey, u64>,
+    /// Dev builds only: what happened to mail here lately. Not saved.
+    #[cfg(feature = "dev")]
+    pub(crate) mail_log: crate::mail_log::MailLog,
     /// Counts the changes saved since this phone opened (K39). Not saved.
     pub(crate) revision: u64,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
@@ -407,6 +443,16 @@ impl Node {
             made_chats: BTreeMap::new(),
             ack_owed: BTreeMap::new(),
             opened: Default::default(),
+            mail: firl_mailbox::Holder::new(firl_mailbox::Limits::default()),
+            mail_dirty: false,
+            relay: crate::relay::Relay::default(),
+            letters: BTreeMap::new(),
+            passes: Vec::new(),
+            passing: BTreeMap::new(),
+            no_way: BTreeMap::new(),
+            mail_tried: BTreeMap::new(),
+            #[cfg(feature = "dev")]
+            mail_log: Default::default(),
             revision: 0,
             held_ahead: BTreeMap::new(),
             push: None,
@@ -454,10 +500,20 @@ impl Node {
 
     /// Writes `changes` in one batch.
     pub(crate) fn commit(&mut self, changes: Changes) -> Result<(), NodeError> {
-        let batch = persist::batch(self, &changes);
+        let mut batch = persist::batch(self, &changes);
+        if self.mail_dirty {
+            batch = persist::with_mail(self, batch);
+        }
         self.store.write(batch)?;
+        self.mail_dirty = false;
         self.revision += 1;
         Ok(())
+    }
+
+    /// Saves the held mail after it changed (ADR 0043 §8, K212).
+    pub(crate) fn save_mail(&mut self) -> Result<(), NodeError> {
+        self.mail_dirty = true;
+        self.commit(Changes::default())
     }
 
     // ---------- queries ----------
@@ -623,7 +679,7 @@ impl Node {
     // ---------- pairwise messages ----------
 
     /// Adds `d` to the outbox (saved by the caller's commit). Returns its number.
-    fn queue(&mut self, d: Direct, c: &mut Changes, out: &mut Outgoing) -> u64 {
+    pub(crate) fn queue(&mut self, d: Direct, c: &mut Changes, out: &mut Outgoing) -> u64 {
         let n = self.next_out;
         self.next_out += 1;
         out.directs_for.insert(d.to);
@@ -674,22 +730,43 @@ impl Node {
         &mut self,
         from: PublicKey,
         d: &Direct,
+        now: u64,
         c: &mut Changes,
         out: &mut Outgoing,
     ) {
         if d.from != from {
             return;
         }
-        if let Ok(Received::Hello { reply }) = self.crypto.receive(d) {
-            if let Some(r) = reply {
-                self.queue(r, c, out);
-            }
-            // A new session: keys owed to them go out now (K22).
-            for share in self.crypto.reshare(from) {
-                self.queue(share, c, out);
-            }
+        if let Ok(received) = self.crypto.receive(d) {
+            self.take_received(from, received, now, c, out);
         }
         c.sessions = true;
+    }
+
+    /// Acts on what a pairwise message from `from` said.
+    pub(crate) fn take_received(
+        &mut self,
+        from: PublicKey,
+        received: Received,
+        now: u64,
+        c: &mut Changes,
+        out: &mut Outgoing,
+    ) {
+        match received {
+            Received::Hello { reply } => {
+                if let Some(r) = reply {
+                    self.queue(r, c, out);
+                }
+                // A new session: keys owed to them go out now (K22).
+                for share in self.crypto.reshare(from) {
+                    self.queue(share, c, out);
+                }
+                self.greet(from, c, out);
+            }
+            Received::Relay(note) => self.take_note(from, note, now, c, out),
+            // Kept by the sessions; a sync reply counts only as an answer.
+            Received::GroupKey { .. } | Received::Sync { .. } => {}
+        }
     }
 
     // ---------- answering other phones ----------
@@ -735,7 +812,7 @@ impl Node {
         let answer = match packet {
             Packet::Direct(d) if d.from == from => {
                 let mut c = Changes::default();
-                self.take_direct(from, &d, &mut c, &mut out);
+                self.take_direct(from, &d, now, &mut c, &mut out);
                 self.commit(c)?;
                 Packet::Ack
             }
@@ -789,9 +866,39 @@ impl Node {
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
+            // Friend mailboxes (ADR 0043 §8), between people who met.
+            p @ (Packet::MailboxDeposit { .. }
+            | Packet::MailboxPass { .. }
+            | Packet::MailboxPassed { .. }
+            | Packet::MailboxFetch { .. }
+            | Packet::MailboxAck { .. })
+                if contact =>
+            {
+                self.on_mail_packet(from, p, now)
+            }
             _ => Packet::Refused,
         };
         Ok((answer, out))
+    }
+
+    /// The mail kept for `slot`, oldest first, up to [`MAILBOX_ANSWER_BYTES`]
+    /// so the answer fits one packet. The rest waits for the next pick-up.
+    pub(crate) fn mail_for_pickup(
+        &mut self,
+        now: u64,
+        slot: &PublicKey,
+    ) -> Vec<firl_protocol::records::MailboxBlob> {
+        let mut total = 0;
+        let mut out = Vec::new();
+        self.expire_mail(now);
+        for (id, sealed) in self.mail.fetch(now, slot) {
+            if total + sealed.len() > MAILBOX_ANSWER_BYTES {
+                break;
+            }
+            total += sealed.len();
+            out.push(firl_protocol::records::MailboxBlob { id, sealed });
+        }
+        out
     }
 
     /// The MetCerts between this phone and `members` (only those), this
@@ -1157,29 +1264,18 @@ impl Node {
                         got_all = false;
                         continue;
                     }
-                    match admit(g, &m, now) {
-                        Ok(()) => {}
-                        Err(Refused::FromTheFuture) => {
-                            run.report.too_early += 1;
-                            let latest = self.held_ahead.entry(m.author).or_default();
-                            *latest = (*latest).max(m.sent_at);
-                            continue;
-                        }
-                        Err(Refused::PendingFull) => {
-                            run.report.turned_away += 1;
-                            continue;
-                        }
-                    }
                     let (author, seq) = (m.author, m.seq);
-                    let result = g.insert(m.clone());
-                    let stored = result.is_ok() || g.has(author, seq) || g.is_pending(author, seq);
-                    if stored {
-                        run.planner.on_received(author, seq);
-                        run.report.received += 1;
-                        c.messages.push(m);
-                    } else {
-                        got_all = false;
-                        run.report.rejected += 1;
+                    match self.take_message(m, now, &mut c) {
+                        Taken::Stored => {
+                            run.planner.on_received(author, seq);
+                            run.report.received += 1;
+                        }
+                        Taken::TooEarly => run.report.too_early += 1,
+                        Taken::TurnedAway => run.report.turned_away += 1,
+                        Taken::Rejected => {
+                            got_all = false;
+                            run.report.rejected += 1;
+                        }
                     }
                 }
                 if !got_all {
@@ -1189,6 +1285,32 @@ impl Node {
             _ => run.report.failed.push(peer),
         }
         self.commit(c)
+    }
+
+    /// Puts one message someone sent into its group, if it may go in. Saved
+    /// by the caller's commit; the rules decide if it counts.
+    pub(crate) fn take_message(&mut self, m: Envelope, now: u64, c: &mut Changes) -> Taken {
+        let g = self
+            .groups
+            .entry(m.group)
+            .or_insert_with(|| Group::new(m.group));
+        match admit(g, &m, now) {
+            Ok(()) => {}
+            Err(Refused::FromTheFuture) => {
+                let latest = self.held_ahead.entry(m.author).or_default();
+                *latest = (*latest).max(m.sent_at);
+                return Taken::TooEarly;
+            }
+            Err(Refused::PendingFull) => return Taken::TurnedAway,
+        }
+        let (author, seq) = (m.author, m.seq);
+        let result = g.insert(m.clone());
+        if result.is_ok() || g.has(author, seq) || g.is_pending(author, seq) {
+            c.messages.push(m);
+            Taken::Stored
+        } else {
+            Taken::Rejected
+        }
     }
 
     /// How far this phone's clock seems behind, in seconds (K120): messages
@@ -1211,8 +1333,13 @@ impl Node {
     /// copy made for a poke) is dropped; an owed acknowledgement starts its
     /// wait (K9).
     pub fn finish_sync(&mut self, run: SyncRun, now: u64) -> SyncReport {
+        self.after_messages(run.group, now);
+        run.report
+    }
+
+    /// What follows once messages of `group` arrived ([`Node::finish_sync`]).
+    pub(crate) fn after_messages(&mut self, group: GroupId, now: u64) {
         let me = self.id();
-        let group = run.group;
         if let Some(g) = self.groups.get(&group) {
             if g.envelopes().next().is_none() {
                 self.groups.remove(&group);
@@ -1223,7 +1350,6 @@ impl Node {
         self.learn_unfriends(group);
         // Someone may have put this phone in a group with a removed person.
         self.post_unfriends(now);
-        run.report
     }
 
     /// A fresh random pickle key (the app keeps it with the database key).

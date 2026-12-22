@@ -10,6 +10,7 @@ records must update the affected flows in the same change (`CLAUDE.md`).
 |---|---|
 | `meeting.md` | design; Olm session set-up implemented (1.6) |
 | `send-message.md` | design; encryption implemented (1.6) |
+| `friend-mailbox.md` | mail through a friend (ADR 0043): implemented in the core; no screens yet |
 | `app-restart.md` | implemented for the simulator (1.7) |
 | `session-rotation.md` | implemented in `firl-engine` (1.6); simulated in `firl-prototype` |
 | `sync-catch-up.md` | design (planner implemented in `firl-prototype`) |

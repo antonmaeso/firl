@@ -207,7 +207,7 @@ Each experiment ("spike") is small, throwaway code, with a clear pass/fail check
 - **Pass:** 19 of 20 touches swap both codes, as S6; Core NFC passes the
   class `0x80` commands unchanged.
 
-### 0.9 Spike S8: friend relays (ADR 0043, proposed)
+### 0.9 Spike S8: friend relays (ADR 0043)
 - Before 5.9. Phones only (the user, 2026-12-18): one iroh endpoint with a
   list of relays (a friend's phone, then the public relay), switching when
   the first goes away without a new cert; an Android foreground service
@@ -348,7 +348,7 @@ review (boxes left for the user to tick).
 | 5.6 | **Block / report** (required by both stores): block = local; report = the user chooses messages to send to firl's abuse contact | Store-policy checklist ticked |
 | 5.7 | **Delete identity**: revoke key, tell contacts, wipe app | Contacts see the identity as revoked |
 | 5.8 | Accessibility (screen reader labels, text scaling) and translations framework | Basic accessibility check passes |
-| 5.9 | **Friend phone relays and mailboxes** (if ADR 0043 is accepted, after S8's battery numbers; phones only, no home relays): ask/accept/stop over Olm, a list of relays in `EndpointCert`, wake windows at each catch-up turn, always on while charging on Wi-Fi, daily data cap; mailbox key and list over Olm, deposit with signed receipt, through a go-between friend when one is online, pick-up and delete, padding, text only, total set in Settings (default 5 MB, 1 MB per friend), per-sender limits, 14-day expiry; the "held by a friend" delivery state; screens showing what the friend will see | Two phones that can't connect directly talk through a third phone on a charger; a message left on a third phone while the receiver was off arrives when it comes back; battery use within the agreed budget |
+| 5.9 | **Friend phone relays and mailboxes** (**mailboxes built**: asking over Olm, holders told to contacts, sealed letters, go-between, receipts, pick-up, limits; `firl-mailbox`, `firl-node`, flow `friend-mailbox.md`; screens on the contact's page, in You and on a message, and a mailbox monitor in dev builds. Still to do: trying it on phones (manual cases M1–M12), relaying live traffic (waits for S8's battery numbers); phones only, no home relays): ask/accept/stop over Olm, a list of relays in `EndpointCert`, wake windows at each catch-up turn, always on while charging on Wi-Fi, daily data cap; mailbox key and list over Olm, deposit with receipt, through a go-between friend when one is online, pick-up and delete, padding, text only, total set in Settings (default 5 MB, 1 MB per friend), per-sender limits, 14-day expiry; the "held by a friend" delivery state; screens showing what the friend will see | Two phones that can't connect directly talk through a third phone on a charger; a message left on a third phone while the receiver was off arrives when it comes back; battery use within the agreed budget |
 
 ### Gate 5
 - [ ] Feature-complete for public launch
@@ -425,8 +425,8 @@ Then: Apple Developer ($99/yr, firl organisation) → TestFlight internal → ex
 | Rust ↔ Kotlin on iPhone (Gobley) immature | iPhone UI choice | **Spike S5** in Phase 0; SwiftUI fallback |
 | Bluetooth differs between Android brands | Meeting flow unreliable | **Spike S4** on two brands; QR-both-ways fallback |
 | Android makers kill background apps (battery savers) | Late notifications | FCM high-priority wake-ups; in-app guide for problem brands |
-| Friend relays (ADR 0043, proposed) see who talks to whom | People relay less, or feel watched by friends | Plain words on the ask and accept screens; relays used only when direct fails; firl's relays stay the fallback |
-| No mailbox → messages wait if the sender goes offline | Users think messages are lost | Clear "waiting for Sam to come online" status; any-member relaying; friend mailboxes (ADR 0043, proposed) |
+| Friend relays (ADR 0043) see who talks to whom | People relay less, or feel watched by friends | Plain words on the ask and accept screens; relays used only when direct fails; firl's relays stay the fallback |
+| No mailbox → messages wait if the sender goes offline | Users think messages are lost | Clear "waiting for Sam to come online" status; any-member relaying; friend mailboxes (ADR 0043) |
 | vodozemac + P2P sync edge cases (missing session keys) | Undecryptable messages | Property tests in Phase 1; key re-request over Olm |
 | Hardware keystore quirks across devices | Some phones can't sign reliably | Test on several devices in Phase 3; refuse list if needed |
 | Store review (user content rules, encryption, age) | Launch delay | Block/report in Phase 5; detailed review notes; 13+ rating |
