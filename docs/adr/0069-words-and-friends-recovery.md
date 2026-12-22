@@ -455,3 +455,19 @@ Decided by ant in the design thread (2026-12-22): the 24-word `RecoveryKey` reco
 6. The `RecoveryKey` variant stays in the code, documented as reserved, and the docs (`records.md`, `wire-format.md`) say so.
 
 **Status.** Steps 1 and 2 are written and pass their own tests, but they break the 24-word node tests, so they sit on the local branch `protocol3-end-wip`, not on this branch. Steps 3 to 6 are not started.
+
+## Setup overlap, K222 (step 1 and 2, 2026-12-22, branch words-setup-overlap)
+
+Approved by ant ("Overlap only", 2026-12-22) on the card for this work. Not yet merged; step 3 (the new phone) is not built.
+
+Record changes in protocol 3 (unreleased, so no version bump; recorded here and in `docs/protocol/`):
+
+- `WordsHoldAsk { salt: Option<[u8; 16]> }`: `None` asks for the newest copy; `Some(s)` asks for setup `s`, answered only while that copy is the newest or kept, and its 48 hours have not passed. Anything else is refused.
+- `WordsHoldAnswer` gains `older: Option<OlderSetup>` (the previous setup's salt, K, kind, R and cert). Only in the answer to a `None` ask, and only while the friend keeps that copy.
+- `WordsAsk` gains `salt: [u8; 16]`. The friend answers an ask with the copy, and the RSA key, for that setup only. A kept copy's ask waits for the person's unlock like any other.
+
+The new phone keeps an older setup only if its cert checks, names the owner and its R, and has no friends list; a forged one is dropped and the newest answer still counts.
+
+Step 2 tests: `the_hold_ask_names_the_setup_and_the_answer_names_the_kept_one`, `the_new_phone_keeps_the_older_setup_the_friend_names`, `a_forged_older_setup_is_not_kept_and_the_newest_answer_still_stands`, `a_kept_setup_is_refused_after_48_hours_and_the_newest_stands`, `an_ask_for_the_kept_setup_waits_for_its_own_unlock_then_is_refused_after_48_hours`.
+
+Still open (step 3): the new phone's recovery per setup (at most two setups tracked, pieces and blindings keyed by setup and friend, no combining across setups), and the caps and tie-break rules, which need ant's decision before they are built.
