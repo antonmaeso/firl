@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `firl-attest` | no | firl-crypto, firl-types | p256, p384, rsa, sha2 |
 | `firl-cli` | no | firl-node | tokio |
-| `firl-crypto` | yes | firl-types | blake3, p256, sha2, zeroize |
+| `firl-crypto` | yes | firl-types | argon2, blake3, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
 | `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |

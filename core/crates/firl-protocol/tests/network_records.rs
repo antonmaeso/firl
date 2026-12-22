@@ -90,6 +90,28 @@ fn packets_round_trip_as_frames() {
         Packet::Proofs(ProofSet::default()),
         Packet::Ack,
         Packet::Refused,
+        Packet::WordsAsk {
+            purpose: WordsPurpose::Enrol,
+            point: vec![2; 33],
+        },
+        Packet::WordsPending,
+        Packet::WordsAnswer {
+            x: [7; 32],
+            stored: None,
+        },
+        Packet::WordsAnswer {
+            x: [7; 32],
+            stored: Some(WordsShareCopy {
+                salt: [1; 16],
+                index: 2,
+                masked: [9; 32],
+            }),
+        },
+        Packet::WordsStore(WordsShareCopy {
+            salt: [1; 16],
+            index: 3,
+            masked: [5; 32],
+        }),
     ];
     for p in packets {
         let frame = to_frame(&PacketFrame::new(p.clone()));

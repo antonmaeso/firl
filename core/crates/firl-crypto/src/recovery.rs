@@ -61,6 +61,18 @@ fn word_index(w: &str) -> Option<usize> {
     words().position(|x| x == w)
 }
 
+/// The word at `index` (0 to 2047) of the BIP39 English list, for the
+/// words-and-friends recovery (ADR 0069).
+pub(crate) fn wordlist_word(index: usize) -> Option<&'static str> {
+    words().nth(index)
+}
+
+/// The index (0 to 2047) of `word` in the BIP39 English list, for the
+/// words-and-friends recovery (ADR 0069). Case-sensitive: lower case only.
+pub(crate) fn wordlist_index(word: &str) -> Option<usize> {
+    word_index(word)
+}
+
 /// A recovery secret: 32 bytes of entropy and the key derived from them.
 /// Never printed in `Debug`, wiped on drop.
 pub struct RecoverySecret {

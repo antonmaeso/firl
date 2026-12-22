@@ -45,6 +45,9 @@
 
 uniffi::setup_scaffolding!();
 
+mod words_recovery;
+pub use words_recovery::*;
+
 use firl_node::driver::{Created, Driver};
 use firl_node::host::{HardwareKeys, HardwareSigner, KeyCheck, Level, SignError};
 use firl_node::meeting::MeetingView;

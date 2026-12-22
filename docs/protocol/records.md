@@ -47,7 +47,7 @@ author's own `seq - 1` it fixes the message's place in causal order
 | `Leave` | author leaves | author active |
 | `Seen` | no content: acknowledges what the author has seen (`deps`), so membership changes can become final | author active |
 | `Vote(RemovalVote)` | vote to remove `target` | author active and is the voter, right group, target active; removes when votes live at this message's `sent_at` > half the other active members; void if the vote is dated after the message (ADR 0027) |
-| `KeyChange(KeyChange)` | `Rotation { rotation, recovery? }`, `Revocation`, `Cancel` of a key, or (v2) `RecoveryUpdate(RecoveryCert)`: the author's newer cert, which must be its own, not dated after its message and newer than the group's (`StaleRecoveryCert`); a change's authority is judged by the cert that counted at the change's `created_at` | rotation/revocation: the authority has power over the key in this group (registered recovery key; a majority (≥ 3) of the chosen friends after 48 h, not cancelled; guardian; or the key itself), ranked `Device` < `Friends` < `RecoveryKey` = `Parent`; posted by an active member or the new key (ADR 0023) |
+| `KeyChange(KeyChange)` | `Rotation { rotation, recovery? }`, `Revocation`, `Cancel` of a key, or (v2) `RecoveryUpdate(RecoveryCert)`: the author's newer cert, which must be its own, not dated after its message and newer than the group's (`StaleRecoveryCert`); a change's authority is judged by the cert that counted at the change's `created_at` | rotation/revocation: the authority has power over the key in this group (registered recovery key; a majority (≥ 3) of the chosen friends after 48 h, not cancelled; guardian; or the key itself), ranked `Device` < `Friends` < `Words` = `RecoveryKey` = `Parent` (ADR 0069); posted by an active member or the new key (ADR 0023) |
 | `Revoke(GroupRevocation)` | carries a `ContactRevocation`, `ApprovalRevocation` or `GuardianshipEnd` into the group | record valid; parent records only from a guardian of the child (`GuardianCert` anywhere in the log) |
 
 ## Authority (key rotation and revocation)
@@ -57,6 +57,7 @@ author's own `seq - 1` it fixes the message's place in causal order
 | `Device` | the key itself | — | none |
 | `RecoveryKey(k)` | `k` | `k` is not the old/new key | none |
 | `Friends([k…])` | each `k`, in list order | ≥ 3 keys, strictly increasing, none is the old/new key | 48 h (the old key can cancel; 1.5); the rules also ask that the keys are chosen friends in the key's recovery cert and number at least `recovery_friends_needed(chosen)`: a majority of the chosen, at least 3 (K70, ADR 0050) |
+| `Words(r)` (v3, ADR 0069) | `r`, the recovery key of the key's words cert (one with chosen friends) | `r` is not the old/new key; the cert counted at `created_at` names `r` as its recovery key and has friends | 48 h, cancellable as `Friends`; never carried into a new group (as `Friends`) |
 | `Parent(k)` | `k` | `k` is not the old/new key | none |
 
 ## Still to come
