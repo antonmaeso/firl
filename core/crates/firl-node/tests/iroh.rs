@@ -277,6 +277,9 @@ async fn a_recovered_phone_is_found_through_the_dht_and_chats_again() {
         }
         assert!(found, "the friend's share was asked for");
     }
+    // The signed move: published by the directory rounds below.
+    let now = clock.load(Ordering::SeqCst);
+    n.node().words_recovery_move(now).unwrap();
     let new = n.node().id();
     let mut back = false;
     for _ in 0..8 {
