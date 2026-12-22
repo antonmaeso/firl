@@ -95,6 +95,15 @@ fn wrong_words_do_not_open_the_setup() {
             &owner_chip
         )
         .is_err());
+    // Nothing was started for friend 1, so the right words enrol it.
+    sim.d(0)
+        .words_enrol_start(
+            sim.id(1),
+            &words6(),
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
 }
 
 #[test]
@@ -1489,4 +1498,29 @@ fn setup_move_with_chat() -> (Sim, KeyRotation, PublicKey, PublicKey) {
     block_on(sim.d(0).create_group("us", &[sim.id(1), sim.id(4)])).unwrap();
     sim.settle();
     (sim, rot, owner, r)
+}
+
+/// The old phone's warning for a words move shows when it takes effect from
+/// its first sight, not from the date in the move (a backdated move), and a
+/// move the person kept isn't asked about again on later looks.
+#[test]
+fn a_kept_words_move_is_not_asked_about_again_and_a_backdated_one_shows_its_real_time() {
+    let (mut sim, rot, owner, r) = setup_move();
+    publish_words_move(&sim, &rot);
+    // Found two days after it was signed: backdated.
+    sim.later(2 * DAY);
+    let found = words_slot_now(&sim, owner, r);
+    let now = sim.now();
+    assert!(sim.d(0).node().on_own_move_found(&found, now).unwrap());
+    let view = sim.d(0).node().pending_move_view().unwrap();
+    assert!(rot.body.created_at < now, "the move is backdated");
+    assert_eq!(
+        view.takes_effect_at,
+        now + firl_protocol::records::SOCIAL_RECOVERY_DELAY_SECS,
+        "counted from when this phone first sees it"
+    );
+    sim.d(0).node().keep_move().unwrap();
+    assert!(sim.d(0).node().pending_move_view().is_none());
+    assert!(!sim.d(0).node().on_own_move_found(&found, now).unwrap());
+    assert!(sim.d(0).node().pending_move_view().is_none());
 }

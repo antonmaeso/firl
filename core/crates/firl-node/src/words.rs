@@ -14,6 +14,9 @@
 //! Serialised state is saved by `persist` (the `me` table, key `words`).
 
 pub use firl_protocol::records::WordsPurpose;
+/// Whether a typed word is one of the 2,048 words (ADR 0069), for the entry screens.
+pub use firl_crypto::words::is_word;
+
 use firl_protocol::records::{
     Authority, ExchangeKind, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody,
     WordsShareCopy,

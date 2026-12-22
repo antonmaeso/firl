@@ -383,6 +383,9 @@ pub struct Node {
     /// A friends-signed move away from this key, kept for the person to
     /// decide (K153, `own_move`); saved in the `me` table.
     pub(crate) own_move: Option<firl_protocol::records::KeyRotation>,
+    /// The move the person kept: not asked about again, while it stays the
+    /// same move (saved with `own_move`). A different move asks again.
+    pub(crate) own_move_kept: Option<firl_protocol::records::KeyRotation>,
     /// The cancel this phone posted for its move, to publish in the vouched
     /// slots (K153); saved in the `me` table.
     pub(crate) own_cancel: Option<firl_protocol::records::KeyChangeCancel>,
@@ -477,6 +480,7 @@ impl Node {
             words: crate::words::WordsState::default(),
             words_rt: crate::words::WordsRuntime::default(),
             own_move: None,
+            own_move_kept: None,
             own_cancel: None,
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),

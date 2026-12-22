@@ -556,8 +556,10 @@ pub enum RecoveryState {
     },
 }
 
-/// A move from this phone's key that its friends signed, which the owner
-/// hasn't decided on yet (K153, ADR 0063 part 7): [`FirlNode::pending_move`].
+/// A move from this phone's key that the owner hasn't decided on yet (K153,
+/// ADR 0063 part 7, ADR 0069 for words moves): [`FirlNode::pending_move`].
+/// For a words move, `friends` is empty and `takes_effect_at` counts 48 hours
+/// from when this phone first saw the move.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PendingMove {
     /// The phone the move takes this key to.
@@ -1650,9 +1652,10 @@ impl FirlNode {
         run(async move { Ok(phone.vouch_for(new, lost).await?) }).await
     }
 
-    /// On the old phone (K153): a move from this phone's key that its
-    /// friends signed and that is still waiting, if the owner hasn't
-    /// decided on it. `None` otherwise.
+    /// On the old phone (K153): a move from this phone's key that is still
+    /// waiting, if the owner hasn't decided on it. It covers a friends' move
+    /// (`friends` lists the signers) and a words move (`friends` is empty,
+    /// ADR 0069). `None` otherwise.
     ///
     /// Query, in memory, on the caller's thread. Can't fail.
     pub fn pending_move(&self) -> Option<PendingMove> {
@@ -1666,15 +1669,17 @@ impl FirlNode {
     }
 
     /// On the old phone (K153): the owner says the move is theirs (or
-    /// doesn't mind). Nothing is cancelled; the question goes away.
+    /// doesn't mind). Nothing is cancelled; the question goes away, and it
+    /// is not asked again for this same move. Friends' and words moves alike.
     ///
     /// Local command, saved at once. Errors: `Failed` (the store).
     pub fn keep_move(&self) -> Result<(), FirlError> {
         self.phone.node().keep_move().map_err(Into::into)
     }
 
-    /// On the old phone (K153): the owner cancels the move. Signs the
-    /// cancel with this phone's key, posts it into every group this phone
+    /// On the old phone (K153): the owner cancels the move, a friends' move
+    /// or a words move alike (for a words move the friends list is empty).
+    /// Signs the cancel with this phone's key, posts it into every group this phone
     /// shares, and publishes it next to the friends' cards, so contacts
     /// refuse the move. Returns how many groups got it.
     ///

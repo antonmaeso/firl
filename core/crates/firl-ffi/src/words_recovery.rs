@@ -271,10 +271,9 @@ pub fn check_secret_words(words: Vec<String>, wanted: u32) -> WordsEntryCheck {
     }
 }
 
-/// Stub: the word list comes with the core (ADR 0069, 2,048 words). Until it
-/// lands, every word is unknown, so nothing passes this check.
-fn is_secret_word(_word: &str) -> bool {
-    false
+/// Whether a typed word is one of the 2,048 words (ADR 0069).
+fn is_secret_word(word: &str) -> bool {
+    firl_node::words::is_word(word)
 }
 
 #[uniffi::export]
