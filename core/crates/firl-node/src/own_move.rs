@@ -210,10 +210,17 @@ impl Node {
         else {
             return Vec::new();
         };
-        cert.body
+        let me = self.id();
+        let mut values: Vec<(Slot, Vec<u8>)> = cert
+            .body
             .friends
             .iter()
-            .filter_map(|f| directory::seal_vouched_cancel(f, &self.id(), cancel))
-            .collect()
+            .filter_map(|f| directory::seal_vouched_cancel(f, &me, cancel))
+            .collect();
+        // The words move's slot too (ADR 0069): contacts look there as well.
+        if let Some(r) = cert.body.recovery {
+            values.extend(directory::seal_words_cancel(&me, &r, cancel));
+        }
+        values
     }
 }

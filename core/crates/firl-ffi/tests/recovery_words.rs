@@ -100,10 +100,10 @@ async fn a_new_phone_recovers_with_three_of_five_friends() {
 
     // The secret rebuilds and checks against the recovery key; the move is signed.
     newphone.finish_words_recovery().await.unwrap();
-    // The recovery is over here; the move is signed and waits 48 hours.
-    // (`Finished` is not reported yet: the status reads the recovery in progress.)
-    assert_eq!(
-        newphone.words_recovery_status().state,
-        WordsRecoveryState::NotStarted
-    );
+    // The move is signed and waits 48 hours: the status says when they end.
+    let waiting = newphone.words_recovery_status();
+    assert_eq!(waiting.state, WordsRecoveryState::Finished);
+    let ends = waiting.wait_ends_at.expect("the wait has an end");
+    let now = (firl_node::driver::system_clock())();
+    assert!(ends >= now + 47 * 3600 && ends <= now + 48 * 3600 + 60);
 }

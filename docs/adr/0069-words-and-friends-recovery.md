@@ -396,3 +396,10 @@ The joint review should cover these.
 **Known gap:** after `finish_words_recovery` the status reads `NotStarted`, not
 `Finished` (the move is signed and waits 48 hours, but nothing reports that yet).
 The test asserts the current behaviour and notes it.
+
+## Status after a words recovery, and the old phone's cancel (part 4, item 3, 2026-12-22)
+
+- **Status.** After `finish` the new phone's recovery status reads `Finished` with the time its 48 hours end (`wait_ends_at`), and `Cancelled` once the old phone's cancel is known (same end time). The move is kept in the words state (`pending_move`) and the wait is counted from its signing time. The FFI test checks the 47 to 48 hour window.
+- **Cancel in the words slot.** The old phone's cancel (`KeyChangeCancel`, K153) is now sealed for the words-move slot as well as its vouched slots, under its own key (`directory::seal_words_cancel`), so it never opens as a move or as a vouched cancel. Contacts read it in `on_vouched_lookup`, which refuses a move that a cancel names.
+- **Not done yet (item 3 rest):** the new phone does not yet look at its own words slot to set `Cancelled` (`words_note_move_cancelled` exists but nothing calls it), so the app will only show `Cancelled` once that lookup is wired. Backdated-move, overwritten-slot and emptied-slot tests are not written: the contact side already counts a move from the first time it was seen (`words_effective_at`), and these tests need a sim scenario with a words cert.
+- The old phone's cancel is re-sealed from `own_cancel_values` on each publish. A slot that is overwritten drops the cancel until it is published again; the driver must keep publishing it during the wait (tracked as K210).
