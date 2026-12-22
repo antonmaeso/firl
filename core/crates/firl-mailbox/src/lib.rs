@@ -154,8 +154,8 @@ pub enum Refusal {
     SenderFull,
 }
 
-/// What the holder gives back for a deposit it kept. The app signs it over
-/// the hash of the blob (ADR 0043 §8); signing is not part of this crate.
+/// What the holder gives back for a deposit it kept. What the
+/// sender is given to check is made by `firl-node` (ADR 0043 §8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Receipt {
     /// Identifies the kept blob to the holder, for [`Holder::ack`].

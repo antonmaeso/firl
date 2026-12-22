@@ -11,6 +11,7 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 
 class ChatItemsTest {
@@ -119,6 +120,24 @@ class ChatItemsTest {
         assertEquals(true, queued.removable)
         assertEquals(emptyList(), queued.have)
         assertNull(receiptOf(line("a", 14)), "someone else's")
+    }
+
+    /** ADR 0043: a friend's phone keeps it until they're back. */
+    @Test
+    fun aMessageWaitingWithAFriendSaysSo() {
+        fun mine(d: Delivery) = Message("m", me, 1, "hi", d)
+        val all = mine(Delivery(0, 1, waiting = listOf(ana), withFriend = listOf(ana)))
+        assertEquals("Waiting with a friend", delivered(all))
+        assertEquals(BubbleTone.PARTLY, toneOf(all), "safe, but not there yet")
+        val some = mine(Delivery(0, 2, waiting = listOf(ana, bo), withFriend = listOf(ana)))
+        assertEquals("Waiting with a friend for 1 of 2", delivered(some))
+        assertEquals(BubbleTone.WAITING, toneOf(some))
+        val rest = mine(Delivery(1, 2, have = listOf(bo), waiting = listOf(ana), withFriend = listOf(ana)))
+        assertEquals("Delivered to 1 of 2, 1 with a friend", delivered(rest))
+        assertEquals("Delivered", delivered(mine(Delivery(1, 1, have = listOf(ana)))))
+        val r = receiptOf(some)!!
+        assertEquals(listOf(bo.name) to listOf(ana.name), r.waiting to r.withFriend)
+        assertTrue("can't read it" in r.note.orEmpty())
     }
 
     @Test

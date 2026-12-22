@@ -34,7 +34,7 @@ bad() { echo "✗ $*"; fail=1; }
 # the dev-only calls, and the call that gives the test relay (ADR 0040).
 # Not the relays' host names: iroh's own list of them is data in every
 # build's library, never used (see check-test-codes.sh).
-lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|dev_clock|dev_vouches'
+lib_dev='firlnode_(mail_monitor|open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|dev_clock|dev_vouches'
 # Always in a release library: its one way to open a phone (ADR 0060).
 lib_release='fn_constructor_firlnode_open([^a-z_]|$)'
 # Never in a release library; the dev one may not hold it either, once optimised.

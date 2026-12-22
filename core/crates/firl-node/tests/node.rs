@@ -3069,6 +3069,100 @@ fn locked_phones_still_pass_on_and_hold_mail() {
     assert_eq!(sim.texts(1, g), ["good night"]);
 }
 
+/// Dev builds: every phone's monitor tells its part of the story, and what
+/// is held and left; nothing in it when all is delivered.
+#[test]
+fn the_monitor_shows_how_mail_travels() {
+    use firl_node::mail_log::Step;
+    let (sim, g) = bob_has_a_mailbox();
+    let [alice, bob, carol, dan] = [0, 1, 2, 3].map(|i| sim.id(i));
+    let monitor = |i: usize| sim.d(i).node().mail_monitor(sim.now());
+    let steps = |i| -> Vec<Step> { monitor(i).steps.into_iter().map(|(_, s)| s).collect() };
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    half_minutes(&sim, 3);
+
+    let left = monitor(0).left[&bob];
+    // The message, and the key share it is read with.
+    let letters = left.letters;
+    assert_eq!((letters, left.with_friends, left.expired), (2, 2, 0));
+    let held = monitor(2).held[&bob];
+    assert_eq!(held.letters, letters);
+    let (to, holder) = (bob, carol);
+    for step in [
+        Step::Sealed { to, letters },
+        Step::WithGoBetween { via: dan, holder },
+        Step::Left { to, holder },
+    ] {
+        assert!(steps(0).contains(&step), "{step:?} in {:?}", steps(0));
+    }
+    let (from, kept) = (alice, true);
+    assert!(steps(3).contains(&Step::TookToPass { from, holder }));
+    assert!(steps(3).contains(&Step::Passed { from, holder, kept }));
+    // 🔒 Carol's phone knows Dan handed it over, not that Alice wrote.
+    let (owner, bytes) = (bob, 1024);
+    assert!(steps(2).contains(&Step::Kept {
+        owner,
+        from: dan,
+        bytes
+    }));
+    assert!(!format!("{:?}", steps(2)).contains(&format!("{alice:?}")));
+
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert!(steps(1).contains(&Step::Collected { holder, letters }));
+    assert!(steps(2).contains(&Step::PickedUp { owner, letters }));
+    assert!(monitor(2).held.is_empty());
+}
+
+/// Mail nobody fetches is deleted after 14 days, also when nothing else
+/// happens on the holder's phone, and stays deleted.
+#[test]
+fn old_mail_is_deleted_without_anyone_asking() {
+    let (mut sim, g) = bob_has_a_mailbox();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    half_minutes(&sim, 3);
+    assert_eq!(sim.d(2).node().mail_monitor(sim.now()).held.len(), 1);
+    sim.set_online(0, false);
+    sim.set_online(3, false);
+    sim.later(15 * 24 * 3600);
+    block_on(sim.d(2).retry());
+    assert!(sim.d(2).node().mail_monitor(sim.now()).held.is_empty());
+    sim.restart(2);
+    assert!(sim.d(2).node().mail_monitor(sim.now()).held.is_empty());
+}
+
+/// Screens hear when someone asks, answers or stops, and when a message
+/// gets to a friend; each once.
+#[test]
+fn the_watcher_reports_mail_changes() {
+    use firl_node::watch::{Event, Watcher};
+    let (sim, g) = bob_has_a_mailbox();
+    let watch = |i: usize| Watcher::new(&mut sim.d(i).node());
+    let (mut a, mut b, mut d) = (watch(0), watch(1), watch(3));
+    let [bob, dan] = [1, 3].map(|i| sim.id(i));
+    sim.meet(1, 3);
+    b.changes(&mut sim.d(1).node());
+    d.changes(&mut sim.d(3).node());
+    sim.d(1).node().ask_to_hold(dan).unwrap();
+    sim.settle();
+    assert_eq!(b.changes(&mut sim.d(1).node()), [Event::MailChanged(dan)]);
+    assert_eq!(d.changes(&mut sim.d(3).node()), [Event::MailChanged(bob)]);
+    sim.d(3).node().answer_hold(bob, true).unwrap();
+    sim.settle();
+    assert_eq!(b.changes(&mut sim.d(1).node()), [Event::MailChanged(dan)]);
+    assert_eq!(d.changes(&mut sim.d(3).node()), [Event::MailChanged(bob)]);
+    assert!(b.changes(&mut sim.d(1).node()).is_empty(), "once");
+
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    a.changes(&mut sim.d(0).node());
+    half_minutes(&sim, 3);
+    let news = a.changes(&mut sim.d(0).node());
+    assert!(news.contains(&Event::ChatChanged(g)), "{news:?}");
+}
+
 /// Nobody to pass it on: Alice asks Carol herself.
 #[test]
 fn without_a_go_between_the_holder_is_asked_directly() {

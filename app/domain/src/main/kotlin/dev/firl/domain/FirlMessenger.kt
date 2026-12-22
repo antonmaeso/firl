@@ -10,6 +10,9 @@ import uniffi.firl_ffi.checkRecoveryWords
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
 import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
+import uniffi.firl_ffi.MailHelp as CoreMailHelp
+import uniffi.firl_ffi.MailSettings as CoreMailSettings
+import uniffi.firl_ffi.MailWith as CoreMailWith
 import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Message as CoreMessage
@@ -39,6 +42,7 @@ class FirlMessenger(
     devCodes: DevCodeCalls? = null,
     directory: List<String>? = emptyList(),
     override val devClock: DevClock? = null,
+    override val devMail: DevMail? = null,
     private val checkWords: (String) -> CoreWordsCheck = ::checkRecoveryWords,
 ) : Messenger {
     init {
@@ -140,6 +144,28 @@ class FirlMessenger(
 
     override suspend fun askVouches() = node.askVouches()
 
+    override fun mailWith(contactId: String): MailWith = translate { node.mailWith(contactId).toDomain() }
+
+    override fun mailRequests(): List<Person> = node.mailRequests().map { it.toDomain() }
+
+    override fun askToHold(contactId: String) = translate { node.askToHold(contactId) }
+
+    override fun stopAsking(contactId: String) = translate { node.stopAsking(contactId) }
+
+    override fun answerHold(contactId: String, yes: Boolean) = translate { node.answerHold(contactId, yes) }
+
+    override fun stopHolding(contactId: String) = translate { node.stopHolding(contactId) }
+
+    override fun mailSettings(): MailSettings = node.mailSettings().let {
+        MailSettings(it.on, it.totalMib.toInt(), it.largestKib.toInt())
+    }
+
+    override fun setMailSettings(settings: MailSettings) = translate {
+        node.setMailSettings(
+            CoreMailSettings(settings.on, settings.totalMb.toUInt(), settings.largestKb.toUInt()),
+        )
+    }
+
     override val byCode: CodeMeeting? = devCodes?.let(::FirlCodeMeeting)
 }
 
@@ -229,7 +255,13 @@ internal fun CoreMessage.toDomain() =
         sentAtSecs = sentAt.toLong(),
         text = text,
         delivery = delivery?.let { d ->
-            Delivery(d.reached.toInt(), d.members.toInt(), d.have.map { it.toDomain() }, d.waiting.map { it.toDomain() })
+            Delivery(
+                reached = d.reached.toInt(),
+                members = d.members.toInt(),
+                have = d.have.map { it.toDomain() },
+                waiting = d.waiting.map { it.toDomain() },
+                withFriend = d.withFriend.map { it.toDomain() },
+            )
         },
         unsent = when (unsent) {
             null -> null
@@ -259,7 +291,20 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.ChatChanged -> Change.ChatChanged(chatId)
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
     is Event.MeetingChanged -> Change.MeetingChanged
+    is Event.MailChanged -> Change.MailChanged(contact.toDomain())
 }
+
+internal fun CoreMailWith.toDomain() = MailWith(
+    they = when (they) {
+        CoreMailHelp.NOT_ASKED -> MailHelp.NOT_ASKED
+        CoreMailHelp.ASKED -> MailHelp.ASKED
+        CoreMailHelp.YES -> MailHelp.YES
+        CoreMailHelp.NO -> MailHelp.NO
+        CoreMailHelp.STOPPED -> MailHelp.STOPPED
+    },
+    asksMe = asksMe,
+    iHold = iHold,
+)
 
 /** The core's report on the key, as the screens show it. */
 internal fun CoreKeyProtection.toDomain(): KeyProtection = KeyProtection(

@@ -345,6 +345,9 @@ pub struct Node {
     pub(crate) no_way: BTreeMap<(PublicKey, PublicKey), u64>,
     /// When a contact's holders were last tried. Not saved.
     pub(crate) mail_tried: BTreeMap<PublicKey, u64>,
+    /// Dev builds only: what happened to mail here lately. Not saved.
+    #[cfg(feature = "dev")]
+    pub(crate) mail_log: crate::mail_log::MailLog,
     /// Counts the changes saved since this phone opened (K39). Not saved.
     pub(crate) revision: u64,
     /// Where this phone is woken, and the wake-up server's key (ADR 0046).
@@ -442,6 +445,8 @@ impl Node {
             passing: BTreeMap::new(),
             no_way: BTreeMap::new(),
             mail_tried: BTreeMap::new(),
+            #[cfg(feature = "dev")]
+            mail_log: Default::default(),
             revision: 0,
             held_ahead: BTreeMap::new(),
             push: None,
@@ -877,6 +882,7 @@ impl Node {
     ) -> Vec<firl_protocol::records::MailboxBlob> {
         let mut total = 0;
         let mut out = Vec::new();
+        self.expire_mail(now);
         for (id, sealed) in self.mail.fetch(now, slot) {
             if total + sealed.len() > MAILBOX_ANSWER_BYTES {
                 break;

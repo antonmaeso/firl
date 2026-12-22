@@ -22,6 +22,9 @@ import uniffi.firl_ffi.Meeting as CoreMeeting
 import uniffi.firl_ffi.MeetingState as CoreMeetingState
 import uniffi.firl_ffi.Delivery as CoreDelivery
 import uniffi.firl_ffi.Message as CoreMessage
+import uniffi.firl_ffi.MailHelp as CoreMailHelp
+import uniffi.firl_ffi.MailSettings as CoreMailSettings
+import uniffi.firl_ffi.MailWith as CoreMailWith
 import uniffi.firl_ffi.Note as CoreNote
 import uniffi.firl_ffi.LostPhone as CoreLostPhone
 import uniffi.firl_ffi.Person as CorePerson
@@ -148,6 +151,33 @@ private class FakeNode : FirlNodeInterface {
     }
     override fun recovery() = recovery
 
+    // Friends' mail (ADR 0043)
+    var mail = CoreMailWith(CoreMailHelp.NOT_ASKED, true, false)
+    var keptMail = CoreMailSettings(true, 5u, 16u)
+    override fun mailWith(contactId: String): CoreMailWith {
+        if (contactId != ANA.id) throw FirlException.NotFound()
+        return mail
+    }
+    override fun mailRequests() = listOf(ANA)
+    override fun askToHold(contactId: String) {
+        refuse?.let { throw it }
+        calls += "ask $contactId"
+    }
+    override fun stopAsking(contactId: String) {
+        calls += "stop asking $contactId"
+    }
+    override fun answerHold(contactId: String, yes: Boolean) {
+        calls += "answer $contactId $yes"
+    }
+    override fun stopHolding(contactId: String) {
+        calls += "stop holding $contactId"
+    }
+    override fun mailSettings() = keptMail
+    override fun setMailSettings(settings: CoreMailSettings) {
+        if (settings.totalMib > 50u) throw FirlException.NotAllowed("TotalOutOfRange")
+        keptMail = settings
+    }
+
     // Three Amigos (ADR 0063)
     override fun recoveryFriends() = listOf(ANA)
     override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
@@ -248,9 +278,9 @@ class FirlMessengerTest {
     @Test
     fun deliveryIsCountedAndNamed() {
         val cal = CorePerson("cc", "Cal", false)
-        val mine = CoreMessage("m3", ME, 1_800_000_002uL, "yes", CoreDelivery(1u, 2u, listOf(ANA), listOf(cal)), null).toDomain()
+        val mine = CoreMessage("m3", ME, 1_800_000_002uL, "yes", CoreDelivery(1u, 2u, listOf(ANA), listOf(cal), listOf(cal)), null).toDomain()
         val bb = Person("bb", "contact-bb", false)
-        assertEquals(Delivery(1, 2, listOf(bb), listOf(Person("cc", "Cal", false))), mine.delivery)
+        assertEquals(Delivery(1, 2, listOf(bb), listOf(Person("cc", "Cal", false)), listOf(Person("cc", "Cal", false))), mine.delivery)
         assertEquals(null, mine.unsent)
     }
 
@@ -383,6 +413,33 @@ class FirlMessengerTest {
     /** A release build has no meeting by code (ADR 0070, K61). */
     @Test
     fun withoutTheDevCallsThereIsNoMeetingByCode() = assertEquals(null, FirlMessenger(FakeNode()).byCode)
+
+    @Test
+    fun friendsMailReachesTheCore() {
+        val node = FakeNode()
+        val m = FirlMessenger(node)
+        val ana = Person("bb", "contact-bb", false)
+        assertEquals(MailWith(asksMe = true), m.mailWith("bb"))
+        assertEquals(FirlProblem.Kind.NOT_FOUND, assertFailsWith<FirlProblem> { m.mailWith("zz") }.kind)
+        for ((core, domain) in CoreMailHelp.entries.zip(MailHelp.entries)) {
+            node.mail = CoreMailWith(core, false, true)
+            assertEquals(MailWith(domain, iHold = true), m.mailWith("bb"))
+        }
+        assertEquals(listOf(ana), m.mailRequests())
+        m.askToHold("bb")
+        m.stopAsking("bb")
+        m.answerHold("bb", false)
+        m.stopHolding("bb")
+        assertEquals(listOf("ask bb", "stop asking bb", "answer bb false", "stop holding bb"), node.calls)
+        assertEquals(MailSettings(), m.mailSettings(), "the core's defaults are the app's")
+        m.setMailSettings(MailSettings(false, 25, 4))
+        assertEquals(CoreMailSettings(false, 25u, 4u), node.keptMail)
+        val refused = assertFailsWith<FirlProblem> { m.setMailSettings(MailSettings(totalMb = 60)) }
+        assertEquals(FirlProblem.Kind.NOT_ALLOWED, refused.kind)
+        assertEquals(Change.MailChanged(ana), Event.MailChanged(ANA).toChange())
+        // 🔒 A release build has no mailbox monitor.
+        assertEquals(null, m.devMail)
+    }
 
     @Test
     fun recoveryReachesTheCore() = runTest {

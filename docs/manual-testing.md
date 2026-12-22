@@ -216,6 +216,27 @@ mobile data (B7), B11, and how it feels.
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
 | B50 | A and B have the app open on a chat. B writes three messages a few seconds apart; then both leave the phones alone, screen on, for 10 minutes (K39, ADR 0090) | Each message shows on A within a second or two, not in a burst. While idle, Android's battery screen (or `adb shell dumpsys batterystats`) shows firl using next to no CPU; writing again still arrives at once |
 
+## Mail with friends (ADR 0043, dev build)
+
+Setup: phones A, B and C, all on the relay; A and B share a chat; C is a
+contact of B and of A. A fourth phone D, a contact of A and C, is needed for
+M7 only.
+
+| # | Steps | Expected |
+|---|---|---|
+| M1 🔒 | B: **People**, tap C, **Ask them to hold your mail**. On C look at **People**, open B, **Read and answer**, then press Back; then again and **No** | C's list says "Asks you to hold their mail". The question says what C's phone keeps and what it can see. After Back it still waits; after No, B's page of C says they don't want to. C holds nothing at any point (**You**, **Mailbox monitor**) |
+| M2 | B asks again (**Ask again**); C chooses **Hold their mail** | B's page of C says C holds B's mail; C's page of B and C's **You** say it holds mail for B |
+| M3 | B in airplane mode. A writes "are you there" and waits up to 3 minutes with firl open | The bubble goes from gold to maroon with a gold edge, "Waiting with a friend". Tapping it lists B under "Waiting with a friend until they're back" |
+| M4 | Continue M3: A in airplane mode too. B back online with firl open | B gets the message from C within about a minute, once. When A is back it says "Delivered" |
+| M5 | Repeat M3, but with C's screen off and locked for 10 minutes before A writes | The same: a locked phone still holds mail (allow for Android's background limits: note how long it takes) |
+| M6 🔒 | During M3 look around on C: chats, B's page, notifications, **You** | Nothing says that mail came, who wrote it or what it says (only the dev build's monitor lists it) |
+| M7 🔒 | As M3 with D online; then open C's **Mailbox monitor** | It says the letter was handed over by D (or by A if D wasn't reachable), never what it says |
+| M8 | C: **You**, **Hold mail for friends** off | It asks first and names B. After **Stop**: B's page of C says C doesn't hold the mail any more; what C had can still be picked up; the sizes disappear |
+| M9 | C: turn it on, choose 1 MB and 4 KB; close firl and open it again | The choices are kept. B must ask again |
+| M10 🔒 | C: **People**, B, **Stop holding their mail**; then A writes while B is away | A's message stays gold, "Not delivered yet"; C's monitor shows nothing new kept |
+| M11 | On each phone after M4: **You**, **Mailbox monitor**, **Refresh** | A: sealed, given to a friend, kept. C: kept, picked up. B: picked up from C. The times are right |
+| M12 🔒 | Install a release build and open **You** | No "Mailbox monitor" |
+
 ## Release build on a phone (roadmap 3.3, ADR 0070)
 
 The release APK: **firl-release-apk** from CI, or `cd app && ./gradlew

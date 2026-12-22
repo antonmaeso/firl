@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.DebugEvent
 import dev.firl.domain.DebugLog
+import dev.firl.domain.MailReport
+import dev.firl.domain.MailSettings
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneSession
 import dev.firl.domain.RecoveryStatus
@@ -56,6 +58,18 @@ data class YouState(
     val clockAheadHours: Int? = null,
     /** Dev builds: how many friends must vouch (ADR 0066); null in release builds. */
     val vouchesNeeded: Int? = null,
+    /** What this phone holds for friends (ADR 0043); null until read. */
+    val mail: MailSettings? = null,
+    /** Whose mail this phone holds. */
+    val holdsFor: List<String> = emptyList(),
+    /** Who asks to have their mail held. */
+    val mailAsks: List<String> = emptyList(),
+    /** Asking "really?" before turning it off, as friends lose their mailbox. */
+    val turningMailOff: Boolean = false,
+    /** Dev builds: is there a mailbox monitor? */
+    val hasMailMonitor: Boolean = false,
+    /** Dev builds: the mailbox monitor while it's open. */
+    val mailReport: MailReport? = null,
 )
 
 /**
@@ -95,7 +109,17 @@ class YouViewModel(
             val recovery = withContext(io) { messenger.recovery() }
             val friends = withContext(io) { messenger.recoveryFriends().map { it.name } }
             val lostPhone = withContext(io) { messenger.lostPhone() != null }
+            val holdsFor = withContext(io) { messenger.contacts().filter { messenger.mailWith(it.id).iHold } }
+            val mail = withContext(io) { messenger.mailSettings() }
+            val asks = withContext(io) { messenger.mailRequests() }
+            val report = if (state.value.mailReport == null) null else withContext(io) { messenger.devMail?.report() }
             state.value.copy(
+                mail = mail,
+                holdsFor = holdsFor.map { it.name },
+                mailAsks = asks.map { it.name },
+                hasMailMonitor = messenger.devMail != null,
+                // Not opened again if it was closed meanwhile.
+                mailReport = state.value.mailReport?.let { report },
                 key = messenger.keyProtection().forPeople(),
                 name = name,
                 met = met,
@@ -135,6 +159,58 @@ class YouViewModel(
         clock.setVouchesNeeded(if (now <= 1) 3 else now - 1)
         state.update { it.copy(vouchesNeeded = clock.vouchesNeeded()) }
     }
+
+    /**
+     * Holds friends' mail or not (ADR 0043). Turning it off while this phone
+     * holds someone's asks first: they are told and must ask again.
+     */
+    fun holdMail(on: Boolean) {
+        if (!on && state.value.holdsFor.isNotEmpty()) {
+            state.update { it.copy(turningMailOff = true) }
+        } else {
+            changeMail { it.copy(on = on) }
+        }
+    }
+
+    /** Turns it off, once [holdMail] asked. */
+    fun turnMailOff() {
+        if (!state.value.turningMailOff) return
+        keepMailOn()
+        changeMail { it.copy(on = false) }
+    }
+
+    /** Leaves it on. */
+    fun keepMailOn() = state.update { it.copy(turningMailOff = false) }
+
+    /** Holds at most [mb] MB for all friends together. */
+    fun chooseMailTotal(mb: Int) = changeMail { it.copy(totalMb = mb) }
+
+    /** Holds messages of at most [kb] KB. */
+    fun chooseLargestMail(kb: Int) = changeMail { it.copy(largestKb = kb) }
+
+    private fun changeMail(change: (MailSettings) -> MailSettings) {
+        val now = state.value.mail ?: return
+        viewModelScope.launch {
+            try {
+                withContext(io) { messenger.setMailSettings(change(now)) }
+                reload()
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            }
+        }
+    }
+
+    /** Dev builds: opens the mailbox monitor, or reads it again. */
+    fun readMailMonitor() {
+        val monitor = messenger.devMail ?: return
+        viewModelScope.launch {
+            val report = withContext(io) { monitor.report() }
+            state.update { it.copy(mailReport = report) }
+        }
+    }
+
+    /** Dev builds: closes the mailbox monitor. */
+    fun closeMailMonitor() = state.update { it.copy(mailReport = null) }
 
     /** Keeps [choice] as how the app looks; the theme follows at once. */
     fun chooseAppearance(choice: Appearance) {

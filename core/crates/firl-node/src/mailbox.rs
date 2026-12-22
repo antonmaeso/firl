@@ -16,6 +16,7 @@
 //!   delivered it: Olm says who wrote it, the rules decide the rest.
 
 use crate::identity::random_bytes;
+use crate::mail_log::Step;
 use crate::node::{Node, NodeError, Outgoing};
 use crate::persist::Changes;
 use firl_engine::sessions::Received;
@@ -149,9 +150,15 @@ impl Node {
             .filter(|(_, l)| self.settled(l))
             .map(|(n, _)| *n)
             .collect();
+        let mut done = BTreeMap::new();
         for n in settled {
-            self.letters.remove(&n);
+            if let Some(l) = self.letters.remove(&n) {
+                *done.entry(l.to).or_insert(0) += 1;
+            }
             c.letters.insert(n);
+        }
+        for (to, letters) in done {
+            self.trace(now, Step::Done { to, letters });
         }
         for (n, l) in &mut self.letters {
             if !l.sealed.is_empty() && now >= l.made_at.saturating_add(EXPIRY_SECS) {
@@ -185,6 +192,10 @@ impl Node {
         }
         if !reachable {
             return Ok(false);
+        }
+        if !new.is_empty() {
+            let letters = new.len();
+            self.trace(now, Step::Sealed { to: peer, letters });
         }
         let tried = self.mail_tried.get(&peer).copied();
         let due = tried.is_none_or(|t| now >= t.saturating_add(TRY_AGAIN_SECS));
@@ -352,6 +363,15 @@ impl Node {
             until: now.saturating_add(PASS_SECS),
         };
         self.passing.insert(deposit_hash(&d.bytes), passing);
+        let holder = d.holder;
+        self.trace(now, Step::WithGoBetween { via, holder });
+    }
+
+    /// `holder` refused `letter`, didn't answer, or gave no right receipt.
+    pub(crate) fn not_taken(&mut self, letter: u64, holder: PublicKey, now: u64) {
+        if let Some(to) = self.letters.get(&letter).map(|l| l.to) {
+            self.trace(now, Step::NotTaken { to, holder });
+        }
     }
 
     /// `via` can't pass anything to `holder`.
@@ -376,6 +396,8 @@ impl Node {
             return false;
         }
         l.held.insert(holder, held_until);
+        let to = l.to;
+        self.trace(now, Step::Left { to, holder });
         let mut c = Changes::default();
         c.letters.insert(letter);
         // Not saved: left with them again after a restart, and kept once.
@@ -400,11 +422,25 @@ impl Node {
             receipt.is_some_and(|r| self.on_receipt(p.letter, p.holder, &p.receipt_key, r, now));
         if !kept {
             self.no_way.insert((from, p.holder), now);
+            self.not_taken(p.letter, p.holder, now);
             // Another way is tried at once.
             if let Some(l) = self.letters.get(&p.letter) {
                 self.mail_tried.remove(&l.to);
             }
         }
+    }
+
+    /// This phone's messages in `group` a holder gave a receipt for, and for
+    /// whom ([`crate::watch`]).
+    pub(crate) fn held_with_friends(&self, group: GroupId) -> BTreeSet<(u64, PublicKey)> {
+        self.letters
+            .values()
+            .filter(|l| !l.held.is_empty())
+            .filter_map(|l| match l.carries {
+                Carries::Message(g, seq) if g == group => Some((seq, l.to)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// For whom this phone's message `seq` in `group` waits with a friend:
@@ -428,7 +464,7 @@ impl Node {
             Packet::MailboxDeposit { deposit } => self
                 .keep_mail(from, &deposit, now)
                 .unwrap_or(Packet::Refused),
-            Packet::MailboxPass { holder, deposit } => self.take_pass(from, holder, deposit),
+            Packet::MailboxPass { holder, deposit } => self.take_pass(from, holder, deposit, now),
             Packet::MailboxPassed { deposit, receipt } => {
                 self.on_passed(from, deposit, receipt, now);
                 Packet::Ack
@@ -437,11 +473,16 @@ impl Node {
                 Packet::MailboxBlobs(self.mail_for_pickup(now, &slot))
             }
             Packet::MailboxAck { slot, ids } if slot == from => {
-                if self.mail.ack(&slot, &ids) == 0 || self.save_mail().is_ok() {
-                    Packet::Ack
-                } else {
-                    Packet::Refused
+                let letters = self.mail.ack(&slot, &ids);
+                if letters == 0 {
+                    return Packet::Ack;
                 }
+                if self.save_mail().is_err() {
+                    return Packet::Refused;
+                }
+                let owner = slot;
+                self.trace(now, Step::PickedUp { owner, letters });
+                Packet::Ack
             }
             _ => Packet::Refused,
         }
@@ -450,25 +491,70 @@ impl Node {
     /// Keeps a deposit handed over by `from`, for a friend the owner said
     /// yes to. The answer is a receipt; `None` if it isn't kept.
     fn keep_mail(&mut self, from: PublicKey, deposit: &[u8], now: u64) -> Option<Packet> {
-        if deposit.len() > MAX_DEPOSIT {
+        let Some((d, owner)) = self.open_mail(deposit) else {
+            self.trace(now, Step::Unusable { from });
+            return None;
+        };
+        if !self.relay.holding.contains(&owner) || !self.contacts.contains_key(&owner) {
+            self.trace(now, Step::NotAgreed { from });
             return None;
         }
-        let key = self.saved_mailbox_key()?;
-        let d = open_deposit(&key, deposit).ok()?;
-        let slot = firl_crypto::parse_public_key(&d.slot).ok()?;
-        if !self.relay.holding.contains(&slot) || !self.contacts.contains_key(&slot) {
+        self.expire_mail(now);
+        let kept = match self.mail.deposit(now, owner, from, d.letter.clone()) {
+            Ok(kept) => kept,
+            Err(why) => {
+                self.trace(now, Step::NoRoom { owner, from, why });
+                return None;
+            }
+        };
+        if self.save_mail().is_err() {
+            self.trace(now, Step::Unusable { from });
             return None;
         }
-        let kept = self.mail.deposit(now, slot, from, d.letter.clone()).ok()?;
-        self.save_mail().ok()?;
+        let bytes = d.letter.len();
+        self.trace(now, Step::Kept { owner, from, bytes });
         Some(Packet::MailboxKept {
             held_until: kept.held_until,
             proof: receipt(&d.receipt_key, &d.letter, kept.held_until),
         })
     }
 
+    /// What is in a deposit made to this phone, and whose mail it is.
+    fn open_mail(&self, deposit: &[u8]) -> Option<(firl_mailbox::Deposit, PublicKey)> {
+        if deposit.len() > MAX_DEPOSIT {
+            return None;
+        }
+        let d = open_deposit(&self.saved_mailbox_key()?, deposit).ok()?;
+        let owner = firl_crypto::parse_public_key(&d.slot).ok()?;
+        Some((d, owner))
+    }
+
+    /// Forgets mail nobody picked up in time; saved with the next change.
+    pub(crate) fn expire_mail(&mut self, now: u64) {
+        let letters = self.mail.expire(now);
+        if letters > 0 {
+            self.mail_dirty = true;
+            self.trace(now, Step::Expired { letters });
+        }
+    }
+
+    /// Deletes mail nobody picked up in time, also when no one leaves or
+    /// fetches any. If the database fails, the next change saves it.
+    pub(crate) fn drop_old_mail(&mut self, now: u64) {
+        self.expire_mail(now);
+        if self.mail_dirty {
+            let _ = self.save_mail();
+        }
+    }
+
     /// Takes a deposit to pass on to `holder`, a contact of this phone.
-    fn take_pass(&mut self, from: PublicKey, holder: PublicKey, deposit: Vec<u8>) -> Packet {
+    fn take_pass(
+        &mut self,
+        from: PublicKey,
+        holder: PublicKey,
+        deposit: Vec<u8>,
+        now: u64,
+    ) -> Packet {
         let each = self.passes.iter().filter(|p| p.from == from).count();
         let ok = !self.relay.off
             && holder != from
@@ -477,8 +563,10 @@ impl Node {
             && self.passes.len() < MAX_PASSES
             && each < MAX_PASSES_EACH;
         if !ok {
+            self.trace(now, Step::WouldNotPass { from, holder });
             return Packet::Refused;
         }
+        self.trace(now, Step::TookToPass { from, holder });
         self.passes.push(Pass {
             from,
             holder,

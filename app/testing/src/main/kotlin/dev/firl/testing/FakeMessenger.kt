@@ -3,7 +3,12 @@ package dev.firl.testing
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
 import dev.firl.domain.DevClock
+import dev.firl.domain.DevMail
 import dev.firl.domain.LostPhone
+import dev.firl.domain.MailHelp
+import dev.firl.domain.MailReport
+import dev.firl.domain.MailSettings
+import dev.firl.domain.MailWith
 import dev.firl.domain.CodeMeeting
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.KeyPlace
@@ -261,6 +266,49 @@ class FakeMessenger : Messenger, CodeMeeting {
         taken += code
         meetWaits?.await()
         return codesOf[code]?.also { contacts += it }
+    }
+
+    // ---------- friends' mail (ADR 0043) ----------
+
+    /** Holding mail with each contact, by id. */
+    val mail = mutableMapOf<String, MailWith>()
+
+    /** The mail settings; [setMailSettings] changes them. */
+    var keptMail = MailSettings()
+
+    /** The dev monitor's report; null for a release build's phone. */
+    var mailReport: MailReport? = null
+
+    override val devMail: DevMail? get() = mailReport?.let { DevMail { mailReport ?: MailReport() } }
+
+    override fun mailWith(contactId: String) = mail[contactId] ?: MailWith()
+
+    override fun mailRequests() = contacts.filter { mailWith(it.id).asksMe }
+
+    private fun changeMail(id: String, change: (MailWith) -> MailWith) {
+        refuse?.let { throw it }
+        mail[id] = change(mailWith(id))
+    }
+
+    override fun askToHold(contactId: String) = changeMail(contactId) { it.copy(they = MailHelp.ASKED) }
+
+    override fun stopAsking(contactId: String) = changeMail(contactId) {
+        it.copy(they = if (it.they == MailHelp.YES) MailHelp.STOPPED else MailHelp.NOT_ASKED)
+    }
+
+    /** Like the core: a yes counts only for someone who asked. */
+    override fun answerHold(contactId: String, yes: Boolean) = changeMail(contactId) {
+        if (it.asksMe) it.copy(asksMe = false, iHold = yes) else it
+    }
+
+    override fun stopHolding(contactId: String) = changeMail(contactId) { it.copy(iHold = false) }
+
+    override fun mailSettings() = keptMail
+
+    override fun setMailSettings(settings: MailSettings) {
+        refuse?.let { throw it }
+        keptMail = settings
+        if (!settings.on) mail.replaceAll { _, m -> m.copy(asksMe = false, iHold = false) }
     }
 
     // ---------- Three Amigos (ADR 0063) ----------

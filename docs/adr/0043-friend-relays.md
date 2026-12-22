@@ -224,6 +224,10 @@ both who is online, and Bob picks it up when he comes back.
   thing shown is the relay setting itself and its storage limit. Held mail
   lives in the encrypted database (SQLCipher) on the phone, and is deleted when picked up or
   expired.
+  (Added 2026-12-22, asked for by the user: **dev builds** do keep the last
+  200 steps in memory and show them in a "Mailbox monitor", to see how
+  mailboxes are used while testing: people, sizes and times, never content.
+  The release library doesn't contain it, `scripts/check-test-codes.sh`.)
 - **Limits, so nobody stores too much** (the user, 2026-12-18, Q5: messages
   are short text, so a few MB is enough, set in the app):
   - **only text is held**: messages, acks and key shares; no photos or

@@ -172,6 +172,46 @@ interface Messenger {
     /** On a new phone: asks the vouchers met so far to sign (after meeting one). */
     suspend fun askVouches() {}
 
+    /** Holding mail between this phone and a contact, both ways (ADR 0043). */
+    fun mailWith(contactId: String): MailWith = MailWith()
+
+    /** Contacts who ask this phone to hold their mail and wait for an answer. */
+    fun mailRequests(): List<Person> = emptyList()
+
+    /** Asks a contact to hold this phone's mail; their owner decides, and [Change.MailChanged] tells. */
+    fun askToHold(contactId: String) {
+        throw UnsupportedOperationException()
+    }
+
+    /** Stops asking a contact, or has them stop holding this phone's mail. */
+    fun stopAsking(contactId: String) {
+        throw UnsupportedOperationException()
+    }
+
+    /**
+     * The owner's answer to a contact who asked this phone to hold their
+     * mail. 🔒 Only call it when the owner chose; it's what lets mail in.
+     */
+    fun answerHold(contactId: String, yes: Boolean) {
+        throw UnsupportedOperationException()
+    }
+
+    /** Stops holding a contact's mail; they are told. */
+    fun stopHolding(contactId: String) {
+        throw UnsupportedOperationException()
+    }
+
+    /** What this phone holds for friends at most, and whether at all. */
+    fun mailSettings(): MailSettings = MailSettings()
+
+    /** Changes that. Turning it off stops holding for everyone: they must ask again. */
+    fun setMailSettings(settings: MailSettings) {
+        throw UnsupportedOperationException()
+    }
+
+    /** How mailboxes are used on this phone, or null: only dev builds have it. */
+    val devMail: DevMail? get() = null
+
     /** Moving the clock on, or null: only dev builds have it (ADR 0063 part 8). */
     val devClock: DevClock? get() = null
 
@@ -227,4 +267,14 @@ interface DevClock {
      * across restarts.
      */
     fun setVouchesNeeded(n: Int) {}
+}
+
+/**
+ * **Dev builds only:** looks at how friend mailboxes are used on this phone
+ * (ADR 0043). A release app has none: the owner isn't shown whose mail
+ * comes and goes, and no log of it is kept.
+ */
+fun interface DevMail {
+    /** What is held, left with friends and passed on now, and the last steps. */
+    fun report(): MailReport
 }

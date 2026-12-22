@@ -28,6 +28,8 @@ import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.domain.Chat
+import dev.firl.domain.MailHelp
+import dev.firl.domain.MailWith
 import kotlinx.coroutines.Dispatchers
 
 /** One contact: the chats shared with them, and removing them. */
@@ -61,6 +63,7 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
                         textAlign = TextAlign.Center,
                     )
                 } ?: TextButton(model::askVouch) { Text("Vouch: this is the new phone of…") }
+                Mail(name, ui.mail, model)
             }
             ProblemText(ui.problem, Modifier.padding(horizontal = 20.dp))
         }
@@ -114,6 +117,22 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
             dismissButton = { TextButton(model::keepVouch) { Text("Cancel") } },
         )
     }
+    if (ui.answeringMail) {
+        AlertDialog(
+            onDismissRequest = model::answerMailLater,
+            title = { Text("Hold $name's mail?") },
+            text = {
+                Text(
+                    "While $name's phone is off, your phone keeps messages for them, up to 1 MB and 14 days. They are " +
+                        "sealed: you can't read them, and firl doesn't show you them. Your phone does handle who " +
+                        "handed them over, when, how big they are, and when $name picks them up. " +
+                        "It uses a little battery and data. You can stop at any time.",
+                )
+            },
+            confirmButton = { TextButton({ model.answerMail(true) }) { Text("Hold their mail") } },
+            dismissButton = { TextButton({ model.answerMail(false) }) { Text("No") } },
+        )
+    }
     if (ui.asking) {
         AlertDialog(
             onDismissRequest = model::keep,
@@ -125,6 +144,41 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
             dismissButton = { TextButton(model::keep) { Text("Keep") } },
         )
     }
+}
+
+/** Holding each other's mail (ADR 0043): what is agreed, and what can be asked, answered or stopped. */
+@Composable
+private fun Mail(name: String, mail: MailWith, model: PersonViewModel) {
+    Text(
+        "Mail while a phone is off",
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (mail.asksMe) {
+        MailLine("$name asks you to hold their mail while their phone is off.", "Read and answer", model::readMailRequest)
+    }
+    if (mail.iHold) MailLine("Your phone holds $name's mail while theirs is off.", "Stop holding their mail", model::stopHolding)
+    val (line, action) = theirMail(name, mail.they)
+    val stops = mail.they == MailHelp.ASKED || mail.they == MailHelp.YES
+    MailLine(line, action, if (stops) model::stopAsking else model::askToHold)
+}
+
+/** Whether they hold this phone's mail, in words, and what can be done about it. */
+internal fun theirMail(name: String, they: MailHelp): Pair<String, String> = when (they) {
+    MailHelp.NOT_ASKED ->
+        "$name could hold messages for you while your phone is off. They can't read them. " +
+            "Your contacts are told that $name does." to "Ask them to hold your mail"
+    MailHelp.ASKED -> "You asked $name to hold your mail. They haven't answered yet." to "Take the question back"
+    MailHelp.YES -> "$name holds your mail while your phone is off." to "Stop using their phone"
+    MailHelp.NO -> "$name doesn't want to hold your mail." to "Ask again"
+    MailHelp.STOPPED -> "$name doesn't hold your mail any more." to "Ask again"
+}
+
+@Composable
+private fun MailLine(text: String, action: String, onClick: () -> Unit) {
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
+    TextButton(onClick, Modifier.padding(horizontal = 8.dp)) { Text(action) }
 }
 
 @Composable

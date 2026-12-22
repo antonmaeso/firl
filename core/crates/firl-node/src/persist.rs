@@ -652,6 +652,8 @@ pub(crate) fn load(
         passing: BTreeMap::new(),
         no_way: BTreeMap::new(),
         mail_tried: BTreeMap::new(),
+        #[cfg(feature = "dev")]
+        mail_log: Default::default(),
         revision: 0,
         held_ahead: BTreeMap::new(),
         push,

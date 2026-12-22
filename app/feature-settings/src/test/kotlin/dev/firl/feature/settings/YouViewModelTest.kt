@@ -5,6 +5,10 @@ import dev.firl.domain.DebugEvent
 import dev.firl.domain.DebugLog
 import dev.firl.domain.KeyPlace
 import dev.firl.domain.KeyProtection
+import dev.firl.domain.FirlProblem
+import dev.firl.domain.MailReport
+import dev.firl.domain.MailSettings
+import dev.firl.domain.MailWith
 import dev.firl.domain.Messenger
 import dev.firl.domain.OwnProfile
 import dev.firl.domain.Person
@@ -60,6 +64,7 @@ class YouViewModelTest {
                 "http://192.168.1.50:3340",
                 key = "Software key (dev build)",
                 recovery = phone.recovery,
+                mail = MailSettings(),
             ),
             model.ui.value,
         )
@@ -81,6 +86,80 @@ class YouViewModelTest {
         model.refresh()
         runCurrent()
         assertEquals("Not checked: the bootloader is unlocked or the OS isn't verified", model.ui.value.key)
+    }
+
+    @Test
+    fun theSizesOfFriendsMailCanBeChosen() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        model.chooseMailTotal(25)
+        runCurrent()
+        model.chooseLargestMail(4)
+        runCurrent()
+        assertEquals(MailSettings(true, 25, 4), phone.keptMail)
+        assertEquals(phone.keptMail, model.ui.value.mail)
+        phone.refuse = FirlProblem(FirlProblem.Kind.FAILED, "disk full")
+        model.chooseMailTotal(1)
+        runCurrent()
+        assertNotNull(model.ui.value.problem)
+        assertEquals(25, model.ui.value.mail?.totalMb)
+    }
+
+    @Test
+    fun turningMailOffAsksFirstWhileSomeoneRelies() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val ana = Person("bb", "Ana", false)
+        val bo = Person("cc", "Bo", false)
+        phone.contacts += listOf(ana, bo)
+        phone.mail[ana.id] = MailWith(iHold = true)
+        phone.mail[bo.id] = MailWith(asksMe = true)
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertEquals(listOf("Ana") to listOf("Bo"), model.ui.value.holdsFor to model.ui.value.mailAsks)
+        model.holdMail(false)
+        runCurrent()
+        assertTrue(model.ui.value.turningMailOff && phone.keptMail.on)
+        model.keepMailOn()
+        model.turnMailOff()
+        runCurrent()
+        assertTrue(phone.keptMail.on, "not without asking")
+        model.holdMail(false)
+        model.turnMailOff()
+        runCurrent()
+        assertFalse(phone.keptMail.on || model.ui.value.turningMailOff)
+        assertEquals(emptyList(), model.ui.value.holdsFor + model.ui.value.mailAsks)
+        model.holdMail(true)
+        runCurrent()
+        assertTrue(phone.keptMail.on)
+    }
+
+    @Test
+    fun onlyADevBuildHasAMailboxMonitor() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
+        runCurrent()
+        assertFalse(model.ui.value.hasMailMonitor)
+        model.readMailMonitor()
+        runCurrent()
+        assertNull(model.ui.value.mailReport)
+
+        phone.mailReport = MailReport(held = listOf("Ana: 1 letter, 1 KB"))
+        model.refresh()
+        runCurrent()
+        assertTrue(model.ui.value.hasMailMonitor)
+        assertNull(model.ui.value.mailReport, "closed until opened")
+        model.readMailMonitor()
+        runCurrent()
+        assertEquals(phone.mailReport, model.ui.value.mailReport)
+        phone.mailReport = MailReport()
+        model.refresh()
+        runCurrent()
+        assertEquals(MailReport(), model.ui.value.mailReport, "follows while open")
+        model.closeMailMonitor()
+        model.refresh()
+        runCurrent()
+        assertNull(model.ui.value.mailReport)
     }
 
     @Test

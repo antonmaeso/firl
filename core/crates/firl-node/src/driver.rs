@@ -718,6 +718,7 @@ impl<T: Transport> Driver<T> {
     /// friends hold is picked up when due (ADR 0043).
     pub async fn retry(&self) {
         let now = self.now();
+        self.node().drop_old_mail(now);
         let due: Vec<PublicKey> = lock(&self.retries)
             .iter()
             .filter(|(_, r)| r.backoff.due <= now)

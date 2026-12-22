@@ -3,6 +3,7 @@
 //! across a wait, and friends are tried side by side.
 
 use super::{join_all, lock, Driver, RETRY_ROUND_SECS};
+use crate::mail_log::Step;
 use crate::mailbox::{deposit_hash, Deposit, Pass};
 use firl_ports::{BoxFuture, Transport};
 use firl_protocol::records::Packet;
@@ -74,13 +75,20 @@ impl<T: Transport> Driver<T> {
         let deposit = Packet::MailboxDeposit {
             deposit: d.bytes.clone(),
         };
-        let Some(Packet::MailboxKept { held_until, proof }) = self.ask(d.holder, deposit).await
-        else {
-            return false;
-        };
+        let answer = self.ask(d.holder, deposit).await;
         let now = self.now();
-        self.node()
-            .on_receipt(d.letter, d.holder, &d.receipt_key, (held_until, proof), now)
+        let mut node = self.node();
+        let kept = match answer {
+            Some(Packet::MailboxKept { held_until, proof }) => {
+                let receipt = (held_until, proof);
+                node.on_receipt(d.letter, d.holder, &d.receipt_key, receipt, now)
+            }
+            _ => false,
+        };
+        if !kept {
+            node.not_taken(d.letter, d.holder, now);
+        }
+        kept
     }
 
     /// Passes on what friends asked this phone to, and tells them how it
@@ -95,6 +103,9 @@ impl<T: Transport> Driver<T> {
                     Some(Packet::MailboxKept { held_until, proof }) => Some((held_until, proof)),
                     _ => None,
                 };
+                let (from, holder, kept) = (p.from, p.holder, receipt.is_some());
+                let step = Step::Passed { from, holder, kept };
+                self.node().trace(self.now(), step);
                 let passed = Packet::MailboxPassed {
                     deposit: hash,
                     receipt,
@@ -127,6 +138,8 @@ impl<T: Transport> Driver<T> {
             let Ok((ids, out)) = self.node().take_mail(blobs, now) else {
                 return;
             };
+            let letters = ids.len();
+            self.node().trace(now, Step::Collected { holder, letters });
             let dropped = self.ask(holder, Packet::MailboxAck { slot, ids }).await;
             self.flush(out).await;
             if !matches!(dropped, Some(Packet::Ack)) {
