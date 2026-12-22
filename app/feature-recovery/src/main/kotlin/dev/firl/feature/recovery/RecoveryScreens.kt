@@ -1,0 +1,418 @@
+package dev.firl.feature.recovery
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.firl.designsystem.WideButton
+import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.domain.ContactCard
+import dev.firl.domain.PendingMove
+import dev.firl.domain.RecoveryMeetings
+import dev.firl.domain.RecoveryProblem
+import dev.firl.domain.WordsProgress
+
+/**
+ * The recovery screens follow the design canvas (set up words, add friends, the new phone's
+ * start, words, meetings and wait, the old phone's cancel, the contact's card, and the
+ * problems screen). The wording is the canvas's; the states come from the view models.
+ * No screen lists the other recovery friends, and no wording calls a missing friend a failure.
+ */
+internal object RecoveryPalette {
+    val Paper = Color(0xFFF5F1E6)
+    val Card = Color(0xFFFFFDF7)
+    val Line = Color(0xFFE2D8C1)
+    val Ink = Color(0xFF14213D)
+    val Muted = Color(0xFF4E5568)
+    val Burgundy = Color(0xFF7B1E2C)
+    val Gold = Color(0xFFC9A43A)
+}
+
+@Composable
+private fun Heading(step: String?, title: String) {
+    if (step != null) {
+        Text(step, color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    }
+    Text(title, color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp)
+}
+
+@Composable
+private fun Panel(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(RecoveryPalette.Card, RoundedCornerShape(12.dp))
+            .border(1.dp, RecoveryPalette.Line, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+    ) { content() }
+}
+
+@Composable
+private fun Body(text: String, color: Color = RecoveryPalette.Ink) {
+    Text(text, color = color, fontSize = 15.sp, lineHeight = 22.sp)
+}
+
+/** Progress as segments, read out as "2 of 3 friends met" (never an error). */
+@Composable
+private fun Segments(met: Int, of: Int) {
+    Row(
+        Modifier.fillMaxWidth().semantics { contentDescription = "$met of $of friends met" },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        repeat(of) { i ->
+            Spacer(
+                Modifier.weight(1f).height(10.dp)
+                    .background(if (i < met) RecoveryPalette.Gold else Color.Transparent, RoundedCornerShape(5.dp))
+                    .border(1.5.dp, RecoveryPalette.Ink, RoundedCornerShape(5.dp)),
+            )
+        }
+    }
+}
+
+/** Screen 1 of 11: the six words, written down once. */
+@Composable
+fun SetUpWordsScreen(
+    words: List<String>,
+    confirmed: Boolean,
+    onConfirmedChange: (Boolean) -> Unit,
+    onContinue: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("STEP 1 OF 2 · SET UP RECOVERY", "Write down these ${words.size} words")
+        Body("Keep them on paper, somewhere safe. You need all ${words.size}, in order, to recover this account. firl cannot show them again.")
+        words.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEachIndexed { col, word ->
+                    Panel {
+                        Text("${row * 2 + col + 1}", color = RecoveryPalette.Burgundy, fontSize = 12.sp)
+                        Text(word, color = RecoveryPalette.Ink, fontSize = 14.sp, modifier = Modifier.semantics { contentDescription = "Word ${row * 2 + col + 1}, $word" })
+                    }
+                }
+            }
+        }
+        Panel {
+            Body("Keep your friends’ names somewhere else. Write down who they are, but never on the same paper as these words.")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = confirmed, onCheckedChange = onConfirmedChange)
+            Text("I have written all ${words.size} words down", color = RecoveryPalette.Ink, fontSize = 15.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        WideButton("Continue", onClick = onContinue, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Screen 2 of 11: the owner adds friends one at a time, on any day. */
+@Composable
+fun FriendsEnrolmentScreen(
+    progress: WordsProgress,
+    enrolled: List<String>,
+    onAddFriend: () -> Unit,
+    onFinish: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("STEP 2 OF 2 · FRIENDS", "Add your friends")
+        if (progress.recoveryPossible) {
+            Panel { Body("Recovery works. You can add more friends, or finish now.") }
+        } else {
+            Panel {
+                Text("No recovery yet.", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Body("Add at least ${progress.friendsNeeded} friends to turn recovery on.")
+            }
+        }
+        Segments(met = progress.friendsEnrolled, of = progress.shape.friendsChosen)
+        Text(
+            "${progress.friendsEnrolled} of ${progress.shape.friendsChosen} added · ${progress.friendsNeeded} needed",
+            color = RecoveryPalette.Ink,
+            fontSize = 14.sp,
+        )
+        enrolled.forEachIndexed { i, name ->
+            Panel {
+                Text("$name", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("✓ Enrolled", color = RecoveryPalette.Ink, fontSize = 14.sp)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        WideButton("Add a friend in person", onClick = onAddFriend, modifier = Modifier.fillMaxWidth())
+        WideOutlinedButton(
+            "Finish with ${progress.friendsEnrolled} friends (needs ${progress.friendsNeeded} added)",
+            onClick = { if (progress.canFinish) onFinish() },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Friends can be met on different days, and progress is saved on this phone. Choose friends who don’t know each other.",
+            color = RecoveryPalette.Muted,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        )
+    }
+}
+
+/** A friend's phone: a request to help one recovery, answered with this phone's unlock. */
+@Composable
+fun FriendRequestScreen(
+    askerName: String,
+    waiting: Boolean,
+    outcome: String?,
+    onApprove: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("FRIEND’S PHONE · REQUEST", "Help $askerName recover?")
+        Body("$askerName is recovering an account on a new phone. Only say yes if you are with $askerName in person and you know it’s really $askerName.")
+        Panel {
+            Body("Your phone holds a recovery piece for this account. It answers this one request with your fingerprint, and it never learns the words.", RecoveryPalette.Muted)
+        }
+        Spacer(Modifier.weight(1f))
+        when {
+            outcome != null -> Body(outcome)
+            waiting -> Body("Waiting for your unlock…", RecoveryPalette.Muted)
+            else -> {
+                WideButton("Approve with fingerprint", onClick = onApprove, modifier = Modifier.fillMaxWidth())
+                WideOutlinedButton("Not now", onClick = onNotNow, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        Text("This approval works once. Each friend approves separately.", color = RecoveryPalette.Muted, fontSize = 12.sp)
+    }
+}
+
+/** Screen 3 of 11: the first screen after install or a reset. */
+@Composable
+fun RecoveryStartScreen(onRecover: () -> Unit, onNew: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading(null, "Do you already have an account?")
+        Body("You see this the first time you open firl, and after you reset the app.")
+        Panel {
+            Text("New to firl", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("Choose your name and start adding friends.", color = RecoveryPalette.Muted, fontSize = 14.sp)
+        }
+        Panel {
+            Text("Lost or changed your phone", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("Recover with your six words and three of your friends. You don’t need your old phone.", color = RecoveryPalette.Muted, fontSize = 14.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        WideButton("Recover my account", onClick = onRecover, modifier = Modifier.fillMaxWidth())
+        WideOutlinedButton("Start a new account", onClick = onNew, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Screen 4 of 11: the six words, typed once on the new phone. */
+@Composable
+fun RecoveryWordsScreen(
+    typed: List<String>,
+    note: String?,
+    onType: (Int, String) -> Unit,
+    onNext: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("STEP 1 OF 3 · YOUR WORDS", "Enter your six words")
+        Body("Type them in the order on your paper. You do this once, before you meet your friends.")
+        typed.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEachIndexed { col, word ->
+                    val index = row * 2 + col
+                    OutlinedTextField(
+                        value = word,
+                        onValueChange = { onType(index, it) },
+                        label = { Text("Word ${index + 1}") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        Panel {
+            Body("Check them carefully. firl can only tell if a word is wrong after three friends have helped.")
+        }
+        note?.let { Text(it, color = RecoveryPalette.Burgundy, fontSize = 14.sp) }
+        Spacer(Modifier.weight(1f))
+        WideButton("Next: meet your friends", onClick = onNext, modifier = Modifier.fillMaxWidth())
+        Text("Your words stay on this phone. Your friends never see them.", color = RecoveryPalette.Muted, fontSize = 13.sp)
+    }
+}
+
+/**
+ * Screens 5 and 6 of 11: friends met so far. [resumed] shows the "Welcome back" wording after a
+ * restart; the same screen otherwise. Friends are shown by number, never by name.
+ */
+@Composable
+fun RecoveryMeetingsScreen(meetings: RecoveryMeetings, resumed: Boolean, busy: Boolean, onMeet: () -> Unit) {
+    val left = meetings.friendsNeeded - meetings.friendsMet
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("STEP 2 OF 3 · YOUR FRIENDS", if (resumed) "Welcome back. $left friend${if (left == 1) "" else "s"} to go" else "${meetings.friendsMet} of ${meetings.friendsNeeded} friends met")
+        Body(
+            if (resumed) "Your progress is saved on this phone. firl opens here until recovery is finished."
+            else "Meet your friends one at a time, on any day and in any place. They don’t need to know each other.",
+        )
+        Segments(met = meetings.friendsMet, of = meetings.friendsNeeded)
+        meetings.metOn.forEachIndexed { i, on ->
+            Panel {
+                Text(
+                    if (on != null) "✓ Friend ${i + 1}" else "Friend ${i + 1}",
+                    color = RecoveryPalette.Ink,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                )
+                Text(if (on != null) "Helped" else "Not met yet", color = RecoveryPalette.Muted, fontSize = 14.sp)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        WideButton(if (busy) "Waiting for your friend…" else "Meet a friend", onClick = onMeet, modifier = Modifier.fillMaxWidth())
+        Text(
+            "Not sure who your friends are? Check the names you wrote down at setup.",
+            color = RecoveryPalette.Muted,
+            fontSize = 13.sp,
+        )
+    }
+}
+
+/** Screen 7 of 11: the 48-hour wait on the new phone. */
+@Composable
+fun RecoveryWaitScreen(move: PendingMove, timeLeft: String?, onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("STEP 3 OF 3 · WAIT", "Takes effect in 48 hours")
+        Body("This phone is asking to take over the account. It takes effect unless the old phone cancels it${timeLeft?.let { " ($it left)" } ?: ""}.")
+        Panel {
+            Text("New key", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(move.newKeyFingerprint, color = RecoveryPalette.Ink, fontSize = 14.sp)
+        }
+        Panel { Body("Your contacts see a signed card and wait the same 48 hours.") }
+        Text("Keep this phone on. You can close the app and come back to check.", color = RecoveryPalette.Muted, fontSize = 12.sp)
+        Spacer(Modifier.weight(1f))
+        WideOutlinedButton("Back", onClick = onBack, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Screen 8 of 11: the old phone's warning and cancel. */
+@Composable
+fun OldPhoneCancelScreen(
+    timeLeft: String?,
+    busy: Boolean,
+    problem: String?,
+    onCancel: () -> Unit,
+    onLetGoThrough: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("OLD PHONE · WARNING", "Someone asked to move this account")
+        Body("A move to a new phone takes effect in ${timeLeft ?: "48 hours"}.")
+        Panel {
+            Body("If this was not you, cancel now. Cancelling uses this phone’s fingerprint or PIN.")
+        }
+        problem?.let { Text(it, color = RecoveryPalette.Burgundy, fontSize = 14.sp) }
+        Spacer(Modifier.weight(1f))
+        WideButton(if (busy) "Waiting for your unlock…" else "Cancel the move", onClick = onCancel, modifier = Modifier.fillMaxWidth())
+        WideOutlinedButton("This was me, let it go through", onClick = onLetGoThrough, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Screen 9 of 11: a contact's recovery card. */
+@Composable
+fun ContactCardScreen(
+    card: ContactCard,
+    waiting: Boolean,
+    reported: Boolean,
+    onCheckAndWait: () -> Unit,
+    onReport: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("CONTACT · RECOVERY CARD", "${card.personName} moved to a new phone")
+        Panel {
+            Text("Signed card", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("New key ${card.newKeyFingerprint}", color = RecoveryPalette.Ink, fontSize = 14.sp)
+            Text("firl checked it against the recovery key ${card.personName} set up.", color = RecoveryPalette.Muted, fontSize = 14.sp)
+        }
+        card.passedOnBy?.let { by ->
+            Panel { Body("Passed on by $by, who shares a chat with ${card.personName}.") }
+        }
+        Body("Takes effect in 48 hours. Your chats stay as they are until then.")
+        if (reported) Text("Reported. Nothing has changed.", color = RecoveryPalette.Burgundy, fontSize = 14.sp)
+        Spacer(Modifier.weight(1f))
+        if (waiting) {
+            Body("Waiting the 48 hours.", RecoveryPalette.Muted)
+        } else {
+            WideButton("Check and wait", onClick = onCheckAndWait, modifier = Modifier.fillMaxWidth())
+        }
+        WideOutlinedButton("Report a problem", onClick = onReport, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Screen 10 of 11: when it goes wrong. Only the kinds the design names. */
+@Composable
+fun RecoveryProblemsScreen(problem: RecoveryProblem, onTryAgain: () -> Unit, onStartNew: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading(null, "Recovery did not work")
+        when (problem) {
+            RecoveryProblem.WRONG_WORDS -> Panel {
+                Text("WRONG WORDS", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("Your friends’ pieces don’t fit these words. Check them against your paper, then meet your friends again. Nothing has changed on your account.")
+            }
+            RecoveryProblem.FRIEND_CANNOT_HELP -> Panel {
+                Text("A FRIEND CAN’T HELP", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("This friend’s phone no longer holds a piece, for example because it was reset. The friends you’ve already met still count. Meet a different friend, any day.")
+            }
+            RecoveryProblem.CANNOT_RECOVER -> Panel {
+                Text("CAN’T RECOVER", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("The words are lost, or fewer than 3 friends were set up. This account cannot be recovered.")
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (problem != RecoveryProblem.CANNOT_RECOVER) {
+            WideButton("Try again", onClick = onTryAgain, modifier = Modifier.fillMaxWidth())
+        }
+        WideOutlinedButton("Start a new account", onClick = onStartNew, modifier = Modifier.fillMaxWidth())
+    }
+}

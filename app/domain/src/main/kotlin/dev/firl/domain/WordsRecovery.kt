@@ -37,8 +37,42 @@ interface WordsRecovery {
     /** Drops a request without answering. */
     fun declineShareRequest(id: String)
 
-    /** Recovers this account on a new phone with the words, once the friends have answered. */
-    suspend fun recoverWithWords(words: List<String>)
+    /** Whether this phone is in recovery mode: first run or after a reset, until the recovery is finished. */
+    fun inRecoveryMode(): Boolean
+
+    /** The person chose "Recover my account" on the first screen. */
+    fun startRecoveryMode()
+
+    /**
+     * The friends met so far on this new phone, kept on this phone (friends can be met
+     * on different days). Friends are shown by number only, never by name.
+     */
+    fun meetings(): RecoveryMeetings
+
+    /**
+     * The person typed the six words once, on the new phone. The phone keeps them for the
+     * recovery (encrypted, behind an unlock) so friends can be met on different days.
+     * Throws [WordsRecoveryProblem] if they can't be used.
+     */
+    suspend fun enterRecoveryWords(words: List<String>)
+
+    /**
+     * Records one friend's answer, at a meeting, with the words entered once. Throws
+     * [WordsRecoveryProblem] when the answer can't be used (see [RecoveryProblem]).
+     */
+    suspend fun meetFriend()
+
+    /** The move to this account, waiting out its 48 hours, if one is pending (new phone or old phone). */
+    fun pendingMove(): PendingMove?
+
+    /** The old phone cancels the pending move. Needs the phone's unlock; the adapter asks for it. */
+    suspend fun cancelMove()
+
+    /** Recovery cards from contacts, waiting for a check. */
+    fun contactCards(): List<ContactCard>
+
+    /** The person checked the card and chose to wait the 48 hours. */
+    fun acceptContactCard(id: String)
 
     /** Checks typed words one by one; pure. */
     fun checkWords(words: List<String>, wanted: Int): WordsEntry
@@ -106,3 +140,44 @@ enum class ShareKind {
 
 /** How far the typed words are. */
 data class WordsEntry(val wanted: Int, val unknown: List<Int>, val complete: Boolean)
+
+/** Friends met on this new phone so far. [metOn] has one entry per friend needed: a Unix time, or null if not met yet. */
+data class RecoveryMeetings(val friendsNeeded: Int, val metOn: List<Long?>) {
+    val friendsMet: Int get() = metOn.count { it != null }
+    val allMet: Boolean get() = friendsMet >= friendsNeeded
+}
+
+/** A move of this account to a new phone, waiting out its 48 hours (ADR 0069). */
+data class PendingMove(
+    /** Unix seconds when the move takes effect unless cancelled. */
+    val takesEffectAt: Long,
+    /** A short fingerprint of the new key, shown so the person can compare it. */
+    val newKeyFingerprint: String,
+)
+
+/** A recovery card from a contact, for a move to a new phone. */
+data class ContactCard(
+    val id: String,
+    /** The contact's name, as this phone keeps it. */
+    val personName: String,
+    val newKeyFingerprint: String,
+    /** Who passed the card on, if someone did (a friend in a shared chat); null if the card came directly. */
+    val passedOnBy: String?,
+    /** Unix seconds when the move takes effect. */
+    val takesEffectAt: Long,
+)
+
+/** What went wrong with an answer or a recovery. The screens say each in plain words. */
+enum class RecoveryProblem {
+    /** The words don't fit the friends' pieces. Only seen after three friends answered. */
+    WRONG_WORDS,
+
+    /** A friend's phone no longer holds its piece (reset or changed). The friends already met still count. */
+    FRIEND_CANNOT_HELP,
+
+    /** The account can't be recovered: the words are lost, or fewer than three friends were set up. */
+    CANNOT_RECOVER,
+}
+
+/** Thrown by [WordsRecovery.meetFriend] and the like; carries the kind for the screen. */
+class WordsRecoveryProblem(val problem: RecoveryProblem) : Exception(problem.name)

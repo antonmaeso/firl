@@ -1,6 +1,11 @@
 package dev.firl.testing
 
+import dev.firl.domain.ContactCard
+import dev.firl.domain.PendingMove
+import dev.firl.domain.RecoveryMeetings
+import dev.firl.domain.RecoveryProblem
 import dev.firl.domain.ShareRequest
+import dev.firl.domain.WordsRecoveryProblem
 import dev.firl.domain.WordsEntry
 import dev.firl.domain.WordsPhase
 import dev.firl.domain.WordsProgress
@@ -73,9 +78,54 @@ class FakeWordsRecovery : WordsRecovery {
         requests.removeAll { it.id == id }
     }
 
-    override suspend fun recoverWithWords(words: List<String>) {
+    var recoveryMode = false
+    var meetingsNow = RecoveryMeetings(friendsNeeded = 3, metOn = listOf(null, null, null))
+    var moveNow: PendingMove? = null
+    val cards = mutableListOf<ContactCard>()
+    val accepted = mutableListOf<String>()
+
+    /** Makes the next [meetFriend] fail with this problem, once. */
+    var problemNext: RecoveryProblem? = null
+
+    override fun inRecoveryMode(): Boolean = recoveryMode
+
+    override fun startRecoveryMode() {
+        recoveryMode = true
+    }
+
+    override fun meetings(): RecoveryMeetings = meetingsNow
+
+    override suspend fun enterRecoveryWords(words: List<String>) {
         maybeFail()
-        check(words == this.words) { "the words don't match" }
+        check(words.size == 6) { "six words" }
+        this.recoveryWords = words
+    }
+
+    var recoveryWords: List<String>? = null
+        private set
+
+    override suspend fun meetFriend() {
+        maybeFail()
+        problemNext?.let { problemNext = null; throw WordsRecoveryProblem(it) }
+        check(recoveryWords != null) { "the words aren't entered" }
+        val index = meetingsNow.metOn.indexOfFirst { it == null }
+        check(index >= 0) { "all friends are met" }
+        meetingsNow = meetingsNow.copy(metOn = meetingsNow.metOn.toMutableList().also { it[index] = 1_766_400_000L })
+        if (meetingsNow.allMet) moveNow = PendingMove(takesEffectAt = 1_766_572_800L, newKeyFingerprint = "7F3A 91C2 B4E0")
+    }
+
+    override fun pendingMove(): PendingMove? = moveNow
+
+    override suspend fun cancelMove() {
+        maybeFail()
+        moveNow = null
+    }
+
+    override fun contactCards(): List<ContactCard> = cards.toList()
+
+    override fun acceptContactCard(id: String) {
+        accepted += id
+        cards.removeAll { it.id == id }
     }
 
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {
