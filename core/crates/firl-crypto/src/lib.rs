@@ -24,6 +24,7 @@
 #![deny(missing_docs)]
 
 pub mod recovery;
+pub mod words;
 
 pub use firl_types::{PublicKey, Signature};
 
