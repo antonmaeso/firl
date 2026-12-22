@@ -439,3 +439,19 @@ The test asserts the current behaviour and notes it.
 - **Cancels measured from first sight.** A cancel is compared with the words move's effective time as `words_effective_at` gives it (first sight for words moves), on the old phone's side and on contacts' side. Before, a cancel made after the move's signing date plus 48 hours was refused as "already took effect", so an old phone that warned late could not cancel.
 - **Test:** `a_hint_gets_the_old_phone_to_warn_and_cancel_in_time` (sim): the contact with the schedule due hints the owner and its chat-mate; the owner warns at once (control: not before the hint); the chat-mate records its first sight; the owner cancels; a contact that saw the move without the cancel follows it at 49 hours (control), and with the cancel it refuses it.
 - **Not done (decision needed):** the friends' old shares, and recovery during the overlap of a replacement setup. The hold step (`WordsHoldAnswer`) gives one copy per friend, so a new phone can't choose between two setups, and friends that moved to the new setup disagree with friends that haven't. Keeping the old copy and key until the new cert takes effect needs the ask or the hold answer to name the setup, and the RSA key answer to pick the matching key. Proposed: name the setup by its salt in the hold answer, and let the ask carry the salt; that is a packet change within protocol 3.
+
+## Protocol 3 end step: the 24-word path is removed (part 7, 2026-12-22)
+
+Decided by ant in the design thread (2026-12-22): the 24-word `RecoveryKey` recovery is removed, and the words path is the only recovery. This records the list and its limits.
+
+**Limits.** Version 1 and 2 logs replay exactly as before. The `Authority::RecoveryKey` variant number stays reserved. A version 3 record (rotation or revocation) that uses `RecoveryKey` is refused. The golden v1 and v2 logs from main (made by "Enforce recovery wait in chats") are the replay check.
+
+**The list.**
+1. `firl-protocol`: `KeyRotation::verify` and `KeyRevocation::verify` refuse `RecoveryKey` in version 3 (`check_recovery_key_ended`). Done in a local work-in-progress, with its protocol tests (`a_version_3_record_with_the_24_word_path_is_refused`).
+2. `firl-rules`: group entries verify rotations, so the refusal applies to them; no rule change is needed. The rules tests' 24-word moves are written as version 2, the shape they were before. Done in the same work-in-progress.
+3. `firl-node`: the 24-word moves are no longer written (`on_handover` refuses to make one under version 3). The eight 24-word tests in `tests/recovery.rs` (roadmap 2.5) must be converted to the words path or to refusal. They are not yet converted, so this step is not on this branch yet.
+4. `firl-node` (`set_up_recovery`, `begin_recovery`, `recovery_secret`) and `firl-ffi`: the 24-word setup and recovery calls go, or become refusals, once the app no longer calls them. Needs a coordinated change with the Android thread.
+5. `firl-prototype` (the old simulator) still builds 24-word moves in `sim.rs`; it's retired or moved to version 2 with the rest.
+6. The `RecoveryKey` variant stays in the code, documented as reserved, and the docs (`records.md`, `wire-format.md`) say so.
+
+**Status.** Steps 1 and 2 are written and pass their own tests, but they break the 24-word node tests, so they sit on the local branch `protocol3-end-wip`, not on this branch. Steps 3 to 6 are not started.

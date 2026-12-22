@@ -25,13 +25,6 @@ fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], NodeError> {
     }
 }
 
-fn words6() -> Vec<String> {
-    ["abandon", "ability", "able", "about", "above", "absent"]
-        .iter()
-        .map(|w| w.to_string())
-        .collect()
-}
-
 #[test]
 fn friends_enrol_one_at_a_time_and_the_secret_is_erased_at_five() {
     let mut sim = Sim::new();
@@ -83,9 +76,14 @@ fn wrong_words_do_not_open_the_setup() {
     }
     sim.meet(0, 1);
     let now = sim.now();
-    sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
-    let mut wrong = words6();
-    wrong[5] = "abstract".into();
+    let right = sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
+    let mut wrong = right.clone();
+    wrong[5] = if wrong[5] == "abstract" {
+        "absurd"
+    } else {
+        "abstract"
+    }
+    .into();
     assert!(sim
         .d(0)
         .words_enrol_start(
@@ -99,7 +97,7 @@ fn wrong_words_do_not_open_the_setup() {
     sim.d(0)
         .words_enrol_start(
             sim.id(1),
-            &words6(),
+            &right,
             firl_protocol::records::ExchangeKind::Ecdh,
             &owner_chip,
         )
@@ -1505,7 +1503,7 @@ fn setup_move_with_chat() -> (Sim, KeyRotation, PublicKey, PublicKey) {
 /// move the person kept isn't asked about again on later looks.
 #[test]
 fn a_kept_words_move_is_not_asked_about_again_and_a_backdated_one_shows_its_real_time() {
-    let (mut sim, rot, owner, r) = setup_move();
+    let (sim, rot, owner, r) = setup_move();
     publish_words_move(&sim, &rot);
     // Found two days after it was signed: backdated.
     sim.later(2 * DAY);
