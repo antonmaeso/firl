@@ -15,7 +15,8 @@
 
 pub use firl_protocol::records::WordsPurpose;
 use firl_protocol::records::{
-    Authority, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody, WordsShareCopy,
+    Authority, ExchangeKind, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody,
+    WordsShareCopy,
 };
 
 /// The enrolment backstop: 30 days (ADR 0069, proposed default).
@@ -315,6 +316,17 @@ pub const FRIENDS_CHOSEN: std::ops::RangeInclusive<u8> = 3..=5;
 
 /// Why a friend's answer or request was refused, as a note for the caller.
 const REFUSED_POINT: &str = "the point doesn't check out";
+
+/// The ECDH answer (32 bytes) from a friend's reply. Any other kind, or a
+/// length that isn't 32, is refused.
+fn ecdh_answer(kind: ExchangeKind, answer: &[u8]) -> Result<[u8; 32], NodeError> {
+    if kind != ExchangeKind::Ecdh {
+        return Err(NodeError::Recovery(REFUSED_POINT));
+    }
+    answer
+        .try_into()
+        .map_err(|_| NodeError::Recovery(REFUSED_POINT))
+}
 
 fn op_id() -> String {
     let b: [u8; 16] = random_bytes();
@@ -634,6 +646,7 @@ impl Node {
             Packet::WordsAsk {
                 purpose: WordsPurpose::Enrol,
                 owner: self.id(),
+                kind: ExchangeKind::Ecdh,
                 point: run.blinding.point.to_vec(),
             },
         )]
@@ -662,7 +675,8 @@ impl Node {
         }
         match answer {
             Packet::WordsPending => Ok(None),
-            Packet::WordsAnswer { x, .. } => {
+            Packet::WordsAnswer { kind, answer, .. } => {
+                let x = ecdh_answer(kind, &answer)?;
                 let share = firl_crypto::words::share_from_bytes(&run.share)
                     .ok_or(NodeError::Recovery("the share is damaged"))?;
                 let masked =
@@ -681,6 +695,7 @@ impl Node {
                         index: run.index,
                         masked,
                         needed,
+                        kind: ExchangeKind::Ecdh,
                         recovery_key,
                         cert,
                     }),
@@ -723,10 +738,12 @@ impl Node {
         from: PublicKey,
         purpose: WordsPurpose,
         owner: PublicKey,
+        kind: ExchangeKind,
         point: Vec<u8>,
         now: u64,
     ) -> Result<Packet, NodeError> {
-        if check_point(&point).is_err() {
+        // Only the ECDH exchange is answered so far; RSA asks are refused.
+        if kind != ExchangeKind::Ecdh || check_point(&point).is_err() {
             return Ok(Packet::Refused);
         }
         match purpose {
@@ -798,9 +815,14 @@ impl Node {
             WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
             WordsPurpose::Enrol => None,
         };
-        self.words_rt
-            .answers
-            .insert((op.from, op.point), Packet::WordsAnswer { x, stored });
+        self.words_rt.answers.insert(
+            (op.from, op.point),
+            Packet::WordsAnswer {
+                kind: ExchangeKind::Ecdh,
+                answer: x.to_vec(),
+                stored,
+            },
+        );
         Ok(())
     }
 
@@ -1001,6 +1023,7 @@ impl Node {
         Ok(Packet::WordsAsk {
             purpose: WordsPurpose::Recover,
             owner: agreed.owner,
+            kind: ExchangeKind::Ecdh,
             point,
         })
     }
@@ -1032,11 +1055,17 @@ impl Node {
             Packet::WordsPending => {
                 run.blindings.insert(from, blinding);
             }
-            Packet::WordsAnswer { x, stored } => {
+            Packet::WordsAnswer {
+                kind,
+                answer,
+                stored,
+            } => {
+                let x = ecdh_answer(kind, &answer)?;
                 let Some(copy) = stored else {
                     return Err(NodeError::Recovery("the friend holds no share"));
                 };
-                let fits = copy.salt == agreed.salt
+                let fits = copy.kind == ExchangeKind::Ecdh
+                    && copy.salt == agreed.salt
                     && copy.recovery_key == agreed.recovery_key
                     && copy.needed == agreed.needed
                     && (1..=5).contains(&copy.index)
@@ -1378,6 +1407,7 @@ mod tests {
             index: 1,
             masked: [3; 32],
             needed: 3,
+            kind: ExchangeKind::Ecdh,
             recovery_key: key(9),
             cert: None,
         };
@@ -1444,5 +1474,18 @@ mod signer_tests {
         let before = n.words_progress();
         let _ = n.words_begin_setup(3, 6, 1_800_000_000);
         assert_eq!(n.words_progress(), before);
+    }
+}
+
+#[cfg(test)]
+mod answer_kind_tests {
+    use super::*;
+
+    #[test]
+    fn an_ecdh_answer_must_be_32_bytes_and_of_the_ecdh_kind() {
+        assert_eq!(ecdh_answer(ExchangeKind::Ecdh, &[7; 32]).unwrap(), [7; 32]);
+        assert!(ecdh_answer(ExchangeKind::Ecdh, &[7; 31]).is_err());
+        assert!(ecdh_answer(ExchangeKind::Ecdh, &[7; 256]).is_err());
+        assert!(ecdh_answer(ExchangeKind::Rsa, &[7; 32]).is_err());
     }
 }

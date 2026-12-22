@@ -29,7 +29,8 @@ pub use keys::{
 pub use message::{Body, CarriedMove, Envelope, GroupId, GroupRevocation, KeyChange, Sealed};
 pub use metcert::{CertBody, MetCert};
 pub use network::{
-    EndpointCert, Packet, PacketFrame, ProofSet, WordsPurpose, WordsShareCopy, MAX_RELAY_URL,
+    EndpointCert, ExchangeKind, Packet, PacketFrame, ProofSet, WordsPurpose, WordsShareCopy,
+    MAX_RELAY_URL,
 };
 pub use recovery::{KeyChangeCancel, RecoveryBody, RecoveryCert};
 pub use revocations::{

@@ -751,10 +751,11 @@ impl Node {
         if let Packet::WordsAsk {
             purpose,
             owner,
+            kind,
             point,
         } = packet
         {
-            let answer = self.words_on_ask(from, purpose, owner, point, now)?;
+            let answer = self.words_on_ask(from, purpose, owner, kind, point, now)?;
             return Ok((answer, out));
         }
         // A removed contact gets what's needed to hear that this phone left

@@ -271,6 +271,7 @@ fn a_remote_contact_cannot_ask_outside_a_meeting() {
     let ask = Packet::WordsAsk {
         purpose: firl_protocol::records::WordsPurpose::Recover,
         owner,
+        kind: firl_protocol::records::ExchangeKind::Ecdh,
         point: vec![2; 33],
     };
     let (answer, _) = sim

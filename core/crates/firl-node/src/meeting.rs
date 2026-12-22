@@ -578,8 +578,9 @@ impl Node {
             Packet::WordsAsk {
                 purpose: WordsPurpose::Recover,
                 owner,
+                kind,
                 point,
-            } => self.words_on_ask(peer, WordsPurpose::Recover, owner, point, now)?,
+            } => self.words_on_ask(peer, WordsPurpose::Recover, owner, kind, point, now)?,
             _ => Packet::Refused,
         };
         let reply = firl_protocol::encode(&answer);

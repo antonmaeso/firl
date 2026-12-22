@@ -209,3 +209,13 @@ Keystore, on StrongBox and on TEE; that the output is the full 256 bytes; and
 that a friend's key is bound to that friend by attestation. Not yet done in
 core: the share record doesn't store the exchange kind yet, and the FFI does
 not expose the exchange.
+
+## Exchange kind on the wire (part 1 of the RSA wiring, 2026-12-22)
+
+`WordsAsk` and `WordsAnswer` carry an `ExchangeKind` (`Ecdh` or `Rsa`), a
+variable-length `point` and `answer`, and a `WordsShareCopy` records the kind it
+was made with. Only ECDH is answered so far: a friend refuses an RSA ask, and an
+owner refuses an answer whose kind or length (32 bytes for ECDH) doesn't match.
+The RSA exchange itself (node side and the friend's chip) is part 2. Nothing has
+shipped on these packets, so no protocol version is bumped here; protocol 3 is
+the version that carries them.

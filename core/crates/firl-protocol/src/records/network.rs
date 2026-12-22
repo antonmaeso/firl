@@ -181,7 +181,10 @@ pub enum Packet {
         purpose: WordsPurpose,
         /// The owner's key the share belongs to (the old key, for a recovery).
         owner: PublicKey,
-        /// `r * P`, compressed.
+        /// The exchange this ask uses (ADR 0069).
+        kind: ExchangeKind,
+        /// The blinded point: `r * P` (ECDH, 33 bytes) or `h * r^e mod n`
+        /// (RSA, 256 bytes), per `kind`.
         point: Vec<u8>,
     },
     /// The friend has the request and is waiting for its person's unlock.
@@ -189,8 +192,11 @@ pub enum Packet {
     /// The friend's answer: `x(k * r * P)`, and for a recovery the copy of
     /// its masked share (`stored`), if it holds one.
     WordsAnswer {
-        /// The x-coordinate of `k * r * P`.
-        x: [u8; 32],
+        /// The exchange the answer belongs to; it matches the ask.
+        kind: ExchangeKind,
+        /// ECDH: the x-coordinate of `k * r * P` (32 bytes). RSA: `y = m^d
+        /// mod n` (256 bytes). Length checked per `kind` by the owner.
+        answer: Vec<u8>,
         /// The friend's stored share, for a recovery.
         stored: Option<WordsShareCopy>,
     },
@@ -219,6 +225,17 @@ pub enum Packet {
     },
 }
 
+/// The blinded exchange a words share uses (ADR 0069). ECDH is for iPhone,
+/// whose chip does P-256; RSA is the Android exchange, since per-use
+/// ECDH isn't reliable on all Android phones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExchangeKind {
+    /// P-256 blinded ECDH: the answer is 32 bytes.
+    Ecdh,
+    /// RSA-2048 blinded decryption: the answer is 256 bytes.
+    Rsa,
+}
+
 /// What a words request is for (ADR 0069).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WordsPurpose {
@@ -240,6 +257,8 @@ pub struct WordsShareCopy {
     pub masked: [u8; 32],
     /// Friends needed to recover (K), as the owner's setup says.
     pub needed: u8,
+    /// The exchange this share was made with.
+    pub kind: ExchangeKind,
     /// R = s·G: the key the rebuilt secret must match (the recovery cert names it).
     pub recovery_key: PublicKey,
     /// The owner's signed words cert (made during setup, device key and s):
