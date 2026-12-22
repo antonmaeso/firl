@@ -100,7 +100,7 @@ fun YouScreen(
                 ProblemText("That photo couldn't be read. Try another one.", Modifier.padding(horizontal = 20.dp))
             }
             Group("Friends") {
-                Entry("Meet someone", "Touch phones with a friend", onMeet)
+                Entry("Meet someone", "Hold your phones together", onMeet)
                 Entry("Everyone met", if (ui.met == 1) "1 person" else "${ui.met} people", onPeople)
             }
             Group("Security") {

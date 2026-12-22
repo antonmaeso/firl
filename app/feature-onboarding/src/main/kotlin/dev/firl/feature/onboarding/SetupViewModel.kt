@@ -29,12 +29,17 @@ enum class AfterSetup {
 /** What the set-up screen shows. */
 data class SetupState(
     val relayUrl: String = "",
+    /** The person types a relay: the build has none, or they asked to after a failure. Never just because firl starts. */
+    val asksRelay: Boolean = false,
     val opening: Boolean = false,
     val ready: Boolean = false,
     /** Once [ready]: where to go. */
     val next: AfterSetup = AfterSetup.CHATS,
     val problem: String? = null,
-)
+) {
+    /** firl is opening, or about to show the next screen: nothing to ask. */
+    val starting: Boolean get() = opening || ready
+}
 
 /**
  * Where a phone opened just now goes: the welcome until it was done or
@@ -53,8 +58,8 @@ fun afterSetup(recovery: RecoveryStatus, welcomed: Boolean): AfterSetup {
 
 /**
  * Opens this phone through the relay the person chose, or the build's own
- * (dev: a public test relay). Asks only when there is neither, or when
- * opening failed. Then says where to go ([AfterSetup]).
+ * (dev: a public test relay). Asks only when there is neither; if
+ * opening fails the person can try again or type another relay. Then says where to go ([AfterSetup]).
  */
 class SetupViewModel(private val session: PhoneSession, private val settings: Settings) : ViewModel() {
     private val state = MutableStateFlow(SetupState(relayUrl = session.relayFor(settings.relayUrl).orEmpty()))
@@ -63,18 +68,21 @@ class SetupViewModel(private val session: PhoneSession, private val settings: Se
     val ui: StateFlow<SetupState> = state.asStateFlow()
 
     init {
-        if (state.value.relayUrl.isNotEmpty()) open()
+        if (state.value.relayUrl.isNotEmpty()) open() else state.update { it.copy(asksRelay = true) }
     }
 
     /** The relay field changed. */
     fun relayChanged(url: String) = state.update { it.copy(relayUrl = url, problem = null) }
+
+    /** Opening failed, and the person wants to type another relay. */
+    fun changeRelay() = state.update { it.copy(asksRelay = true) }
 
     /** Opens the phone with the relay in the field (blank: the build's own, if any). */
     fun open() {
         val chosen = state.value.relayUrl.trim().ifEmpty { null }
         val relay = session.relayFor(chosen)
         relay?.let(::relayProblem)?.let { problem ->
-            state.update { it.copy(problem = problem) }
+            state.update { it.copy(asksRelay = true, problem = problem) }
             return
         }
         state.update { it.copy(opening = true, problem = null) }

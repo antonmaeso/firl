@@ -305,6 +305,10 @@ key, the time, and where to reach the phone. Steps 3 to 5 stay, over iroh.
 Both people confirm before anything is signed. Open: phones without NFC, and
 iPhone to iPhone.
 
+✅ **Changed (ADR 0068 point 13, 2026-12-20): the touch goes over Bluetooth LE
+on every phone**, held within about 10 cm; NFC is in dev builds only. The
+handshake and the emoji stay as below, and the emoji are the check.
+
 ✅ **Decided (ADR 0038 point 4, 2026-12-14; built in ADR 0045):** one
 handshake for every carrier: the touch carries a **commitment** to a one-time
 key, then **Noise XX** runs over iroh; both phones check the revealed key
@@ -584,7 +588,7 @@ tools and environments.
 | UI | SwiftUI, Jetpack Compose |
 | Identity / authority signatures | P-256 in Secure Enclave / StrongBox / TEE |
 | Pairwise + group encryption | vodozemac (Olm + Megolm) |
-| Meeting handshake | NFC touch (key commitment) + Noise XX (`snow`) over iroh + emoji check (ADR 0045); Bluetooth LE / one-way QR carriers in Phase 9; optional UWB |
+| Meeting handshake | Touch over Bluetooth LE held close (key commitment; ADR 0068; NFC in dev builds) + Noise XX (`snow`) over iroh + emoji check (ADR 0045); iPhone / one-way QR carriers in Phase 9; optional UWB |
 | Internet transport | iroh + self-hosted iroh-relay |
 | Storage | SQLite + SQLCipher, hardware-wrapped key |
 | Push | UnifiedPush/FCM (Android), APNs + Notification Service Extension (iPhone), tiny **stateless** open-source wake-up server with sealed tokens |

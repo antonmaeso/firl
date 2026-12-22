@@ -43,7 +43,7 @@ Servers (no phone runs them)
 | `firl-engine` | existing (encryption sessions: Olm, Megolm, rotation; sync planner) | yes | sync, handshake, sessions (vodozemac), recovery |
 | `firl-store-sqlcipher` | existing (SQLCipher database, key from the app) | no | `Store` adapter |
 | `firl-net-iroh` | existing (`Transport` over iroh QUIC, own relay only; fast track A.3; `Directory` over the Mainline DHT, roadmap 2.5) | no | `Transport` + `Directory` adapters |
-| `firl-meet` | existing (meeting handshake: NFC touch with key commitment, Noise XX, emoji; roadmap 2.3, ADR 0045) | no | sans-IO meeting state machines, `Card`, emoji |
+| `firl-meet` | existing (meeting handshake: touch with key commitment, Noise XX, emoji; roadmap 2.3, ADR 0045) | no | sans-IO meeting state machines, `Card`, emoji |
 | `firl-attest` | existing (Android Key Attestation chains, Google roots by default; roadmap 3.1, ADR 0060) | no | sans-IO check that a key lives in secure hardware, made by the same app |
 | `firl-node` | existing (one phone's state, sync over a `Transport`, meeting by touch and dev meeting by code; fast track A.2; recovery with the words and recovery discovery, roadmap 2.5) | no | orchestrator, commands/events/queries |
 | `firl-ffi` | existing (prototype API, ADR 0035; fast track B.2) | no | UniFFI facade |

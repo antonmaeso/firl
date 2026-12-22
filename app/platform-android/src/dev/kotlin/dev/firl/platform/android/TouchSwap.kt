@@ -14,9 +14,6 @@ import java.security.MessageDigest
 /** Data per command: a short APDU holds 255 bytes at most. */
 internal const val PIECE = 240
 
-/** Far more than a meeting code; a limit on what a stranger can make us keep. */
-internal const val MAX_BYTES = 4096
-
 /** The app's name on NFC: F0 (private), "FIRL", format 1. Also in `res/xml/touch_card.xml`. */
 internal val AID = byteArrayOf(0xF0.toByte()) + "FIRL".toByteArray() + 1
 internal val OK = byteArrayOf(0x90.toByte(), 0)

@@ -581,13 +581,13 @@ and whether a release build would accept it (manual cases H1–H12).
 
 ### Use it
 1. Open firl. It starts by itself on a public test relay (ADR 0040), also on
-   mobile data. To use the Pi instead: start its relay (§4), then **You** >
+   mobile data, without asking about it. To use the Pi instead: start its relay (§4), then **You** >
    **Relay**, type e.g. `http://192.168.1.50:3340`, **Save and restart**. Both
    phones can use different relays. Friends look for a phone at the relay it
    used last, so change one phone at a time.
-2. **Meet someone** on both phones, with NFC on. Touch them back to back and
-   hold still until both ask "Is this contact-…?", then **Confirm** on both.
-   Both show "Met …". Without NFC: **Use a code instead**; on one, **Scan their code** and point at
+2. **Meet someone** on both phones, with Bluetooth on. Hold them back to back and
+   keep still until both ask "Is this contact-…?", then **Confirm** on both.
+   Both show "Met …". Dev builds can switch to NFC with the chip, or **Use a code instead**; on one, **Scan their code** and point at
    the other's screen; then the other scans back.
 3. **New chat**, tick the contact, **Start chat**, write.
 4. Do the B cases in `docs/manual-testing.md`; `python3 scripts/phone-tests.py`
