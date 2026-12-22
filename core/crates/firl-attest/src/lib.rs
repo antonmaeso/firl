@@ -10,8 +10,9 @@
 //! 1. each certificate is signed by the next, names chained, and the last
 //!    one's key is a trusted root ([`Anchors`]: Google's two hardware
 //!    attestation roots by default; others can be added), and every
-//!    certificate above the leaf is valid at the time handed in (the root's
-//!    dates from our own copy when we hold it);
+//!    certificate above the leaf was valid when the key was made (the
+//!    creation time in the attestation, or the time handed in if that is
+//!    absent or later; the root's dates from our own copy when we hold it);
 //! 2. no serial number in the chain is on the [`Policy::revoked`] list;
 //! 3. only the first (leaf) certificate holds an attestation extension, so
 //!    a hardware key that signs a fake certificate below itself is refused;
@@ -308,16 +309,28 @@ pub fn verify(
     }
     let top = certs.last().ok_or(Refusal::Malformed)?;
     let (root, root_valid) = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
-    // 1b. Dates. Every intermediate (between the leaf and the root) must be
-    //     valid now, by the dates the phone sent. The root is judged by our
-    //     own copy when we hold one (the phone's copy may be an old one that
-    //     has expired), otherwise by the phone's copy. The leaf's dates
-    //     aren't checked (see the crate docs).
+    // 1b. Dates, as they were when the key was made: the creation time the
+    //     Keystore writes in the attestation (software list), or now if it is
+    //     absent or later than now. Every certificate between the leaf and
+    //     the root must be valid then, by the dates the phone sent. The root
+    //     is judged by our own copy when we hold one (the phone's copy may be
+    //     an old one that has expired), otherwise by the phone's copy. The
+    //     leaf's dates aren't used (see the crate docs and ADR 0060).
     let now = i64::try_from(now).unwrap_or(i64::MAX);
+    let made = match certs[0].key_description {
+        Some(ext) => KeyDescription::parse(ext)
+            .map_err(|_| Refusal::Malformed)?
+            .software
+            .int(tag::CREATION_DATETIME)
+            .map_err(|_| Refusal::Malformed)?
+            .and_then(|ms| i64::try_from(ms / 1000).ok()),
+        None => None,
+    };
+    let at = made.map_or(now, |m| m.min(now));
     let intermediates = certs.get(1..certs.len().saturating_sub(1)).unwrap_or(&[]);
     for ca in intermediates {
         let (not_before, not_after) = ca.validity.ok_or(Refusal::Malformed)?;
-        if now < not_before || now > not_after {
+        if at < not_before || at > not_after {
             return Err(Refusal::Expired);
         }
     }
@@ -325,7 +338,7 @@ pub fn verify(
         Some(dates) => dates,
         None => top.validity.ok_or(Refusal::Malformed)?,
     };
-    if now < not_before || now > not_after {
+    if at < not_before || at > not_after {
         return Err(Refusal::Expired);
     }
     // 2. Revocation.

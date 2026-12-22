@@ -103,6 +103,9 @@ fn key_spki(sk: &SigningKey) -> Vec<u8> {
 
 /// The time of every check in these tests: 2026-12-20 00:00 UTC.
 const NOW: u64 = 1_797_724_800;
+/// When the test keys are made (before every test certificate's dates
+/// begin and while the default intermediates are valid): 2025-06-01.
+const CREATED: u64 = 1_748_736_000;
 
 /// A certificate for `spki`, signed by `by`, valid 2025 to 2035.
 fn cert(
@@ -177,6 +180,9 @@ struct Kd {
     user_auth: bool,
     root_of_trust: Option<(Vec<u8>, bool, u8)>,
     app: (Vec<&'static [u8]>, Vec<&'static [u8]>),
+    /// Creation time in milliseconds, as the Keystore writes it; `None`
+    /// leaves it out.
+    creation: Option<u64>,
 }
 
 const OUR_APP: &[u8] = b"dev.firl";
@@ -197,6 +203,7 @@ impl Default for Kd {
             user_auth: true,
             root_of_trust: Some((vec![0x11; 32], true, 0)),
             app: (vec![OUR_APP], vec![OUR_SIGNER]),
+            creation: Some(CREATED * 1000),
         }
     }
 }
@@ -212,7 +219,11 @@ impl Kd {
                 .collect::<Vec<_>>()),
             set(&self.app.1.iter().map(|d| oct(d)).collect::<Vec<_>>()),
         ]);
-        let software = seq(&[explicit(709, oct(&app))]);
+        let mut sw = vec![explicit(709, oct(&app))];
+        if let Some(ms) = self.creation {
+            sw.push(explicit(701, int(ms)));
+        }
+        let software = seq(&sw);
         let mut hw = vec![
             explicit(
                 1,
@@ -501,13 +512,47 @@ fn a_root_is_judged_by_our_own_copy_of_its_dates() {
     );
 }
 
+/// A key made while its chain was valid stays accepted after the chain
+/// expires (remote provisioning gives short-lived intermediates). Without
+/// the creation time, the check is as of now and refuses it.
+#[test]
+fn a_key_made_while_its_chain_was_valid_stays_accepted() {
+    let s = setup();
+    let spki_batch = key_spki(&s.batch);
+    let expired = ("250101000000Z", "260601000000Z");
+    let chain_with = |creation: Option<u64>| {
+        let kd = Kd {
+            creation,
+            ..Kd::default()
+        };
+        let mut chain = s.chain(&kd);
+        chain[1] = cert_valid(2, "root", "batch", &spki_batch, None, &s.root, expired);
+        encode_android(&chain).unwrap()
+    };
+    let p = s.policy();
+    assert!(verify(&p, &s.identity, &chain_with(Some(CREATED * 1000)), NOW).is_ok());
+    assert_eq!(
+        verify(&p, &s.identity, &chain_with(None), NOW),
+        Err(Refusal::Expired)
+    );
+    // A creation time after now is no later than now.
+    assert_eq!(
+        verify(&p, &s.identity, &chain_with(Some((NOW + 10) * 1000)), NOW),
+        Err(Refusal::Expired)
+    );
+}
+
 /// The CA's dates are inclusive: valid at both ends, refused a second
 /// outside them.
 #[test]
 fn a_ca_is_valid_exactly_between_its_dates() {
     let s = setup();
     let spki_batch = key_spki(&s.batch);
-    let mut chain = s.chain(&Kd::default());
+    let kd = Kd {
+        creation: Some(NOW * 1000),
+        ..Kd::default()
+    };
+    let mut chain = s.chain(&kd);
     chain[1] = cert_valid(
         2,
         "root",
@@ -520,14 +565,13 @@ fn a_ca_is_valid_exactly_between_its_dates() {
     let proof = encode_android(&chain).unwrap();
     let p = s.policy();
     assert!(verify(&p, &s.identity, &proof, NOW).is_ok());
+    // Judged as of the creation time (NOW): one second before it, refused.
     assert_eq!(
         verify(&p, &s.identity, &proof, NOW - 1),
         Err(Refusal::Expired)
     );
-    assert_eq!(
-        verify(&p, &s.identity, &proof, NOW + 1),
-        Err(Refusal::Expired)
-    );
+    // Checked later, the key still counts: it was made while valid.
+    assert!(verify(&p, &s.identity, &proof, NOW + 1).is_ok());
 }
 
 /// A CA whose dates can't be read is refused (it can't be shown valid).

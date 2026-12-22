@@ -63,6 +63,8 @@ pub(crate) mod tag {
     pub const ORIGIN: u32 = 702;
     pub const ROOT_OF_TRUST: u32 = 704;
     pub const APPLICATION_ID: u32 = 709;
+    /// When the key was made, in milliseconds since 1970 (software list).
+    pub const CREATION_DATETIME: u32 = 701;
 }
 
 impl<'a> Auths<'a> {
