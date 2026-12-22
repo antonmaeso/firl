@@ -210,18 +210,10 @@ pub struct HoldFacts {
 /// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
 /// only for now: sealing its progress under the chip is not built yet.
 pub(crate) struct RecoverRun {
-    /// The old key whose account is recovered.
-    pub owner: PublicKey,
     /// The canonical words typed in (kept only while the recovery runs).
     pub words: Vec<u8>,
-    /// The public salt, from the agreed copies.
-    pub salt: [u8; 16],
-    /// R = s·G, from the agreed copies.
-    pub recovery_key: PublicKey,
-    /// The owner's verified words cert (for the signed move, not built yet).
-    pub cert: RecoveryCert,
-    /// Friends needed (K).
-    pub needed: u8,
+    /// The facts the friends agreed on, from the first passing hold answer.
+    pub agreed: Option<HoldFacts>,
     /// The blinding of each ask not yet answered, by friend.
     pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
     /// The shares found so far, by friend: (Shamir index, share bytes).
@@ -770,10 +762,11 @@ impl Node {
 }
 
 impl Node {
-    /// Friend side is above; this is the new phone. Asks `friend` what it holds
-    /// (the hold step, ADR 0069). The answer is kept as an unproven fact; if it
-    /// disagrees with the facts already kept for the same owner, it is not kept
-    /// and the disagreement is reported. Refused with no friend-picked owner.
+    /// The new phone: what a friend said it holds (the hold step, ADR 0069).
+    /// Each answer is kept as an unproven fact, per friend. The first one
+    /// that passes becomes the recovery's agreed facts; a later one that
+    /// disagrees is refused and not kept (a friend with a different copy
+    /// must be met again).
     pub fn words_on_hold_answer(
         &mut self,
         from: PublicKey,
@@ -791,11 +784,6 @@ impl Node {
                 "the friend holds nothing for that owner",
             ));
         };
-        // K is 3 or more in release builds (ADR 0069); dev builds allow less.
-        let floor = if cfg!(feature = "dev") { 1 } else { 3 };
-        if !(floor..=5).contains(&needed) {
-            return Err(NodeError::Recovery("the friend's K is out of range"));
-        }
         // The cert must check, name this owner and R, and have no friends list.
         let cert = cert.ok_or(NodeError::Recovery("the friend sent no cert"))?;
         cert.verify()
@@ -808,6 +796,11 @@ impl Node {
                 "the friend's cert names something else",
             ));
         }
+        // K is 3 or more in release builds (ADR 0069); dev builds allow less.
+        let floor = if cfg!(feature = "dev") { 1 } else { 3 };
+        if !(floor..=5).contains(&needed) {
+            return Err(NodeError::Recovery("the friend's K is out of range"));
+        }
         let facts = HoldFacts {
             owner,
             salt,
@@ -815,60 +808,68 @@ impl Node {
             recovery_key,
             cert,
         };
-        if self
-            .words_rt
-            .hold_facts
-            .values()
-            .any(|f| f.owner == owner && *f != facts)
+        // Refuse a disagreement before anything is kept.
+        let disagrees = |f: &HoldFacts| f.owner == owner && *f != facts;
+        if self.words_rt.hold_facts.values().any(disagrees)
+            || self
+                .words_rt
+                .recover
+                .as_ref()
+                .and_then(|r| r.agreed.as_ref())
+                .is_some_and(disagrees)
         {
             return Err(NodeError::Recovery(
                 "the friends' copies disagree: meet the friend with a different copy again",
             ));
         }
+        if let Some(run) = self.words_rt.recover.as_mut() {
+            if run.agreed.is_none() {
+                run.agreed = Some(facts.clone());
+            }
+        }
         self.words_rt.hold_facts.insert(from, facts.clone());
         Ok(facts)
     }
 
-    /// Recovery mode (ADR 0069): starts recovering the account whose facts the
-    /// friends agreed on, with the words typed in. Needs at least one friend
-    /// who has answered the hold step. One recovery at a time.
+    /// Recovery mode (ADR 0069): starts recovering with the words typed in.
+    /// The words come first; the facts (owner, salt, K, R) arrive at each
+    /// meeting, and asks go only to friends whose facts agree. One recovery at
+    /// a time.
     pub fn words_recovery_begin(&mut self, words_list: &[String]) -> Result<(), NodeError> {
         if self.words_rt.recover.is_some() {
             return Err(NodeError::Recovery("a recovery is already under way"));
         }
-        let Some(facts) = self.words_rt.hold_facts.values().next().cloned() else {
-            return Err(NodeError::Recovery("no friend has said what it holds yet"));
-        };
         if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&words_list.len()) {
             return Err(NodeError::Recovery("words must be 3 to 10"));
         }
         let words = canonical_words(words_list)
             .map_err(|_| NodeError::Recovery("could not read the words"))?;
+        // Facts that arrived before the words (a friend met earlier) agree by
+        // construction, so the first of them is the agreed set.
+        let agreed = self.words_rt.hold_facts.values().next().cloned();
         self.words_rt.recover = Some(RecoverRun {
-            owner: facts.owner,
             words: words.to_vec(),
-            salt: facts.salt,
-            recovery_key: facts.recovery_key,
-            cert: facts.cert,
-            needed: facts.needed,
+            agreed,
             blindings: BTreeMap::new(),
             found: BTreeMap::new(),
         });
         Ok(())
     }
 
-    /// How far the recovery is ("N of K found"), or `None` if none runs.
+    /// How far the recovery is ("N of K found"), or `None` if none runs. `K`
+    /// is 0 until a friend's facts are in.
     pub fn words_recovery_progress(&self) -> Option<WordsRecoveryProgress> {
         self.words_rt
             .recover
             .as_ref()
             .map(|run| WordsRecoveryProgress {
                 found: run.found.len(),
-                needed: run.needed,
+                needed: run.agreed.as_ref().map_or(0, |a| a.needed),
             })
     }
 
-    /// The ask to send `friend` for its share: a fresh blinding per ask.
+    /// The ask to send `friend` for its share: a fresh blinding per ask, kept
+    /// while the friend is pending. Only for a friend whose facts agree.
     pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Packet, NodeError> {
         let run = self
             .words_rt
@@ -878,12 +879,12 @@ impl Node {
         if run.found.contains_key(&friend) {
             return Err(NodeError::Recovery("this friend's share is already in"));
         }
-        // Only friends whose facts agree with the recovery are asked.
+        let agreed = run
+            .agreed
+            .clone()
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
         match self.words_rt.hold_facts.get(&friend) {
-            Some(f)
-                if f.owner == run.owner
-                    && f.salt == run.salt
-                    && f.recovery_key == run.recovery_key => {}
+            Some(f) if *f == agreed => {}
             _ => return Err(NodeError::Recovery("this friend has not agreed the facts")),
         }
         // Keep the blinding while the friend is pending, so a repeat ask asks
@@ -891,7 +892,8 @@ impl Node {
         if !run.blindings.contains_key(&friend) {
             let blinding = loop {
                 let r: [u8; 32] = random_bytes();
-                if let Some(b) = firl_crypto::words_protocol::owner_blind(&run.words, &run.salt, &r)
+                if let Some(b) =
+                    firl_crypto::words_protocol::owner_blind(&run.words, &agreed.salt, &r)
                 {
                     break b;
                 }
@@ -901,15 +903,14 @@ impl Node {
         let point = run.blindings[&friend].point.to_vec();
         Ok(Packet::WordsAsk {
             purpose: WordsPurpose::Recover,
-            owner: run.owner,
+            owner: agreed.owner,
             point,
         })
     }
 
     /// A friend's answer to a recovery ask. `WordsPending` keeps the ask open;
     /// an answer with the friend's copy adds its share once unmasked. A copy
-    /// that doesn't fit this recovery (another salt, a repeated index) is
-    /// refused, and the friend isn't counted.
+    /// that doesn't fit the agreed facts, or repeats an index, is refused.
     pub fn words_recovery_on_answer(
         &mut self,
         from: PublicKey,
@@ -920,11 +921,15 @@ impl Node {
             .recover
             .as_mut()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let Some(agreed) = run.agreed.clone() else {
+            return Err(NodeError::Recovery("no friend has said what it holds yet"));
+        };
+        let progress = |run: &RecoverRun| WordsRecoveryProgress {
+            found: run.found.len(),
+            needed: agreed.needed,
+        };
         let Some(blinding) = run.blindings.remove(&from) else {
-            return Ok(WordsRecoveryProgress {
-                found: run.found.len(),
-                needed: run.needed,
-            });
+            return Ok(progress(run));
         };
         match answer {
             Packet::WordsPending => {
@@ -934,9 +939,9 @@ impl Node {
                 let Some(copy) = stored else {
                     return Err(NodeError::Recovery("the friend holds no share"));
                 };
-                let fits = copy.salt == run.salt
-                    && copy.recovery_key == run.recovery_key
-                    && copy.needed == run.needed
+                let fits = copy.salt == agreed.salt
+                    && copy.recovery_key == agreed.recovery_key
+                    && copy.needed == agreed.needed
                     && (1..=5).contains(&copy.index)
                     && !run.found.values().any(|(i, _)| *i == copy.index);
                 if !fits {
@@ -956,16 +961,13 @@ impl Node {
             }
             _ => return Err(NodeError::Recovery("the friend refused")),
         }
-        Ok(WordsRecoveryProgress {
-            found: run.found.len(),
-            needed: run.needed,
-        })
+        Ok(progress(run))
     }
 
     /// Finishes the recovery once K shares are in: rebuilds the secret and
     /// checks it against R. The recovery is erased either way (a wrong try
-    /// needs new meetings, ADR 0069). Returns the secret's 32 bytes for the
-    /// signed move, which is not built yet; the caller must not keep them.
+    /// needs new meetings, ADR 0069). Returns the secret's 32 bytes and the
+    /// owner's words cert, for the signed move (not built yet).
     pub(crate) fn words_recovery_finish(&mut self) -> Result<([u8; 32], RecoveryCert), NodeError> {
         let run = self
             .words_rt
@@ -973,7 +975,11 @@ impl Node {
             .take()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
         self.words_rt.hold_facts.clear();
-        if run.found.len() < usize::from(run.needed) {
+        let agreed = run
+            .agreed
+            .clone()
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        if run.found.len() < usize::from(agreed.needed) {
             return Err(NodeError::Recovery("not enough friends yet"));
         }
         let mut shares = Vec::with_capacity(run.found.len());
@@ -984,13 +990,13 @@ impl Node {
         }
         let s = firl_crypto::words_protocol::rebuild_secret(
             &shares,
-            usize::from(run.needed),
-            &run.recovery_key,
+            usize::from(agreed.needed),
+            &agreed.recovery_key,
         )
         .ok_or(NodeError::Recovery(
             "the words or the friends' shares don't match",
         ))?;
-        Ok((words::share_bytes(&s), run.cert))
+        Ok((words::share_bytes(&s), agreed.cert))
     }
 
     /// Cancels the recovery and erases what it kept.

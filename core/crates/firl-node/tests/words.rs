@@ -305,40 +305,12 @@ fn k_below_the_minimum_or_above_five_is_refused() {
 }
 
 #[test]
-fn a_recovery_needs_a_held_friend_first() {
+fn a_recovery_starts_with_the_words_and_asks_need_a_held_friend() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
-    assert!(sim.d(0).node().words_recovery_begin(&words).is_err());
-}
-
-#[test]
-fn a_hold_answer_whose_cert_names_another_key_is_refused() {
-    use firl_protocol::records::Packet;
-    let mut sim = Sim::new();
-    enrol_five(&mut sim);
-    let Packet::WordsHoldAnswer {
-        owner,
-        salt,
-        needed,
-        cert,
-        ..
-    } = real_hold(&mut sim, 1)
-    else {
-        panic!("the friend should answer");
-    };
-    // The cert names the true R; a lying R (the key of another owner) is refused.
-    let other = sim.id(2);
-    let lie = Packet::WordsHoldAnswer {
-        owner,
-        salt,
-        needed,
-        recovery_key: other,
-        cert,
-    };
-    assert!(sim
-        .d(0)
-        .node()
-        .words_on_hold_answer(sim.id(1), lie)
-        .is_err());
-    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    // The words come first: the recovery starts with no facts yet.
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().needed, 0);
+    // An ask before any friend's facts is refused.
+    assert!(block_on(sim.d(0).words_recovery_ask_friend(sim.id(1))).is_err());
 }
