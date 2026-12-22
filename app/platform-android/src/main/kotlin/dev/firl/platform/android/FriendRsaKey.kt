@@ -15,6 +15,9 @@ import java.security.spec.RSAKeyGenParameterSpec
 import java.security.KeyStore
 import java.security.PrivateKey
 import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
 
 /** The outcome of one friend-side decrypt, for the friend's screen. */
 sealed interface FriendAnswer {
@@ -239,6 +242,106 @@ object FriendRsaKey {
     /** The attestation chain of the key for [keyId], leaf first, DER. Empty if there is no key. */
     fun attestationChain(keyId: String): List<ByteArray> =
         keyStore().getCertificateChain(alias(keyId))?.map { it.encoded }.orEmpty()
+
+    private const val OWNER_HMAC_ALIAS = "firl.owner.hmac"
+
+    /**
+     * The owner's HMAC key, made once per phone (ADR 0069): HMAC-SHA-256 in the TEE,
+     * per-use unlock like the friend key (the 9/10 window isn't used here).
+     */
+    fun createOwnerHmac(strongBiometric: Boolean) {
+        if (keyStore().containsAlias(OWNER_HMAC_ALIAS)) return
+        val builder = KeyGenParameterSpec.Builder(OWNER_HMAC_ALIAS, KeyProperties.PURPOSE_SIGN)
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setIsStrongBoxBacked(false)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(false)
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setUserAuthenticationParameters(
+                0,
+                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+            )
+        }
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore").apply {
+            init(builder.build())
+            generateKey()
+        }
+    }
+
+    /**
+     * HMAC-SHA-256 of [input] under the owner's key, after one unlock per use.
+     * Answers like [decrypt]; the 9/10 window isn't built for this key yet.
+     */
+    fun hmac(
+        activity: Activity,
+        input: ByteArray,
+        strongBiometric: Boolean,
+        onAnswer: (FriendAnswer) -> Unit,
+    ) {
+        val keyguard = activity.getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isDeviceSecure != true) {
+            onAnswer(FriendAnswer.NoScreenLock)
+            return
+        }
+        if (windowSeconds(strongBiometric) > 0) {
+            onAnswer(FriendAnswer.Failed("the owner's key on Android 9 and 10 without a strong biometric isn't built yet"))
+            return
+        }
+        val mac = try {
+            val key = keyStore().getKey(OWNER_HMAC_ALIAS, null) as? SecretKey
+                ?: throw IllegalStateException("no owner key")
+            Mac.getInstance("HmacSHA256").apply { init(key) }
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            onAnswer(FriendAnswer.Failed("the owner's key is gone: the words must be set up again"))
+            return
+        } catch (e: Exception) {
+            onAnswer(FriendAnswer.Failed("no owner key on this phone"))
+            return
+        }
+        val executor = activity.mainExecutor
+        var answered = false
+        fun answer(a: FriendAnswer) {
+            if (answered) return
+            answered = true
+            onAnswer(a)
+        }
+        val builder = BiometricPrompt.Builder(activity)
+            .setTitle("Set up or resume words recovery")
+            .setDescription("Confirm to use the phone's key")
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+            )
+        } else {
+            builder.setNegativeButton("Cancel", executor) { _, _ -> answer(FriendAnswer.Cancelled) }
+        }
+        builder.build().authenticate(
+            BiometricPrompt.CryptoObject(mac),
+            CancellationSignal(),
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val used = result.cryptoObject?.mac
+                    if (used == null) {
+                        answer(FriendAnswer.Failed("the unlock gave no key"))
+                        return
+                    }
+                    answer(FriendAnswer.Done(used.doFinal(input)))
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    answer(
+                        when (errorCode) {
+                            BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+                            BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> FriendAnswer.Cancelled
+                            BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> FriendAnswer.TimedOut
+                            else -> FriendAnswer.Failed("the unlock failed (code $errorCode)")
+                        },
+                    )
+                }
+            },
+        )
+    }
 
     /** Deletes the key for [keyId] (the core's DeleteRsa, when a setup is erased). */
     fun delete(keyId: String) {

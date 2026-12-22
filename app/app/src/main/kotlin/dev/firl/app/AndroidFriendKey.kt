@@ -18,9 +18,8 @@ import uniffi.firl_ffi.KeyOpResult
  * goes to [finish] (the node's `finishKeyOp`).
  *
  * Built: making a friend's RSA key (with the core's challenge), decrypting one
- * request under an unlock, deleting a key. Not built yet: the owner's HMAC key
- * and the ECDH key, so [createKeys], [publicKey] and the HMAC and ECDH
- * operations answer Unavailable.
+ * request under an unlock, deleting a key, and the owner's HMAC key with its
+ * operation. Android uses RSA only, so ECDH and [publicKey] answer Unavailable.
  *
  * [activity] gives the activity the unlock prompt shows on (null when none is
  * open, which answers Unavailable).
@@ -29,8 +28,14 @@ class AndroidFriendKey(
     private val activity: () -> Activity?,
     private val finish: (KeyOpResult) -> Unit,
 ) : FriendKey {
+    /** Makes the owner's HMAC key on this phone (ADR 0069), if it isn't there. */
     override fun createKeys() {
-        throw KeyException.Unavailable()
+        val act = activity() ?: throw KeyException.Unavailable()
+        try {
+            FriendRsaKey.createOwnerHmac(FriendRsaKey.hasStrongBiometric(act))
+        } catch (e: Exception) {
+            throw KeyException.Unavailable()
+        }
     }
 
     override fun publicKey(): ByteArray {
@@ -59,7 +64,18 @@ class AndroidFriendKey(
                     FriendRsaKey.hasStrongBiometric(act),
                 ) { answer -> finishAnswer(requestId, answer) }
             }
-            is KeyOp.Agree, is KeyOp.Hmac -> finishError(requestId, KeyException.Unavailable())
+            is KeyOp.Hmac -> {
+                val act = activity()
+                if (act == null) {
+                    finishError(requestId, KeyException.Unavailable())
+                    return
+                }
+                FriendRsaKey.hmac(act, op.input, FriendRsaKey.hasStrongBiometric(act)) { answer ->
+                    finishAnswer(requestId, answer)
+                }
+            }
+            // ECDH isn't used on Android (RSA only, ADR 0069).
+            is KeyOp.Agree -> finishError(requestId, KeyException.Unavailable())
         }
     }
 
