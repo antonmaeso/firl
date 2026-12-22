@@ -102,7 +102,7 @@ fun RealRecovery(port: WordsRecovery?, onBack: () -> Unit) {
     RecoveryScreens(
         phone = port,
         title = "Recovery (real core)",
-        banner = "DEV BUILD · the real core. Friends' calls are the real ones; the old phone's warning and contact cards are not wired yet.",
+        banner = "DEV BUILD · the real core. Adding friends needs the words typed in, which this screen does not ask for yet; the old phone's warning and contact cards are not wired.",
         onBack = onBack,
     )
 }
@@ -161,7 +161,7 @@ private fun FriendsDemo(phone: WordsRecovery) {
     FriendsEnrolmentScreen(
         progress = ui.progress,
         enrolled = names.take(ui.progress.friendsEnrolled),
-        onAddFriend = { vm.enrolFriend("demo-${ui.progress.friendsEnrolled + 1}", phone.ownerWords) },
+        onAddFriend = { vm.enrolFriend("demo-${ui.progress.friendsEnrolled + 1}", (phone as? DemoRecovery)?.ownerWords.orEmpty()) },
         onFinish = { vm.finishEnrolment() },
     )
 }
@@ -184,7 +184,9 @@ private fun WordsDemo(phone: WordsRecovery, onNext: () -> Unit) {
                 onNext = { vm.enterWords() },
             )
         }
-        WideOutlinedButton("Fill in the demo words", onClick = { phone.ownerWords.forEachIndexed { i, w -> vm.typeWord(i, w) } }, modifier = Modifier.fillMaxWidth())
+        (phone as? DemoRecovery)?.let { demo ->
+            WideOutlinedButton("Fill in the demo words", onClick = { demo.ownerWords.forEachIndexed { i, w -> vm.typeWord(i, w) } }, modifier = Modifier.fillMaxWidth())
+        }
         if (ui.wordsEntered) WideButton("Go to the friends", onClick = onNext, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -229,7 +231,9 @@ private fun FriendDemo(phone: WordsRecovery) {
     if (req == null) {
         Column(Modifier.fillMaxSize().padding(24.dp)) {
             Text("No request waiting.", color = MaterialTheme.colorScheme.onBackground)
-            WideOutlinedButton("Ask for a demo request", onClick = { phone.addDemoRequest(); vm.refresh() }, modifier = Modifier.fillMaxWidth())
+            (phone as? DemoRecovery)?.let { demo ->
+                WideOutlinedButton("Ask for a demo request", onClick = { demo.addDemoRequest(); vm.refresh() }, modifier = Modifier.fillMaxWidth())
+            }
         }
     } else {
         FriendRequestScreen(
@@ -252,7 +256,9 @@ private fun OldPhoneDemo(phone: WordsRecovery) {
     val ui by vm.ui.collectAsState()
     Column(Modifier.fillMaxSize()) {
         if (ui.move == null && !ui.cancelled) {
-            WideOutlinedButton("Start a pending move (demo)", onClick = { phone.startDemoMove(); vm.refresh() }, modifier = Modifier.fillMaxWidth())
+            (phone as? DemoRecovery)?.let { demo ->
+                WideOutlinedButton("Start a pending move (demo)", onClick = { demo.startDemoMove(); vm.refresh() }, modifier = Modifier.fillMaxWidth())
+            }
         }
         if (ui.cancelled) {
             Text("Cancelled (demo). The move is off.", color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(24.dp))
@@ -276,7 +282,9 @@ private fun CardDemo(phone: WordsRecovery) {
     val ui by vm.ui.collectAsState()
     val card = ui.cards.firstOrNull()
     Column(Modifier.fillMaxSize()) {
-        WideOutlinedButton("Receive a card (demo)", onClick = { phone.addDemoCard() }, modifier = Modifier.fillMaxWidth())
+        (phone as? DemoRecovery)?.let { demo ->
+            WideOutlinedButton("Receive a card (demo)", onClick = { demo.addDemoCard() }, modifier = Modifier.fillMaxWidth())
+        }
         if (card != null) {
             Box(Modifier.weight(1f)) {
                 ContactCardScreen(
