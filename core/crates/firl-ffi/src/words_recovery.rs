@@ -12,9 +12,10 @@
 //!   [`FirlNode::words_status`], [`FirlNode::recover_with_words`] (new phone).
 //! - A friend's phone: [`FirlNode::attach_friend_key`] once at start, then
 //!   [`FirlNode::share_requests`] shows what is waiting. The person taps
-//!   "help" and the app calls [`FirlNode::answer_share_request`]; that call
-//!   runs [`FriendKey::agree`], which must show the unlock prompt and wait
-//!   for the person. This is the one place a key call may wait for a person.
+//!   "help" and the app calls [`FirlNode::answer_share_request`]: the core
+//!   starts a [`FriendKey::start_op`] (the unlock prompt) and returns at once.
+//!   The app reports the result with [`FirlNode::finish_key_op`]; no call
+//!   blocks on the person.
 //!   [`FirlNode::decline_share_request`] drops the request.
 //!
 //! Sans-IO rule: none of the words, salts, blinded points or shares cross
@@ -23,27 +24,61 @@
 use crate::{FirlError, FirlNode, KeyError};
 use std::sync::Arc;
 
-/// The phone's second hardware key, for recovery (ADR 0069). A P-256 key that
-/// is non-exportable, usable for ECDH, and needs a fresh unlock for every
-/// operation (`BiometricPrompt` per use on Android). Implemented by the app.
+/// The phone's second hardware key, for recovery (ADR 0069). P-256 keys in
+/// the Keystore that need a fresh unlock for every operation (`BiometricPrompt`
+/// per use on Android), implemented by the app.
+///
+/// Operations do not block. The core calls [`FriendKey::start_op`] and carries
+/// on; the app shows the unlock prompt, and when the person has answered it
+/// calls [`FirlNode::finish_key_op`] with the result. A request that gets no
+/// answer times out in the core, and a repeated request is safe.
 ///
 /// Errors are [`KeyError`], as for [`crate::HardwareKey::sign`]. A key that was
-/// lost (a reset phone, a changed lock) throws `KeyInvalidated`, and the app
-/// then asks for a new setup.
+/// lost (a reset phone, a changed lock) is reported as `KeyInvalidated`, and
+/// the app then asks for a new setup.
 #[uniffi::export(with_foreign)]
 pub trait FriendKey: Send + Sync {
-    /// Creates the key if there is none (StrongBox when the phone has it,
-    /// else the TEE), requiring a per-use unlock, and returns its public key
-    /// (SEC1). Called once, at a setup screen the person opened.
-    fn create_key(&self) -> Result<Vec<u8>, KeyError>;
-    /// The public key, SEC1, if the key exists and still works; no unlock.
+    /// Creates the P-256 agreement key (for a friend's share) and the HMAC key
+    /// (for the owner's own chip), if they don't exist. Both are non-exportable
+    /// and need a per-use unlock. StrongBox when the phone has it, else the
+    /// TEE. Called once, at a setup screen the person opened.
+    fn create_keys(&self) -> Result<(), KeyError>;
+    /// The agreement key's public point, SEC1, if it exists and still works.
+    /// No unlock.
     fn public_key(&self) -> Result<Vec<u8>, KeyError>;
-    /// ECDH with the key: returns the x-coordinate of `k * point`, 32 bytes,
-    /// big-endian. `point` is a SEC1 P-256 point (33 or 65 bytes). Requires a
-    /// fresh unlock for this call; the app shows the prompt and may block until
-    /// the person answers. Never call it from a background thread without the
-    /// person having just asked for help.
-    fn agree(&self, point: Vec<u8>) -> Result<Vec<u8>, KeyError>;
+    /// Starts one operation with a fresh unlock and returns at once. The app
+    /// answers later with [`FirlNode::finish_key_op`] carrying `request_id`.
+    fn start_op(&self, request_id: String, op: KeyOp);
+}
+
+/// One operation on a [`FriendKey`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyOp {
+    /// ECDH: the x-coordinate of `k * point`, 32 bytes big-endian. `point` is
+    /// a SEC1 P-256 point (33 or 65 bytes). Used on a friend's phone.
+    Agree {
+        /// A SEC1 P-256 point (33 or 65 bytes).
+        point: Vec<u8>,
+    },
+    /// HMAC-SHA-256 of `input` under the owner's HMAC key. Used on the owner's
+    /// phone, for the key that protects the secret (ADR 0069). `input` is the
+    /// slow hash of the words and salt, never sent to a friend.
+    Hmac {
+        /// The bytes to authenticate.
+        input: Vec<u8>,
+    },
+}
+
+/// The answer to a [`KeyOp`], given to [`FirlNode::finish_key_op`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeyOpResult {
+    /// The `request_id` the operation was started with.
+    pub request_id: String,
+    /// The output (empty if `error` is set).
+    pub output: Vec<u8>,
+    /// Why there is no output: `Cancelled` (the person dismissed the prompt),
+    /// `NeedsAuth`, `KeyInvalidated`, `Unavailable`. `None` on success.
+    pub error: Option<KeyError>,
 }
 
 /// The shape of the owner's recovery, chosen in Settings (ADR 0069).
@@ -149,6 +184,15 @@ impl FirlNode {
         let _ = key;
     }
 
+    /// The app's answer to a [`FriendKey::start_op`]. Local command; the
+    /// core matches `request_id` to the waiting operation. An answer for an
+    /// unknown or timed-out request is ignored.
+    ///
+    /// Stub: does nothing.
+    pub fn finish_key_op(&self, result: KeyOpResult) {
+        let _ = result;
+    }
+
     /// Chooses how many friends hold a share and how many words the account
     /// uses (Settings). Only before a setup begins; a setup in progress keeps
     /// the shape it began with. Local command.
@@ -235,15 +279,16 @@ impl FirlNode {
         Vec::new()
     }
 
-    /// Answers a request after the person asked for help: runs
-    /// [`FriendKey::agree`] (the unlock prompt), then sends the answer to the
-    /// asker. Returns once the answer is sent. Network command.
+    /// Answers a request after the person asked for help: starts the ECDH
+    /// [`KeyOp::Agree`] on the friend key (the unlock prompt). Returns at
+    /// once; the answer goes to the asker when the app reports the result with
+    /// [`FirlNode::finish_key_op`]. Local command.
     ///
-    /// Errors: `NotFound` (no such request, or it expired), `Failed` (the unlock
-    /// was cancelled, or the key is gone; the app shows which).
+    /// Errors: `NotFound` (no such request, or it expired), `Failed` (no
+    /// friend key attached, or the key is gone; the app shows which).
     ///
     /// Stub: returns `Failed`.
-    pub async fn answer_share_request(&self, id: String) -> Result<(), FirlError> {
+    pub fn answer_share_request(&self, id: String) -> Result<(), FirlError> {
         let _ = id;
         Err(not_built_yet())
     }
