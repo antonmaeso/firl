@@ -70,7 +70,6 @@ import org.koin.core.parameter.parametersOf
 /** The only activity: screens are composables, joined by navigation. */
 class MainActivity : ComponentActivity() {
     /** The friend key's window unlock (Android 9 and 10) answers here (ADR 0069). */
-    @Deprecated("Platform API; the friend key's unlock still uses it on Android 9 and 10")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (!FriendRsaKey.onActivityResult(requestCode, resultCode)) super.onActivityResult(requestCode, resultCode, data)
     }
