@@ -323,3 +323,13 @@ it first). A key made before the setup can't carry the salt. Options: the friend
 phone makes the key when the owner's enrolment asks for it, with the salt sent
 in the key ask (a packet change), or the challenge drops the salt. Not decided;
 the current code follows the coordinator's spec (salt in the challenge).
+
+## Salt in the enrolment key ask (part 3, step 1, 2026-12-22)
+
+Per the coordinator's decision: `WordsKeyAsk` carries the setup's 16-byte salt
+at enrolment (empty at recovery, where the friend returns the stored key), so a
+friend's key belongs to one setup. The friend refuses an enrolment ask whose
+salt isn't 16 bytes. Making the key for that salt on the friend's phone, the
+owner's wait and retry in the meeting, and deleting the old key after a new
+enrolment finishes are step 2 (not yet built). Until then the stored key answers
+any enrolment ask with a valid salt.

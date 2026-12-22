@@ -584,7 +584,8 @@ impl Node {
             Packet::WordsKeyAsk {
                 purpose: WordsPurpose::Recover,
                 owner,
-            } => self.words_on_key_ask(peer, WordsPurpose::Recover, owner, now),
+                ..
+            } => self.words_on_key_ask(peer, WordsPurpose::Recover, owner, &[], now),
             _ => Packet::Refused,
         };
         let reply = firl_protocol::encode(&answer);

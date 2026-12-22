@@ -829,8 +829,13 @@ impl Node {
         {
             return Ok((Packet::Refused, out));
         }
-        if let Packet::WordsKeyAsk { purpose, owner } = packet {
-            return Ok((self.words_on_key_ask(from, purpose, owner, now), out));
+        if let Packet::WordsKeyAsk {
+            purpose,
+            owner,
+            salt,
+        } = packet
+        {
+            return Ok((self.words_on_key_ask(from, purpose, owner, &salt, now), out));
         }
         if let Packet::WordsAsk {
             purpose,

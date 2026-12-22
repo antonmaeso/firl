@@ -522,6 +522,7 @@ fn a_friend_answers_a_key_ask_from_its_owner_with_the_stored_key() {
     let ask = Packet::WordsKeyAsk {
         purpose: WordsPurpose::Enrol,
         owner,
+        salt: vec![7; 16],
     };
     let (answer, _) = sim
         .d(1)
@@ -557,6 +558,7 @@ fn a_key_ask_from_a_stranger_or_a_remote_recovery_is_refused() {
     let stranger = Packet::WordsKeyAsk {
         purpose: WordsPurpose::Enrol,
         owner,
+        salt: vec![7; 16],
     };
     let (answer, _) = sim
         .d(1)
@@ -567,6 +569,7 @@ fn a_key_ask_from_a_stranger_or_a_remote_recovery_is_refused() {
     let recover = Packet::WordsKeyAsk {
         purpose: WordsPurpose::Recover,
         owner,
+        salt: Vec::new(),
     };
     let (answer, _) = sim
         .d(1)
@@ -884,4 +887,34 @@ fn a_setup_with_mixed_exchanges_rebuilds_the_secret_and_the_check_passes() {
     );
     sim.d(0).node().words_recovery_check().unwrap();
     assert!(sim.d(0).node().words_recovery_progress().is_none());
+}
+
+#[test]
+fn an_enrolment_key_ask_without_a_setup_salt_is_refused() {
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let owner = sim.id(0);
+    sim.d(1)
+        .node()
+        .words_store_friend_key(owner, test_rsa_n(), vec![5; 40])
+        .unwrap();
+    // A setup's salt is 16 bytes; anything else doesn't name a setup.
+    for salt in [Vec::new(), vec![7; 15], vec![7; 17]] {
+        let ask = Packet::WordsKeyAsk {
+            purpose: WordsPurpose::Enrol,
+            owner,
+            salt,
+        };
+        let (answer, _) = sim
+            .d(1)
+            .node()
+            .handle(owner, ask, now, &mut Vec::new())
+            .unwrap();
+        assert!(matches!(answer, Packet::Refused));
+    }
 }

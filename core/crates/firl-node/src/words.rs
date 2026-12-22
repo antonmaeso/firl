@@ -486,10 +486,17 @@ impl crate::node::Node {
         from: PublicKey,
         purpose: WordsPurpose,
         owner: PublicKey,
+        salt: &[u8],
         now: u64,
     ) -> Packet {
+        // The setup's salt is bound into the key's challenge (ADR 0069). The
+        // friend's phone makes the key for that salt in step 2; until then a
+        // stored key answers any enrolment ask, as before.
+        let _ = salt;
         let allowed = match purpose {
-            WordsPurpose::Enrol => owner == from && self.contacts.contains_key(&from),
+            WordsPurpose::Enrol => {
+                owner == from && self.contacts.contains_key(&from) && salt.len() == 16
+            }
             WordsPurpose::Recover => {
                 self.words_rt.help_until >= now
                     && self.words_rt.help_owner == Some(owner)
@@ -909,6 +916,7 @@ impl Node {
             (ExchangeKind::Rsa, _, None) => Packet::WordsKeyAsk {
                 purpose: WordsPurpose::Enrol,
                 owner: self.id(),
+                salt: run.salt.to_vec(),
             },
             (ExchangeKind::Rsa, _, Some(rsa)) => Packet::WordsAsk {
                 purpose: WordsPurpose::Enrol,
@@ -1381,6 +1389,7 @@ impl Node {
                 None => Packet::WordsKeyAsk {
                     purpose: WordsPurpose::Recover,
                     owner: agreed.owner,
+                    salt: Vec::new(),
                 },
             });
         }
