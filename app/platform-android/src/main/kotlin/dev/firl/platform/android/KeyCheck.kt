@@ -11,9 +11,11 @@ import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.KeyStoreException
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import java.math.BigInteger
 import java.security.KeyFactory
@@ -28,6 +30,7 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -68,6 +71,12 @@ object KeyCheck {
     fun run(activity: Activity, onResult: (String) -> Unit) {
         Thread {
             val report = StringBuilder()
+            val runs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val runNumber = runs.getInt("runs", 0) + 1
+            runs.edit().putInt("runs", runNumber).apply()
+            val build = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            report.append("Run $runNumber at ${Instant.now()} (firl build ${build.versionName}, code ${build.longVersionCode})\n")
+            report.append("Fingerprints or face changed since the last run: not detectable here. Friend keys are meant to survive that; if one is gone, the report says so.\n")
             report.append("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n")
             val keyguard = activity.getSystemService(KeyguardManager::class.java)
             report.append("Screen lock set: ${keyguard?.isDeviceSecure}\n")
@@ -95,7 +104,7 @@ object KeyCheck {
         } catch (e: KeyPermanentlyInvalidatedException) {
             report.append("  $name FAILURE: KEY INVALIDATED although the friend key should survive a new fingerprint. This friend's piece is lost; the owner must choose a new friend.\n")
         } catch (e: Throwable) {
-            report.append("  $name stopped: ${e.javaClass.simpleName}: ${e.message}\n")
+            report.append("  $name stopped: ${causes(e)}\n")
         }
     }
 
@@ -135,7 +144,7 @@ object KeyCheck {
         }
         describeKey(KeyFactory.getInstance(priv.algorithm, "AndroidKeyStore").getKeySpec(priv, KeyInfo::class.java), report)
 
-        report.append("    before any unlock: ${describe(runCatching { ecdhOnce(priv, peer) })} (must fail)\n")
+        report.append("    before any unlock: ${mustFail(runCatching { ecdhOnce(priv, peer) })}\n")
 
         val p1 = unlockThen(activity, BiometricPrompt.CryptoObject(agreement(priv))) { res ->
             val ka = res.cryptoObject?.keyAgreement ?: error("no key agreement from the unlock")
@@ -149,7 +158,7 @@ object KeyCheck {
             report.append("    prompt 1: ${p1.exceptionOrNull()?.message}\n")
         } else {
             report.append("    prompt 1, use 1: ${pair.first.text()} (expect 32 bytes, x only)\n")
-            report.append("    prompt 1, use 2 under the same unlock: ${pair.second.text()} (must fail)\n")
+            report.append("    prompt 1, use 2 under the same unlock: ${mustFail(pair.second.output)} (${pair.second.millis} ms)\n")
         }
         val firstOut = pair?.first?.output?.getOrNull()
         val firstDigest = firstOut?.let { sha256Hex(it) }
@@ -259,7 +268,7 @@ object KeyCheck {
         fun roundTrip(out: ByteArray): Boolean =
             BigInteger(1, out).multiply(rInv).mod(n).modPow(e, n) == t
 
-        report.append("    before any unlock: ${describe(runCatching { rsaCipher(priv).doFinal(input) })} (must fail)\n")
+        report.append("    before any unlock: ${mustFail(runCatching { rsaCipher(priv).doFinal(input) })}\n")
 
         val p1 = unlockThen(activity, BiometricPrompt.CryptoObject(rsaCipher(priv))) { res ->
             val c = res.cryptoObject?.cipher ?: error("no cipher from the unlock")
@@ -271,7 +280,7 @@ object KeyCheck {
         } else {
             val out = pair.first.output.getOrNull()
             report.append("    prompt 1, use 1: ${pair.first.text()}; round trip ok: ${out != null && roundTrip(out)}\n")
-            report.append("    prompt 1, use 2 under the same unlock: ${pair.second.text()} (must fail)\n")
+            report.append("    prompt 1, use 2 under the same unlock: ${mustFail(pair.second.output)} (${pair.second.millis} ms)\n")
         }
         val firstOut = pair?.first?.output?.getOrNull()
         val firstDigest = firstOut?.let { sha256Hex(it) }
@@ -305,7 +314,9 @@ object KeyCheck {
     }
 
     private fun rsaCipher(priv: PrivateKey): Cipher =
-        Cipher.getInstance("RSA/ECB/NoPadding", "AndroidKeyStore").apply { init(Cipher.DECRYPT_MODE, priv) }
+        // No provider name: Android's keystore ciphers are registered under an internal provider, so naming
+        // "AndroidKeyStore" fails. init() with the keystore key picks the right one (same as FriendRsaKey).
+        Cipher.getInstance("RSA/ECB/NoPadding").apply { init(Cipher.DECRYPT_MODE, priv) }
 
     // ---- HMAC -------------------------------------------------------------------
 
@@ -335,7 +346,7 @@ object KeyCheck {
         }
         describeKey(SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java) as KeyInfo, report)
 
-        report.append("    before any unlock: ${describe(runCatching { hmacOnce(key) })} (must fail)\n")
+        report.append("    before any unlock: ${mustFail(runCatching { hmacOnce(key) })}\n")
 
         val p1 = unlockThen(activity, BiometricPrompt.CryptoObject(hmacMac(key))) { res ->
             val mac = res.cryptoObject?.mac ?: error("no HMAC from the unlock")
@@ -346,7 +357,7 @@ object KeyCheck {
             report.append("    prompt 1: ${p1.exceptionOrNull()?.message}\n")
         } else {
             report.append("    prompt 1, use 1: ${pair.first.text()} (expect 32 bytes)\n")
-            report.append("    prompt 1, use 2 under the same unlock: ${pair.second.text()} (must fail)\n")
+            report.append("    prompt 1, use 2 under the same unlock: ${mustFail(pair.second.output)} (${pair.second.millis} ms)\n")
         }
         val firstOut = pair?.first?.output?.getOrNull()
         val firstDigest = firstOut?.let { sha256Hex(it) }
@@ -497,6 +508,28 @@ object KeyCheck {
         val out = ByteArray(size)
         System.arraycopy(src, 0, out, size - src.size, src.size)
         return out
+    }
+
+    /** The keystore's own error text, walked down the cause chain: wrappers first, then the cause. */
+    private fun causes(e: Throwable): String {
+        val chain = generateSequence(e) { it.cause }.toList()
+        val code = chain.filterIsInstance<KeyStoreException>().firstOrNull()?.errorCode
+        return chain.joinToString(" > ") { "${it.javaClass.simpleName}(${it.message})" } +
+            (code?.let { " [keystore error code $it]" } ?: "")
+    }
+
+    /**
+     * A use that must fail. It passes only when the cause chain has the keystore's "user not authenticated"
+     * error; any other failure, or success, is reported as a FAIL with the causes.
+     */
+    private fun mustFail(r: Result<Any>): String {
+        val e = r.exceptionOrNull() ?: return "FAIL: it succeeded (must fail)"
+        val chain = generateSequence(e) { it.cause }.toList()
+        return if (chain.any { it is UserNotAuthenticatedException }) {
+            "PASS: not authenticated (${causes(e)})"
+        } else {
+            "FAIL: not the expected error (${causes(e)})"
+        }
     }
 
     private fun describe(r: Result<Any>): String = r.fold(
