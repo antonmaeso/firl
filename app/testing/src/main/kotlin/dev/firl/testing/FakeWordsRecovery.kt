@@ -22,8 +22,8 @@ class FakeWordsRecovery : WordsRecovery {
     val requests = mutableListOf<ShareRequest>()
     val answered = mutableListOf<String>()
     val declined = mutableListOf<String>()
+    /** Set by a test to choose the setup's words; beginSetup() also sets them. */
     var words: List<String> = emptyList()
-        private set
 
     /** The next command throws this, once. */
     var failNext: Exception? = null
