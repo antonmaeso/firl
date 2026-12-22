@@ -679,7 +679,10 @@ impl<T: Transport> Driver<T> {
                 .map(|p| waits.get(p).map_or(now, |b| b.due))
                 .min()
         });
-        [contacts, unsent, chats, mail, certs].into_iter().flatten().min()
+        [contacts, unsent, chats, mail, certs]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// The transport.
