@@ -59,7 +59,7 @@ Points for the reviewer:
 
 ## Privacy (open for ant's decision, recorded 2026-12-22)
 - Today's RecoveryCert lists the friends' keys (`friends[]`), shared with every contact (ADR 0023) and handed over by the first friend (ADR 0063). Friends who know each other, or contacts, can learn who the others are.
-- Proposed: a words cert names only R and carries no friends list. The Words authority then needs only that R signed the move: s, and so R, can't be rebuilt without K friends and the words, so the friends list isn't needed for the proof. This changes the rule that a words cert must have friends (implemented in this branch as a requirement; to be removed in protocol 3). Friends' copies of the cert then carry no names.
+- Decided by the coordinator's reading of ant's words (2026-12-22: "best if they don't know each other"): a words cert names only R and carries no friends list. Implemented: the Words authority now needs only the cert's R; the words cert is `RecoveryCert { recovery: R, friends: [] }`. The Words authority then needs only that R signed the move: s, and so R, can't be rebuilt without K friends and the words, so the friends list isn't needed for the proof. Friends' copies of the cert carry no names. If the friends list is needed for another check, that check comes back to ant.
 - What stays visible: the cert's R (public, as now); the number of friends is not in the cert; each friend sees only its own index and that a setup exists. A friend can't see the other friends.
 - The new phone learns the friends from the person (their memory) and each friend's phone says that it holds a piece when they meet. Nothing encrypted under the words alone lists the friends, since that would let one friend test guesses offline.
 

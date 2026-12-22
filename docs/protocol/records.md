@@ -57,7 +57,7 @@ author's own `seq - 1` it fixes the message's place in causal order
 | `Device` | the key itself | — | none |
 | `RecoveryKey(k)` | `k` | `k` is not the old/new key | none |
 | `Friends([k…])` | each `k`, in list order | ≥ 3 keys, strictly increasing, none is the old/new key | 48 h (the old key can cancel; 1.5); the rules also ask that the keys are chosen friends in the key's recovery cert and number at least `recovery_friends_needed(chosen)`: a majority of the chosen, at least 3 (K70, ADR 0050) |
-| `Words(r)` (v3, ADR 0069) | `r`, the recovery key of the key's words cert (one with chosen friends) | `r` is not the old/new key; the cert counted at `created_at` names `r` as its recovery key and has friends | 48 h, cancellable as `Friends`; never carried into a new group (as `Friends`) |
+| `Words(r)` (v3, ADR 0069) | `r`, the recovery key of the key's words cert (one with chosen friends) | `r` is not the old/new key; the cert counted at `created_at` names `r` as its recovery key (it needn't list friends, ADR 0069) | 48 h, cancellable as `Friends`; never carried into a new group (as `Friends`) |
 | `Parent(k)` | `k` | `k` is not the old/new key | none |
 
 ## Still to come
