@@ -77,7 +77,8 @@ impl SecretSet {
         if bytes.len() != 32 * k {
             return None;
         }
-        let mut parts = bytes.chunks_exact(32).map(|c| {
+        // The length was checked above, so every chunk is 32 bytes.
+        let mut parts = bytes.chunks(32).map(|c| {
             let mut a = [0u8; 32];
             a.copy_from_slice(c);
             share_from_bytes(&a)
