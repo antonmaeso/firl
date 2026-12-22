@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.weight
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
