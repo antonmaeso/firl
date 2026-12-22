@@ -115,7 +115,7 @@ object FriendRsaKey {
                 onUsed = { crypto ->
                     once.answer(
                         try {
-                            FriendAnswer.Done(crypto.cipher.doFinal(blinded))
+                            FriendAnswer.Done(crypto.cipher?.doFinal(blinded) ?: throw IllegalStateException("no cipher"))
                         } catch (e: Exception) {
                             FriendAnswer.Failed("the key could not decrypt: ${e.javaClass.simpleName}")
                         },
@@ -163,7 +163,7 @@ object FriendRsaKey {
                 onUsed = { crypto ->
                     once.answer(
                         try {
-                            FriendAnswer.Done(crypto.mac.doFinal(input))
+                            FriendAnswer.Done(crypto.mac?.doFinal(input) ?: throw IllegalStateException("no mac"))
                         } catch (e: Exception) {
                             FriendAnswer.Failed("the owner's key could not run: ${e.javaClass.simpleName}")
                         },
