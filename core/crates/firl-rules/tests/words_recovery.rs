@@ -444,3 +444,31 @@ proptest! {
         }
     }
 }
+
+/// The limit the ADR records (K220): a member who posts the sighting can date
+/// it back to the floor, the time of the entries it had seen. The clock then
+/// starts earlier, and the apply can follow at once. Nothing in the rules
+/// can tell this from an honest sighting. Only the members' honest phones
+/// stop it, by sighting when they first see the move.
+#[test]
+fn a_colluding_member_can_date_its_sighting_back_to_the_floor() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 1);
+    let _ = post_move(&mut w, mv, 1);
+    // `c` sights the move at the floor (the move's own sent_at, 100).
+    let (b, c, g) = (w.b.clone(), w.c.clone(), w.g);
+    post(
+        &mut w.group,
+        g,
+        &c,
+        1,
+        &[(&b, 1)],
+        100,
+        KeyChange::WordsSeen(of(&b, 1)),
+    )
+    .unwrap();
+    // The apply is 48 hours after that, although only the sighting's sent_at
+    // (not the real time) is compared.
+    post_apply_as(&mut w, 2, &[], 100 + DAY2).unwrap();
+    assert!(w.group.is_active(a2.pk));
+}

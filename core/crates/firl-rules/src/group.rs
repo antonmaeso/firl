@@ -62,6 +62,19 @@ pub enum Outcome {
     Void(Reject),
 }
 
+/// A words move waiting for its `WordsApply` (ADR 0069, K220).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordsAwaiting {
+    /// The move's entry.
+    pub of: EntryRef,
+    /// The key it moves.
+    pub old: PublicKey,
+    /// The key it moves to.
+    pub new: PublicKey,
+    /// The `created_at` the move claims.
+    pub created_at: u64,
+}
+
 /// A member's standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -560,6 +573,51 @@ impl Group {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The words moves stored in this group that are waiting for a
+    /// `WordsApply` (ADR 0069, K220): the move's entry, the old and new key,
+    /// and the `created_at` it claims.
+    pub fn words_awaiting(&self) -> Vec<WordsAwaiting> {
+        self.log
+            .values()
+            .flat_map(|m| m.values())
+            .filter_map(|e| match &e.body {
+                Body::KeyChange(KeyChange::Rotation { rotation, .. })
+                    if matches!(rotation.body.authority, Authority::Words(_))
+                        && self.state.outcomes.get(&(e.author, e.seq))
+                            == Some(&Outcome::Void(Reject::AwaitingApply)) =>
+                {
+                    Some(WordsAwaiting {
+                        of: EntryRef {
+                            author: e.author,
+                            seq: e.seq,
+                        },
+                        old: rotation.body.old,
+                        new: rotation.body.new,
+                        created_at: rotation.body.created_at,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// When `who` posted its `WordsSeen` of the move `of`, if it did.
+    pub fn words_seen_by(&self, who: PublicKey, of: EntryRef) -> Option<u64> {
+        self.log.get(&who)?.values().find_map(|e| match &e.body {
+            Body::KeyChange(KeyChange::WordsSeen(w)) if *w == of => Some(e.sent_at),
+            _ => None,
+        })
+    }
+
+    /// Has the old key `old` cancelled a change dated at `created_at` or
+    /// later, in a stored, valid cancel?
+    pub fn cancelled_since(&self, old: PublicKey, created_at: u64) -> bool {
+        self.derived
+            .cancels
+            .iter()
+            .any(|c| c.key == old && created_at <= c.created_at)
     }
 
     /// Does `me` need to acknowledge a membership change? True when the log
