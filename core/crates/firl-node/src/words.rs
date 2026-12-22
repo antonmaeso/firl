@@ -452,6 +452,10 @@ pub(crate) struct WordsState {
 pub struct PendingMove {
     /// When the move was signed (Unix seconds).
     pub created_at: u64,
+    /// The old key the move takes away.
+    pub old: PublicKey,
+    /// The recovery key R that signed it.
+    pub recovery: PublicKey,
     /// The old phone cancelled it (ADR 0069, item 3).
     pub cancelled: bool,
 }
@@ -833,10 +837,39 @@ impl Node {
             ));
         }
         setup.finish();
+        self.publish_words_cert();
         self.commit(Changes {
             words: true,
+            recovery: true,
+            cert_owed: true,
             ..Changes::default()
         })
+    }
+
+    /// The owner's words cert becomes its recovery cert, and goes to every
+    /// contact, as soon as K friends are enrolled (ADR 0069), even while
+    /// enrolment is still open. Later friends don't change the cert. A new
+    /// setup's cert replaces the old one here, and contacts apply it after
+    /// their 48 hours (the cert-update rule); until then the old one works.
+    fn publish_words_cert(&mut self) {
+        let Some(setup) = self.words.setup.as_ref() else {
+            return;
+        };
+        if !setup.recoverable() {
+            return;
+        }
+        let Some(cert) = setup.cert.clone() else {
+            return;
+        };
+        if self
+            .my_recovery
+            .as_ref()
+            .is_some_and(|c| c.body.recovery == cert.body.recovery)
+        {
+            return;
+        }
+        self.my_recovery = Some(cert);
+        self.cert_owed = self.contacts.keys().copied().collect();
     }
 
     /// Friend side: the app couldn't make the key for request `id` (declined,
@@ -1225,8 +1258,11 @@ impl Node {
         if setup.next_index().is_none() {
             setup.finish();
         }
+        self.publish_words_cert();
         self.commit(Changes {
             words: true,
+            recovery: true,
+            cert_owed: true,
             ..Changes::default()
         })
     }
@@ -1818,6 +1854,7 @@ impl Node {
     /// `my_moves` with the owner's words cert, and the secret is erased.
     pub fn words_recovery_move(&mut self, now: u64) -> Result<KeyRotation, NodeError> {
         let (s_bytes, cert) = self.words_recovery_finish()?;
+        let old_key = cert.body.key;
         let s = words::share_from_bytes(&s_bytes)
             .ok_or(NodeError::Recovery("the secret is damaged"))?;
         let r = cert
@@ -1850,6 +1887,8 @@ impl Node {
         });
         self.words.pending_move = Some(PendingMove {
             created_at: now,
+            old: old_key,
+            recovery: r,
             cancelled: false,
         });
         self.commit(Changes {
@@ -1871,16 +1910,44 @@ impl Node {
         (now < ends).then_some((ends, p.cancelled))
     }
 
-    /// Records that the old phone cancelled this phone's pending words move
-    /// (ADR 0069). The move is not published again.
-    pub fn words_note_move_cancelled(&mut self) -> Result<(), NodeError> {
-        if let Some(p) = self.words.pending_move.as_mut() {
-            p.cancelled = true;
+    /// The words-move slot this phone looks at for a cancel of its own
+    /// pending move (ADR 0069). `None` when no move waits.
+    pub fn pending_words_slot(&self) -> Option<firl_ports::Slot> {
+        let p = self.words.pending_move.as_ref()?;
+        Some(crate::directory::words_move_slot(&p.old, &p.recovery))
+    }
+
+    /// What was found in the pending move's words slot: when the old phone
+    /// cancelled the move, it is marked cancelled (ADR 0069, item 3). Returns
+    /// whether it is cancelled. A cancel is checked, not trusted by its slot.
+    pub fn on_pending_words_found(
+        &mut self,
+        found: &[(firl_ports::Slot, Vec<Vec<u8>>)],
+    ) -> Result<bool, NodeError> {
+        let Some(p) = self.words.pending_move.clone() else {
+            return Ok(false);
+        };
+        if p.cancelled {
+            return Ok(true);
         }
-        self.commit(Changes {
-            words: true,
-            ..Changes::default()
-        })
+        let effective = p
+            .created_at
+            .saturating_add(firl_protocol::records::SOCIAL_RECOVERY_DELAY_SECS);
+        let cancelled = found.iter().any(|(slot, values)| {
+            crate::directory::open_words_cancels(&p.old, &p.recovery, slot, values)
+                .iter()
+                .any(|c| c.cancels(p.old, p.created_at, effective))
+        });
+        if cancelled {
+            if let Some(m) = self.words.pending_move.as_mut() {
+                m.cancelled = true;
+            }
+            self.commit(Changes {
+                words: true,
+                ..Changes::default()
+            })?;
+        }
+        Ok(cancelled)
     }
 
     /// Cancels the recovery and erases what it kept.
