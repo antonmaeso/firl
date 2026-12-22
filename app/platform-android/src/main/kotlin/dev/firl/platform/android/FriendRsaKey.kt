@@ -256,7 +256,8 @@ object FriendRsaKey {
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(false)
             .setAttestationChallenge(attestationChallenge)
-        if (friendTooOld()) throw IllegalStateException(TOO_OLD_FRIEND)
+        // No refusal here: the core's attestation check on the owner's phone refuses a phone under Android 11
+        // and says to choose another friend (the owner's screen shows it). The key is still made and attested.
         if (Build.VERSION.SDK_INT >= 30) {
             // One unlock per use; the phone's PIN counts on Android 11 and up.
             builder.setUserAuthenticationParameters(

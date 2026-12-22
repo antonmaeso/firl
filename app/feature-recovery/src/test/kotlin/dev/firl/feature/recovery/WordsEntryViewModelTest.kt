@@ -39,13 +39,14 @@ class WordsEntryViewModelTest {
     }
 
     @Test
-    fun aPhoneThatCannotCheckYetStillEnrolsAndKeepsTheWords() {
+    fun anUnlockThatIsNotGivenAsksForTheUnlockAndSendsNothing() {
         val (phone, model) = readyPhone()
-        phone.checkNotAvailable = true
+        phone.unlockNeeded = true
         model.typeWords(List(6) { "word${it + 1}" })
         model.addFriendWithTypedWords("ana")
-        assertEquals(1, model.ui.value.progress.friendsEnrolled)
-        assertTrue(model.ui.value.typed.isEmpty())
+        assertEquals("Unlock the phone, then try again", model.ui.value.problem)
+        assertEquals(0, model.ui.value.progress.friendsEnrolled)
+        assertEquals(6, model.ui.value.typed.size)
     }
 
     @Test

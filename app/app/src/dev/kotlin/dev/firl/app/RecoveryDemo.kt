@@ -394,7 +394,7 @@ private class DemoRecovery : WordsRecovery {
     override fun acceptContactCard(id: String) { cards.removeAll { it.id == id } }
     override fun friendCanKeepPiece(): Boolean = true
 
-    override fun wordsFitSetup(words: List<String>): SetupWordsCheck =
+    override suspend fun wordsFitSetup(words: List<String>): SetupWordsCheck =
         if (words == ownerWords) SetupWordsCheck.FITS else SetupWordsCheck.NOT_THESE_WORDS
 
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {

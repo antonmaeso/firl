@@ -142,16 +142,16 @@ class FakeWordsRecovery : WordsRecovery {
         cards.removeAll { it.id == id }
     }
 
+    /** Set by a test: the owner's unlock wasn't given in time. */
+    var unlockNeeded = false
+
     /** Set by a test: this phone is too old to keep a friend's piece. */
     var friendTooOld = false
 
     override fun friendCanKeepPiece(): Boolean = !friendTooOld
 
-    /** Set by a test to stand for the core not answering the setup check yet. */
-    var checkNotAvailable = false
-
-    override fun wordsFitSetup(words: List<String>): SetupWordsCheck = when {
-        checkNotAvailable -> SetupWordsCheck.NOT_AVAILABLE
+    override suspend fun wordsFitSetup(words: List<String>): SetupWordsCheck = when {
+        unlockNeeded -> SetupWordsCheck.UNLOCK_NEEDED
         words == this.words -> SetupWordsCheck.FITS
         else -> SetupWordsCheck.NOT_THESE_WORDS
     }

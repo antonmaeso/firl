@@ -488,6 +488,10 @@ fun RecoveryProblemsScreen(problem: RecoveryProblem, onTryAgain: () -> Unit, onS
                 Text("A FRIEND CAN’T HELP", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Body("This friend’s phone no longer holds a piece, for example because it was reset. The friends you’ve already met still count. Meet a different friend, any day.")
             }
+            RecoveryProblem.FRIEND_TOO_OLD -> Panel {
+                Text("A FRIEND’S PHONE IS TOO OLD", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("That friend’s phone is Android 9 or 10, so it can’t keep a recovery piece. Choose another friend. Nothing has changed on your account.")
+            }
             RecoveryProblem.CANNOT_RECOVER -> Panel {
                 Text("CAN’T RECOVER", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Body("The words are lost, or fewer than 3 friends were set up. This account cannot be recovered.")

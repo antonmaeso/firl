@@ -47,6 +47,9 @@ data class WordsRecoveryState(
     override fun toString() = "WordsRecoveryState(${progress.phase}, ${progress.friendsEnrolled} enrolled, words=${words.size}, typed=${typed.size}, busy=$busy)"
 }
 
+/** Said when the friend's phone is too old to keep a piece (ADR 0069). */
+const val TOO_OLD_TO_ENROL = "That friend’s phone is Android 9 or 10, so it can’t keep a recovery piece. Choose another friend."
+
 /** Why a friend was not added from the typed words. Nothing is sent in any of these cases. */
 enum class WordsEntryProblem {
     /** A word is not in the word list. */
@@ -114,19 +117,26 @@ class WordsRecoveryViewModel(
                 state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_IN_LIST, unknownAt = entry.unknown) }
                 return@launch
             }
-            if (withContext(io) { recovery.wordsFitSetup(words) } == SetupWordsCheck.NOT_THESE_WORDS) {
-                state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
-                return@launch
+            when (withContext(io) { recovery.wordsFitSetup(words) }) {
+                SetupWordsCheck.NOT_THESE_WORDS -> {
+                    state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
+                    return@launch
+                }
+                SetupWordsCheck.UNLOCK_NEEDED -> {
+                    state.update { it.copy(busy = false, problem = "Unlock the phone, then try again") }
+                    return@launch
+                }
+                SetupWordsCheck.FITS -> Unit
             }
             try {
                 withContext(io) { recovery.enrolFriend(contactId, words) }
                 // The typed words leave the state only once the friend is added.
                 state.update { it.copy(typed = emptyList(), unknownAt = emptyList()) }
             } catch (e: WordsRecoveryProblem) {
-                if (e.problem == RecoveryProblem.WRONG_WORDS) {
-                    state.update { it.copy(entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
-                } else {
-                    state.update { it.copy(problem = e.forPeople()) }
+                when (e.problem) {
+                    RecoveryProblem.WRONG_WORDS -> state.update { it.copy(entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
+                    RecoveryProblem.FRIEND_TOO_OLD -> state.update { it.copy(problem = TOO_OLD_TO_ENROL) }
+                    else -> state.update { it.copy(problem = e.forPeople()) }
                 }
             } catch (e: Exception) {
                 state.update { it.copy(problem = e.forPeople()) }

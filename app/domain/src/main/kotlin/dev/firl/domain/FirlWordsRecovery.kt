@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.SetupWordsFit
 import uniffi.firl_ffi.RecoveryAnswer as CoreAnswer
 import uniffi.firl_ffi.ShareKind as CoreShareKind
 import uniffi.firl_ffi.ShareRequest as CoreShareRequest
@@ -52,7 +53,15 @@ class FirlWordsRecovery(
     override suspend fun beginSetup(): List<String> = translate { node.beginWordsSetup() }.also { changedNow() }
 
     override suspend fun enrolFriend(contactId: String, words: List<String>) {
-        recovery(RecoveryProblem.WRONG_WORDS) { node.enrolFriend(contactId, words) }
+        try {
+            node.enrolFriend(contactId, words)
+        } catch (e: FirlException.RecoveryFailed) {
+            // The core's attestation refusal names the old phone; any other refusal here is the words.
+            val kind = if (e.reason.contains("too old")) RecoveryProblem.FRIEND_TOO_OLD else RecoveryProblem.WRONG_WORDS
+            throw WordsRecoveryProblem(kind)
+        } catch (e: FirlException) {
+            throw e.toProblem()
+        }
         changedNow()
     }
 
@@ -137,8 +146,15 @@ class FirlWordsRecovery(
 
     override fun friendCanKeepPiece(): Boolean = keepsPieces()
 
-    /** The core's setup check is not wired yet: the answer is always "not available", so nothing is sent. */
-    override fun wordsFitSetup(words: List<String>): SetupWordsCheck = SetupWordsCheck.NOT_AVAILABLE
+    /** The core's check against this phone's setup, with the owner's unlock. Leaves nothing behind. */
+    override suspend fun wordsFitSetup(words: List<String>): SetupWordsCheck =
+        recovery(RecoveryProblem.CANNOT_RECOVER) {
+            when (node.checkSetupWords(words)) {
+                SetupWordsFit.FITS -> SetupWordsCheck.FITS
+                SetupWordsFit.DOES_NOT_FIT -> SetupWordsCheck.NOT_THESE_WORDS
+                SetupWordsFit.UNLOCK_NEEDED -> SetupWordsCheck.UNLOCK_NEEDED
+            }
+        }
 
     override fun checkWords(words: List<String>, wanted: Int): WordsEntry {
         val check = checkSecretWords(words, wanted.toUInt())

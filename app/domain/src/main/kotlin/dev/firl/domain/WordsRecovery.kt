@@ -91,18 +91,18 @@ interface WordsRecovery {
 
     /**
      * Whether typed words are the words of this setup, checked on this phone before anything is
-     * sent to a friend. [SetupWordsCheck.NOT_AVAILABLE] until the core can answer it.
+     * sent to a friend. Needs the owner's unlock ([SetupWordsCheck.UNLOCK_NEEDED] when it isn't given).
      */
-    fun wordsFitSetup(words: List<String>): SetupWordsCheck
+    suspend fun wordsFitSetup(words: List<String>): SetupWordsCheck
 }
 
 /** The answer to [WordsRecovery.wordsFitSetup]. */
 enum class SetupWordsCheck {
     FITS,
-    /** Every word is in the list, but the set is not the words of this setup. */
+    /** Not the words of this setup (wrong count, wrong words, or a word not in the list). */
     NOT_THESE_WORDS,
-    /** The core cannot check it yet: nothing may be sent. */
-    NOT_AVAILABLE,
+    /** The owner's key wasn't unlocked in time: ask the person to unlock, then check again. */
+    UNLOCK_NEEDED,
 }
 
 /** The shape of the owner's recovery: how many friends hold a share (N) and how many words (W). */
@@ -204,6 +204,9 @@ enum class RecoveryProblem {
 
     /** The account can't be recovered: the words are lost, or fewer than three friends were set up. */
     CANNOT_RECOVER,
+
+    /** This friend's phone is Android 9 or 10: it can't keep a piece. The owner chooses another friend (ADR 0069). */
+    FRIEND_TOO_OLD,
 }
 
 /** Thrown by [WordsRecovery.meetFriend] and the like; carries the kind for the screen. */
