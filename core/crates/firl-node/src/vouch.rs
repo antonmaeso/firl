@@ -535,6 +535,23 @@ impl Node {
         Packet::Ack
     }
 
+    /// Whether this lookup of contact `k`'s slots shows a words move from `k`
+    /// for the first time (ADR 0069, item 4). Records it, as `on_vouched_lookup`
+    /// does; only a fresh sight is hinted on.
+    pub fn on_move_first_seen(
+        &mut self,
+        k: PublicKey,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> bool {
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        let before = self.amigos.words_seen.len();
+        self.note_words_seen(k, words, found, now);
+        self.amigos.words_seen.len() > before
+    }
+
     /// Whether a contact hinted this phone's own key (it is the lost one):
     /// clears the hint, and says so once. Saved.
     pub fn take_own_hint(&mut self) -> bool {
@@ -701,7 +718,7 @@ impl Node {
             .filter(|r| {
                 !cancels
                     .iter()
-                    .any(|c| c.cancels(k, r.body.created_at, r.effective_at()))
+                    .any(|c| c.cancels(k, r.body.created_at, self.words_effective_at(r)))
             })
             .max_by_key(|r| r.body.created_at)?;
         let new = best.body.new;

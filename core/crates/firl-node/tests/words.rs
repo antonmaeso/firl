@@ -1430,3 +1430,63 @@ fn a_cancelled_replacement_puts_the_earlier_setup_back() {
     // Nothing to go back to once the setup is back.
     assert!(sim.d(0).node().words_cancel_setup().is_err());
 }
+
+/// ADR 0069 item 4, end to end: a contact (phone 1) sees the owner's words
+/// move first and hints the chat-mates of the owner. Chat-mate 4 looks at
+/// once and starts its 48 hours from that sight. The old phone (the owner)
+/// is hinted too, so it warns at once, and its cancel reaches the words slot
+/// that 4 looks at.
+#[test]
+fn a_hint_gets_the_old_phone_to_warn_and_cancel_in_time() {
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, r) = setup_move_with_chat();
+    // Phone 1 is a contact that has been silent for the owner for three days
+    // (the owner's phone is off), so its own schedule makes it look now; the
+    // owner's phone looked just before the move came out, so it isn't due.
+    sim.later(3 * DAY);
+    block_on(sim.d(0).directory_round(false));
+    publish_words_move(&sim, &rot);
+    // Control: the owner's phone isn't due, so it doesn't warn.
+    block_on(sim.d(0).directory_round(false));
+    assert!(sim.d(0).node().pending_move().is_none());
+    // Phone 1 sees the move first, and hints the owner and its chat-mate 4.
+    block_on(sim.d(1).directory_round(false));
+    // The hint makes the owner's phone look at once: it warns.
+    block_on(sim.d(0).directory_round(false));
+    assert!(
+        sim.d(0).node().pending_move().is_some(),
+        "the old phone warns"
+    );
+    // Chat-mate 4 was hinted too, so it looks at once and starts its 48
+    // hours from that sight.
+    let found_before = words_slot_now(&sim, owner, r);
+    block_on(sim.d(4).directory_round(false));
+    let now = sim.now();
+    assert!(!sim
+        .d(4)
+        .node()
+        .on_move_first_seen(owner, &found_before, now));
+    // The old phone cancels; the cancel reaches the words slot.
+    let seen = sim.now();
+    block_on(sim.d(0).cancel_move()).unwrap();
+    let found_after = words_slot_now(&sim, owner, r);
+    // 49 hours on: a contact that saw the move without the cancel follows it
+    // (the control); with the cancel in the slot, it refuses it.
+    let t = seen + 49 * HOUR;
+    let mut contact = sim.d(4).node();
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found_before, t),
+        Some(rot.body.new)
+    );
+    assert_eq!(contact.on_vouched_lookup(owner, &found_after, t), None);
+}
+
+/// The world of `setup_move`, with a chat: the owner, phone 1 and phone 4
+/// are in one active group, and 1 and 4 are contacts.
+fn setup_move_with_chat() -> (Sim, KeyRotation, PublicKey, PublicKey) {
+    let (sim, rot, owner, r) = setup_move();
+    sim.meet(1, 4);
+    block_on(sim.d(0).create_group("us", &[sim.id(1), sim.id(4)])).unwrap();
+    sim.settle();
+    (sim, rot, owner, r)
+}

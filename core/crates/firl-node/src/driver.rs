@@ -489,20 +489,24 @@ impl<T: Transport> Driver<T> {
                 }
             }
             let now = self.now();
+            // The first sight of a words move starts its clock here, so tell
+            // the chat-mates of the lost key now, not when it counts (ADR 0069,
+            // item 4): they look at its slots at once, and the old phone can
+            // warn and cancel inside the wait.
+            if self.node().on_move_first_seen(lost, &found, now) {
+                let targets = self.node().move_hint_targets(lost);
+                for target in targets {
+                    let endpoint = self.node().contact_endpoint(target);
+                    if let Some(endpoint) = endpoint {
+                        let _ = self
+                            .exchange(&endpoint, Packet::MoveHint { old: lost })
+                            .await;
+                    }
+                }
+            }
             let Some(new) = self.node().on_vouched_lookup(lost, &found, now) else {
                 continue;
             };
-            // Tell the contacts that share a chat with the lost key (ADR 0069,
-            // item 4): they look at its slots now, not after the usual days.
-            let targets = self.node().move_hint_targets(lost);
-            for target in targets {
-                let endpoint = self.node().contact_endpoint(target);
-                if let Some(endpoint) = endpoint {
-                    let _ = self
-                        .exchange(&endpoint, Packet::MoveHint { old: lost })
-                        .await;
-                }
-            }
             let own_slot = crate::directory::slot(crate::directory::Kind::Own, &new);
             let Ok(values) = dir.lookup(own_slot).await else {
                 continue;
