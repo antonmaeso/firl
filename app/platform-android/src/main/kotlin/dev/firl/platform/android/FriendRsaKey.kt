@@ -8,6 +8,7 @@ import android.os.CancellationSignal
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.UserNotAuthenticatedException
 import android.security.keystore.KeyProperties
 import java.security.KeyPairGenerator
 import java.security.spec.RSAKeyGenParameterSpec
@@ -109,7 +110,7 @@ object FriendRsaKey {
             return
         }
         if (windowSeconds(strongBiometric) > 0) {
-            onAnswer(FriendAnswer.Failed("the 5-second window on this Android version is not built yet"))
+            unlockWindow(activity, ownerId, blinded, onAnswer)
             return
         }
         val cipher = try {
@@ -170,6 +171,68 @@ object FriendRsaKey {
             },
         )
     }
+
+    /**
+     * The Android 9 and 10 path without a strong biometric: the phone's own
+     * screen-lock check (PIN, pattern or password) opens the key's window of
+     * [FALLBACK_WINDOW_SECONDS]. The answer comes back through [onActivityResult],
+     * which the activity must forward. Only one request is pending at a time.
+     */
+    fun unlockWindow(
+        activity: Activity,
+        ownerId: String,
+        blinded: ByteArray,
+        onAnswer: (FriendAnswer) -> Unit,
+    ) {
+        val keyguard = activity.getSystemService(KeyguardManager::class.java)
+        val intent = keyguard?.createConfirmDeviceCredentialIntent(
+            "Help a friend recover",
+            "Confirm to answer one recovery request",
+        )
+        if (intent == null) {
+            onAnswer(FriendAnswer.NoScreenLock)
+            return
+        }
+        pending = PendingWindow(ownerId, blinded, onAnswer)
+        activity.startActivityForResult(intent, WINDOW_REQUEST)
+    }
+
+    /**
+     * Passes on the result of [unlockWindow]. Returns true if the request was
+     * this one (the caller stops there). A cancelled credential check answers
+     * [FriendAnswer.Cancelled]; a passed one decrypts at once, inside the window.
+     */
+    fun onActivityResult(requestCode: Int, resultCode: Int): Boolean {
+        if (requestCode != WINDOW_REQUEST) return false
+        val waiting = pending ?: return true
+        pending = null
+        if (resultCode != Activity.RESULT_OK) {
+            waiting.onAnswer(FriendAnswer.Cancelled)
+        } else {
+            waiting.onAnswer(decryptInWindow(waiting.ownerId, waiting.blinded))
+        }
+        return true
+    }
+
+    private fun decryptInWindow(ownerId: String, blinded: ByteArray): FriendAnswer = try {
+        FriendAnswer.Done(decryptCipher(ownerId).doFinal(blinded))
+    } catch (e: UserNotAuthenticatedException) {
+        FriendAnswer.Failed("the unlock ran out before the answer: try again")
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        FriendAnswer.Failed("this friend key is gone: the owner must choose a new friend")
+    } catch (e: Exception) {
+        FriendAnswer.Failed("could not decrypt: ${e.javaClass.simpleName}")
+    }
+
+    private class PendingWindow(
+        val ownerId: String,
+        val blinded: ByteArray,
+        val onAnswer: (FriendAnswer) -> Unit,
+    )
+
+    private const val WINDOW_REQUEST = 0x6672
+
+    private var pending: PendingWindow? = null
 
     /** Deletes the key for [ownerId] (the owner removed the recovery). */
     fun delete(ownerId: String) {

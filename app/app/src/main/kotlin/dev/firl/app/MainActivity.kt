@@ -57,6 +57,7 @@ import dev.firl.platform.PhoneTouch
 import dev.firl.platform.PhotoPicker
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import dev.firl.platform.android.FriendRsaKey
 import dev.firl.platform.android.KeyCheck
 import dev.firl.platform.android.UnlockPrompt
 import dev.firl.platform.android.UnlockState
@@ -68,6 +69,12 @@ import org.koin.core.parameter.parametersOf
 
 /** The only activity: screens are composables, joined by navigation. */
 class MainActivity : ComponentActivity() {
+    /** The friend key's window unlock (Android 9 and 10) answers here (ADR 0069). */
+    @Deprecated("Platform API; the friend key's unlock still uses it on Android 9 and 10")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!FriendRsaKey.onActivityResult(requestCode, resultCode)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
     private val session: PhoneSession by inject()
 
     /** The chat a notification wants open, until it is. */
