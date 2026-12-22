@@ -281,7 +281,15 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         }
         composable(Routes.RECOVER) {
             val settings = koinInject<Settings>()
-            RecoverScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
+            if (NEW_WORDS_IN_BUILD) {
+                NewRecover(
+                    koinInject<WordsRecoveryPort>().port,
+                    onBack = { nav.backOrChats() },
+                    onMeet = { nav.navigate(Routes.MEET) },
+                )
+            } else {
+                RecoverScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
+            }
         }
         composable(Routes.CHATS) {
             ChatsScreen(
