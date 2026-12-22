@@ -39,6 +39,68 @@ pub(crate) struct Cert<'a> {
     pub spki: &'a [u8],
     /// The KeyDescription extension's contents, if any.
     pub key_description: Option<&'a [u8]>,
+    /// notBefore and notAfter, in Unix seconds. `None` when the dates
+    /// can't be read: only a chain's CA certificates must have readable
+    /// dates (the leaf's are not checked, see [`crate::verify`]).
+    pub validity: Option<(i64, i64)>,
+}
+
+/// Reads a UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ)
+/// as Unix seconds.
+fn time(t: Tlv<'_>) -> Result<i64, Bad> {
+    let s = t.value;
+    let (year, rest) = if t.tag == Tag::UTC_TIME && s.len() == 13 {
+        let yy = digits(&s[..2])?;
+        (if yy < 50 { 2000 + yy } else { 1900 + yy }, &s[2..])
+    } else if t.tag == Tag::GENERALIZED_TIME && s.len() == 15 {
+        (digits(&s[..4])?, &s[4..])
+    } else {
+        return Err(Bad);
+    };
+    if rest.last() != Some(&b'Z') {
+        return Err(Bad);
+    }
+    let month = digits(&rest[0..2])?;
+    let day = digits(&rest[2..4])?;
+    let (hour, min, sec) = (
+        digits(&rest[4..6])?,
+        digits(&rest[6..8])?,
+        digits(&rest[8..10])?,
+    );
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return Err(Bad);
+    }
+    let days = days_from_civil(year, month, day);
+    Ok(days * 86_400 + hour * 3_600 + min * 60 + sec)
+}
+
+/// Decimal digits, all of them.
+fn digits(b: &[u8]) -> Result<i64, Bad> {
+    if b.is_empty() || !b.iter().all(u8::is_ascii_digit) {
+        return Err(Bad);
+    }
+    Ok(b.iter().fold(0, |n, d| n * 10 + i64::from(d - b'0')))
+}
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
+/// algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// notBefore and notAfter of a Validity SEQUENCE.
+fn read_validity(t: Tlv<'_>) -> Result<(i64, i64), Bad> {
+    let mut r = t.reader();
+    let not_before = time(r.next_tlv()?)?;
+    let not_after = time(r.next_tlv()?)?;
+    r.finish()?;
+    Ok((not_before, not_after))
 }
 
 /// The algorithm OID (and its parameter, if an OID) of an
@@ -77,7 +139,7 @@ impl<'a> Cert<'a> {
             return Err(Bad);
         }
         let issuer = t.expect(Tag::SEQUENCE)?.raw;
-        let _validity = t.expect(Tag::SEQUENCE)?;
+        let validity = read_validity(t.expect(Tag::SEQUENCE)?).ok();
         let subject = t.expect(Tag::SEQUENCE)?.raw;
         let spki = t.expect(Tag::SEQUENCE)?.raw;
         let mut key_description = None;
@@ -113,6 +175,7 @@ impl<'a> Cert<'a> {
             subject,
             spki,
             key_description,
+            validity,
         })
     }
 
