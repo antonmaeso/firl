@@ -600,6 +600,17 @@ use firl_protocol::records::recovery_friends_needed;
 /// Friends chosen in release builds (ADR 0069).
 pub const FRIENDS_CHOSEN: std::ops::RangeInclusive<u8> = 3..=5;
 
+/// Whether a setup may choose this many friends (ADR 0069, ADR 0066): 3 to 5
+/// in every build; 1 to 5 in dev builds only, where one or two friends
+/// recover with K = the same number. Release builds refuse fewer than three.
+pub fn friends_chosen_allowed(n: u8) -> bool {
+    if cfg!(feature = "dev") {
+        (1..=5).contains(&n)
+    } else {
+        FRIENDS_CHOSEN.contains(&n)
+    }
+}
+
 /// Why a friend's answer or request was refused, as a note for the caller.
 const REFUSED_POINT: &str = "the point doesn't check out";
 
@@ -648,7 +659,7 @@ impl Node {
         word_count: u8,
         now: u64,
     ) -> Result<Vec<String>, NodeError> {
-        if !FRIENDS_CHOSEN.contains(&friends_chosen) {
+        if !friends_chosen_allowed(friends_chosen) {
             return Err(NodeError::Recovery("friends must be 3 to 5"));
         }
         if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&usize::from(word_count)) {
@@ -667,7 +678,15 @@ impl Node {
         let word_bytes = canonical_words(&words_list)
             .map_err(|_| NodeError::Recovery("could not make the words"))?;
         let salt: [u8; 16] = random_bytes();
-        let k = usize::from(recovery_friends_needed(usize::from(friends_chosen)) as u8);
+        // Dev builds with one or two friends: K is the number of friends (ADR 0066).
+        let k = if cfg!(feature = "dev") && friends_chosen < 3 {
+            usize::from(friends_chosen)
+        } else {
+            recovery_friends_needed(usize::from(friends_chosen))
+        };
+        let k = usize::from(
+            u8::try_from(k).map_err(|_| NodeError::Recovery("friends must be 3 to 5"))?,
+        );
         let mut draws = Vec::with_capacity(k);
         for _ in 0..k {
             loop {
@@ -2396,4 +2415,23 @@ fn key_challenge_for(friend: PublicKey, owner: PublicKey, salt: &[u8]) -> [u8; 3
 /// A request id from a challenge: its hex.
 fn hex_id(challenge: &[u8; 32]) -> String {
     challenge.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::friends_chosen_allowed;
+
+    /// Release builds choose 3 to 5 friends, and refuse one or two (ADR 0069,
+    /// ADR 0066). Dev builds also allow one or two.
+    #[test]
+    fn release_refuses_one_or_two_friends_and_dev_allows_them() {
+        assert!(!friends_chosen_allowed(0));
+        assert!(!friends_chosen_allowed(6));
+        for n in 3..=5 {
+            assert!(friends_chosen_allowed(n));
+        }
+        for n in [1, 2] {
+            assert_eq!(friends_chosen_allowed(n), cfg!(feature = "dev"));
+        }
+    }
 }
