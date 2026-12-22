@@ -2,6 +2,7 @@ package dev.firl.domain
 
 import dev.firl.bridge.CoreEvents
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
@@ -52,7 +53,9 @@ class FirlMessenger(
 
     private val events = CoreEvents(node).also { it.start() }
 
-    override val changes: Flow<Change> = events.events.map { it.toChange() }
+    override val changes: Flow<Change> = events.events
+        .onEach { if (it is Event.KeyNeeded) runCatching { node.startFriendKeyMakes() } }
+        .map { it.toChange() }
 
     override fun me(): Person = node.me().toDomain()
 
@@ -304,6 +307,7 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.ChatChanged -> Change.ChatChanged(chatId)
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
     is Event.MeetingChanged -> Change.MeetingChanged
+    is Event.KeyNeeded -> Change.KeyNeeded
     is Event.MailChanged -> Change.MailChanged(contact.toDomain())
 }
 

@@ -273,6 +273,9 @@ sealed interface Change {
     /** The meeting by touch changed (emoji to show, or they confirmed or cancelled): read it again. */
     data object MeetingChanged : Change
 
+    /** An enrolment asks this phone for its friend key: the key making starts (ADR 0069). */
+    data object KeyNeeded : Change
+
     /** Someone asked, answered or stopped holding mail (ADR 0043), here or there. */
     data class MailChanged(val contact: Person) : Change
 }
