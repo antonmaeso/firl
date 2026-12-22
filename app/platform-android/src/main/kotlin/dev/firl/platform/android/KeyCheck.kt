@@ -93,7 +93,7 @@ object KeyCheck {
         try {
             block()
         } catch (e: KeyPermanentlyInvalidatedException) {
-            report.append("  $name KEY INVALIDATED: a fingerprint or face change removed this key. The owner must choose a new friend.\n")
+            report.append("  $name FAILURE: KEY INVALIDATED although the friend key should survive a new fingerprint. This friend's piece is lost; the owner must choose a new friend.\n")
         } catch (e: Throwable) {
             report.append("  $name stopped: ${e.javaClass.simpleName}: ${e.message}\n")
         }
@@ -190,6 +190,8 @@ object KeyCheck {
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setUserAuthenticationRequired(true)
             .setIsStrongBoxBacked(strongBox)
+            // Friend keys survive a new fingerprint (ADR 0069): a friend who adds a finger keeps their piece.
+            .setInvalidatedByBiometricEnrollment(false)
         if (Build.VERSION.SDK_INT >= 30) builder.setUserAuthenticationParameters(0, authTypes())
         return builder.build()
     }
@@ -296,6 +298,8 @@ object KeyCheck {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setUserAuthenticationRequired(true)
             .setIsStrongBoxBacked(strongBox)
+            // Friend keys survive a new fingerprint (ADR 0069): a friend who adds a finger keeps their piece.
+            .setInvalidatedByBiometricEnrollment(false)
         if (Build.VERSION.SDK_INT >= 30) builder.setUserAuthenticationParameters(0, authTypes())
         return builder.build()
     }
@@ -368,6 +372,8 @@ object KeyCheck {
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(true)
             .setIsStrongBoxBacked(strongBox)
+            // Friend keys survive a new fingerprint (ADR 0069): a friend who adds a finger keeps their piece.
+            .setInvalidatedByBiometricEnrollment(false)
         if (Build.VERSION.SDK_INT >= 30) builder.setUserAuthenticationParameters(0, authTypes())
         return builder.build()
     }
