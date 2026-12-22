@@ -50,6 +50,33 @@ private class FakeNode : FirlNodeInterface {
     var refuse: FirlException? = null
     val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), 1u, 1_800_000_000uL, null)
 
+    // Words and friends recovery (ADR 0069): not used by these tests; the core is not built yet.
+    override fun answerShareRequest(id: String) = Unit
+    override suspend fun askFriendForRecovery(contactId: String) = uniffi.firl_ffi.RecoveryAnswer.Waiting
+    override fun attachFriendKey(key: uniffi.firl_ffi.FriendKey) = Unit
+    override fun beginWordsSetup(): List<String> = emptyList()
+    override fun cancelWordsRecovery() = Unit
+    override fun declineShareRequest(id: String) = Unit
+    override suspend fun enrolFriend(contactId: String, words: List<String>) = Unit
+    override suspend fun finishEnrolment() = Unit
+    override fun finishKeyOp(result: uniffi.firl_ffi.KeyOpResult) = Unit
+    override suspend fun finishWordsRecovery() = Unit
+    override fun setWordsShape(shape: uniffi.firl_ffi.WordsShape) = Unit
+    override fun shareRequests(): List<uniffi.firl_ffi.ShareRequest> = emptyList()
+    override fun startWordsRecovery(words: List<String>) = Unit
+    override fun wordsRecoveryStatus() = uniffi.firl_ffi.WordsRecoveryStatus(
+        state = uniffi.firl_ffi.WordsRecoveryState.NOT_STARTED,
+        found = 0u,
+        needed = 3u,
+    )
+    override fun wordsStatus() = uniffi.firl_ffi.WordsStatus(
+        state = uniffi.firl_ffi.WordsState.NOT_SET_UP,
+        shape = uniffi.firl_ffi.WordsShape(friendsChosen = 5u, wordCount = 6u),
+        friendsEnrolled = 0u,
+        friendsNeeded = 3u,
+        enrolmentEndsAt = null,
+    )
+
     val calls = mutableListOf<String>()
     override suspend fun addMember(chatId: String, contactId: String) {
         refuse?.let { throw it }
