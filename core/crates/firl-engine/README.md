@@ -30,7 +30,7 @@ shared only with the current readers and rotated when they change (PLAN.md
 ## Public API
 - `sessions::Sessions`: `new(me)`, `device_keys(created_at, sign)`,
   `add_peer(DeviceKeys)`, `start(peer) -> Direct`, `has_session(peer)`,
-  `receive(&Direct) -> Received`, `seal_sync(peer, group, payload)` (ADR 0030), `reshare(peer) -> Vec<Direct>` (K22: keys owed to a reader who had no pairwise session when a session started; call when a session with them appears), `seal(group, readers, now, plaintext) ->
+  `receive(&Direct) -> Received`, `seal_sync(peer, group, payload)` (ADR 0030), `seal_relay(peer, RelayNote)` (ADR 0043), `reshare(peer) -> Vec<Direct>` (K22: keys owed to a reader who had no pairwise session when a session started; call when a session with them appears), `seal(group, readers, now, plaintext) ->
   Sealing`, `open(group, author, &Sealed)`, `end_group(group)`, `save(pickle_key)` / `restore(me, bytes, pickle_key)` (1.7: every vodozemac state as an encrypted pickle; `RestoreError`).
 - `Sealing { sealed, rotated, shares, missing }`, `Received::{Hello,
   GroupKey, Sync}`, `Payload` (decrypted bytes, never printed), `SessionError`, `OpenError`.
@@ -125,7 +125,7 @@ None yet (the node will wrap these in commands/events).
   key not arrived yet); `Undecryptable`: drop it.
 
 ## Testing
-- `tests/sessions.rs` (20): pairwise set-up, reading, removal, newcomers,
+- `tests/sessions.rs` (21): pairwise set-up, reading, removal, newcomers,
   rotation, binding of keys to author and group, damage, forged keys, wrong
   sender, replay, missing sessions and re-sharing their keys once a session
   appears (both sides, never after leaving the readers, kept across a restart); saving and restoring (sessions carry on,

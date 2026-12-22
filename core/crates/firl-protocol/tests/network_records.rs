@@ -93,20 +93,32 @@ fn packets_round_trip_as_frames() {
         Packet::WordsAsk {
             purpose: WordsPurpose::Enrol,
             owner: a.pk,
+            kind: ExchangeKind::Ecdh,
             point: vec![2; 33],
         },
         Packet::WordsPending,
+        Packet::WordsKeyAsk {
+            purpose: WordsPurpose::Enrol,
+            owner: a.pk,
+        },
+        Packet::WordsKey {
+            n: vec![9; 256],
+            attestation: vec![4; 40],
+        },
         Packet::WordsAnswer {
-            x: [7; 32],
+            kind: ExchangeKind::Ecdh,
+            answer: vec![7; 32],
             stored: None,
         },
         Packet::WordsAnswer {
-            x: [7; 32],
+            kind: ExchangeKind::Rsa,
+            answer: vec![7; 256],
             stored: Some(WordsShareCopy {
                 salt: [1; 16],
                 index: 2,
                 masked: [9; 32],
                 needed: 3,
+                kind: ExchangeKind::Rsa,
                 recovery_key: a.pk,
                 cert: None,
             }),
@@ -116,6 +128,7 @@ fn packets_round_trip_as_frames() {
             index: 3,
             masked: [5; 32],
             needed: 3,
+            kind: ExchangeKind::Ecdh,
             recovery_key: a.pk,
             cert: None,
         }),
@@ -126,6 +139,30 @@ fn packets_round_trip_as_frames() {
             needed: 3,
             recovery_key: a.pk,
             cert: None,
+        },
+        Packet::MailboxDeposit {
+            deposit: vec![7; 1024],
+        },
+        Packet::MailboxPass {
+            holder: a.pk,
+            deposit: vec![7; 1024],
+        },
+        Packet::MailboxPassed {
+            deposit: [4; 32],
+            receipt: Some((1_000, [6; 32])),
+        },
+        Packet::MailboxFetch { slot: a.pk },
+        Packet::MailboxBlobs(vec![MailboxBlob {
+            id: 3,
+            sealed: vec![8; 4096],
+        }]),
+        Packet::MailboxAck {
+            slot: a.pk,
+            ids: vec![3],
+        },
+        Packet::MailboxKept {
+            held_until: 1_000,
+            proof: [6; 32],
         },
     ];
     for p in packets {
@@ -156,4 +193,14 @@ fn a_packet_frame_is_not_another_record() {
     ));
     assert_eq!(PacketFrame::KIND as u8, 16);
     assert_eq!(EndpointCert::KIND as u8, 15);
+}
+
+#[test]
+fn mailbox_blobs_debug_never_shows_the_sealed_bytes() {
+    let blob = MailboxBlob {
+        id: 9,
+        sealed: vec![0xAB; 1024],
+    };
+    let shown = format!("{blob:?} {:?}", Packet::MailboxBlobs(vec![blob.clone()]));
+    assert_eq!(shown, "MailboxBlob(9, 1024 bytes) MailboxBlobs(1 blobs)");
 }

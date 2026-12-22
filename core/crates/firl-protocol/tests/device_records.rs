@@ -7,6 +7,7 @@ use firl_protocol::records::*;
 use firl_protocol::{
     decode_canonical, encode, from_frame, to_frame, ProtocolVersion, Record, VersionError,
 };
+use firl_types::PublicKey;
 
 fn device_keys(k: &Key, signer: &Key) -> DeviceKeys {
     DeviceKeys::sign(k.pk, [1; 32], [2; 32], 10, signer.signer()).unwrap()
@@ -110,4 +111,61 @@ fn sync_replies_round_trip_and_are_never_printed() {
         shown.contains("12 bytes") && !shown.contains("171"),
         "{shown}"
     );
+}
+
+/// ADR 0043: the relay notes round-trip in one canonical form, and adding
+/// them changed no older body's bytes.
+#[test]
+fn relay_notes_round_trip_and_older_bodies_keep_their_bytes() {
+    let a = Key::new(1);
+    let list = MailboxList {
+        revision: 3,
+        key: [8; 32],
+        holders: vec![Holder {
+            id: a.pk,
+            key: [9; 32],
+        }],
+    };
+    for note in [
+        RelayNote::Ask,
+        RelayNote::Answer { key: None },
+        RelayNote::Answer { key: Some([7; 32]) },
+        RelayNote::Stop,
+        RelayNote::Mailbox(list),
+    ] {
+        let p = DirectPlain {
+            version: ProtocolVersion::CURRENT,
+            body: DirectBody::Relay(note),
+        };
+        let bytes = encode(&p);
+        assert_eq!(bytes[1], 3, "the fourth body");
+        assert_eq!(decode_canonical::<DirectPlain>(&bytes).unwrap(), p);
+    }
+    let hello = encode(&DirectPlain {
+        version: ProtocolVersion::CURRENT,
+        body: DirectBody::Hello,
+    });
+    assert_eq!(hello, [ProtocolVersion::CURRENT.0 as u8, 0]);
+}
+
+#[test]
+fn a_mailbox_list_names_few_holders_once_each_and_never_its_owner() {
+    let keys: Vec<PublicKey> = (1..=5).map(|i| Key::new(i).pk).collect();
+    let list = |ids: &[PublicKey]| MailboxList {
+        revision: 1,
+        key: [0; 32],
+        holders: ids
+            .iter()
+            .map(|id| Holder {
+                id: *id,
+                key: [1; 32],
+            })
+            .collect(),
+    };
+    let owner = keys[0];
+    assert!(list(&[]).is_valid(owner));
+    assert!(list(&keys[1..4]).is_valid(owner));
+    assert!(!list(&keys[1..5]).is_valid(owner), "too many");
+    assert!(!list(&[keys[1], keys[1]]).is_valid(owner), "twice");
+    assert!(!list(&[keys[1], owner]).is_valid(owner), "the owner");
 }

@@ -24,6 +24,7 @@
 #![deny(missing_docs)]
 
 pub mod recovery;
+pub mod rsa_exchange;
 pub mod words;
 pub mod words_protocol;
 

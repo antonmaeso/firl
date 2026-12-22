@@ -6,6 +6,12 @@ import dev.firl.platform.UnsupportedPhoneException
 import dev.firl.platform.android.KeyPolicy
 import java.security.KeyStoreException
 import kotlinx.coroutines.runBlocking
+import dev.firl.domain.DebugLog
+import dev.firl.platform.PhoneTouch
+import dev.firl.platform.android.BleTouch
+import org.koin.dsl.koinApplication
+import org.koin.dsl.module
+import kotlin.test.assertIs
 import org.junit.jupiter.api.Test
 import uniffi.firl_ffi.FirlException
 import kotlin.test.assertEquals
@@ -22,6 +28,16 @@ class HardwareVariantTest {
             asked += Triple(folder, policy, relay)
             throw fails
         }
+    }
+
+    /** Release builds meet over Bluetooth on every phone, with no NFC to choose (ADR 0068 point 13). */
+    @Test
+    fun meetingIsOverBluetooth() {
+        val koin = koinApplication { modules(module { single { DebugLog(file = null) } }, variantModule) }.koin
+        val touch = koin.get<PhoneTouch>()
+        assertIs<BleTouch>(touch)
+        assertTrue(touch.byBluetooth)
+        assertFalse(touch.canChoose)
     }
 
     /** 🔒 No screenshots of a release build. */

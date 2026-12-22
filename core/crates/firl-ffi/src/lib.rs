@@ -55,8 +55,9 @@ use firl_node::notes;
 use firl_node::replica::ComposeError;
 use firl_node::waiting_chat::{WaitProblem, WaitingChat};
 use firl_node::watch::{self, Watcher};
+use firl_node::Helper;
 use firl_node::{ChatLine, GroupId, IrohNetHandle, Node, NodeError, PublicKey, Reject};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -339,7 +340,55 @@ pub struct Delivery {
     pub have: Vec<Person>,
     /// The others whose phones aren't known to have it yet.
     pub waiting: Vec<Person>,
+    /// Those of `waiting` for whom a friend's phone keeps it until they are
+    /// back (ADR 0043).
+    pub with_friend: Vec<Person>,
 }
+
+/// What a contact said when asked to hold this phone's mail (ADR 0043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MailHelp {
+    /// Not asked.
+    NotAsked,
+    /// Asked; they haven't answered.
+    Asked,
+    /// They hold it: friends can leave messages with them while this phone
+    /// is away.
+    Yes,
+    /// They said no.
+    No,
+    /// They, or this phone's owner, stopped it.
+    Stopped,
+}
+
+/// Holding mail between this phone and one contact, both ways
+/// ([`FirlNode::mail_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MailWith {
+    /// Do they hold this phone's mail?
+    pub they: MailHelp,
+    /// They ask this phone to hold theirs, and the owner hasn't answered
+    /// ([`FirlNode::answer_hold`]).
+    pub asks_me: bool,
+    /// This phone holds theirs.
+    pub i_hold: bool,
+}
+
+/// What the owner allows when it comes to friends' mail
+/// ([`FirlNode::mail_settings`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MailSettings {
+    /// May this phone hold and pass on friends' mail at all?
+    pub on: bool,
+    /// Most mail held for all friends together, in MiB (1 to 50). Each
+    /// friend gets at most 1 MiB of it.
+    pub total_mib: u32,
+    /// The largest message held, sealed, in KiB: 1, 4 or 16.
+    pub largest_kib: u32,
+}
+
+/// Most mail held for one friend.
+const PER_FRIEND: u64 = 1 << 20;
 
 /// What a [`Note`] says. A query result, part of [`FirlNode::notes`].
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
@@ -423,6 +472,12 @@ pub enum Event {
     /// The meeting by touch changed (emoji to show, or the other person
     /// confirmed or cancelled): read [`FirlNode::meeting`] again.
     MeetingChanged,
+    /// Someone asked, answered or stopped holding mail, here or there: read
+    /// [`FirlNode::mail_with`] again.
+    MailChanged {
+        /// The other person.
+        contact: Person,
+    },
 }
 
 /// One emoji of a meeting, with its name (to say aloud, or for screen
@@ -661,7 +716,9 @@ fn chat(node: &mut Node, id: GroupId) -> Option<Chat> {
         // One not sent yet is newer than any sent (K45).
         last: match summary.unsent {
             Some(u) => Some(unsent_message(node, u)),
-            None => summary.last.map(|l| message(node, &node.reached(id), l)),
+            None => summary
+                .last
+                .map(|l| message(node, id, &node.reached(id), l)),
         },
         unread: summary.unread,
         last_at: summary.at,
@@ -701,15 +758,29 @@ fn waiting_number(chat_id: &str) -> Option<u64> {
     chat_id.strip_prefix(WAITING)?.parse().ok()
 }
 
-/// `reached`: [`Node::reached`] of the message's group.
-fn message(node: &Node, reached: &BTreeMap<PublicKey, u64>, line: ChatLine) -> Message {
+/// `reached`: [`Node::reached`] of the message's `group`.
+fn message(
+    node: &Node,
+    group: GroupId,
+    reached: &BTreeMap<PublicKey, u64>,
+    line: ChatLine,
+) -> Message {
     let author = person(node, &line.author);
     let delivery = author.is_me.then(|| {
         let (have, waiting): (Vec<_>, Vec<_>) = reached.iter().partition(|(_, n)| **n >= line.seq);
         let people = |all: Vec<(&PublicKey, &u64)>| -> Vec<Person> {
             all.into_iter().map(|(k, _)| person(node, k)).collect()
         };
+        let with_friend = match waiting.is_empty() {
+            true => BTreeSet::new(),
+            false => node.with_a_friend(group, line.seq, now()),
+        };
+        let kept = waiting
+            .iter()
+            .copied()
+            .filter(|(k, _)| with_friend.contains(k));
         Delivery {
+            with_friend: people(kept.collect()),
             reached: have.len() as u32,
             members: reached.len() as u32,
             have: people(have),
@@ -793,9 +864,12 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
         watch::Event::MessageReceived(g, line) => Event::MessageReceived {
             chat_id: hex(&g.0),
             chat_name: chat_name(node, g, node.group(g)?.name()),
-            message: message(node, &node.reached(g), line),
+            message: message(node, g, &node.reached(g), line),
         },
         watch::Event::MeetingChanged => Event::MeetingChanged,
+        watch::Event::MailChanged(k) => Event::MailChanged {
+            contact: person(node, &k),
+        },
         watch::Event::WaitingChatChanged(n) => Event::ChatChanged {
             chat_id: format!("{WAITING}{n}"),
         },
@@ -1157,7 +1231,7 @@ impl FirlNode {
         let reached = node.reached(group);
         let mut all: Vec<Message> = lines
             .into_iter()
-            .map(|l| message(&node, &reached, l))
+            .map(|l| message(&node, group, &reached, l))
             .collect();
         let unsent = node.unsent(group);
         all.extend(unsent.into_iter().map(|u| unsent_message(&node, u)));
@@ -1291,6 +1365,117 @@ impl FirlNode {
             true => Ok(()),
             false => Err(FirlError::NotFound),
         }
+    }
+
+    /// Holding mail between this phone and a contact, both ways (ADR 0043).
+    ///
+    /// Query, in memory, on the caller's thread. Errors: `NotFound` (not a
+    /// contact).
+    pub fn mail_with(&self, contact_id: String) -> Result<MailWith, FirlError> {
+        let contact = self.contact(&contact_id)?;
+        let node = self.phone.node();
+        let asks_me = node.hold_requests().any(|k| *k == contact);
+        Ok(MailWith {
+            they: match node.helper(contact) {
+                None => MailHelp::NotAsked,
+                Some(Helper::Asked) => MailHelp::Asked,
+                Some(Helper::Yes { .. }) => MailHelp::Yes,
+                Some(Helper::No) => MailHelp::No,
+                Some(Helper::Ended { .. }) => MailHelp::Stopped,
+            },
+            asks_me,
+            i_hold: node.holds_mail_for(contact),
+        })
+    }
+
+    /// Contacts who ask this phone to hold their mail and wait for the
+    /// owner's answer ([`FirlNode::answer_hold`]).
+    ///
+    /// Query: reads the database for the names, on the caller's thread.
+    /// Can't fail.
+    pub fn mail_requests(&self) -> Vec<Person> {
+        let node = self.phone.node();
+        node.hold_requests().map(|k| person(&node, k)).collect()
+    }
+
+    /// Asks a contact to hold this phone's mail while it is away. Their
+    /// owner decides; [`Event::MailChanged`] tells. Asking again while they
+    /// haven't answered, or hold it already, does nothing.
+    ///
+    /// Local command: writes the database on the caller's thread; they are
+    /// told in the background, once in reach. Errors: `NotFound`,
+    /// `OutOfReach` (nothing was ever exchanged with them yet), `Failed`.
+    pub fn ask_to_hold(&self, contact_id: String) -> Result<(), FirlError> {
+        let contact = self.contact(&contact_id)?;
+        let mut node = self.phone.node();
+        let asked = node.ask_to_hold(contact);
+        asked.map(drop).map_err(|e| explain(&node, e))
+    }
+
+    /// Stops asking a contact, or has them stop holding this phone's mail.
+    /// What they still have is picked up.
+    ///
+    /// Local command, like [`FirlNode::ask_to_hold`]. Errors: `NotFound`,
+    /// `Failed`.
+    pub fn stop_asking(&self, contact_id: String) -> Result<(), FirlError> {
+        let contact = self.contact(&contact_id)?;
+        self.phone.node().stop_asking(contact, now())?;
+        Ok(())
+    }
+
+    /// The owner's answer to a contact who asked this phone to hold their
+    /// mail. Only call it when the owner chose; without an ask it does
+    /// nothing.
+    ///
+    /// Local command, like [`FirlNode::ask_to_hold`]. Errors: `NotFound`,
+    /// `Failed`.
+    pub fn answer_hold(&self, contact_id: String, yes: bool) -> Result<(), FirlError> {
+        let contact = self.contact(&contact_id)?;
+        self.phone.node().answer_hold(contact, yes)?;
+        Ok(())
+    }
+
+    /// Stops holding a contact's mail; they are told. What this phone still
+    /// has, they can pick up for 14 days.
+    ///
+    /// Local command, like [`FirlNode::ask_to_hold`]. Errors: `NotFound`,
+    /// `Failed`.
+    pub fn stop_holding(&self, contact_id: String) -> Result<(), FirlError> {
+        let contact = self.contact(&contact_id)?;
+        self.phone.node().stop_holding(contact)?;
+        Ok(())
+    }
+
+    /// What this phone holds for friends at most, and whether at all.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn mail_settings(&self) -> MailSettings {
+        let node = self.phone.node();
+        let limits = node.mail_limits();
+        MailSettings {
+            on: node.relays_for_friends(),
+            total_mib: (limits.total_bytes() >> 20) as u32,
+            largest_kib: (limits.max_blob() >> 10) as u32,
+        }
+    }
+
+    /// Changes what this phone holds for friends. Turning it off stops
+    /// holding for everyone (they are told, and must ask again); lower
+    /// limits refuse new mail and delete none.
+    ///
+    /// Local command: writes the database on the caller's thread. Errors
+    /// (nothing changes): `NotAllowed` (a size that isn't offered),
+    /// `Failed`.
+    pub fn set_mail_settings(&self, settings: MailSettings) -> Result<(), FirlError> {
+        let total = u64::from(settings.total_mib) << 20;
+        let largest = (settings.largest_kib as usize) << 10;
+        let mut node = self.phone.node();
+        node.set_mail_limits(total, PER_FRIEND.min(total), largest)?
+            .map_err(|e| FirlError::NotAllowed {
+                reason: format!("{e:?}"),
+            })?;
+        node.set_relay_for_friends(settings.on)?;
+        Ok(())
     }
 
     /// What this phone gives in a touch (ADR 0045): a commitment to a
@@ -1752,11 +1937,134 @@ pub fn public_test_relay() -> String {
     firl_node::public_test_relay()
 }
 
+/// **Dev only**: what [`FirlNode::mail_monitor`] shows. Names, sizes and
+/// times; never text or keys.
+#[cfg(feature = "dev")]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MailMonitor {
+    /// Mail this phone holds, one line per friend.
+    pub held: Vec<String>,
+    /// This phone's messages and keys waiting for people who are away, one
+    /// line per person.
+    pub left: Vec<String>,
+    /// How many deposits wait here to be passed on.
+    pub to_pass: u32,
+    /// The last 200 steps since the app started, newest first.
+    pub steps: Vec<MailStep>,
+}
+
+/// **Dev only**: one step in [`MailMonitor`].
+#[cfg(feature = "dev")]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MailStep {
+    /// When, in unix seconds (this phone's clock).
+    pub at: u64,
+    /// What happened, in English.
+    pub what: String,
+}
+
+#[cfg(feature = "dev")]
+fn letters(n: usize) -> String {
+    match n {
+        1 => "1 letter".into(),
+        n => format!("{n} letters"),
+    }
+}
+
+/// `step` in words, with this phone's names for people.
+#[cfg(feature = "dev")]
+fn step_text(node: &Node, step: firl_node::mail_log::Step) -> String {
+    use firl_node::mail_log::{Refusal, Step as S};
+    let n = |k: PublicKey| person(node, &k).name;
+    match step {
+        S::Kept { owner, from, bytes } => {
+            let size = bytes >> 10;
+            format!(
+                "Kept {size} KB for {}, handed over by {}",
+                n(owner),
+                n(from)
+            )
+        }
+        S::NoRoom { owner, from, why } => {
+            let why = match why {
+                Refusal::NotPadded => "not a padded size",
+                Refusal::TooLarge => "larger than Settings allows",
+                Refusal::TotalFull => "the space for all friends is full",
+                Refusal::FriendFull => "this friend's space is full",
+                Refusal::SenderFull => "this sender used their half",
+            };
+            format!("Refused mail for {} from {}: {why}", n(owner), n(from))
+        }
+        S::NotAgreed { from } => format!(
+            "Refused mail from {}: it's for someone this phone doesn't hold mail for",
+            n(from)
+        ),
+        S::Unusable { from } => format!("Refused mail from {}: can't open or save it", n(from)),
+        S::PickedUp { owner, letters: l } => format!("{} picked up {}", n(owner), letters(l)),
+        S::Expired { letters: l } => format!("Deleted {} nobody picked up", letters(l)),
+        S::TookToPass { from, holder } => {
+            format!("Took a letter from {} to pass on to {}", n(from), n(holder))
+        }
+        S::WouldNotPass { from, holder } => {
+            format!("Didn't take a letter from {} for {}", n(from), n(holder))
+        }
+        S::Passed { from, holder, kept } => {
+            let end = if kept { "kept it" } else { "didn't take it" };
+            format!("Passed a letter from {} on: {} {end}", n(from), n(holder))
+        }
+        S::Sealed { to, letters: l } => format!("Sealed {} for {}, who is away", letters(l), n(to)),
+        S::WithGoBetween { via, holder } => {
+            format!("Gave a letter to {} to pass on to {}", n(via), n(holder))
+        }
+        S::Left { to, holder } => format!("{} keeps a letter for {}", n(holder), n(to)),
+        S::NotTaken { to, holder } => format!("{} didn't take a letter for {}", n(holder), n(to)),
+        S::Done { to, letters: l } => {
+            format!("{} for {} no longer needed: delivered", letters(l), n(to))
+        }
+        S::Collected { holder, letters: l } => {
+            format!("Picked up {} that {} kept", letters(l), n(holder))
+        }
+    }
+}
+
 /// **Dev only** (ADR 0033, feature `dev`): software keys and pasted codes.
 /// None of this is in a release library (`scripts/check-test-codes.sh`).
 #[cfg(feature = "dev")]
 #[uniffi::export]
 impl FirlNode {
+    /// **Dev only**: how friend mailboxes are used on this phone (ADR
+    /// 0043). A release app has no such list: the holder isn't shown whose
+    /// mail comes and goes.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn mail_monitor(&self) -> MailMonitor {
+        let node = self.phone.node();
+        let m = node.mail_monitor(now());
+        let name = |k: &PublicKey| person(&node, k).name;
+        MailMonitor {
+            held: (m.held.iter())
+                .map(|(k, h)| {
+                    let kb = h.bytes >> 10;
+                    format!("{}: {}, {kb} KB", name(k), letters(h.letters))
+                })
+                .collect(),
+            left: (m.left.iter())
+                .map(|(k, l)| {
+                    let (kept, late) = (l.with_friends, l.expired);
+                    let all = letters(l.letters);
+                    format!("{}: {all}, {kept} with friends, {late} expired", name(k))
+                })
+                .collect(),
+            to_pass: m.to_pass as u32,
+            steps: (m.steps.into_iter().rev())
+                .map(|(at, step)| MailStep {
+                    at,
+                    what: step_text(&node, step),
+                })
+                .collect(),
+        }
+    }
+
     /// **Dev only**: moves this phone's clock on by `hours` (ADR 0063 part
     /// 8), to try Three Amigos recovery without waiting days. Move every
     /// phone in the test on together; the 48-hour rule itself never

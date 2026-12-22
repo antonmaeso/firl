@@ -1,0 +1,69 @@
+# Meeting over Bluetooth (ADR 0068) on one phone: the permission is asked
+# when Meet someone opens; refused, the screen says so and Start touch asks
+# again; allowed, it listens ("Hold the phones together"). Manual case T25.
+# A phone with NFC is switched with the toggle chip ("NFC is on"). Tagged
+# `bluetooth`: scripts/maestro-tests.sh leaves the permission un-granted and
+# switches Bluetooth on; skipped without Bluetooth LE.
+appId: dev.firl.dev
+name: bluetooth-permission
+tags: [bluetooth]
+---
+# As common/start.yaml, but Maestro's launchApp would grant every permission.
+- launchApp:
+    permissions:
+      all: deny
+      notifications: allow
+- extendedWaitUntil:
+    visible: "Welcome"
+    timeout: 60000
+- tapOn: "Skip"
+- tapOn: "Later"
+- extendedWaitUntil:
+    visible: "You are me · 0 contacts"
+    timeout: 30000
+- tapOn: "Meet someone"
+- runFlow:
+    when:
+      visible: "Touch phones to meet"
+    commands:
+      - tapOn: "NFC is on"
+# Android asks for "Nearby devices" (Android 12 and later).
+- extendedWaitUntil:
+    visible: "Don.t allow"
+    timeout: 20000
+# The dialog slides in: a tap before it settles can land on Allow.
+- waitForAnimationToEnd
+- tapOn: "Don.t allow"
+- extendedWaitUntil:
+    visible: "Allow Bluetooth"
+    timeout: 10000
+- assertVisible: "firl needs Bluetooth to meet here.*"
+- assertNotVisible: "NFC is on"
+# Start touch asks again.
+- scrollUntilVisible:
+    element: "Start touch"
+    direction: DOWN
+- tapOn: "Start touch"
+- extendedWaitUntil:
+    visible: "Allow"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "^Allow$"
+- extendedWaitUntil:
+    visible: "Hold the phones together"
+    timeout: 10000
+- assertVisible: "Bluetooth is on"
+- assertVisible: ".*compare all four emoji before you confirm.*"
+# Alone, nobody is asked about.
+- assertNotVisible: "Is this .*"
+# Codes still work in dev builds while Bluetooth listens.
+- scrollUntilVisible:
+    element: "Use a code instead"
+    direction: DOWN
+    centerElement: true
+# The screen settles after the permission dialog; a tap too soon lands on Done.
+- waitForAnimationToEnd
+- tapOn: "Use a code instead"
+- extendedWaitUntil:
+    visible: "Copy my code"
+    timeout: 10000

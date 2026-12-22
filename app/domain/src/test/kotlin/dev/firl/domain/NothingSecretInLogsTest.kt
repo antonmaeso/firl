@@ -12,7 +12,7 @@ class NothingSecretInLogsTest {
 
     @Test
     fun aMessageLeavesOutItsText() {
-        assertEquals("Message(m1, by=bb, at=7, delivery=Delivery(reached=1, members=2, have=[], waiting=[]), unsent=null)", message.toString())
+        assertEquals("Message(m1, by=bb, at=7, delivery=Delivery(reached=1, members=2, have=[], waiting=[], withFriend=[]), unsent=null)", message.toString())
     }
 
     @Test

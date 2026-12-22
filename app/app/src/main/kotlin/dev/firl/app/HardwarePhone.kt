@@ -63,7 +63,7 @@ suspend fun openHardwarePhone(
 }
 
 /** What set-up shows when the person didn't unlock in time, or dismissed the prompt. */
-internal const val UNLOCK_FIRST = "unlock the phone, then tap Start"
+internal const val UNLOCK_FIRST = "unlock the phone, then tap Try again"
 
 /**
  * Runs [open]; if it failed because a signature needed an unlock

@@ -1,4 +1,4 @@
-# ADR 0068: Meeting over Bluetooth, up close, where there is no NFC (Android first)
+# ADR 0068: Meeting over Bluetooth, up close (Android first)
 
 - **Status:** proposed (asked for by the user on 2026-12-18: "a bluetooth pairing feature if nfc is not available. It must be secure and the phones must be in close proximity. Future proofed for iPhone and Android, developed for Android only")
 - **Date:** 2026-12-18
@@ -42,14 +42,14 @@ What Bluetooth gives and doesn't give:
    going to the background, stops advertising, scanning and the GATT server.
 3. **Close only.** Each phone advertises at the lowest transmit power and
    puts that power in its advert, and only meets a phone whose signal lost
-   at most **42 dB** on the way (the median of its readings in the last 3
-   seconds, at least 2 of them), which is about 30 cm between most phones.
+   at most **50 dB** (changed from 42 dB on 2026-12-18, see point 11) on the way (the median of its readings in the last 3
+   seconds, at least 2 of them), which is about 10 cm on the phones measured.
    Both phones check this, about each other: the one that dials checks
    before dialling; the one dialled refuses a phone whose advert it hasn't
    seen that close. If two firl phones are that close, neither meets
    ("More than one phone is close"); if the only one is farther, the screen
-   says to hold the phones together. The 42 dB is a starting value, to be
-   tuned on real phones (manual cases T20–T22).
+   says to hold the phones together. The value was measured on two phones
+   (point 11); other makers are checked with T20–T22.
 4. **Emoji carry the security, so they can't be skipped.** Over Bluetooth
    the screen says so before the emoji appear ("compare all four") and the
    emoji are shown exactly as after a touch, on both phones, before
@@ -80,6 +80,64 @@ What Bluetooth gives and doesn't give:
    when Bluetooth meeting starts; Android 9–11: `BLUETOOTH`,
    `BLUETOOTH_ADMIN` and fine location (only up to API 30), which Android
    needs there for any scan. Bluetooth off shows "Bluetooth is off".
+
+8. **Choosing (added 2026-12-18, at the user's request):** on a phone with
+   both NFC and Bluetooth LE the Meet screen's status chip ("NFC is on" /
+   "Bluetooth is on") is a switch to Bluetooth (`PhoneTouch.canChoose`,
+   `choose`), shown in every state so the person can always switch back.
+   The choice is kept (`Settings.meetByBluetooth`); the carrier not chosen
+   stops first, so the phone still never listens on both.
+9. **A dial always ends (added 2026-12-18, found on phones):** a dial
+   gives up after 10 s, and goes on without Android's MTU answer after
+   1.5 s (an Android 9 phone never gave one on a link that already had it,
+   and dialled no more after that); an earlier connection is closed before
+   the next one. When phones are heard but none is close, or more than one
+   is, the screen says so (point 3), once each time that changes. Leaving
+   the screen stops the advert with the callback that started it (a new
+   callback stopped nothing, so adverts outlived the screen and piled up),
+   and the screen follows Bluetooth being switched off and on.
+10. **Every time (added 2026-12-18, at the user's request):** the dialled
+   phone hands the dialler's touch to the meeting only after the dialler
+   has read its own whole, so a swap that breaks half way leaves both as
+   they were; the dialler waits 1 s after a failed dial before the next
+   (Android needs the old link gone); the dialled phone accepts 6 dB more
+   loss than the dialler (they hear each other a few dB apart; the dialler
+   keeps the strict limit). Each step goes to the debug log (ADR 0081) with
+   the loudest phone's path loss every 2 s, to tune the limit on phones.
+11. **10 cm at most (2026-12-18, the user's decision):** measured on an
+   SM-A055F and a BV9800Pro, back to back loses 14–20 dB and 10 cm apart
+   45–48 dB; 42 dB refused phones 10 cm apart. The limit is now 50 dB, so
+   phones meet up to about 10 cm apart and not beyond.
+12. **Bluetooth first, QR codes for developers only (2026-12-18, the
+   user's decision):** a phone with NFC too meets over Bluetooth unless the
+   person switches the chip to NFC. The QR scanner and its camera library
+   are in dev builds only (`:app`'s dev source set); a release build has no
+   camera permission, checked by `scripts/check-release-apk.sh`. Release
+   builds already never showed codes (ADR 0070). One swap per attempt:
+   phones held together otherwise swapped again while the first meeting's
+   handshake was on its way, and compared two different meetings (phone run
+   2026-12-18). A new attempt is Start touch, or the Meet screen itself after
+   a meeting was cancelled, timed out or failed; and the Meet screen gives no
+   touch while a meeting is compared or waits for the other's Confirm.
+13. **Bluetooth for everyone, NFC for developers only (2026-12-20, the
+   user's decision: "lets just use bluetooth, nfc can be available in dev
+   mode but bluetooth should work with every device"):** replaces points 2
+   and 8 and the NFC part of 12 in release builds, which meet over Bluetooth
+   on every phone and have no switch. They hold no NFC code, permission or card
+   service: these are in `:platform-android`'s `src/dev`, checked by
+   `scripts/check-release-apk.sh`. Dev builds start on Bluetooth and keep
+   the chip that switches to NFC. The phone e2e tests meet over Bluetooth;
+   meeting by code (dev only) is tested in the core. A phone without
+   Bluetooth LE can't meet in a release build. This gives up what NFC added,
+   that someone in the middle had to touch both phones: the emoji are now
+   always the check (see Security).
+14. **After a refusal, wait (2026-12-20, the user's decision):** after **Not
+   them**, or when the other phone cancelled, the Meet screen of both phones stops
+   listening ("Meeting stopped") until the person taps **Start touch**. Replaces
+   point 12's new attempt by itself in those cases: phones still held
+   together asked again within 10 s, with new emoji, and hid the message
+   (phone run 2026-12-20). Time running out or a failed handshake still
+   starts a new attempt by itself.
 
 ## Security
 - **Someone in the middle over Bluetooth** has to be within range of both,
@@ -123,7 +181,7 @@ What Bluetooth gives and doesn't give:
   - Three Bluetooth permissions (location on Android 9–11).
   - Chunked GATT is more code than one write, and it can only be checked on
     phones (Android's Bluetooth stack differs by maker: K201).
-  - RSSI differs between phones: 42 dB may need tuning per brand (K200).
+  - RSSI differs between phones: 50 dB may need tuning per brand (K200).
 - Follow-up work: tune the limit on real phones; iPhone advert format and
   CoreBluetooth (Phase 9); a QR fallback in release (ADR 0038 point 3)
   stays undecided.
@@ -131,8 +189,7 @@ What Bluetooth gives and doesn't give:
 ## Affected modules, flows and docs
 - Modules: `:platform-api` (`NearbyTouch`, `PhoneTouch.byBluetooth`,
   `TouchState.NEEDS_PERMISSION`, `TouchProblem.TOO_FAR`, `CROWDED`),
-  `:platform-android` (`CarrierTouch` picks NFC when the phone has it, else
-  `BleTouch`; the pure parts in `BleSwap.kt`), `:feature-meet` (Bluetooth
+  `:platform-android` (`BleTouch`; `CarrierTouch`, dev only, adds NFC; the pure parts in `BleSwap.kt`), `:feature-meet` (Bluetooth
   wording on the Meet screen), `:app` (Koin, manifest permissions).
 - Flows: `docs/architecture/flows/meeting.md`.
 - Protocol docs: `docs/protocol/meeting.md` (the Bluetooth carrier).

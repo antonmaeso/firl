@@ -87,6 +87,6 @@ class TouchSwapTest {
     @Test
     fun theManifestRegistersTheSameName() {
         val name = AID.joinToString("") { "%02X".format(it) }
-        assertTrue(File("src/main/res/xml/touch_card.xml").readText().contains("\"$name\""), name)
+        assertTrue(File("src/dev/res/xml/touch_card.xml").readText().contains("\"$name\""), name)
     }
 }

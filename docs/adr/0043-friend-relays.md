@@ -1,8 +1,8 @@
 # ADR 0043: Friends relay and hold mail for each other, by request and opt-in
 
-- **Status:** proposed (2026-12-14; revised 2026-12-18 and 2026-12-19, see the update below; needs the user's explicit acceptance; changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded) and ADR 0033 point 4 once accepted)
+- **Status:** accepted (the user, in the chat: the whole of it on 2026-12-20, the new `Direct` body on 2026-12-22; revised 2026-12-18 after the answers to Q1, Q3, Q5 and Q6: phones only, no home relays). Changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded: friends' devices may hold mail, firl's servers still hold nothing) and ADR 0033 point 4. Mailboxes (section 8) are built in the core; relaying live traffic (sections 3 and 4) isn't yet
 - **Date:** 2026-12-14; updated 2026-12-19
-- **Consensus-critical:** no. It adds `Direct` bodies, a list of relays in `EndpointCert` and mailbox packets (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version stays 1 until something ships.
+- **Consensus-critical:** no. It adds `Direct` bodies, a list of relays in `EndpointCert` and mailbox packets (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version doesn't change (it is 2 since ADR 0063): a phone that doesn't know the new `Direct` body acks and drops it, and refuses the new packets, so it simply has no mailbox.
 
 ## Update 2026-12-19 (supersedes the 2026-12-18 answers where they differ)
 
@@ -64,7 +64,7 @@ sender should see that a message is being held. The friend holding it
 shouldn't know they are doing it, nor be able to read it, and nobody should
 have to store too much (section 8).
 
-## Decision (proposed)
+## Decision
 
 ### 1. Asking and answering
 - In a contact's page, **Ask to relay through them** sends a request. The
@@ -73,9 +73,10 @@ have to store too much (section 8).
   **Stop** at any time; the other phone is told and stops using it.
 - **Only between people who met** (a `MetCert` between them). There is no way
   to relay for a stranger or to offer a relay publicly.
-- The request, answer and stop travel as new `Direct` bodies over Olm
-  (`RelayAsk`, `RelayAnswer { yes/no, relay address if any }`, `RelayStop`),
-  so only the two phones see them. They are never in a group log.
+- The request, answer and stop travel as one new `Direct` body over Olm
+  (`DirectBody::Relay(RelayNote)`: `Ask`, `Answer { mailbox key if yes }`,
+  `Stop`, and `Mailbox(MailboxList)` of section 8; a relay address comes with
+  relaying live traffic), so only the two phones see them. They are never in a group log.
 - Turning relaying off as a whole (**You** > **Relay for friends**) stops it
   for everyone at once.
 - A release build never lets anyone type a relay address. A friend relay's
@@ -212,9 +213,15 @@ both who is online, and Bob picks it up when he comes back.
     Q8: Alice can now reach a holder of Bob's she never met, through a
     friend who did.
   - Bob isn't hidden: he picks up from his own slot with his own endpoint.
-- **The sender sees it.** The holder answers a deposit with a signed
-  receipt ("held until T") over the hash of the sealed blob, passed back
-  through the go-between; Alice checks it against the holder's key. Alice's bubble then gets its own look among the
+- **The sender sees it.** The holder answers a deposit with a
+  receipt ("held until T") over the sealed blob, passed back
+  through the go-between; Alice checks it. (Changed 2026-12-22: first
+  planned as a signature by the holder's identity key. That key works only
+  within minutes of an unlock (ADR 0060), so a phone in a pocket could
+  never have kept mail. The receipt is now a keyed hash with a one-time
+  secret that Alice seals into the deposit: only she and the holder know
+  it, so the go-between still can't forge one. It proves nothing to third
+  parties, which nobody needs.) Alice's bubble then gets its own look among the
   delivery colours (ADR 0042): not yet with Bob, but safe with a friend;
   tapping it says "Waiting with a friend until Bob is back". Alice sees
   which friend, because she chose them; nobody else does. When Bob's
@@ -229,6 +236,10 @@ both who is online, and Bob picks it up when he comes back.
   thing shown is the relay setting itself and its storage limit. Held mail
   lives in the encrypted database (SQLCipher) on the phone, and is deleted when picked up or
   expired.
+  (Added 2026-12-22, asked for by the user: **dev builds** do keep the last
+  200 steps in memory and show them in a "Mailbox monitor", to see how
+  mailboxes are used while testing: people, sizes and times, never content.
+  The release library doesn't contain it, `scripts/check-test-codes.sh`.)
 - **Limits, so nobody stores too much** (the user, 2026-12-18, Q5: messages
   are short text, so a few MB is enough, set in the app):
   - **only text is held**: messages, acks and key shares; no photos or
@@ -309,7 +320,7 @@ go-between instead, when one is online.
   (2026-12-18):** only people its owner accepted, so everyone on it met the
   owner. No tickets.
 - **Q2. Mailboxes among friends: answered yes by the user (2026-12-14),**
-  designed in section 8. Still to accept with the rest of this ADR.
+  designed in section 8.
 - **Q3. Order of building. Answered by the user (2026-12-18): phones only,**
   no home (Pi) relays (section 3).
 - **Q4. Is censorship resistance a goal? Settled by the project's goal

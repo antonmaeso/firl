@@ -31,7 +31,7 @@ cargo build --release -p firl-ffi
 # library that sets a relay (`RelayMode::relay_map`), never used, since
 # firl-net-iroh only ever passes its own relay or none.
 release_open='fn_constructor_firlnode_open([^a-z_]|$)'
-dev_only='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|SoftwareSigner|dev_clock|dev_vouches'
+dev_only='firlnode_(mail_monitor|open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|SoftwareSigner|dev_clock|dev_vouches'
 found=0
 for lib in "$target/release/libfirl_ffi.so" "$target/release/libfirl_ffi.dylib"; do
   [ -f "$lib" ] || continue

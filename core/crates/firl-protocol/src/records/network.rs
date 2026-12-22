@@ -181,7 +181,10 @@ pub enum Packet {
         purpose: WordsPurpose,
         /// The owner's key the share belongs to (the old key, for a recovery).
         owner: PublicKey,
-        /// `r * P`, compressed.
+        /// The exchange this ask uses (ADR 0069).
+        kind: ExchangeKind,
+        /// The blinded point: `r * P` (ECDH, 33 bytes) or `h * r^e mod n`
+        /// (RSA, 256 bytes), per `kind`.
         point: Vec<u8>,
     },
     /// The friend has the request and is waiting for its person's unlock.
@@ -189,8 +192,11 @@ pub enum Packet {
     /// The friend's answer: `x(k * r * P)`, and for a recovery the copy of
     /// its masked share (`stored`), if it holds one.
     WordsAnswer {
-        /// The x-coordinate of `k * r * P`.
-        x: [u8; 32],
+        /// The exchange the answer belongs to; it matches the ask.
+        kind: ExchangeKind,
+        /// ECDH: the x-coordinate of `k * r * P` (32 bytes). RSA: `y = m^d
+        /// mod n` (256 bytes). Length checked per `kind` by the owner.
+        answer: Vec<u8>,
         /// The friend's stored share, for a recovery.
         stored: Option<WordsShareCopy>,
     },
@@ -202,6 +208,24 @@ pub enum Packet {
     /// owner the friend picked on its help screen (ADR 0069, recovery). Only
     /// answered on a meeting with a contact, while the help screen is open.
     WordsHoldAsk,
+    /// Asks a friend for its RSA public key for `owner` (ADR 0069, RSA). At
+    /// enrolment the friend makes the key; at recovery it returns the same one,
+    /// under the same gate as a recovery ask. Answered with [`Packet::WordsKey`].
+    WordsKeyAsk {
+        /// Why: enrolling this phone, or recovering.
+        purpose: WordsPurpose,
+        /// The owner's key the friend's key belongs to.
+        owner: PublicKey,
+    },
+    /// The friend's RSA public modulus for the owner (256 bytes; e is 65537),
+    /// with the attestation chain made with the key. The new phone checks the
+    /// chain before it blinds anything (ADR 0069).
+    WordsKey {
+        /// The modulus, big-endian, 256 bytes.
+        n: Vec<u8>,
+        /// The attestation chain for the key, encoded by the friend's phone.
+        attestation: Vec<u8>,
+    },
     /// The friend's answer to [`Packet::WordsHoldAsk`]: what a new phone needs
     /// before its first ask (the owner, the salt, K and R). Nothing secret.
     /// Unproven: the phone compares it with every other friend's answer.
@@ -217,6 +241,73 @@ pub enum Packet {
         /// The owner's signed words cert (see [`WordsShareCopy::cert`]).
         cert: Option<RecoveryCert>,
     },
+    /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves
+    /// mail with a holder. Only the holder can open the deposit, which
+    /// names whose mail it is and holds a letter the holder can't read
+    /// (`firl_mailbox::seal_deposit`). Answered [`Packet::MailboxKept`], or
+    /// `Refused`.
+    MailboxDeposit {
+        /// The sealed deposit.
+        deposit: Vec<u8>,
+    },
+    /// `slot`'s own phone asks for the mail kept for it. Answered with
+    /// [`Packet::MailboxBlobs`], or `Refused` unless `slot` is the caller.
+    MailboxFetch {
+        /// The caller's own identity.
+        slot: PublicKey,
+    },
+    /// The answer to [`Packet::MailboxFetch`]: the blobs kept for the caller,
+    /// oldest first, each with the id the caller acknowledges it by.
+    MailboxBlobs(Vec<MailboxBlob>),
+    /// `slot`'s phone has taken these blobs; the answerer deletes them.
+    /// Answered `Ack`, or `Refused` unless `slot` is the caller.
+    MailboxAck {
+        /// The caller's own identity.
+        slot: PublicKey,
+        /// The ids of the blobs taken.
+        ids: Vec<u64>,
+    },
+    /// The answer to [`Packet::MailboxDeposit`] when the blob is kept: the
+    /// time it's held until, and a proof made with the receipt key inside
+    /// the deposit, which only its holder could open (ADR 0043 §8). Not a
+    /// signature: a phone's identity key works only shortly after its owner
+    /// unlocked it, and holders are mostly asleep.
+    MailboxKept {
+        /// When the holder deletes it if nobody picks it up (seconds).
+        held_until: u64,
+        /// `firl_node::mailbox::receipt` over the letter and the time.
+        proof: [u8; 32],
+    },
+    /// A sender to a go-between: pass this deposit to `holder`, so the
+    /// holder doesn't see who it is from. Answered `Ack` when the
+    /// go-between knows the holder and will try ([`Packet::MailboxPassed`]
+    /// says how it went), or `Refused`.
+    MailboxPass {
+        /// Who should hold it.
+        holder: PublicKey,
+        /// The deposit, sealed to the holder.
+        deposit: Vec<u8>,
+    },
+    /// The go-between to the sender: what became of a deposit. Answered
+    /// `Ack`.
+    MailboxPassed {
+        /// Which deposit (`firl_node::mailbox::deposit_hash`).
+        deposit: [u8; 32],
+        /// The holder's receipt, as in [`Packet::MailboxKept`]; `None`: the
+        /// holder refused or couldn't be reached.
+        receipt: Option<(u64, [u8; 32])>,
+    },
+}
+
+/// The blinded exchange a words share uses (ADR 0069). ECDH is for iPhone,
+/// whose chip does P-256; RSA is the Android exchange, since per-use
+/// ECDH isn't reliable on all Android phones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExchangeKind {
+    /// P-256 blinded ECDH: the answer is 32 bytes.
+    Ecdh,
+    /// RSA-2048 blinded decryption: the answer is 256 bytes.
+    Rsa,
 }
 
 /// What a words request is for (ADR 0069).
@@ -240,6 +331,8 @@ pub struct WordsShareCopy {
     pub masked: [u8; 32],
     /// Friends needed to recover (K), as the owner's setup says.
     pub needed: u8,
+    /// The exchange this share was made with.
+    pub kind: ExchangeKind,
     /// R = s·G: the key the rebuilt secret must match (the recovery cert names it).
     pub recovery_key: PublicKey,
     /// The owner's signed words cert (made during setup, device key and s):
@@ -250,6 +343,22 @@ pub struct WordsShareCopy {
 impl std::fmt::Debug for WordsShareCopy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "WordsShareCopy(index {})", self.index)
+    }
+}
+
+/// One blob a holder keeps for a friend (see [`Packet::MailboxBlobs`]).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxBlob {
+    /// The holder's id for it, given back in [`Packet::MailboxAck`].
+    pub id: u64,
+    /// The padded, sealed blob.
+    pub sealed: Vec<u8>,
+}
+
+// Sealed mail is never printed.
+impl std::fmt::Debug for MailboxBlob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MailboxBlob({}, {} bytes)", self.id, self.sealed.len())
     }
 }
 
@@ -270,6 +379,8 @@ impl std::fmt::Debug for Packet {
             Packet::WordsAsk { purpose, .. } => write!(f, "WordsAsk({purpose:?}, ..)"),
             Packet::WordsPending => f.write_str("WordsPending"),
             Packet::WordsAnswer { .. } => f.write_str("WordsAnswer(..)"),
+            Packet::WordsKeyAsk { purpose, .. } => write!(f, "WordsKeyAsk({purpose:?}, ..)"),
+            Packet::WordsKey { .. } => f.write_str("WordsKey(..)"),
             Packet::WordsStore(_) => f.write_str("WordsStore(..)"),
             Packet::WordsHoldAsk => f.write_str("WordsHoldAsk"),
             Packet::WordsHoldAnswer { .. } => f.write_str("WordsHoldAnswer(..)"),
@@ -277,6 +388,23 @@ impl std::fmt::Debug for Packet {
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
             Packet::Refused => f.write_str("Refused"),
+            Packet::MailboxDeposit { deposit } => {
+                write!(f, "MailboxDeposit({} bytes)", deposit.len())
+            }
+            Packet::MailboxPass { holder, deposit } => {
+                write!(f, "MailboxPass({holder:?}, {} bytes)", deposit.len())
+            }
+            Packet::MailboxPassed { receipt, .. } => {
+                write!(f, "MailboxPassed(kept: {})", receipt.is_some())
+            }
+            Packet::MailboxFetch { slot } => write!(f, "MailboxFetch({slot:?})"),
+            Packet::MailboxBlobs(blobs) => write!(f, "MailboxBlobs({} blobs)", blobs.len()),
+            Packet::MailboxAck { slot, ids } => {
+                write!(f, "MailboxAck({slot:?}, {} ids)", ids.len())
+            }
+            Packet::MailboxKept { held_until, .. } => {
+                write!(f, "MailboxKept(until {held_until})")
+            }
         }
     }
 }

@@ -22,7 +22,9 @@
 //! Randomness: vodozemac draws keys from the operating system itself; it
 //! can't be given the engine's `Rng` (ADR 0024; `docs/known-issues.md`).
 
-use firl_protocol::records::{DeviceKeys, Direct, DirectBody, DirectPlain, GroupId, Sealed};
+use firl_protocol::records::{
+    DeviceKeys, Direct, DirectBody, DirectPlain, GroupId, RelayNote, Sealed,
+};
 use firl_protocol::{decode_canonical, encode, ProtocolVersion};
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
@@ -107,6 +109,8 @@ pub enum Received {
         /// The encoded reply.
         payload: Payload,
     },
+    /// A note about holding mail (ADR 0043), for `firl-node` to act on.
+    Relay(RelayNote),
 }
 
 /// Decrypted bytes that may hold group content: never printed.
@@ -360,6 +364,7 @@ impl Sessions {
                 group,
                 payload: Payload(payload),
             }),
+            DirectBody::Relay(note) => Ok(Received::Relay(note)),
         }
     }
 
@@ -439,6 +444,12 @@ impl Sessions {
         payload: Vec<u8>,
     ) -> Result<Direct, SessionError> {
         self.direct(peer, DirectBody::Sync { group, payload })
+    }
+
+    /// Encrypts a note about holding mail (ADR 0043) for `peer`. Fails with
+    /// `NoSession` if there is no pairwise session.
+    pub fn seal_relay(&mut self, peer: PublicKey, note: RelayNote) -> Result<Direct, SessionError> {
+        self.direct(peer, DirectBody::Relay(note))
     }
 
     /// Sends `peer` the current key of each of this phone's sending sessions

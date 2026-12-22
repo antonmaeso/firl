@@ -6,8 +6,9 @@
 #    no test relay address, no software signer; but the hardware-key
 #    constructor (`open`, ADR 0060), its only way to open a phone;
 #  - its code (classes*.dex): not the dev opener, not the dev bindings, not the
-#    test relay, not the screen for meeting by code; but the release opener;
-#  - its merged manifest: backups off, data-extraction rules set, not debuggable.
+#    test relay, not the screen for meeting by code, not NFC; but the release opener;
+#  - its merged manifest: backups off, data-extraction rules set, not debuggable,
+#    no camera and no NFC (QR scanning and NFC are dev only, ADR 0068 points 12, 13).
 # Each dev marker must be found in the dev APK, so the check can't go blind
 # when something is renamed.
 # With --release-cert SHA256 (a build for friends, K151), also: the release
@@ -34,7 +35,7 @@ bad() { echo "✗ $*"; fail=1; }
 # the dev-only calls, and the call that gives the test relay (ADR 0040).
 # Not the relays' host names: iroh's own list of them is data in every
 # build's library, never used (see check-test-codes.sh).
-lib_dev='firlnode_(open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|dev_clock|dev_vouches'
+lib_dev='firlnode_(mail_monitor|open_dev|meet_code|whose_code|meet|local_address|reach_directly|move_clock_on|clock_ahead_hours|set_vouches_needed|vouches_needed)([^a-z_]|$)|func_public_test_relay|dev_clock|dev_vouches'
 # Always in a release library: its one way to open a phone (ADR 0060).
 lib_release='fn_constructor_firlnode_open([^a-z_]|$)'
 # Never in a release library; the dev one may not hold it either, once optimised.
@@ -48,6 +49,8 @@ dex_dev=(
   'uniffi_firl_ffi_fn_func_public_test_relay'
   'paste their code'
   'Copy my code'
+  'com/journeyapps/barcodescanner'
+  'dev/firl/platform/android/TouchCardService'
 )
 
 libs() { unzip -Z1 "$1" | grep -E '^lib/[^/]+/libfirl_ffi\.so$' || true; }
@@ -98,6 +101,12 @@ attr() { grep -E "android:$1\(" <<<"$manifest" || true; }
 [[ "$(attr fullBackupContent)" =~ =(false|0x0)$|\(type\ 0x12\)0x0$ ]] || bad "release manifest: fullBackupContent isn't false: $(attr fullBackupContent)"
 [ -n "$(attr dataExtractionRules)" ] || bad "release manifest: no dataExtractionRules"
 if [[ "$(attr debuggable)" =~ =(true|0xffffffff)$|\(type\ 0x12\)0xffffffff$ ]]; then bad "release manifest: debuggable"; fi
+# No camera and no NFC: both are dev only (ADR 0068 points 12 and 13); the dev APK must ask for them, so the check can't go blind.
+dev_manifest=$("$aapt2" dump xmltree --file AndroidManifest.xml "$dev")
+grep -qE 'android.permission.NFC|HOST_APDU_SERVICE' <<<"$manifest" && bad "release manifest: uses NFC (dev only)"
+grep -q 'android.permission.NFC' <<<"$dev_manifest" || bad "dev manifest: no NFC permission (the check went blind)"
+grep -q 'android.permission.CAMERA' <<<"$manifest" && bad "release manifest: asks for the camera (QR scanning is dev only)"
+grep -q 'android.permission.CAMERA' <<<"$dev_manifest" || bad "dev manifest: no camera permission (the check went blind)"
 
 # The signature (a build for friends).
 if [ -n "$want_cert" ]; then

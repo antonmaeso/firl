@@ -29,9 +29,9 @@ records, so every phone in a test must be updated together.
 | 11 | `RecoveryCert` | `RecoveryBody { version, key, recovery?, friends[], created_at }` | `key`, and `recovery` if set | something to recover with; friends none or ≥ 3, strictly increasing; no key twice | the first cert for a key in a group counts at once (ADR 0023); a newer one the key posts (`KeyChange::RecoveryUpdate`, v2) counts 48 h after its message, unless the key cancels in between (ADR 0063) |
 | 12 | `KeyChangeCancel` | `version, key, created_at` | `key` | — | cancels a friends-signed change of `key` if `change.created_at ≤ created_at < effective_at` |
 | 13 | `DeviceKeys` | `version, key, curve25519, prekey, created_at` | `key` | — | the phone's Olm keys; a newer one replaces an older (ADR 0024) |
-| 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } \| Sync { group, payload } }` (`Sync`: a sync reply sealed to the member who asked, ADR 0030) | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
+| 14 | `Direct` | `version, from, to, prekey, ciphertext` | — (Olm authenticates `from`) | plaintext is a canonical `DirectPlain { version, body: Hello \| GroupKey { group, session_key } \| Sync { group, payload } \| Relay(RelayNote) }` (`Sync`: a sync reply sealed to the member who asked, ADR 0030; `Relay`: friends holding mail, ADR 0043, below) | pairwise, never in a group log; a pre-key message counts only from `from`'s signed Curve25519 key |
 | 15 | `EndpointCert` | `version, identity, endpoint, relay?, created_at` | `identity` | `relay` ≤ 256 bytes | "this iroh endpoint is mine"; exchanged at meeting; a newer one replaces an older (ADR 0033) |
-| 16 | `PacketFrame` | `version, packet` | — (the connection is authenticated by a contact's `EndpointCert`) | `Packet::{Cert, Direct, Ask, Reply, Poke, ProofsAsk, Proofs, Meet, LostCert, VouchAsk, Vouch, Vouched, Ack, Refused}` (the four vouching packets: v2) | between two phones only, never stored (ADR 0033, `wire-format.md`) |
+| 16 | `PacketFrame` | `version, packet` | — (the connection is authenticated by a contact's `EndpointCert`) | `Packet::{Cert, Direct, Ask, Reply, Poke, ProofsAsk, Proofs, Meet, LostCert, VouchAsk, Vouch, Vouched, MailboxDeposit, MailboxFetch, MailboxBlobs, MailboxAck, MailboxKept, MailboxPass, MailboxPassed, Ack, Refused}` (the four vouching packets: v2) | between two phones only, never stored (ADR 0033, `wire-format.md`) |
 
 ## Group messages (`Body`)
 A message's `seq` counts from 1 per author per group. `deps` is what the
@@ -64,3 +64,15 @@ author's own `seq - 1` it fixes the message's place in causal order
 | Record | Signed by | Purpose | When |
 |---|---|---|---|
 | ~~`MovedNotice`~~ | — | replaced, without a new record, by the moved **card** in the directory (ADR 0047): existing `EndpointCert`, `DeviceKeys` and a `RecoveryCert` signed by the recovery key, sealed; read only by `firl-node` | done in 2.5 |
+
+## Relay notes (ADR 0043; not consensus-critical)
+`DirectBody::Relay(RelayNote)` (the fourth body, tag 3) goes between two
+contacts, never into a group log. Added without a version change: a phone
+that doesn't know it acks the `Direct` and drops it.
+
+| `RelayNote` | fields | meaning |
+|---|---|---|
+| `Ask` | | "will you hold my mail?"; the receiver's owner decides |
+| `Answer` | `key: Option<[u8; 32]>` | yes, with the holder's X25519 mailbox key; `None`: no, or no longer. Counts only as an answer to an `Ask` |
+| `Stop` | | the one who asked doesn't need it any more |
+| `Mailbox` | `MailboxList { revision, key, holders }` | where to leave mail for the sender of the note: their X25519 mailbox key and at most 3 `Holder { id, key }`, none twice and not the owner. Only a higher `revision` replaces the last one |

@@ -141,3 +141,92 @@ when the step ends; a lying friend and K out of range are still refused.
 Open for the joint review: the Bluetooth meeting is a meeting too, and uses
 the same channel, so the same rules apply to it; the dev paste path has no
 channel and can't carry these steps.
+
+## The 48-hour wait for a words move: who starts the clock (decided 2026-12-22, to build)
+
+ant chose "another member starts the clock" (proposal d below). It covers
+words moves only; Friends moves are unchanged. Until it is built, groups and
+two-person chats trust the mover's date, so the wait does not hold there.
+
+A words move is signed by R and the new key only. Its date (`created_at`) is
+set by whoever holds s, so a holder can backdate it. Contacts and the old
+phone now count the wait from the later of that date and when they first saw
+the move (stored as `words_seen`), so backdating can't skip it there. Groups
+do not: the rules count from `created_at` and accept a backdated move at once.
+Recorded as K220.
+
+Decided (d): a third party starts the clock. A group accepts a words move
+only once another current member (not the old or new key) has posted it in
+the log, and it takes effect only after a later entry by another such member,
+dated at least 48 hours after that posting. The old key's cancel stays as it
+is, and still counts while the move is waiting.
+
+- Determinism: the outcome depends only on the entries and their `sent_at`
+  values. Once a qualifying entry exists, the move's state doesn't change, so
+  phones agree once they hold the same entries, whatever order they arrived in.
+- Colluding member: they can post the move at the earliest time their causal
+  past allows, never earlier, since `sent_at` can't go before the entries they
+  have seen (K2, ADR 0027). They can't backdate their posting, but they can
+  post it at once, so the clock starts with a real, visible entry.
+- The old key's cancel: a cancel by the old key that comes before the activating
+  entry stops the move, as now.
+- No message needed: other members' phones post the first entry (when they
+  first see the move) and the activating entry (48 hours later) by themselves
+  while online, so the clock doesn't wait for a person to write.
+- Small groups: a two-person chat has only one possible clock (the friend). If
+  they don't write, the move waits. That is safe but slow, and the wait extends
+  rather than shrinks.
+- Friends moves: the same weakness exists if K friends collude, since they
+  sign created_at. Honest friends refuse a stale date (ASK_FRESH_SECS), so it
+  needs the friends' cooperation as well.
+- Cost: a rule change in firl-rules (group.rs) for Authority::Words, new
+  property tests, and a sim scenario. It is consensus-critical and needs an
+  ADR with ant's approval, so it is proposed here only.
+
+## Exchange kind RSA (2026-12-22, built in firl-crypto)
+
+Why: Android binds a per-use unlock to a key agreement only on Android 17
+(API 37), which about 1% of phones ran on 1 October 2026. A 2024 measurement
+(DroidCCT, arXiv 2601.11745) found Keystore ECDH failing on many phones that
+claim it, and RSA decryption failing far less. So the friends' step uses RSA-2048.
+iPhone's secure chip does P-256, so an ECDH kind is kept in the code for it
+later, and isn't offered on Android.
+
+What is built (firl-crypto `rsa_exchange`): `h = FDH(words, salt, n)` (384
+bytes, bound to the friend's key), a blinding `m = h * r^e mod n` with a fresh
+`r`, the check `y^e == m` on the friend's answer, the unblinding
+`x = y * r^-1 = h^d mod n`, and `mask_rsa(words, x, i)`. Only public
+operations run in the library; the friend's `y = m^d mod n` runs on the
+chip, and in tests with a fixed test key. Refused: an even modulus, a modulus
+not 2048 bits, an exponent other than 65537, an answer not below `n`, and an
+answer that doesn't check. A pinned vector guards the point and the mask.
+
+Dependency: `crypto-bigint` 0.7 (alloc) as a normal dependency of firl-crypto,
+already in the lock. No `rsa` crate in the library.
+
+Not yet proven, to test on the three phones: raw (unpadded) decryption in the
+Keystore, on StrongBox and on TEE; that the output is the full 256 bytes; and
+that a friend's key is bound to that friend by attestation. Not yet done in
+core: the share record doesn't store the exchange kind yet, and the FFI does
+not expose the exchange.
+
+## Exchange kind on the wire (part 1 of the RSA wiring, 2026-12-22)
+
+`WordsAsk` and `WordsAnswer` carry an `ExchangeKind` (`Ecdh` or `Rsa`), a
+variable-length `point` and `answer`, and a `WordsShareCopy` records the kind it
+was made with. Only ECDH is answered so far: a friend refuses an RSA ask, and an
+owner refuses an answer whose kind or length (32 bytes for ECDH) doesn't match.
+The RSA exchange itself (node side and the friend's chip) is part 2. Nothing has
+shipped on these packets, so no protocol version is bumped here; protocol 3 is
+the version that carries them.
+
+## Key packets for RSA (part 2 records, 2026-12-22)
+
+`WordsKeyAsk { purpose, owner }` asks a friend for its RSA public modulus for
+the owner; `WordsKey { n, attestation }` answers with the 256-byte modulus (e
+is 65537) and the attestation chain made with the key. The owner's phone
+checks the chain before it blinds anything, with the challenge binding the
+friend's identity key, the old key and the salt. Dev builds skip that check, as
+for identity keys; dev builds therefore don't have this protection. The check
+itself and the node side are the next steps; the records are in place and
+tested for round trip.

@@ -42,6 +42,19 @@ class DebugLogTest {
         assertTrue("caused by dev.firl.domain.FirlProblem" in out, out)
     }
 
+    private enum class Step { LOSS, SWAPPED }
+
+    /** A Bluetooth step (ADR 0068): its fixed name and a number, as the app writes it. */
+    @Test
+    fun aBluetoothStepIsANameAndANumber() {
+        val log = DebugLog(null, now = { at })
+        log.note(DebugEvent.BLUETOOTH, count = 46, detail = Step.LOSS)
+        log.note(DebugEvent.BLUETOOTH, detail = Step.SWAPPED)
+        val out = log.export()
+        assertTrue("2026-12-16 22:30:00Z BLUETOOTH 46 LOSS\n" in out, out)
+        assertTrue("2026-12-16 22:30:00Z BLUETOOTH SWAPPED\n" in out, out)
+    }
+
     @Test
     fun entriesAreTimedAndShared() {
         val log = DebugLog(null, about = "firl 0.1.0 (3) · Android 15 · Pixel 8", now = { at })

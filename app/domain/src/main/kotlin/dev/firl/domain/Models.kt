@@ -56,7 +56,73 @@ data class Delivery(
     val members: Int,
     val have: List<Person> = emptyList(),
     val waiting: List<Person> = emptyList(),
+    /** Those of [waiting] for whom a friend's phone keeps it until they're back (ADR 0043). */
+    val withFriend: List<Person> = emptyList(),
 )
+
+/** What a contact said when asked to hold this phone's mail (ADR 0043). */
+enum class MailHelp {
+    /** Not asked. */
+    NOT_ASKED,
+
+    /** Asked; they haven't answered. */
+    ASKED,
+
+    /** They hold it: friends can leave messages with them while this phone is away. */
+    YES,
+
+    /** They said no. */
+    NO,
+
+    /** They, or this phone's owner, stopped it. */
+    STOPPED,
+}
+
+/** Holding mail between this phone and one contact, both ways (ADR 0043). */
+data class MailWith(
+    /** Do they hold this phone's mail? */
+    val they: MailHelp = MailHelp.NOT_ASKED,
+    /** They ask this phone to hold theirs, and its owner hasn't answered. */
+    val asksMe: Boolean = false,
+    /** This phone holds theirs. */
+    val iHold: Boolean = false,
+)
+
+/** What this phone's owner allows when it comes to friends' mail (ADR 0043). */
+data class MailSettings(
+    /** May this phone hold and pass on friends' mail at all? */
+    val on: Boolean = true,
+    /** Most mail held for all friends together, in MB. */
+    val totalMb: Int = 5,
+    /** The largest message held, in KB. */
+    val largestKb: Int = 16,
+) {
+    companion object {
+        /** The totals offered, in MB (the core takes 1 to 50). */
+        val TOTALS_MB = listOf(1, 5, 10, 25, 50)
+
+        /** The largest messages offered, in KB (the core takes only these). */
+        val LARGEST_KB = listOf(1, 4, 16)
+    }
+}
+
+/**
+ * **Dev builds only:** how friend mailboxes are used on this phone, in lines
+ * to read. People, sizes and times; never text.
+ */
+data class MailReport(
+    /** What this phone holds, one line per friend. */
+    val held: List<String> = emptyList(),
+    /** What waits for people who are away, one line per person. */
+    val left: List<String> = emptyList(),
+    /** Friends' letters waiting here to be passed on. */
+    val toPass: Int = 0,
+    /** The last steps since the app started, newest first. */
+    val steps: List<Step> = emptyList(),
+) {
+    /** What happened, and when. */
+    data class Step(val atSecs: Long, val what: String)
+}
 
 /** Why one of this phone's messages hasn't been sent yet. */
 enum class Unsent {
@@ -206,6 +272,9 @@ sealed interface Change {
 
     /** The meeting by touch changed (emoji to show, or they confirmed or cancelled): read it again. */
     data object MeetingChanged : Change
+
+    /** Someone asked, answered or stopped holding mail (ADR 0043), here or there. */
+    data class MailChanged(val contact: Person) : Change
 }
 
 /** Why a command didn't work. [reason] is for developers, not users. */

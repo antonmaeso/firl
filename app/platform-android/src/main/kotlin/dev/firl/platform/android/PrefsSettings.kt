@@ -39,6 +39,16 @@ class PrefsSettings(context: Context) : Settings {
             prefs.edit().putBoolean("welcomed", value).commit()
         }
 
+    // Compose state, so the Meet screen changes carrier as soon as the person picks.
+    private var bluetooth by mutableStateOf(prefs.getBoolean("meet_by_bluetooth", MEET_BY_BLUETOOTH_FIRST))
+
+    override var meetByBluetooth: Boolean
+        get() = bluetooth
+        set(value) {
+            bluetooth = value
+            prefs.edit().putBoolean("meet_by_bluetooth", value).apply()
+        }
+
     // Compose state, so the theme changes as soon as the person picks.
     private var shown by mutableStateOf(Appearance.fromName(prefs.getString("appearance", null)))
 
@@ -49,3 +59,6 @@ class PrefsSettings(context: Context) : Settings {
             prefs.edit().putString("appearance", value.name).apply()
         }
 }
+
+/** A phone with NFC too meets over Bluetooth until the person switches to NFC (the user's choice, 2026-12-18, ADR 0068 point 12). */
+internal const val MEET_BY_BLUETOOTH_FIRST = true

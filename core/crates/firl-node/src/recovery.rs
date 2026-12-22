@@ -526,6 +526,10 @@ impl Node {
         if let std::collections::btree_map::Entry::Vacant(e) = self.contacts.entry(new) {
             contact.keys = card.keys.clone();
             contact.endpoint = Some(card.endpoint.clone());
+            // Not a name anyone chose: the next meeting may replace it.
+            if contact.name == first_name(&old) {
+                contact.name = first_name(&new);
+            }
             e.insert(contact);
         }
         self.contact_recovery.remove(&old);
@@ -552,6 +556,9 @@ impl Node {
             c.outbox_delete.push((old, n));
         }
         c.sessions = true;
+        // Mail held under the old key can't be picked up any more, and the
+        // new phone has to be asked again.
+        self.forget_mail_of(old, &mut c, &mut out);
         self.pair(new, &mut c, &mut out);
         self.commit(c)?;
         // Into every group where the old key is still active.
