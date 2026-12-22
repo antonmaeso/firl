@@ -177,6 +177,22 @@ Do it on three phones, at least two models. Clearing the app's data resets it.
 | K9 🔒 | Remove the screen lock and set it again (clears the phone's keys), then run | "KEY LOST" for each key; a new setup is needed (point 5) |
 | K10 | Note the time each "ok" takes (ms) for each block | Record it; the design needs it to be practical (a few hundred ms plus the prompt) |
 
+## Recovery with words and friends: the friend's side (ADR 0069)
+
+Not runnable yet: the help screen isn't wired to the friend key (it needs the
+core's attestation call and the help screen). Run these once that build is out.
+A friend's phone must have a screen lock. Each row is one person's phone, unless
+it says two phones.
+
+| # | Steps | Expected |
+| FD1 🔒 | Friend opens the help screen for an owner, then asks for help | One unlock prompt. After the unlock the request is answered. The owner's name is never on the new phone |
+| FD2 🔒 | Friend dismisses the prompt | Screen says the answer was not given and nothing was shared. No piece leaves the phone |
+| FD3 🔒 | Friend waits past the prompt's time out | Screen says "took too long, try again". The owner's phone shows "waiting" |
+| FD4 | Friend's phone has no screen lock | Screen says a screen lock is needed to help a friend. The key is not used |
+| FD5 🔒 | Friend adds a new fingerprint, then helps | Still answers; the friend's piece is not lost. If it says the key is gone, the owner must choose a new friend |
+| FD6 | Android 9 or 10 with no strong fingerprint or face | Screen says a strong fingerprint or face is needed here (5-second window not built yet) |
+| FD7 | Friend helps owner A, then owner B on the same screen | Each answer is for the owner picked; owner B's answer needs the help screen opened for B |
+
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.
