@@ -1,5 +1,6 @@
 package dev.firl.domain
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -22,11 +23,7 @@ import uniffi.firl_ffi.checkSecretWords
  * Each call is one FFI command. Words go in and out only as the arguments the
  * core names; nothing here logs them, and exception text never carries them.
  *
- * Not built yet in the core (they answer "not built yet", so the screens show
- * a plain failure): setting the shape, beginning and finishing setup, enrolling
- * a friend, declining a request. Not in the core's FFI yet at all: the old
- * phone's pending move and cancel, and contact cards; [pendingMove] is null
- * and [contactCards] empty until the core thread names them.
+ * Contact cards are not in the core's FFI yet: [contactCards] is empty.
  *
  * [clock] gives Unix seconds for the meeting dates, which the core does not
  * return yet (see [meetings]).
@@ -36,6 +33,8 @@ class FirlWordsRecovery(
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
     /** The platform's answer for this phone (Android 11 or later). Supplied by the app. */
     private val keepsPieces: () -> Boolean = { true },
+    /** Whether this phone can keep the owner's recovery key. Supplied by the app. */
+    private val ownerFits: () -> Boolean = { true },
 ) : WordsRecovery {
     private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
@@ -81,8 +80,11 @@ class FirlWordsRecovery(
         changedNow()
     }
 
-    /** The core reports `needed` as 0 when no recovery is under way (it has no other way to say so here). */
-    override fun inRecoveryMode(): Boolean = node.wordsRecoveryStatus().needed > 0u
+    /** `needed` stays 0 until the first friend's phone has said it, so the state decides. */
+    override fun inRecoveryMode(): Boolean = when (node.wordsRecoveryStatus().state) {
+        CoreRecoveryState.COLLECTING, CoreRecoveryState.READY, CoreRecoveryState.FINISHED -> true
+        else -> false
+    }
 
     /** The screens enter recovery mode by the words (see [enterRecoveryWords]); nothing is held before that. */
     override fun startRecoveryMode() = Unit
@@ -102,34 +104,90 @@ class FirlWordsRecovery(
     }
 
     /**
-     * Holds the meeting, then asks the friend met in person for its share. The
-     * friend's person unlocks on their phone; a `Waiting` answer means ask again
-     * in the same meeting.
+     * Holds the meeting, then asks the friend met in person for its share until
+     * the friend's person has unlocked. A failure leaves the meeting open, so
+     * the person can try again; the core drops it after five minutes.
      */
     override suspend fun meetFriend() {
-        holdInMeeting()
-        askInMeeting()
-    }
-
-    override suspend fun holdInMeeting() {
-        recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryHoldInMeeting() }
-        changedNow()
-    }
-
-    override suspend fun askInMeeting() {
-        val answer = recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryAskInMeeting() }
-        if (answer is CoreAnswer.Found) {
-            // Keep the answer sealed under the chip so a restart doesn't lose it.
+        holdWithPatience()
+        val end = clock() + ASK_FOR_SECS
+        while (!askInMeeting()) {
+            if (clock() >= end) throw WordsRecoveryProblem(RecoveryProblem.FRIEND_DID_NOT_ANSWER)
+            delay(ASK_EVERY_MS)
+        }
+        node.wordsMeetingEnd()
+        if (node.wordsRecoveryStatus().state == CoreRecoveryState.READY) {
+            finishRecovery()
+        } else {
+            // Keep the answers sealed under the chip so a restart doesn't lose them.
             translate { node.saveWordsRecovery() }
         }
         changedNow()
     }
 
     /**
-     * The 48-hour wait: once the move is signed (Finished), the core gives when it
-     * takes effect (`waitEndsAt`). The new key's fingerprint isn't in the status
-     * yet, so it is empty here.
+     * The friend's phone may finish its side of the meeting a moment after this one, and refuses
+     * until then; a friend who hasn't picked who they help gets a few seconds to do it.
      */
+    private suspend fun holdWithPatience() {
+        repeat(HOLD_TRIES - 1) {
+            try {
+                return holdInMeeting()
+            } catch (e: WordsRecoveryProblem) {
+                delay(ASK_EVERY_MS)
+            }
+        }
+        holdInMeeting()
+    }
+
+    override suspend fun resumeRecovery(): Boolean {
+        try {
+            node.resumeWordsRecovery()
+        } catch (e: FirlException.RecoveryFailed) {
+            return false
+        } catch (e: FirlException) {
+            throw e.toProblem()
+        }
+        // The chip answers once the person has unlocked.
+        val end = clock() + UNLOCK_FOR_SECS
+        while (!inRecoveryMode()) {
+            if (clock() >= end) throw FirlProblem(FirlProblem.Kind.UNLOCK_NEEDED, "")
+            delay(ASK_EVERY_MS / 2)
+        }
+        changedNow()
+        return true
+    }
+
+    override suspend fun finishRecovery() {
+        recovery(RecoveryProblem.WRONG_WORDS) { node.finishWordsRecovery() }
+        changedNow()
+    }
+
+    override fun cancelRecovery() {
+        node.cancelWordsRecovery()
+        changedNow()
+    }
+
+    override fun waitEndsAt(): Long? = node.wordsRecoveryStatus()
+        .takeIf { it.state == CoreRecoveryState.FINISHED }?.waitEndsAt?.toLong()
+
+    override fun openHelpFor(ownerId: String) = translate { node.openHelpFor(ownerId) }
+
+    override fun closeHelp() = node.closeHelp()
+
+    override fun ownerPhoneFits(): Boolean = ownerFits()
+
+    override suspend fun holdInMeeting() {
+        recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryHoldInMeeting() }
+        changedNow()
+    }
+
+    override suspend fun askInMeeting(): Boolean {
+        val answer = recovery(RecoveryProblem.FRIEND_CANNOT_HELP) { node.recoveryAskInMeeting() }
+        changedNow()
+        return answer is CoreAnswer.Found
+    }
+
     override fun moveCancelled(): Boolean = node.wordsRecoveryStatus().state == CoreRecoveryState.CANCELLED
 
     /** The old phone's view: the core's pending move (a words move too). The fingerprint is the start of the new key. */
@@ -180,6 +238,14 @@ class FirlWordsRecovery(
 
     private fun notBuilt(what: String): Nothing =
         throw FirlProblem(FirlProblem.Kind.FAILED, "$what is not built yet (ADR 0069)")
+
+    private companion object {
+        /** Under the core's five minutes for one meeting, so the person hears "ask again" first. */
+        const val ASK_FOR_SECS = 4 * 60L
+        const val UNLOCK_FOR_SECS = 60L
+        const val ASK_EVERY_MS = 1_000L
+        const val HOLD_TRIES = 6
+    }
 }
 
 /**

@@ -153,7 +153,7 @@ object Routes {
      * them when set up): no screenshots, not in the recent apps' pictures
      * (FLAG_SECURE).
      */
-    val secure = setOf(WORDS, RECOVER, FRIENDS)
+    val secure = setOf(WORDS, RECOVER, FRIENDS, REAL_RECOVERY)
 
     /** Where a phone opened on the set-up screen goes. */
     fun after(next: AfterSetup) = when (next) {
@@ -259,7 +259,11 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         }
         composable(Routes.REAL_RECOVERY) {
             // The phone's recovery port, set when the phone opened (ADR 0069).
-            RealRecovery(port = koinInject<WordsRecoveryPort>().port, onBack = { nav.popBackStack() })
+            RealRecovery(
+                port = koinInject<WordsRecoveryPort>().port,
+                onBack = { nav.popBackStack() },
+                onMeet = { nav.navigate(Routes.MEET) },
+            )
         }
         composable(Routes.DEMO_RECOVERY) {
             RecoveryDemo(onBack = { nav.popBackStack() })

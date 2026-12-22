@@ -21,7 +21,7 @@ import uniffi.firl_ffi.KeyOpResult
  * [FriendPrompts], so the app can answer from the background.
  *
  * Built: the friend's RSA key (made with the core's challenge, decrypt under an
- * unlock or the 5-second window), key deletion, and the owner's HMAC key.
+ * unlock), key deletion, and the owner's HMAC key (made at its first use).
  * Android uses RSA only, so ECDH and [publicKey] answer Unavailable.
  */
 class AndroidFriendKey(
@@ -56,11 +56,12 @@ class AndroidFriendKey(
                 op.message,
                 FriendPrompts.hasStrongBiometric(context),
             ) { answer -> finishAnswer(requestId, answer) }
-            is KeyOp.Hmac -> FriendRsaKey.hmac(
-                context,
-                op.input,
-                FriendPrompts.hasStrongBiometric(context),
-            ) { answer -> finishAnswer(requestId, answer) }
+            is KeyOp.Hmac -> Thread {
+                // Nothing else makes the owner's key: the first use does, off the caller's thread.
+                val strong = FriendPrompts.hasStrongBiometric(context)
+                runCatching { FriendRsaKey.createOwnerHmac(strong) }
+                FriendRsaKey.hmac(context, op.input, strong) { answer -> finishAnswer(requestId, answer) }
+            }.start()
             // ECDH isn't used on Android (RSA only, ADR 0069).
             is KeyOp.Agree -> finishError(requestId, KeyException.Unavailable())
         }

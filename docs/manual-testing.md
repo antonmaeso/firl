@@ -185,8 +185,9 @@ Do it on three phones, at least two models. Clearing the app's data resets it.
 
 ## Recovery with words and friends: the friend's side (ADR 0069)
 
-Not runnable yet: the help screen isn't wired to the friend key (it needs the
-core's attestation call and the help screen). Run these once that build is out.
+Dev builds: You, **Recovery with words and friends**, which has the setup, the
+new phone's recovery and **Help a friend recover**. With three phones, use
+**Test with 2 friends** at the setup (dev builds only).
 A friend's phone must have a screen lock. Each row is one person's phone, unless
 it says two phones.
 
@@ -199,6 +200,10 @@ it says two phones.
 | FD6 | Friend's phone is Android 9 or 10, even with a strong fingerprint | Before the meeting, the friend's phone says it is too old to keep a recovery piece for a friend. The owner is told to choose another friend. Nothing is sent |
 | FD6b | Owner on Android 9 with a strong fingerprint sets up their own recovery | Works. Setup and the owner's unlock per use run with the fingerprint |
 | FD7 | Friend helps owner A, then owner B on the same screen | Each answer is for the owner picked; owner B's answer needs the help screen opened for B |
+| FD8 | Three phones: the owner sets up with 2 friends, waits two minutes with every phone's firl open, clears firl's data and recovers with both friends | After the second friend: "Takes effect in 48 hours". The words were typed once |
+| FD9 | FD8, but close firl on the new phone after the first friend, then **Recover my account** again | One unlock, then "1 of 2 friends met". The words aren't asked for |
+| FD10 | After FD8: You, **Move the clock on** 4 times on every phone, wait two minutes; 4 times more, wait two minutes | Each friend's People shows the new phone in the old one's place, once |
+| FD11 | Android 9 or 10 owner with a PIN and no fingerprint opens **Set up my recovery** | It says a fingerprint is needed; no words are made |
 
 ## Recovery on the real core (dev build, ADR 0069)
 

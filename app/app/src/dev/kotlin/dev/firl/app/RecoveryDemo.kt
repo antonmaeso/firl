@@ -90,27 +90,6 @@ fun RecoveryDemo(onBack: () -> Unit) {
     )
 }
 
-/**
- * Dev builds only: the same screens on the real core's recovery (ADR 0069), with
- * the phone the app opened. Shows a note instead while no phone is open.
- */
-@Composable
-fun RealRecovery(port: WordsRecovery?, onBack: () -> Unit) {
-    if (port == null) {
-        Column(Modifier.fillMaxSize()) {
-            FirlTopBar("Recovery (real core)", onBack = onBack)
-            Text("Open the phone first: the core's recovery isn't open yet.", modifier = Modifier.padding(16.dp))
-        }
-        return
-    }
-    RecoveryScreens(
-        phone = port,
-        title = "Recovery (real core)",
-        banner = "DEV BUILD · the real core. Adding friends needs the words typed in, which this screen does not ask for yet; the old phone's warning and contact cards are not wired.",
-        onBack = onBack,
-    )
-}
-
 @Composable
 private fun RecoveryScreens(phone: WordsRecovery, title: String, banner: String, onBack: () -> Unit) {
     var screen by remember { mutableStateOf(Demo.SET_UP) }
@@ -380,7 +359,14 @@ private class DemoRecovery : WordsRecovery {
     }
     override suspend fun holdInMeeting() = Unit
 
-    override suspend fun askInMeeting() = Unit
+    override suspend fun askInMeeting(): Boolean = true
+    override suspend fun resumeRecovery(): Boolean = false
+    override suspend fun finishRecovery() = Unit
+    override fun cancelRecovery() { recoveryMode = false; recoveryWords = null }
+    override fun waitEndsAt(): Long? = null
+    override fun openHelpFor(ownerId: String) = Unit
+    override fun closeHelp() = Unit
+    override fun ownerPhoneFits(): Boolean = true
 
     override suspend fun meetFriend() {
         problemNext?.let { problemNext = null; throw WordsRecoveryProblem(it) }

@@ -2,22 +2,31 @@ package dev.firl.app
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.domain.Messenger
 import dev.firl.domain.WordsPhase
+import dev.firl.domain.WordsShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
 import dev.firl.domain.WordsRecovery
 import dev.firl.feature.recovery.FriendsEnrolmentScreen
 import dev.firl.feature.recovery.SetUpWordsScreen
@@ -44,6 +53,10 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
     val vm = remember(recovery) { NewWordsSession.setup(recovery) }
     val ui by vm.ui.collectAsState()
     var typing by remember { mutableStateOf(false) }
+    val messenger = koinInject<Messenger>()
+    val fits by produceState<Boolean?>(null, recovery) { value = withContext(Dispatchers.IO) { recovery.ownerPhoneFits() } }
+    LaunchedEffect(vm) { vm.refresh() }
+    OnLeavingTheApp { if (typing) vm.clearTyped() }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when {
@@ -53,8 +66,26 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                     onConfirmedChange = { if (it) vm.wordsConfirmed() },
                     onContinue = {},
                 )
+                fits == false -> TooOldForOwner()
                 ui.progress.phase == WordsPhase.NOT_SET_UP -> Column(Modifier.fillMaxSize().padding(24.dp)) {
-                    WideButton("Make the words", onClick = { vm.beginSetup() }, modifier = Modifier.fillMaxWidth())
+                    WideButton("Make the words", onClick = { vm.beginSetup(WordsShape.DEFAULT) }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(12.dp))
+                    // Dev builds only (scripts/check-release-apk.sh looks for this text): the release core refuses it.
+                    WideOutlinedButton("Test with 2 friends", onClick = { vm.beginSetup(TWO_FRIENDS) }, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        "For testing with three phones: both friends are needed to recover. A real setup has 3 to 5 friends.",
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                ui.progress.phase == WordsPhase.READY -> Column(Modifier.fillMaxSize().padding(24.dp)) {
+                    Text("Recovery works", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+                    Text(
+                        "${ui.progress.friendsEnrolled} friends added. Keep firl open for two minutes on this phone and on your friends' phones: " +
+                            "their phones get what they need to follow you to a new phone.",
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                 }
                 typing -> WordsEntryScreen(
                     typed = ui.typed,
@@ -66,7 +97,7 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                     onAddFriend = {
                         // Checks the words first, then waits for the meeting to hand over the friend.
                         vm.checkTypedWords {
-                            MeetingHandoff.expectFriend { id ->
+                            MeetingHandoff.expectFriend(messenger.meeting()) { id ->
                                 typing = false
                                 vm.addFriendWithTypedWords(id)
                             }
@@ -95,6 +126,22 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
         )
     }
 }
+
+/** Android 9 or 10 without a fingerprint the keystore accepts for each use (ADR 0069). */
+@Composable
+internal fun TooOldForOwner() {
+    Column(Modifier.fillMaxSize().padding(24.dp)) {
+        Text(
+            "This phone can't keep a recovery key yet. On Android 9 and 10 it needs a fingerprint, not only a PIN: " +
+                "add one in the phone's Settings, then come back. If you already did, its sensor isn't strong enough, " +
+                "and you need a phone with Android 11 or later.",
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+    }
+}
+
+/** The three-phone test's shape: both friends are needed. Only the dev core accepts it. */
+private val TWO_FRIENDS = WordsShape(friendsChosen = 2, wordCount = WordsShape.DEFAULT.wordCount)
 
 /** Keeps one setup view model for the app's life, so a meeting can leave and come back to it. */
 private object NewWordsSession {

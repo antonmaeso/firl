@@ -68,7 +68,7 @@ class DevPhoneOpener(
         val clock = NodeClock(node, context)
         clock.restore()
         // The real recovery port (ADR 0069) for the dev route; the screens reach it through DI.
-        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() })
+        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() }, ownerFits = { !FriendRsaKey.ownerTooOld() })
         return FirlMessenger(node, NodeCodes(node), devClock = clock, devMail = NodeMail(node))
     }
 }

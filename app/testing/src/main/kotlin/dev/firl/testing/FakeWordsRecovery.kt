@@ -107,6 +107,7 @@ class FakeWordsRecovery : WordsRecovery {
         maybeFail()
         check(words.size == 6) { "six words" }
         this.recoveryWords = words
+        recoveryMode = true
     }
 
     var recoveryWords: List<String>? = null
@@ -120,10 +121,54 @@ class FakeWordsRecovery : WordsRecovery {
         steps += "hold"
     }
 
-    override suspend fun askInMeeting() {
+    override suspend fun askInMeeting(): Boolean {
         maybeFail()
         steps += "ask"
+        return true
     }
+
+    /** Set by a test: a recovery saved before the app was closed. */
+    var savedRecovery = false
+
+    /** Set by a test: the 48 hours on the new phone. */
+    var waitNow: Long? = null
+
+    /** Who this phone's person is helping, while the help screen is open. */
+    var helping: String? = null
+
+    /** Set by a test: this phone can't keep the owner's own key. */
+    var ownerTooOld = false
+
+    override suspend fun resumeRecovery(): Boolean {
+        maybeFail()
+        if (savedRecovery) recoveryMode = true
+        return savedRecovery
+    }
+
+    override suspend fun finishRecovery() {
+        maybeFail()
+        waitNow = 1_766_572_800L
+    }
+
+    override fun cancelRecovery() {
+        recoveryMode = false
+        recoveryWords = null
+        savedRecovery = false
+        meetingsNow = RecoveryMeetings(friendsNeeded = 0, metOn = emptyList())
+    }
+
+    override fun waitEndsAt(): Long? = waitNow
+
+    override fun openHelpFor(ownerId: String) {
+        maybeFail()
+        helping = ownerId
+    }
+
+    override fun closeHelp() {
+        helping = null
+    }
+
+    override fun ownerPhoneFits(): Boolean = !ownerTooOld
 
     override suspend fun meetFriend() {
         maybeFail()

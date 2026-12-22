@@ -6,7 +6,9 @@
 mod common;
 
 use common::{connect, meet, open, pump, SoftKey};
-use firl_ffi::{FirlError, FriendKey, RecoveryAnswer, WordsRecoveryState, WordsShape, WordsState};
+use firl_ffi::{
+    FirlError, FirlNode, FriendKey, RecoveryAnswer, WordsRecoveryState, WordsShape, WordsState,
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -106,6 +108,150 @@ async fn a_new_phone_recovers_with_three_of_five_friends() {
     let ends = waiting.wait_ends_at.expect("the wait has an end");
     let now = (firl_node::driver::system_clock())();
     assert!(ends >= now + 47 * 3600 && ends <= now + 48 * 3600 + 60);
+}
+
+/// A phone whose app can be closed and opened again on the same folder.
+async fn open_app(dir: &tempfile::TempDir) -> (Arc<FirlNode>, tokio::task::JoinHandle<()>) {
+    let folder = dir.path().to_str().unwrap().to_string();
+    let node = FirlNode::open_dev(folder, None, false).await.unwrap();
+    let key = attach(&node);
+    node.start(Arc::new(common::Log::default()));
+    let app = tokio::spawn(pump(node.clone(), key));
+    (node, app)
+}
+
+/// What the app does in one friend's meeting: hold, ask until the friend has
+/// unlocked, then end the meeting.
+async fn friend_helps(newphone: &FirlNode, friend: &FirlNode, owner_id: &str) {
+    friend.open_help_for(owner_id.to_string()).unwrap();
+    touch_meet(newphone, friend).await;
+    newphone.recovery_hold_in_meeting().await.unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    while newphone.recovery_ask_in_meeting().await.unwrap() == RecoveryAnswer::Waiting {
+        assert!(Instant::now() < end, "the friend didn't answer");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    newphone.words_meeting_end();
+    assert!(
+        newphone.recovery_ask_in_meeting().await.is_err(),
+        "nothing more is asked once the meeting is over"
+    );
+}
+
+/// The three-phone test (dev builds): one owner, two friends, both needed. The
+/// new phone's app is closed between the friends, and resumes without the words.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_friends_recover_a_phone_that_was_closed_in_between() {
+    let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+    let (owner, _a) = open_app(&dirs[0]).await;
+    let (bo, _b) = open_app(&dirs[1]).await;
+    let (cy, _c) = open_app(&dirs[2]).await;
+    let owner_id = owner.me().id;
+    owner
+        .set_words_shape(WordsShape {
+            friends_chosen: 2,
+            word_count: 6,
+        })
+        .unwrap();
+    let words = owner.begin_words_setup().unwrap();
+    for (i, friend) in [&bo, &cy].into_iter().enumerate() {
+        meet(&owner, friend, i + 1).await;
+        owner
+            .enrol_friend(friend.me().id, words.clone())
+            .await
+            .unwrap();
+    }
+    assert_eq!(owner.words_status().state, WordsState::Ready);
+    // The friends get the owner's recovery cert in the background: without it
+    // they could never follow the move. Then the owner's phone is gone.
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    owner.stop().await;
+
+    let (newphone, app) = open_app(&dirs[3]).await;
+    assert!(
+        newphone.resume_words_recovery().is_err(),
+        "nothing saved yet"
+    );
+    newphone.start_words_recovery(words).unwrap();
+    assert_eq!(
+        newphone.words_recovery_status().state,
+        WordsRecoveryState::Collecting
+    );
+    // 🔒 A friend whose person hasn't picked who they help says nothing.
+    touch_meet(&newphone, &bo).await;
+    assert!(newphone.recovery_hold_in_meeting().await.is_err());
+    friend_helps(&newphone, &bo, &owner_id).await;
+    let status = newphone.words_recovery_status();
+    assert_eq!((status.found, status.needed), (1, 2));
+
+    // Saved, closed, opened again.
+    newphone.save_words_recovery().unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    app.abort();
+    let _ = app.await;
+    newphone.stop().await;
+    drop(newphone);
+    let (newphone, _d) = open_app(&dirs[3]).await;
+    assert_eq!(
+        newphone.words_recovery_status().state,
+        WordsRecoveryState::NotStarted
+    );
+    newphone.resume_words_recovery().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while newphone.words_recovery_status().state == WordsRecoveryState::NotStarted {
+        assert!(Instant::now() < end, "not resumed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(newphone.words_recovery_status().found, 1);
+    // It listens on a new address; with no relay here, tell the first friend.
+    connect(&newphone, &bo);
+
+    friend_helps(&newphone, &cy, &owner_id).await;
+    assert_eq!(
+        newphone.words_recovery_status().state,
+        WordsRecoveryState::Ready
+    );
+    newphone.finish_words_recovery().await.unwrap();
+    assert_eq!(
+        newphone.words_recovery_status().state,
+        WordsRecoveryState::Finished
+    );
+
+    // The friends find the move in the directory (a local one here), and their
+    // 48 hours start when they first see it. The dev clock moves a day at a
+    // time, as a tester does; the rule itself is never shortened.
+    let dht = mainline::Testnet::builder(10)
+        .bind_address(std::net::Ipv4Addr::LOCALHOST)
+        .build()
+        .unwrap();
+    for phone in [&newphone, &bo, &cy] {
+        phone.use_directory(dht.bootstrap.clone());
+    }
+    let new_id = newphone.me().id;
+    let started = Instant::now();
+    let follows = |p: &FirlNode| {
+        let c = p.contacts();
+        c.iter().any(|x| x.id == new_id) && c.iter().all(|x| x.id != owner_id)
+    };
+    let mut days = 0;
+    while !(follows(&bo) && follows(&cy)) {
+        assert!(
+            started.elapsed() < Duration::from_secs(400),
+            "after {days} days: bo {}, cy {}",
+            follows(&bo),
+            follows(&cy)
+        );
+        // One clock for every phone in this process. Contacts look for someone
+        // silent for three days, about once a minute; 48 hours after they first
+        // see the move, they follow it.
+        newphone.move_clock_on(96);
+        days += 4;
+        let look = Instant::now();
+        while look.elapsed() < Duration::from_secs(70) && !(follows(&bo) && follows(&cy)) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+    assert!(days >= 8, "nobody follows before their 48 hours");
 }
 
 /// The entry screens check each typed word against the 2,048 words: a word

@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 data class NewPhoneState(
     /** Recovery mode is on: the first screen was answered "Recover my account". */
     val inRecovery: Boolean = false,
+    /** "Recover my account" was tapped here: the words come next, unless a saved recovery went on. */
+    val started: Boolean = false,
     /** The six words, as typed. */
     val typed: List<String> = List(WORD_COUNT) { "" },
     /** The words are entered and kept on this phone for the friends' meetings. */
@@ -28,6 +30,8 @@ data class NewPhoneState(
     val meetings: RecoveryMeetings = RecoveryMeetings(friendsNeeded = 3, metOn = listOf(null, null, null)),
     /** The 48-hour move, once three friends have met. */
     val move: PendingMove? = null,
+    /** This new phone's own 48 hours: Unix seconds when they end, or null. */
+    val waitEndsAt: Long? = null,
     /** The old phone cancelled the move: recovery stopped. */
     val cancelled: Boolean = false,
     val problem: RecoveryProblem? = null,
@@ -45,6 +49,12 @@ data class NewPhoneState(
     override fun toString() =
         "NewPhoneState(inRecovery=$inRecovery, wordsEntered=$wordsEntered, met=${meetings.friendsMet}, " +
             "move=${move != null}, problem=$problem, busy=$busy)"
+
+    /** What is left of this phone's wait, in hours; null when no wait is running. */
+    fun waitLeft(now: Long): String? = waitEndsAt?.let {
+        val hours = (it - now + 3599) / 3600
+        if (hours > 1) "$hours hours" else "less than an hour"
+    }
 
     companion object {
         /** The words used in this version of the design (six). */
@@ -74,23 +84,50 @@ class NewPhoneViewModel(
     fun refresh() {
         viewModelScope.launch {
             val snapshot = withContext(io) {
-                Refreshed(recovery.inRecoveryMode(), recovery.meetings(), recovery.pendingMove(), recovery.moveCancelled())
+                read()
             }
             state.update {
-                it.copy(
-                    inRecovery = snapshot.inRecovery,
-                    meetings = snapshot.meetings,
-                    move = snapshot.move,
-                    cancelled = snapshot.cancelled,
-                )
+                it.with(snapshot)
             }
         }
     }
 
-    /** "Recover my account" on the first screen. */
+    private fun read() = Refreshed(
+        recovery.inRecoveryMode(),
+        recovery.meetings(),
+        recovery.pendingMove(),
+        recovery.waitEndsAt(),
+        recovery.moveCancelled(),
+    )
+
+    private fun NewPhoneState.with(r: Refreshed) = copy(
+        inRecovery = r.inRecovery,
+        meetings = r.meetings,
+        move = r.move,
+        waitEndsAt = r.waitEndsAt,
+        cancelled = r.cancelled,
+    )
+
+    /**
+     * "Recover my account" on the first screen: goes on with a recovery saved on this phone (the
+     * person unlocks), or else asks for the words.
+     */
     fun startRecovery() = command {
-        recovery.startRecoveryMode()
+        if (!recovery.resumeRecovery()) recovery.startRecoveryMode()
+        state.update { it.copy(started = true) }
     }
+
+    /** Every friend has answered but the 48 hours haven't started (it failed before): starts them. */
+    fun finish() = command { recovery.finishRecovery() }
+
+    /** Erases the words and the answers on this phone, to type the words again. */
+    fun startOver() = command {
+        recovery.cancelRecovery()
+        state.update { it.copy(wordsEntered = false) }
+    }
+
+    /** Drops the typed words, when the app goes to the background. */
+    fun clearTyped() = state.update { it.copy(typed = List(NewPhoneState.WORD_COUNT) { "" }) }
 
     fun typeWord(index: Int, value: String) = state.update { s ->
         s.copy(typed = s.typed.mapIndexed { i, w -> if (i == index) value.trim().lowercase() else w })
@@ -127,12 +164,8 @@ class NewPhoneViewModel(
             } catch (e: Exception) {
                 state.update { it.copy(note = e.forPeople()) }
             } finally {
-                val snapshot = withContext(io) {
-                    Triple(recovery.inRecoveryMode(), recovery.meetings(), recovery.pendingMove())
-                }
-                state.update {
-                    it.copy(busy = false, inRecovery = snapshot.first, meetings = snapshot.second, move = snapshot.third)
-                }
+                val snapshot = withContext(io) { read() }
+                state.update { it.with(snapshot).copy(busy = false) }
             }
         }
     }
@@ -143,5 +176,6 @@ private data class Refreshed(
     val inRecovery: Boolean,
     val meetings: RecoveryMeetings,
     val move: PendingMove?,
+    val waitEndsAt: Long?,
     val cancelled: Boolean,
 )

@@ -6,7 +6,8 @@
 #    no test relay address, no software signer; but the hardware-key
 #    constructor (`open`, ADR 0060), its only way to open a phone;
 #  - its code (classes*.dex): not the dev opener, not the dev bindings, not the
-#    test relay, not the screen for meeting by code, not NFC; but the release opener;
+#    test relay, not the screen for meeting by code, not NFC, not the recovery
+#    test with two friends (ADR 0069); but the release opener;
 #  - its merged manifest: backups off, data-extraction rules set, not debuggable,
 #    no camera and no NFC (QR scanning and NFC are dev only, ADR 0068 points 12, 13).
 # Each dev marker must be found in the dev APK, so the check can't go blind
@@ -49,6 +50,7 @@ dex_dev=(
   'uniffi_firl_ffi_fn_func_public_test_relay'
   'paste their code'
   'Copy my code'
+  'Test with 2 friends'
   'com/journeyapps/barcodescanner'
   'dev/firl/platform/android/TouchCardService'
 )

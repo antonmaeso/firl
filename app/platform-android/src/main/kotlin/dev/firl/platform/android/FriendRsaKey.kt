@@ -51,7 +51,9 @@ object FriendRsaKey {
     private const val PREFIX = "firl.friend.rsa."
     private const val OWNER_HMAC_ALIAS = "firl.owner.hmac"
 
-    /** Said before a meeting, and when an operation is refused for this reason. */
+    /** Made and deleted by [perUseKeyWorks]. */
+    private const val PROBE_ALIAS = "firl.probe.peruse"
+
     /** An owner on Android 9 or 10 can set up their own recovery with a strong fingerprint. */
     const val TOO_OLD = "This phone is too old to set up recovery: it needs Android 11, or a strong fingerprint on Android 9 or 10."
 
@@ -201,6 +203,29 @@ object FriendRsaKey {
         }
     }
 
+    /**
+     * Android 9 and 10: whether the keystore makes a key that needs a fingerprint for each use. It
+     * refuses when no fingerprint is enrolled. A sensor the secure chip doesn't trust still passes
+     * here and fails at the first unlock, which no call on these versions can tell beforehand.
+     */
+    fun perUseKeyWorks(): Boolean = try {
+        val spec = KeyGenParameterSpec.Builder(PROBE_ALIAS, KeyProperties.PURPOSE_SIGN)
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(true)
+            .build()
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore").apply {
+            init(spec)
+            generateKey()
+        }
+        val key = keyStore().getKey(PROBE_ALIAS, null) as SecretKey
+        Mac.getInstance("HmacSHA256").init(key)
+        true
+    } catch (e: Exception) {
+        false
+    } finally {
+        runCatching { keyStore().deleteEntry(PROBE_ALIAS) }
+    }
+
     /** Deletes the key for [keyId] (the core's DeleteRsa, when a setup is erased). */
     fun delete(keyId: String) {
         keyStore().deleteEntry(alias(keyId))
@@ -214,6 +239,9 @@ object FriendRsaKey {
 
     /** The owner's own recovery key: Android 9 and 10 need a strong fingerprint for one unlock per use. */
     fun ownerTooOld(strongBiometric: Boolean): Boolean = Build.VERSION.SDK_INT < 30 && !strongBiometric
+
+    /** [ownerTooOld] for the phone as it is now. */
+    fun ownerTooOld(): Boolean = Build.VERSION.SDK_INT < 30 && !perUseKeyWorks()
 
     private fun rsaCipher(keyId: String): Cipher {
         val key = keyStore().getKey(alias(keyId), null) as? PrivateKey

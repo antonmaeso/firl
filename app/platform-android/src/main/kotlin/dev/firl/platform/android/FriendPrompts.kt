@@ -82,9 +82,12 @@ object FriendPrompts {
         return true
     }
 
-    /** Whether the phone can use a strong biometric now (Android 11 and up). */
+    /**
+     * Whether the phone can use a strong biometric now. Android 9 and 10 can't be asked for the
+     * strength, so there the keystore decides: see [FriendRsaKey.perUseKeyWorks].
+     */
     fun hasStrongBiometric(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 30) return false
+        if (Build.VERSION.SDK_INT < 30) return FriendRsaKey.perUseKeyWorks()
         val manager = context.getSystemService(BiometricManager::class.java)
         return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS

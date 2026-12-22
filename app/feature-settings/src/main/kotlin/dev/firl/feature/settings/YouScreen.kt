@@ -146,7 +146,7 @@ fun YouScreen(
                         Entry("Recovery screens (demo)", "A fake phone to click through. Nothing is recovered", demo)
                     }
                     onRecoveryReal?.let { real ->
-                        Entry("Recovery (real core, dev)", "Setup and recovery with friends on the real core", real)
+                        Entry("Recovery with words and friends", "Set it up, recover on a new phone, or help a friend", real)
                     }
                     Entry(
                         "Key check (ADR 0069)",

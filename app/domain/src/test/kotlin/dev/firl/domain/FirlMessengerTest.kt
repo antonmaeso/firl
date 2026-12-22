@@ -47,7 +47,7 @@ private class FakeCodes : DevCodeCalls {
 }
 
 /** A core that answers from fixed data and records what it was asked. */
-private class FakeNode : FirlNodeInterface {
+internal open class FakeNode : FirlNodeInterface {
     var listener: EventListener? = null
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
@@ -78,6 +78,7 @@ private class FakeNode : FirlNodeInterface {
     override suspend fun recoveryHoldInMeeting() = Unit
     override suspend fun recoveryAskInMeeting() = uniffi.firl_ffi.RecoveryAnswer.Waiting
     override fun openHelpFor(ownerId: String) = Unit
+    override fun wordsMeetingEnd() = Unit
     override fun closeHelp() = Unit
     override fun saveWordsRecovery() = Unit
     override fun resumeWordsRecovery() = Unit

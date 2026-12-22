@@ -391,20 +391,11 @@ impl FirlNode {
     /// the shape it began with. Local command.
     ///
     /// Errors: `NotAllowed` (outside the range for this build: friends 3 to
-    /// 5 and words 3 to 10 in release; dev builds also 1 and 2 friends),
+    /// 5 and words 3 to 10 in release; dev builds also 2 friends, both needed),
     /// `Failed` (a setup is in progress).
     ///
     pub fn set_words_shape(&self, shape: WordsShape) -> Result<(), FirlError> {
-        if !(3..=5).contains(&shape.friends_chosen) {
-            return Err(FirlError::NotAllowed {
-                reason: "friends must be 3 to 5".into(),
-            });
-        }
-        if !(3..=10).contains(&shape.word_count) {
-            return Err(FirlError::NotAllowed {
-                reason: "words must be 3 to 10".into(),
-            });
-        }
+        shape_allowed(shape)?;
         if self
             .phone
             .node()
@@ -710,6 +701,13 @@ impl FirlNode {
         .await
     }
 
+    /// Recovery: this friend has answered, so the meeting's words step is over
+    /// and its keys are dropped (ADR 0069). They are dropped by themselves five
+    /// minutes after both confirmed. Local command; harmless with no meeting.
+    pub fn words_meeting_end(&self) {
+        self.phone.node().words_meeting_end();
+    }
+
     /// Asks one friend (met in person) for its copy and its share, after its
     /// person unlocks. Returns `Waiting` while the friend hasn't answered, and
     /// `Found` once its answer is saved. The saved answer is kept sealed until
@@ -809,6 +807,47 @@ impl FirlNode {
             key.start_op(id, KeyOp::Hmac { input });
         }
         Ok(())
+    }
+}
+
+/// The fewest friends a setup may choose: 3, and 2 in dev builds only, so a
+/// recovery can be tried with three phones (ADR 0069).
+const FEWEST_FRIENDS: u32 = if cfg!(feature = "dev") { 2 } else { 3 };
+
+/// Whether this build lets the person choose `shape`.
+fn shape_allowed(shape: WordsShape) -> Result<(), FirlError> {
+    if !(FEWEST_FRIENDS..=5).contains(&shape.friends_chosen) {
+        return Err(FirlError::NotAllowed {
+            reason: format!("friends must be {FEWEST_FRIENDS} to 5"),
+        });
+    }
+    if !(3..=10).contains(&shape.word_count) {
+        return Err(FirlError::NotAllowed {
+            reason: "words must be 3 to 10".into(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::{shape_allowed, WordsShape};
+
+    /// 🔒 Two friends is a dev-build choice: a release build refuses it, even
+    /// if an app asked for it.
+    #[test]
+    fn two_friends_are_refused_in_a_release_build() {
+        let shape = |friends_chosen| WordsShape {
+            friends_chosen,
+            word_count: 6,
+        };
+        assert_eq!(shape_allowed(shape(2)).is_ok(), cfg!(feature = "dev"));
+        for n in [0, 1, 6] {
+            assert!(shape_allowed(shape(n)).is_err());
+        }
+        for n in 3..=5 {
+            assert!(shape_allowed(shape(n)).is_ok());
+        }
     }
 }
 

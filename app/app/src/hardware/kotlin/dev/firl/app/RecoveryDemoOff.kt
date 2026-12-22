@@ -12,7 +12,8 @@ import dev.firl.designsystem.WideOutlinedButton
 
 /** Release builds have no real recovery route either (dev only, ADR 0069). */
 @Composable
-fun RealRecovery(port: dev.firl.domain.WordsRecovery?, onBack: () -> Unit) {
+@Suppress("UNUSED_PARAMETER")
+fun RealRecovery(port: dev.firl.domain.WordsRecovery?, onBack: () -> Unit, onMeet: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         FirlTopBar("Recovery", onBack = onBack)
         Column(Modifier.padding(24.dp)) {

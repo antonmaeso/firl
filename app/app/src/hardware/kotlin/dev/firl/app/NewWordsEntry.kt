@@ -13,4 +13,4 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
 
 /** Release has no new recovery screen yet: the old one stays. */
 @Composable
-fun NewRecover(recovery: dev.firl.domain.WordsRecovery?, onBack: () -> Unit, onMeet: () -> Unit) = Unit
+fun NewRecover(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Unit) = Unit

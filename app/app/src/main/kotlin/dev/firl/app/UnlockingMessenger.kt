@@ -1,6 +1,7 @@
 package dev.firl.app
 
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.Meeting
 import dev.firl.domain.Messenger
 import dev.firl.domain.Person
 import dev.firl.platform.android.UnlockState
@@ -22,6 +23,9 @@ internal class UnlockingMessenger(
     private val unlock: UnlockState,
     private val waitMillis: Long = 120_000,
 ) : Messenger by inner {
+    /** On the phone that confirmed first, the finished meeting shows up here (see [MeetingHandoff]). */
+    override fun meeting(): Meeting? = inner.meeting().also(MeetingHandoff::seen)
+
     override suspend fun confirmMeeting(): Person? = withUnlock(
         unlock,
         attempts = 2,

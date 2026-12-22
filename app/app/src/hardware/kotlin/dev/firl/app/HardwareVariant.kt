@@ -46,7 +46,7 @@ class HardwarePhoneOpener(
     override suspend fun open(relayUrl: String?): Messenger {
         val node = cannotStart { openPhone(folder.path(), KeyPolicy.RELEASE, relayUrl) }
         // The old phone's warning and a friend's request run over this port in every build (ADR 0069).
-        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() })
+        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() }, ownerFits = { !FriendRsaKey.ownerTooOld() })
         return FirlMessenger(node)
     }
 }

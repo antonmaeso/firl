@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,9 +35,6 @@ import dev.firl.domain.RecoveryMeetings
 import dev.firl.domain.RecoveryProblem
 import dev.firl.domain.WordsProgress
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 
@@ -186,7 +182,8 @@ fun FriendsEnrolmentScreen(
 /**
  * Before a friend comes: the owner types the words. They stay on this phone, in memory, until
  * this friend is added or the screen closes. Nothing is sent unless every word is in the list
- * and the words are the ones of this setup.
+ * and the words are the ones of this setup. The caller drops the words when the app goes to the
+ * background; opening the meeting's screen must keep them, as the friend is added after it.
  */
 @Composable
 fun WordsEntryScreen(
@@ -200,15 +197,6 @@ fun WordsEntryScreen(
     onBack: () -> Unit,
 ) {
     val words = List(wordCount) { typed.getOrElse(it) { "" } }
-    // Leaving the app clears the words. The unlock prompt only pauses the activity, so it does not stop it.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) onChange(emptyList())
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -250,25 +238,39 @@ fun FriendRequestScreen(
     onNotNow: () -> Unit,
     /** This phone is too old to keep a piece: approval is replaced by the reason (ADR 0069). */
     tooOld: Boolean = false,
+    /** The asker is choosing this phone as a recovery friend, not recovering. */
+    enrolling: Boolean = false,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Heading("FRIEND’S PHONE · REQUEST", "Help $askerName recover?")
-        Body("$askerName is recovering an account on a new phone. Only say yes if you are with $askerName in person and you know it’s really $askerName.")
-        Panel {
-            Body("Your phone holds a recovery piece for this account. It answers this one request with your fingerprint, and it never learns the words.", RecoveryPalette.Muted)
+        if (enrolling) {
+            Heading("FRIEND’S PHONE · REQUEST", "Be a recovery friend for $askerName?")
+            Body("$askerName is choosing you to help if they lose their phone. Only say yes if you are with $askerName in person.")
+            Panel {
+                Body("Your phone will keep a recovery piece for $askerName. It can’t open their account, and it never learns the words.", RecoveryPalette.Muted)
+            }
+        } else {
+            Heading("FRIEND’S PHONE · REQUEST", "Help $askerName recover?")
+            Body("$askerName is recovering an account on a new phone. Only say yes if you are with $askerName in person and you know it’s really $askerName.")
+            Panel {
+                Body("Your phone holds a recovery piece for this account. It answers this one request with your fingerprint or PIN, and it never learns the words.", RecoveryPalette.Muted)
+            }
         }
         Spacer(Modifier.weight(1f))
         when {
             outcome != null -> Body(outcome)
-            waiting -> Body("Waiting for your unlock…", RecoveryPalette.Muted)
+            waiting -> {
+                Body("Waiting for your unlock…", RecoveryPalette.Muted)
+                // A dismissed prompt gives no answer: the person can bring it back.
+                WideOutlinedButton("Ask for my unlock again", onClick = onApprove, modifier = Modifier.fillMaxWidth())
+            }
             else -> {
                 if (tooOld) {
                     Panel { Body(TOO_OLD_FOR_FRIEND) }
                 } else {
-                    WideButton("Approve with fingerprint", onClick = onApprove, modifier = Modifier.fillMaxWidth())
+                    WideButton("Approve", onClick = onApprove, modifier = Modifier.fillMaxWidth())
                 }
                 WideOutlinedButton("Not now", onClick = onNotNow, modifier = Modifier.fillMaxWidth())
             }
@@ -350,12 +352,15 @@ fun RecoveryMeetingsScreen(meetings: RecoveryMeetings, resumed: Boolean, busy: B
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Heading("STEP 2 OF 3 · YOUR FRIENDS", if (resumed) "Welcome back. $left friend${if (left == 1) "" else "s"} to go" else "${meetings.friendsMet} of ${meetings.friendsNeeded} friends met")
+        // How many are needed comes from the first friend's phone.
+        val known = meetings.friendsNeeded > 0
+        Heading("STEP 2 OF 3 · YOUR FRIENDS", if (!known) "Meet your first friend" else if (resumed) "Welcome back. $left friend${if (left == 1) "" else "s"} to go" else "${meetings.friendsMet} of ${meetings.friendsNeeded} friends met")
         Body(
             if (resumed) "Your progress is saved on this phone. firl opens here until recovery is finished."
             else "Meet your friends one at a time, on any day and in any place. They don’t need to know each other.",
         )
-        Segments(met = meetings.friendsMet, of = meetings.friendsNeeded)
+        Body("First, your friend opens “Help a friend recover” on their phone and picks your old name.")
+        if (known) Segments(met = meetings.friendsMet, of = meetings.friendsNeeded)
         meetings.metOn.forEachIndexed { i, on ->
             Panel {
                 Text(
@@ -368,7 +373,7 @@ fun RecoveryMeetingsScreen(meetings: RecoveryMeetings, resumed: Boolean, busy: B
             }
         }
         Spacer(Modifier.weight(1f))
-        WideButton(if (busy) "Waiting for your friend…" else "Meet a friend", onClick = onMeet, modifier = Modifier.fillMaxWidth())
+        WideButton(if (busy) "Waiting for your friend…" else "Meet a friend", onClick = { if (!busy) onMeet() }, modifier = Modifier.fillMaxWidth())
         Text(
             "Not sure who your friends are? Check the names you wrote down at setup.",
             color = RecoveryPalette.Muted,
@@ -386,7 +391,7 @@ fun RecoveryWaitScreen(move: PendingMove, timeLeft: String?, onBack: () -> Unit)
     ) {
         Heading("STEP 3 OF 3 · WAIT", "Takes effect in 48 hours")
         Body("This phone is asking to take over the account. It takes effect unless the old phone cancels it${timeLeft?.let { " ($it left)" } ?: ""}.")
-        Panel {
+        if (move.newKeyFingerprint.isNotBlank()) Panel {
             Text("New key", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(move.newKeyFingerprint, color = RecoveryPalette.Ink, fontSize = 14.sp)
         }
@@ -486,11 +491,15 @@ fun RecoveryProblemsScreen(problem: RecoveryProblem, onTryAgain: () -> Unit, onS
             }
             RecoveryProblem.FRIEND_CANNOT_HELP -> Panel {
                 Text("A FRIEND CAN’T HELP", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Body("This friend’s phone no longer holds a piece, for example because it was reset. The friends you’ve already met still count. Meet a different friend, any day.")
+                Body("Ask your friend to open “Help a friend recover” and pick your old name, then try again. If they did, their phone no longer holds a piece, for example because it was reset: meet a different friend, any day. The friends you’ve already met still count.")
             }
             RecoveryProblem.FRIEND_TOO_OLD -> Panel {
                 Text("A FRIEND’S PHONE IS TOO OLD", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Body("That friend’s phone is Android 9 or 10, so it can’t keep a recovery piece. Choose another friend. Nothing has changed on your account.")
+            }
+            RecoveryProblem.FRIEND_DID_NOT_ANSWER -> Panel {
+                Text("NO ANSWER YET", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("Your friend didn’t approve on their phone in time. Stay together, ask them to approve, then try again.")
             }
             RecoveryProblem.CANNOT_RECOVER -> Panel {
                 Text("CAN’T RECOVER", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)

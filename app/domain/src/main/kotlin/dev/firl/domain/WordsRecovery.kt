@@ -59,9 +59,41 @@ interface WordsRecovery {
     /**
      * Records one friend's answer, at a meeting, with the words entered once. Throws
      * [WordsRecoveryProblem] when the answer can't be used (see [RecoveryProblem]).
-     * Runs [holdInMeeting] then [askInMeeting].
+     * Runs [holdInMeeting], then [askInMeeting] again and again until the friend has unlocked
+     * their phone, then ends the meeting; with the last friend it goes on to [finishRecovery].
+     * After a failure it can be called again within the meeting's five minutes.
      */
     suspend fun meetFriend()
+
+    /**
+     * Opens a recovery saved on this phone before the app was closed, with the owner's unlock: the
+     * words aren't typed again. False if nothing is saved.
+     */
+    suspend fun resumeRecovery(): Boolean
+
+    /** Enough friends answered: rebuilds the account's key and starts the 48 hours. */
+    suspend fun finishRecovery()
+
+    /** Erases the words and the answers so far on this new phone. */
+    fun cancelRecovery()
+
+    /** On the new phone: Unix seconds when the 48 hours end, or null when no wait is running. */
+    fun waitEndsAt(): Long?
+
+    /**
+     * Friend side: the person picked whose recovery they help with. A new phone gets an answer only
+     * for that contact, and only for ten minutes.
+     */
+    fun openHelpFor(ownerId: String)
+
+    /** Friend side: done helping; nothing more is answered. */
+    fun closeHelp()
+
+    /**
+     * Whether this phone can keep the owner's own recovery key: Android 11, or on Android 9 and 10 a
+     * fingerprint the phone's secure chip accepts for each use (ADR 0069).
+     */
+    fun ownerPhoneFits(): Boolean
 
     /**
      * The hold step of a friend's meeting: runs straight after the meeting is confirmed, while it
@@ -69,8 +101,8 @@ interface WordsRecovery {
      */
     suspend fun holdInMeeting()
 
-    /** The ask step of a friend's meeting: the answer, kept sealed under this phone's chip. */
-    suspend fun askInMeeting()
+    /** The ask step of a friend's meeting. False while the friend hasn't unlocked yet: ask again. */
+    suspend fun askInMeeting(): Boolean
 
     /** The move to this account, waiting out its 48 hours, if one is pending (new phone or old phone). */
     fun pendingMove(): PendingMove?
@@ -178,10 +210,10 @@ enum class ShareKind {
 /** How far the typed words are. */
 data class WordsEntry(val wanted: Int, val unknown: List<Int>, val complete: Boolean)
 
-/** Friends met on this new phone so far. [metOn] has one entry per friend needed: a Unix time, or null if not met yet. */
+/** Friends met on this new phone so far. [friendsNeeded] is 0 until the first friend's phone has said it. [metOn] has one entry per friend needed: a Unix time, or null if not met yet. */
 data class RecoveryMeetings(val friendsNeeded: Int, val metOn: List<Long?>) {
     val friendsMet: Int get() = metOn.count { it != null }
-    val allMet: Boolean get() = friendsMet >= friendsNeeded
+    val allMet: Boolean get() = friendsNeeded > 0 && friendsMet >= friendsNeeded
 }
 
 /** A move of this account to a new phone, waiting out its 48 hours (ADR 0069). */
@@ -211,6 +243,9 @@ enum class RecoveryProblem {
 
     /** A friend's phone no longer holds its piece (reset or changed). The friends already met still count. */
     FRIEND_CANNOT_HELP,
+
+    /** The friend didn't approve in time. Asking again in the same meeting is fine. */
+    FRIEND_DID_NOT_ANSWER,
 
     /** The account can't be recovered: the words are lost, or fewer than three friends were set up. */
     CANNOT_RECOVER,

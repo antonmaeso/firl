@@ -108,6 +108,40 @@ class NewPhoneViewModelTest {
     }
 
     @Test
+    fun aRecoverySavedBeforeTheAppClosedGoesOnWithoutTheWords() {
+        val phone = FakeWordsRecovery().apply { savedRecovery = true }
+        val model = NewPhoneViewModel(phone, main.dispatcher)
+        model.startRecovery()
+        assertTrue(model.ui.value.inRecovery)
+        assertNull(phone.recoveryWords, "the words weren't asked for")
+    }
+
+    @Test
+    fun startingOverErasesTheWordsAndAsksForThemAgain() {
+        val phone = FakeWordsRecovery()
+        val model = NewPhoneViewModel(phone, main.dispatcher)
+        model.startRecovery()
+        typeAll(model)
+        model.enterWords()
+        model.startOver()
+        assertNull(phone.recoveryWords)
+        assertFalse(model.ui.value.inRecovery)
+        assertTrue(model.ui.value.started, "the words come next, not the first screen")
+    }
+
+    @Test
+    fun theNewPhoneShowsItsOwn48Hours() {
+        val phone = FakeWordsRecovery()
+        val model = NewPhoneViewModel(phone, main.dispatcher)
+        assertNull(model.ui.value.waitLeft(0))
+        model.finish()
+        val ends = model.ui.value.waitEndsAt!!
+        assertEquals("48 hours", model.ui.value.waitLeft(ends - 48 * 3600))
+        assertEquals("less than an hour", model.ui.value.waitLeft(ends - 60))
+        assertNull(model.ui.value.move, "the old phone's warning isn't for this phone")
+    }
+
+    @Test
     fun anOldPhoneCancelShowsTheCancelledState() {
         val phone = FakeWordsRecovery()
         val model = NewPhoneViewModel(phone, main.dispatcher)

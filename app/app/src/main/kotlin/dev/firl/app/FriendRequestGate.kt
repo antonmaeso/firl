@@ -4,11 +4,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import dev.firl.domain.ShareKind
 import dev.firl.feature.recovery.FriendApprovalViewModel
 import dev.firl.feature.recovery.FriendRequestScreen
 
@@ -22,7 +22,8 @@ fun FriendRequestGate(holder: WordsRecoveryPort, route: String?) {
     val port = holder.port ?: return
     val vm = remember(port) { FriendApprovalViewModel(port) }
     val ui by vm.ui.collectAsState()
-    LaunchedEffect(route) { vm.refresh() }
+    // Requests come over the network, with no event: look while the app is on screen.
+    WhileShown(port, route) { vm.refresh() }
     val first = ui.requests.firstOrNull() ?: return
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         FriendRequestScreen(
@@ -30,6 +31,7 @@ fun FriendRequestGate(holder: WordsRecoveryPort, route: String?) {
             waiting = first.waiting,
             outcome = first.outcome ?: ui.problem,
             tooOld = ui.tooOld,
+            enrolling = first.request.kind == ShareKind.ENROL,
             onApprove = { vm.help(first.request.id) },
             onNotNow = { vm.decline(first.request.id) },
         )

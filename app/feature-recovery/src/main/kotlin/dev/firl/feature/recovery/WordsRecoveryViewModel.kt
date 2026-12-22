@@ -86,8 +86,9 @@ class WordsRecoveryViewModel(
 
     fun chooseShape(shape: WordsShape) = command { recovery.setShape(shape) }
 
-    /** Makes new words: the screen shows them once, and the person confirms them before any friend. */
-    fun beginSetup() = command {
+    /** Makes new words, for [shape] if given: the screen shows them once, and the person confirms them before any friend. */
+    fun beginSetup(shape: WordsShape? = null) = command {
+        shape?.let { recovery.setShape(it) }
         val words = recovery.beginSetup()
         state.update { it.copy(words = words) }
     }

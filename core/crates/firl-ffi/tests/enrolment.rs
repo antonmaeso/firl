@@ -17,7 +17,7 @@ async fn the_owner_enrols_three_friends_and_finishes() {
     // Shape: friends and words are checked before anything is made.
     assert!(owner
         .set_words_shape(WordsShape {
-            friends_chosen: 2,
+            friends_chosen: 1,
             word_count: 6
         })
         .is_err());
