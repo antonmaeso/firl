@@ -169,8 +169,10 @@ pub(crate) struct FriendOp {
     pub owner: PublicKey,
     /// Setting up or recovering.
     pub purpose: firl_protocol::records::WordsPurpose,
-    /// `r * P`, compressed.
+    /// The blinded point, as asked (`r * P`, or `m` for RSA).
     pub point: Vec<u8>,
+    /// The exchange asked for.
+    pub kind: ExchangeKind,
     /// When the request arrived.
     pub since: u64,
 }
@@ -806,8 +808,17 @@ impl Node {
         point: Vec<u8>,
         now: u64,
     ) -> Result<Packet, NodeError> {
-        // Only the ECDH exchange is answered so far; RSA asks are refused.
-        if kind != ExchangeKind::Ecdh || check_point(&point).is_err() {
+        // A point is checked for its exchange: ECDH a curve point; RSA a
+        // message below this friend's modulus, which the friend holds for
+        // this owner (ADR 0069).
+        let point_ok = match kind {
+            ExchangeKind::Ecdh => check_point(&point).is_ok(),
+            ExchangeKind::Rsa => self.words.friend_keys.get(&owner).is_some_and(|k| {
+                firl_crypto::rsa_exchange::friend_key(&k.n, firl_crypto::rsa_exchange::RSA_E)
+                    .is_ok_and(|key| firl_crypto::rsa_exchange::check_message(&key, &point).is_ok())
+            }),
+        };
+        if !point_ok {
             return Ok(Packet::Refused);
         }
         match purpose {
@@ -849,6 +860,7 @@ impl Node {
                 owner,
                 purpose,
                 point,
+                kind,
                 since: now,
             },
         );
@@ -866,7 +878,46 @@ impl Node {
 
     /// The point to run the ECDH on, for a waiting request.
     pub fn words_agree_point(&self, id: &str) -> Option<Vec<u8>> {
-        self.words_rt.friend_ops.get(id).map(|op| op.point.clone())
+        self.words_rt
+            .friend_ops
+            .get(id)
+            .filter(|op| op.kind == ExchangeKind::Ecdh)
+            .map(|op| op.point.clone())
+    }
+
+    /// For a waiting RSA request: the message `m` and this friend's modulus
+    /// for the owner, which the chip decrypts with.
+    pub fn words_rsa_request(&self, id: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+        let op = self.words_rt.friend_ops.get(id)?;
+        if op.kind != ExchangeKind::Rsa {
+            return None;
+        }
+        let key = self.words.friend_keys.get(&op.owner)?;
+        Some((op.point.clone(), key.n.clone()))
+    }
+
+    /// The RSA chip's answer `y = m^d mod n` for a waiting RSA request. The
+    /// reply is kept for the asker's next ask, as for ECDH.
+    pub fn words_rsa_done(&mut self, id: &str, y: [u8; 256]) -> Result<(), NodeError> {
+        let Some(op) = self.words_rt.friend_ops.remove(id) else {
+            return Err(NodeError::Recovery("no such request"));
+        };
+        if op.kind != ExchangeKind::Rsa {
+            return Err(NodeError::Recovery("the request isn't an RSA one"));
+        }
+        let stored = match op.purpose {
+            WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
+            WordsPurpose::Enrol => None,
+        };
+        self.words_rt.answers.insert(
+            (op.from, op.point),
+            Packet::WordsAnswer {
+                kind: ExchangeKind::Rsa,
+                answer: y.to_vec(),
+                stored,
+            },
+        );
+        Ok(())
     }
 
     /// The chip's answer `x(k * point)` for a request: the reply is kept, so
@@ -875,6 +926,9 @@ impl Node {
         let Some(op) = self.words_rt.friend_ops.remove(id) else {
             return Err(NodeError::Recovery("no such request"));
         };
+        if op.kind != ExchangeKind::Ecdh {
+            return Err(NodeError::Recovery("the request isn't an ECDH one"));
+        }
         let stored = match op.purpose {
             WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
             WordsPurpose::Enrol => None,
@@ -1310,6 +1364,9 @@ impl<T: firl_ports::Transport> Driver<T> {
 /// A friend's chip: the ECDH answer for a point, after the person's unlock.
 pub type FriendChip<'a> = &'a dyn Fn(&[u8]) -> Result<[u8; 32], NodeError>;
 
+/// The friend's RSA chip: `m` and the modulus `n` in, `m^d mod n` out.
+pub type RsaFriendChip<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<[u8; 256], NodeError>;
+
 /// What the owner's driver did in one enrolment step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnrolStep {
@@ -1390,8 +1447,23 @@ impl<T: firl_ports::Transport> Driver<T> {
         }
     }
 
-    /// Friend side: answers every waiting request with the chip's ECDH
-    /// (`chip`, the friend's agreement key, after the person's unlock).
+    /// Friend side: answers every waiting RSA request with the chip's decryption
+    /// `y = m^d mod n` (`chip` gets `m` and the modulus `n`).
+    pub fn words_serve_rsa(&self, chip: RsaFriendChip<'_>) -> Result<usize, NodeError> {
+        let requests = self.node().words_friend_requests();
+        let mut done = 0;
+        for (id, _, _) in requests {
+            let Some((m, n)) = self.node().words_rsa_request(&id) else {
+                continue;
+            };
+            let y = chip(&m, &n)?;
+            self.node().words_rsa_done(&id, y)?;
+            done += 1;
+        }
+        Ok(done)
+    }
+
+    /// Friend side: answers every waiting ECDH request with the chip's agreement.
     pub fn words_serve(&self, chip: FriendChip<'_>) -> Result<usize, NodeError> {
         let requests = self.node().words_friend_requests();
         let mut done = 0;

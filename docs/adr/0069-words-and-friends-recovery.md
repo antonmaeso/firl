@@ -241,3 +241,13 @@ screen is open for a share the phone holds (`handle()` refuses recovery key asks
 outside a meeting). A modulus that isn't a 2048-bit odd number with e = 65537 is
 refused and not stored. Not yet: the chip makes the key and does the RSA
 decryption (FFI), and the owner's side and the attestation check (parts 2b to 3).
+
+## Friend side of the RSA ask (part 2b, 2026-12-22)
+
+A blinded RSA ask (`WordsAsk` with `kind: Rsa`) is accepted when the friend holds
+a key for that owner and `m` is in range (`rsa_exchange::check_message`: 256
+bytes, at least 2, below `n`); otherwise it's refused. The chip's decryption is
+`y = m^d mod n` (`Node::words_rsa_request` gives `m` and `n`, the chip answers,
+`words_rsa_done` keeps the `WordsAnswer`). The software stand-in for the chip
+(`rsa_exchange::software_chip`) exists only behind the `software-chip` feature,
+enabled for tests. The owner's RSA enrolment (2c) is next.

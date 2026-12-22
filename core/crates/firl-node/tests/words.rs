@@ -572,3 +572,76 @@ fn a_friend_refuses_to_store_a_key_that_is_not_a_2048_bit_odd_modulus() {
         .is_err());
     assert!(!sim.d(1).node().words_holds(&owner));
 }
+
+/// The test key's private exponent (the software chip's secret), TEST KEY only.
+const TEST_RSA_D: &str = "b12f633bec2ebc5ce7687433ec8b9ba773ea3cebf948d073a5b1c246937ce9b105b23166c5183dc3d80a2e4648f50df77579aa360851a5b3bbfa9e8f7ce35d5b09e34a82ae9756fd4ab5b14484cbfb825ba4f9e5fd6dea8aa81ca8e3f1a52018cd0fe0004701e57e515d15f1f873054f2eda90f9f3659198154921d6acc7abe36e058638a8af5f70103accb639fd55b7bfbd2b288ad39149feb4404e7c9f28dc757d912740e35c7907bfd3d7dcaa2e19ade9f6cd81487e532d68f5c964a0c7be7c7e82ab3f8ed881be47fd2546a50d610658a2429323dead05796222116b7d25b053708004beaa9de3cd01280c2c76a82813bb639a2cf3e31bb17660cfb174b1";
+
+#[test]
+fn a_friend_answers_an_rsa_ask_with_its_chip_and_the_owner_unblinds_it() {
+    use firl_crypto::rsa_exchange as rsa;
+    use firl_protocol::records::{ExchangeKind, Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let owner = sim.id(0);
+    let n = test_rsa_n();
+    sim.d(1)
+        .node()
+        .words_store_friend_key(owner, n.clone(), vec![5; 40])
+        .unwrap();
+    // The owner's side: blind the point for this friend's key.
+    let key = rsa::friend_key(&n, rsa::RSA_E).unwrap();
+    let r = rsa::blinding(&[3; 64], &key).unwrap();
+    let salt = [7u8; 16];
+    let m = rsa::blind(b"test words", &salt, &key, &r).unwrap();
+    let ask = Packet::WordsAsk {
+        purpose: WordsPurpose::Enrol,
+        owner,
+        kind: ExchangeKind::Rsa,
+        point: m.to_vec(),
+    };
+    let (first, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, ask.clone(), now, &mut Vec::new())
+        .unwrap();
+    assert!(matches!(first, Packet::WordsPending));
+    let d = hex_bytes(TEST_RSA_D);
+    let chip = |m: &[u8], n: &[u8]| {
+        let key = rsa::friend_key(n, rsa::RSA_E).map_err(|_| NodeError::Recovery("key"))?;
+        rsa::software_chip(&key, &d, m).map_err(|_| NodeError::Recovery("chip"))
+    };
+    assert_eq!(sim.d(1).words_serve_rsa(&chip).unwrap(), 1);
+    let (answer, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, ask, now, &mut Vec::new())
+        .unwrap();
+    let Packet::WordsAnswer {
+        kind,
+        answer: y,
+        stored: None,
+    } = answer
+    else {
+        panic!("expected the RSA answer");
+    };
+    assert_eq!(kind, ExchangeKind::Rsa);
+    let y: [u8; 256] = y.try_into().unwrap();
+    // The owner checks y^e == m and unblinds: x = h^d, as a direct computation.
+    let x = rsa::unblind(&key, &m, &y, &r).unwrap();
+    let mut direct = [0u8; 256];
+    let h = rsa::point_bytes(b"test words", &salt, &key);
+    direct.copy_from_slice(&rsa::software_chip(&key, &d, &h).unwrap());
+    assert_eq!(x[..], direct[..]);
+}
+
+fn hex_bytes(s: &str) -> Vec<u8> {
+    let s = s.trim();
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
