@@ -82,6 +82,11 @@ pub(crate) struct Amigos {
     pub heard: BTreeMap<PublicKey, u64>,
     /// When each contact's vouched slots were last looked up.
     pub looked: BTreeMap<PublicKey, u64>,
+    /// When a words move (old key, new key) was first seen here (ADR 0069).
+    /// Its 48-hour wait counts from the later of this and the move's own
+    /// date, so a backdated move can't skip the wait.
+    #[serde(default)]
+    pub words_seen: BTreeMap<(PublicKey, PublicKey), u64>,
 }
 
 /// A new phone's recovery under way.
@@ -525,7 +530,7 @@ impl Node {
             && b.created_at >= contact.cert.body.met_at
             && b.created_at <= now.saturating_add(FUTURE_SLACK_SECS)
             && b.created_at.saturating_add(MOVED_CARD_SECS) >= now
-            && now >= rotation.effective_at();
+            && now >= self.words_effective_at(rotation);
         if !common {
             return false;
         }
@@ -539,6 +544,57 @@ impl Node {
             // contact's cert names (ADR 0069).
             Authority::Words(r) => cert.body.recovery == Some(*r),
             _ => false,
+        }
+    }
+
+    /// Records when each verified words move in `found` was first seen
+    /// (ADR 0069). Only moves that open and verify are recorded.
+    pub(crate) fn note_words_seen(
+        &mut self,
+        k: PublicKey,
+        words: Option<PublicKey>,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) {
+        let Some(r) = words else { return };
+        let mut changed = false;
+        for (slot, values) in found {
+            for m in directory::open_words_moves(&k, &r, slot, values) {
+                let key = (m.body.old, m.body.new);
+                if let std::collections::btree_map::Entry::Vacant(e) =
+                    self.amigos.words_seen.entry(key)
+                {
+                    e.insert(now);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = self.commit(Changes {
+                amigos: true,
+                ..Changes::default()
+            });
+        }
+    }
+
+    /// When a rotation takes effect here. A words move's wait counts from
+    /// the later of its own date and when this phone first saw it; an
+    /// unseen words move never counts yet (ADR 0069).
+    pub(crate) fn words_effective_at(&self, rotation: &KeyRotation) -> u64 {
+        let b = &rotation.body;
+        match b.authority {
+            Authority::Words(_) => {
+                let seen = self
+                    .amigos
+                    .words_seen
+                    .get(&(b.old, b.new))
+                    .copied()
+                    .unwrap_or(u64::MAX);
+                b.created_at
+                    .max(seen)
+                    .saturating_add(b.authority.delay_secs())
+            }
+            _ => rotation.effective_at(),
         }
     }
 
@@ -559,6 +615,7 @@ impl Node {
         let words = self
             .contact_recovery_at(k, now)
             .and_then(|c| c.body.recovery);
+        self.note_words_seen(k, words, found, now);
         let best = found
             .iter()
             .flat_map(|(slot, values)| {

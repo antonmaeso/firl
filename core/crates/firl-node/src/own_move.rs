@@ -74,6 +74,7 @@ impl Node {
         let friends = cert.body.friends.clone();
         let needed = recovery_friends_needed(friends.len());
         let words = cert.body.recovery;
+        self.note_words_seen(me, words, found, now);
         let best = found
             .iter()
             .flat_map(|(slot, values)| {
@@ -115,7 +116,7 @@ impl Node {
             && b.old == self.id()
             && b.new != self.id()
             && b.created_at <= now.saturating_add(FUTURE_SLACK_SECS)
-            && now < rotation.effective_at();
+            && now < self.words_effective_at(rotation);
         common
             && match &b.authority {
                 Authority::Friends(ks) => {
