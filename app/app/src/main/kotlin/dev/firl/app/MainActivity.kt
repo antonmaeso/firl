@@ -57,7 +57,7 @@ import dev.firl.platform.PhoneTouch
 import dev.firl.platform.PhotoPicker
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
-import dev.firl.platform.android.FriendRsaKey
+import dev.firl.platform.android.FriendPrompts
 import dev.firl.platform.android.KeyCheck
 import dev.firl.platform.android.UnlockPrompt
 import dev.firl.platform.android.UnlockState
@@ -71,7 +71,7 @@ import org.koin.core.parameter.parametersOf
 class MainActivity : ComponentActivity() {
     /** The friend key's window unlock (Android 9 and 10) answers here (ADR 0069). */
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!FriendRsaKey.onActivityResult(requestCode, resultCode)) super.onActivityResult(requestCode, resultCode, data)
+        if (!FriendPrompts.onActivityResult(requestCode, resultCode)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     private val session: PhoneSession by inject()
@@ -97,6 +97,9 @@ class MainActivity : ComponentActivity() {
             val unlock = koinInject<UnlockState>()
             val needsUnlock by unlock.needed.collectAsStateWithLifecycle()
             LaunchedEffect(needsUnlock) { if (needsUnlock) UnlockPrompt.show(this@MainActivity, unlock) }
+            // The friend key's prompts (ADR 0069): shown again after a rotation, from the queue.
+            val friendPrompt by FriendPrompts.requests.collectAsStateWithLifecycle()
+            LaunchedEffect(friendPrompt) { friendPrompt?.let { FriendPrompts.show(this@MainActivity, it) } }
             // Once unlocked, what waited for the key (a message written meanwhile) goes at once (K134).
             val session = koinInject<PhoneSession>()
             var unlocksSeen by remember { mutableIntStateOf(unlock.unlocks) }

@@ -1,8 +1,10 @@
 package dev.firl.app
 
-import android.app.Activity
+import android.content.Context
 import dev.firl.platform.android.FriendAnswer
+import dev.firl.platform.android.FriendPrompts
 import dev.firl.platform.android.FriendRsaKey
+import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.interfaces.RSAPublicKey
@@ -13,26 +15,23 @@ import uniffi.firl_ffi.KeyOp
 import uniffi.firl_ffi.KeyOpResult
 
 /**
- * The phone's friend key over the core's [FriendKey] port (ADR 0069): RSA keys
- * named by the core's key ids. Each operation returns at once; the answer
- * goes to [finish] (the node's `finishKeyOp`).
+ * The phone's key port for the core (ADR 0069): RSA keys named by the core's key
+ * ids, and the owner's HMAC key. Each operation returns at once; the answer goes
+ * to [finish] (the node's `finishKeyOp`). Unlock prompts are queued on
+ * [FriendPrompts], so the app can answer from the background.
  *
- * Built: making a friend's RSA key (with the core's challenge), decrypting one
- * request under an unlock, deleting a key, and the owner's HMAC key with its
- * operation. Android uses RSA only, so ECDH and [publicKey] answer Unavailable.
- *
- * [activity] gives the activity the unlock prompt shows on (null when none is
- * open, which answers Unavailable).
+ * Built: the friend's RSA key (made with the core's challenge, decrypt under an
+ * unlock or the 5-second window), key deletion, and the owner's HMAC key.
+ * Android uses RSA only, so ECDH and [publicKey] answer Unavailable.
  */
 class AndroidFriendKey(
-    private val activity: () -> Activity?,
+    private val context: Context,
     private val finish: (KeyOpResult) -> Unit,
 ) : FriendKey {
     /** Makes the owner's HMAC key on this phone (ADR 0069), if it isn't there. */
     override fun createKeys() {
-        val act = activity() ?: throw KeyException.Unavailable()
         try {
-            FriendRsaKey.createOwnerHmac(FriendRsaKey.hasStrongBiometric(act))
+            FriendRsaKey.createOwnerHmac(FriendPrompts.hasStrongBiometric(context))
         } catch (e: Exception) {
             throw KeyException.Unavailable()
         }
@@ -51,50 +50,39 @@ class AndroidFriendKey(
                 FriendRsaKey.delete(hex(op.keyId))
                 finish(KeyOpResult(requestId = requestId, output = ByteArray(0), error = null))
             }.start()
-            is KeyOp.RsaDecrypt -> {
-                val act = activity()
-                if (act == null) {
-                    finishError(requestId, KeyException.Unavailable())
-                    return
-                }
-                FriendRsaKey.decrypt(
-                    act,
-                    hex(op.keyId),
-                    op.message,
-                    FriendRsaKey.hasStrongBiometric(act),
-                ) { answer -> finishAnswer(requestId, answer) }
-            }
-            is KeyOp.Hmac -> {
-                val act = activity()
-                if (act == null) {
-                    finishError(requestId, KeyException.Unavailable())
-                    return
-                }
-                FriendRsaKey.hmac(act, op.input, FriendRsaKey.hasStrongBiometric(act)) { answer ->
-                    finishAnswer(requestId, answer)
-                }
-            }
+            is KeyOp.RsaDecrypt -> FriendRsaKey.decrypt(
+                context,
+                hex(op.keyId),
+                op.message,
+                FriendPrompts.hasStrongBiometric(context),
+            ) { answer -> finishAnswer(requestId, answer) }
+            is KeyOp.Hmac -> FriendRsaKey.hmac(
+                context,
+                op.input,
+                FriendPrompts.hasStrongBiometric(context),
+            ) { answer -> finishAnswer(requestId, answer) }
             // ECDH isn't used on Android (RSA only, ADR 0069).
             is KeyOp.Agree -> finishError(requestId, KeyException.Unavailable())
         }
     }
 
     /** The output for the core: the modulus (256 bytes), then the attestation chain (ADR 0069). */
-    private fun makeRsa(requestId: String, keyId: String, challenge: ByteArray): KeyOpResult {
-        val act = activity() ?: return error(requestId, KeyException.Unavailable())
-        return try {
-            val der = FriendRsaKey.create(keyId, challenge, FriendRsaKey.hasStrongBiometric(act))
-            val key = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der)) as RSAPublicKey
-            val modulus = fixed(key.modulus, 256)
-            KeyOpResult(requestId = requestId, output = modulus + attestation(FriendRsaKey.attestationChain(keyId)), error = null)
-        } catch (e: Exception) {
-            error(requestId, KeyException.Unavailable())
-        }
+    private fun makeRsa(requestId: String, keyId: String, challenge: ByteArray): KeyOpResult = try {
+        val der = FriendRsaKey.create(keyId, challenge, FriendPrompts.hasStrongBiometric(context))
+        val key = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der)) as RSAPublicKey
+        val modulus = fixed(key.modulus, 256)
+        KeyOpResult(
+            requestId = requestId,
+            output = modulus + attestation(FriendRsaKey.attestationChain(keyId)),
+            error = null,
+        )
+    } catch (e: Exception) {
+        errorResult(requestId, KeyException.Unavailable())
     }
 
     /** Format 1 (firl-attest): version byte 1, the count, then each certificate with a 2-byte length. */
     private fun attestation(chain: List<ByteArray>): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         out.write(1)
         out.write(chain.size)
         for (cert in chain) {
@@ -113,9 +101,9 @@ class AndroidFriendKey(
         }
     }
 
-    private fun finishError(requestId: String, error: KeyException) = finish(error(requestId, error))
+    private fun finishError(requestId: String, error: KeyException) = finish(errorResult(requestId, error))
 
-    private fun error(requestId: String, error: KeyException) =
+    private fun errorResult(requestId: String, error: KeyException) =
         KeyOpResult(requestId = requestId, output = ByteArray(0), error = error)
 
     private fun fixed(value: BigInteger, size: Int): ByteArray {
