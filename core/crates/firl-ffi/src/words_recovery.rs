@@ -826,3 +826,56 @@ fn lock_key(
     slot.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+/// Whether typed words fit this phone's own setup (ADR 0069, the entry
+/// screens). Nothing is stored or logged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SetupWordsFit {
+    /// They are this setup's words.
+    Fits,
+    /// They aren't: wrong count, a word that isn't one, or wrong words.
+    DoesNotFit,
+    /// The person hasn't unlocked the key in time: ask again.
+    UnlockNeeded,
+}
+
+/// How long the owner's chip has to answer a words check.
+const CHECK_WAIT: Duration = Duration::from_secs(30);
+
+#[uniffi::export]
+impl FirlNode {
+    /// Checks typed words against this phone's own setup, with the owner's
+    /// chip (the person's unlock). Owner only: refused when this phone has no
+    /// setup. Leaves nothing behind.
+    pub async fn check_setup_words(&self, words: Vec<String>) -> Result<SetupWordsFit, FirlError> {
+        let phone = self.phone.clone();
+        if !phone.node().words_has_setup() {
+            return Err(FirlError::Failed {
+                reason: "this phone has no recovery words set up".into(),
+            });
+        }
+        if phone.node().words_check_begin(&words).is_err() {
+            // Wrong count or a word outside the list: nothing to unlock.
+            return Ok(SetupWordsFit::DoesNotFit);
+        }
+        self.start_owner_ops()?;
+        run(async move {
+            let end = std::time::Instant::now() + CHECK_WAIT;
+            loop {
+                if let Some(fits) = phone.node().words_check_result() {
+                    return Ok(if fits {
+                        SetupWordsFit::Fits
+                    } else {
+                        SetupWordsFit::DoesNotFit
+                    });
+                }
+                if std::time::Instant::now() >= end {
+                    phone.node().words_check_cancel();
+                    return Ok(SetupWordsFit::UnlockNeeded);
+                }
+                tokio::time::sleep(CHIP_POLL).await;
+            }
+        })
+        .await
+    }
+}

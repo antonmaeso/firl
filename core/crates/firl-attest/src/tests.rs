@@ -1104,49 +1104,67 @@ fn a_key_with_a_validity_window_is_refused() {
 }
 
 #[test]
-fn a_key_unlocked_for_a_while_is_refused_except_five_seconds_on_android_nine_or_ten() {
+fn a_key_unlocked_for_a_while_is_refused_on_every_android() {
     let s = setup();
-    let long = RsaKd {
-        auth_timeout: Some(300),
-        os_version: Some(90_000),
-        ..RsaKd::default()
-    };
-    assert_eq!(
-        s.check_rsa(&long, &rsa_n(), 65537),
-        Err(Refusal::TimeWindow)
-    );
-    let five_on_nine = RsaKd {
-        auth_timeout: Some(5),
-        os_version: Some(90_000),
-        ..RsaKd::default()
-    };
-    assert!(s.check_rsa(&five_on_nine, &rsa_n(), 65537).is_ok());
-    let six_on_ten = RsaKd {
-        auth_timeout: Some(6),
-        os_version: Some(100_000),
-        ..RsaKd::default()
-    };
-    assert_eq!(
-        s.check_rsa(&six_on_ten, &rsa_n(), 65537),
-        Err(Refusal::TimeWindow)
-    );
-    let five_on_eleven = RsaKd {
-        auth_timeout: Some(5),
-        os_version: Some(110_000),
-        ..RsaKd::default()
-    };
-    assert_eq!(
-        s.check_rsa(&five_on_eleven, &rsa_n(), 65537),
-        Err(Refusal::TimeWindow)
-    );
+    for (timeout, os) in [
+        (300, 90_000),
+        (5, 90_000),
+        (5, 100_000),
+        (6, 100_000),
+        (5, 110_000),
+        (5, 130_000),
+    ] {
+        let key = RsaKd {
+            auth_timeout: Some(timeout),
+            os_version: Some(os),
+            ..RsaKd::default()
+        };
+        assert_eq!(
+            s.check_rsa(&key, &rsa_n(), 65537),
+            Err(Refusal::TimeWindow),
+            "timeout {timeout} on {os}"
+        );
+    }
+}
+
+#[test]
+fn a_per_use_key_on_android_nine_or_ten_is_refused_as_too_old() {
+    let s = setup();
+    for os in [90_000, 100_000, 109_999] {
+        let key = RsaKd {
+            os_version: Some(os),
+            ..RsaKd::default()
+        };
+        assert_eq!(
+            s.check_rsa(&key, &rsa_n(), 65537),
+            Err(Refusal::OsTooOld),
+            "{os}"
+        );
+    }
+}
+
+#[test]
+fn a_per_use_key_on_android_eleven_or_later_is_accepted() {
+    let s = setup();
+    for os in [110_000, 130_000] {
+        let key = RsaKd {
+            os_version: Some(os),
+            ..RsaKd::default()
+        };
+        assert!(s.check_rsa(&key, &rsa_n(), 65537).is_ok(), "{os}");
+    }
+}
+
+#[test]
+fn a_key_with_no_android_version_is_refused_as_too_old() {
+    let s = setup();
     let no_version = RsaKd {
-        auth_timeout: Some(5),
         os_version: None,
         ..RsaKd::default()
     };
     assert_eq!(
         s.check_rsa(&no_version, &rsa_n(), 65537),
-        Err(Refusal::TimeWindow)
+        Err(Refusal::OsTooOld)
     );
 }
 

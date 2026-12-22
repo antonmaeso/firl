@@ -144,6 +144,12 @@ pub(crate) enum KeyWait {
     Save,
     /// Resuming a recovery: the chip HMAC opens its saved progress.
     Open,
+    /// Checking typed words against this setup: the chip HMAC opens the
+    /// sealed secret, and only the answer is kept (in memory, no log).
+    Check {
+        /// The Argon2id output the chip HMACs.
+        hmac_input: Vec<u8>,
+    },
     /// Adding a friend: the chip HMAC, to open the sealed secret.
     Enrol {
         /// The friend being added.
@@ -206,6 +212,9 @@ pub(crate) fn kind_allowed(kind: ExchangeKind) -> bool {
 
 /// Why a friend's RSA key was refused for lack of attestation.
 const NOT_ATTESTED: &str = "the friend's key isn't attested";
+/// A friend on Android older than 11 can't be a recovery friend: the owner
+/// should choose another friend (ADR 0069).
+const TOO_OLD: &str = "this friend's phone is too old to be a recovery friend (Android 11 or later): choose another friend";
 
 impl crate::node::Node {
     /// Owner side: the friend's RSA key must be attested before anything is
@@ -263,7 +272,10 @@ pub(crate) fn attest_friend_key(
         now,
     )
     .map(|_| ())
-    .map_err(|_| NodeError::Recovery(NOT_ATTESTED))
+    .map_err(|refusal| match refusal {
+        firl_attest::Refusal::OsTooOld => NodeError::Recovery(TOO_OLD),
+        _ => NodeError::Recovery(NOT_ATTESTED),
+    })
 }
 
 /// Without the `host` feature there is no attestation check: every key is
@@ -301,6 +313,9 @@ pub(crate) struct FriendOp {
 /// In memory only (not saved): what is in progress, and answers to repeat.
 #[derive(Default)]
 pub(crate) struct WordsRuntime {
+    /// The answer of the last typed-words check, until it is taken. In
+    /// memory only: never saved, never logged.
+    pub check_result: Option<bool>,
     /// How friends' RSA keys are checked (ADR 0069): the app's own policy,
     /// set when the node opens. Without one, a release build refuses every
     /// friend's key.
@@ -756,9 +771,9 @@ impl Node {
             .waits
             .iter()
             .map(|(id, w)| match w {
-                KeyWait::Seal { hmac_input, .. } | KeyWait::Enrol { hmac_input, .. } => {
-                    (id.clone(), hmac_input.clone())
-                }
+                KeyWait::Seal { hmac_input, .. }
+                | KeyWait::Enrol { hmac_input, .. }
+                | KeyWait::Check { hmac_input } => (id.clone(), hmac_input.clone()),
                 KeyWait::Save | KeyWait::Open => (id.clone(), RECOVER_KEY_INPUT.to_vec()),
             })
             .collect()
@@ -995,6 +1010,15 @@ impl Node {
                     ..Changes::default()
                 })
             }
+            KeyWait::Check { .. } => {
+                let fits = self
+                    .words
+                    .setup
+                    .as_ref()
+                    .is_some_and(|setup| open_secret(&key, &setup.sealed).is_some());
+                self.words_rt.check_result = Some(fits);
+                Ok(())
+            }
             KeyWait::Enrol {
                 friend,
                 kind,
@@ -1104,6 +1128,51 @@ impl Node {
             },
         );
         Ok(id)
+    }
+
+    /// Owner: whether this phone has a setup of its own (for the check).
+    pub fn words_has_setup(&self) -> bool {
+        self.words.setup.is_some()
+    }
+
+    /// Owner: starts checking typed words against this phone's setup. Checks
+    /// the count and the word list; the chip's answer comes back through
+    /// [`Node::words_check_result`]. Nothing is sent and nothing is saved.
+    pub fn words_check_begin(&mut self, words_list: &[String]) -> Result<String, NodeError> {
+        let setup = self
+            .words
+            .setup
+            .as_ref()
+            .ok_or(NodeError::Recovery("no setup"))?;
+        if words_list.len() != usize::from(setup.word_count) {
+            return Err(NodeError::Recovery("wrong number of words"));
+        }
+        let word_bytes = canonical_words(words_list)
+            .map_err(|_| NodeError::Recovery("not the words of this setup"))?;
+        let hmac_input = slow_hash(&word_bytes, &setup.salt)
+            .map_err(|_| NodeError::Recovery("the slow hash failed"))?
+            .to_vec();
+        let id = op_id();
+        self.words_rt
+            .waits
+            .insert(id.clone(), KeyWait::Check { hmac_input });
+        Ok(id)
+    }
+
+    /// Owner: the answer of the last check, if the chip ran. Taking it clears
+    /// any check still waiting, so nothing is left behind. `None` if the
+    /// chip hasn't answered (the person hasn't unlocked).
+    pub fn words_check_result(&mut self) -> Option<bool> {
+        let result = self.words_rt.check_result.take()?;
+        self.words_check_cancel();
+        Some(result)
+    }
+
+    /// Owner: drops any typed-words check still waiting for the chip.
+    pub fn words_check_cancel(&mut self) {
+        self.words_rt
+            .waits
+            .retain(|_, w| !matches!(w, KeyWait::Check { .. }));
     }
 
     /// Recovery: asks the chip to seal the recovery under way (its progress,
@@ -2144,6 +2213,37 @@ impl<T: firl_ports::Transport> Driver<T> {
             }
         }
         Ok(())
+    }
+
+    /// Owner: checks typed words against this phone's own setup, with the
+    /// chip (the person's unlock). `Some(fits)`, or `None` if the chip didn't
+    /// answer. Leaves nothing behind.
+    pub fn words_check_fit(
+        &self,
+        words: &[String],
+        chip: &dyn Fn(&[u8]) -> [u8; 32],
+    ) -> Result<Option<bool>, NodeError> {
+        let begun = self.node().words_check_begin(words);
+        let id = match begun {
+            Ok(id) => id,
+            // Wrong count or a word outside the list: they don't fit.
+            Err(_) if self.node().words_has_setup() => return Ok(Some(false)),
+            Err(e) => return Err(e),
+        };
+        // A separate binding: the node guard must be gone before the chip
+        // result is handed back to the node.
+        let waits = self.node().words_key_waits();
+        for (wid, input) in waits {
+            if wid == id {
+                let out = chip(&input);
+                self.node().words_key_done(&wid, &out)?;
+            }
+        }
+        let result = self.node().words_check_result();
+        if result.is_none() {
+            self.node().words_check_cancel();
+        }
+        Ok(result)
     }
 
     /// One round of the enrolment: asks the friend, and when the answer is
