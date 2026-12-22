@@ -309,10 +309,12 @@ hardware, locked and verified OS, the app). For the RSA key it also requires:
 - decryption only, no padding (`WrongUse` otherwise);
 - no validity window (`TimeWindow`);
 - the owner's unlock for each use (`NoUserAuth` otherwise), on every phone.
-  Android 9 and 10 can bind a use to a strong fingerprint only; without one the
-  phone can't keep a piece and refuses before any meeting starts. No unlock
-  window is used anywhere (decided 2026-12-22: ant accepted that very old
-  phones may not recover).
+  A friend's phone must be Android 11 or later: an Android 9 or 10 phone can't
+  keep a recovery piece for anyone, whatever its fingerprint (decided
+  2026-12-22). An owner on Android 9 or 10 can still set up their own recovery
+  if the phone has a strong fingerprint. The friend's phone refuses at meeting
+  start, and the owner is told "Choose another friend". No unlock window is
+  used anywhere.
 - challenge: `firl_crypto::rsa_exchange::key_challenge(friend, owner, salt)`,
   a hash of the label, the friend's identity key, the owner's identity key
   and the setup's salt.

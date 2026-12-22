@@ -230,10 +230,7 @@ fun WordsEntryScreen(
                 Body("Word ${unknownAt.joinToString(", ")} isn’t in the word list. Check it against your paper. Nothing was sent.")
             }
             WordsEntryProblem.NOT_THESE_WORDS -> Panel {
-                Body("These aren’t the words you chose. Check them against your paper. Nothing was sent.")
-            }
-            WordsEntryProblem.CHECK_NOT_AVAILABLE -> Panel {
-                Body("This phone can’t check the words yet, so nothing was sent.")
+                Body("These aren’t the words you chose. Check them against your paper and type them again. Nothing was sent.")
             }
             null -> Unit
         }

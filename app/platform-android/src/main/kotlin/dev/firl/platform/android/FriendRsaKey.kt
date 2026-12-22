@@ -52,7 +52,11 @@ object FriendRsaKey {
     private const val OWNER_HMAC_ALIAS = "firl.owner.hmac"
 
     /** Said before a meeting, and when an operation is refused for this reason. */
-    const val TOO_OLD = "This phone is too old to keep a recovery piece: it needs Android 11, or a strong fingerprint on Android 9 or 10."
+    /** An owner on Android 9 or 10 can set up their own recovery with a strong fingerprint. */
+    const val TOO_OLD = "This phone is too old to set up recovery: it needs Android 11, or a strong fingerprint on Android 9 or 10."
+
+    /** A friend who is too old can't keep a piece for someone else, whatever the fingerprint. */
+    const val TOO_OLD_FRIEND = "This phone is too old to keep a recovery piece for a friend: it needs Android 11 or later. Choose another friend."
 
     /** Name of the key for [keyId] in the Keystore. */
     fun alias(keyId: String): String = PREFIX + keyId
@@ -93,8 +97,8 @@ object FriendRsaKey {
             return
         }
         val once = Once(onAnswer)
-        if (tooOldForPieces(strongBiometric)) {
-            once.answer(FriendAnswer.Failed(TOO_OLD))
+        if (friendTooOld()) {
+            once.answer(FriendAnswer.Failed(TOO_OLD_FRIEND))
             return
         }
         val cipher = try {
@@ -140,7 +144,7 @@ object FriendRsaKey {
             return
         }
         val once = Once(onAnswer)
-        if (tooOldForPieces(strongBiometric)) {
+        if (ownerTooOld(strongBiometric)) {
             once.answer(FriendAnswer.Failed(TOO_OLD))
             return
         }
@@ -183,8 +187,8 @@ object FriendRsaKey {
             .setIsStrongBoxBacked(false)
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(false)
-        if (tooOldForPieces(strongBiometric)) throw IllegalStateException(TOO_OLD)
-        // One unlock per use, on every phone that can keep a piece (see tooOldForPieces).
+        if (ownerTooOld(strongBiometric)) throw IllegalStateException(TOO_OLD)
+        // One unlock per use, on every phone that can keep a piece (see ownerTooOld).
         if (Build.VERSION.SDK_INT >= 30) {
             builder.setUserAuthenticationParameters(
                 0,
@@ -203,10 +207,13 @@ object FriendRsaKey {
     }
 
     /**
-     * Android 9 and 10 can bind a key to one unlock only with a strong fingerprint. Without one, the phone
-     * can't keep a recovery piece: it refuses before any meeting starts (ADR 0069). No time window is used.
+     * A friend's phone must be Android 11 or later (ADR 0069). The owner's own key on Android 9 or 10 needs a
+     * strong fingerprint. No time window is used anywhere.
      */
-    fun tooOldForPieces(strongBiometric: Boolean): Boolean = Build.VERSION.SDK_INT < 30 && !strongBiometric
+    fun friendTooOld(): Boolean = Build.VERSION.SDK_INT < 30
+
+    /** The owner's own recovery key: Android 9 and 10 need a strong fingerprint for one unlock per use. */
+    fun ownerTooOld(strongBiometric: Boolean): Boolean = Build.VERSION.SDK_INT < 30 && !strongBiometric
 
     private fun rsaCipher(keyId: String): Cipher {
         val key = keyStore().getKey(alias(keyId), null) as? PrivateKey
@@ -249,7 +256,7 @@ object FriendRsaKey {
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(false)
             .setAttestationChallenge(attestationChallenge)
-        if (tooOldForPieces(strongBiometric)) throw IllegalStateException(TOO_OLD)
+        if (friendTooOld()) throw IllegalStateException(TOO_OLD_FRIEND)
         if (Build.VERSION.SDK_INT >= 30) {
             // One unlock per use; the phone's PIN counts on Android 11 and up.
             builder.setUserAuthenticationParameters(

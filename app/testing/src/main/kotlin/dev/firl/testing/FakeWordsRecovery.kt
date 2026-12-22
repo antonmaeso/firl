@@ -53,9 +53,12 @@ class FakeWordsRecovery : WordsRecovery {
         return words
     }
 
+    /** Set by a test: the core refuses the words at enrolment, as the real core does for wrong words. */
+    var refuseWords = false
+
     override suspend fun enrolFriend(contactId: String, words: List<String>) {
         maybeFail()
-        check(words == this.words) { "the words don't match this setup" }
+        if (refuseWords || words != this.words) throw WordsRecoveryProblem(RecoveryProblem.WRONG_WORDS)
         check(progressNow.phase == WordsPhase.ENROLLING) { "enrolment is closed" }
         enrolled += contactId
         progressNow = progressNow.copy(friendsEnrolled = enrolled.size)

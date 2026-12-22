@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.WordsPhase
 import dev.firl.domain.WordsProgress
+import dev.firl.domain.RecoveryProblem
 import dev.firl.domain.SetupWordsCheck
 import dev.firl.domain.WordsRecovery
+import dev.firl.domain.WordsRecoveryProblem
 import dev.firl.domain.WordsShape
 import dev.firl.domain.forPeople
 import kotlinx.coroutines.CoroutineDispatcher
@@ -51,8 +53,6 @@ enum class WordsEntryProblem {
     NOT_IN_LIST,
     /** Every word is in the list, but these are not the words of this setup. */
     NOT_THESE_WORDS,
-    /** This phone cannot check the words yet. */
-    CHECK_NOT_AVAILABLE,
 }
 
 /**
@@ -99,8 +99,10 @@ class WordsRecoveryViewModel(
     fun typeWords(words: List<String>) = state.update { it.copy(typed = words, unknownAt = emptyList(), entryProblem = null) }
 
     /**
-     * Checks the typed words, then adds [contactId] only if they are the words of this setup.
-     * A mistyped word never reaches the friend: nothing is sent unless both checks pass.
+     * Checks the typed words, then enrols [contactId]. The core refuses wrong words at enrolment,
+     * before anything is sent; that refusal comes back as "these aren't the words you chose", and the
+     * typed words stay so the person can type them again in the same meeting. While the core has no
+     * words-only check, a phone that can't check yet still goes on (the enrolment check decides).
      */
     fun addFriendWithTypedWords(contactId: String) {
         val words = state.value.typed
@@ -112,19 +114,25 @@ class WordsRecoveryViewModel(
                 state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_IN_LIST, unknownAt = entry.unknown) }
                 return@launch
             }
-            when (withContext(io) { recovery.wordsFitSetup(words) }) {
-                SetupWordsCheck.NOT_THESE_WORDS ->
-                    state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
-                SetupWordsCheck.NOT_AVAILABLE ->
-                    state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.CHECK_NOT_AVAILABLE) }
-                SetupWordsCheck.FITS -> {
-                    state.update { it.copy(busy = false) }
-                    // The typed words leave the state only once the friend is added.
-                    command {
-                        recovery.enrolFriend(contactId, words)
-                        state.update { it.copy(typed = emptyList(), unknownAt = emptyList()) }
-                    }
+            if (withContext(io) { recovery.wordsFitSetup(words) } == SetupWordsCheck.NOT_THESE_WORDS) {
+                state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
+                return@launch
+            }
+            try {
+                withContext(io) { recovery.enrolFriend(contactId, words) }
+                // The typed words leave the state only once the friend is added.
+                state.update { it.copy(typed = emptyList(), unknownAt = emptyList()) }
+            } catch (e: WordsRecoveryProblem) {
+                if (e.problem == RecoveryProblem.WRONG_WORDS) {
+                    state.update { it.copy(entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
+                } else {
+                    state.update { it.copy(problem = e.forPeople()) }
                 }
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            } finally {
+                val progress = withContext(io) { recovery.progress() }
+                state.update { it.copy(busy = false, progress = progress) }
             }
         }
     }

@@ -39,12 +39,23 @@ class WordsEntryViewModelTest {
     }
 
     @Test
-    fun aPhoneThatCannotCheckYetSendsNothing() {
+    fun aPhoneThatCannotCheckYetStillEnrolsAndKeepsTheWords() {
         val (phone, model) = readyPhone()
         phone.checkNotAvailable = true
         model.typeWords(List(6) { "word${it + 1}" })
         model.addFriendWithTypedWords("ana")
-        assertEquals(WordsEntryProblem.CHECK_NOT_AVAILABLE, model.ui.value.entryProblem)
+        assertEquals(1, model.ui.value.progress.friendsEnrolled)
+        assertTrue(model.ui.value.typed.isEmpty())
+    }
+
+    @Test
+    fun aRefusedEnrolmentKeepsTheTypedWordsForARetype() {
+        val (phone, model) = readyPhone()
+        phone.refuseWords = true
+        model.typeWords(List(6) { "word${it + 1}" })
+        model.addFriendWithTypedWords("ana")
+        assertEquals(WordsEntryProblem.NOT_THESE_WORDS, model.ui.value.entryProblem)
+        assertEquals(6, model.ui.value.typed.size)
         assertEquals(0, model.ui.value.progress.friendsEnrolled)
     }
 
