@@ -362,7 +362,6 @@ pub(crate) struct WordsRuntime {
     /// Answers already given, by (asker, point), repeated on the next ask.
     pub answers: BTreeMap<(PublicKey, Vec<u8>), Packet>,
     /// The exchange each friend's share uses, from its hold answer (per friend).
-    pub hold_kind: BTreeMap<PublicKey, ExchangeKind>,
     /// Friend side: keys the app must make for enrolments (ADR 0069), by id.
     pub makes: BTreeMap<String, MakeRequest>,
     /// Until when the friend's help screen is open (a recovery is only
@@ -382,11 +381,15 @@ pub(crate) struct WordsRuntime {
 }
 
 /// What a friend said it holds for an owner (ADR 0069, recovery). Unproven
-/// until the cert checks and the other friends agree.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// until the cert checks and the other friends agree. Two facts are the same
+/// setup when the owner, salt, K, R and cert match: the exchange is each
+/// friend's own (friends in one setup may use different exchanges, K222).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HoldFacts {
     /// The old key whose account is recovered.
     pub owner: PublicKey,
+    /// The exchange the friend's copy of this setup uses (K222).
+    pub kind: ExchangeKind,
     /// The setup's public salt.
     pub salt: [u8; 16],
     /// Friends needed (K).
@@ -397,20 +400,47 @@ pub struct HoldFacts {
     pub cert: RecoveryCert,
 }
 
-/// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
-/// only for now: sealing its progress under the chip is not built yet.
-pub(crate) struct RecoverRun {
-    /// RSA: per friend, the key, the blinding and the message of the ask
-    /// pending (not kept across a restart: the key is asked again).
-    pub rsa: BTreeMap<PublicKey, RsaRecoverAsk>,
-    /// The canonical words typed in (kept only while the recovery runs).
-    pub words: Vec<u8>,
-    /// The facts the friends agreed on, from the first passing hold answer.
-    pub agreed: Option<HoldFacts>,
-    /// The blinding of each ask not yet answered, by friend.
+impl PartialEq for HoldFacts {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.salt == other.salt
+            && self.needed == other.needed
+            && self.recovery_key == other.recovery_key
+            && self.cert == other.cert
+    }
+}
+
+impl Eq for HoldFacts {}
+
+/// The most setups a recovery tracks at once: the newest and one older
+/// (K222). Setups are told apart by their recovery key, which the owner's
+/// signed cert names.
+pub const MAX_SETUPS: usize = 2;
+
+/// One setup a recovery tracks (K222): its facts, and per friend the
+/// blinding (or RSA ask) and the share found. Pieces are never combined
+/// across setups. In memory only, except the share found, which is sealed.
+pub(crate) struct SetupRun {
+    /// The facts this setup is about (owner, exchange, salt, K, R, cert).
+    pub facts: HoldFacts,
+    /// The blinding of each ask not yet answered, by friend (ECDH).
     pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
+    /// RSA: per friend, the key, the blinding and the message of the ask pending.
+    pub rsa: BTreeMap<PublicKey, RsaRecoverAsk>,
     /// The shares found so far, by friend: (Shamir index, share bytes).
     pub found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+}
+
+/// A recovery under way on a new phone (ADR 0069, recovery mode).
+pub(crate) struct RecoverRun {
+    /// The canonical words typed in (kept only while the recovery runs).
+    pub words: Vec<u8>,
+    /// The setups tracked: at most `MAX_SETUPS` recovery keys, and for each
+    /// key, the variants friends named (kept apart, never combined).
+    pub setups: Vec<SetupRun>,
+    /// The setup each friend's pending ask is for, so its answer is read
+    /// against the same facts.
+    pub asking: BTreeMap<PublicKey, HoldFacts>,
 }
 
 /// One RSA ask of a recovery, pending: the friend's key, the blinding and the
@@ -442,9 +472,16 @@ pub(crate) const RECOVER_KEY_INPUT: &[u8] = b"firl/recovery-progress/v1";
 #[derive(Serialize, Deserialize)]
 struct RecoverSaved {
     words: Vec<u8>,
-    agreed: Option<HoldFacts>,
-    found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+    setups: Vec<SavedSetup>,
     holds: BTreeMap<PublicKey, HoldFacts>,
+    older: BTreeMap<PublicKey, HoldFacts>,
+}
+
+/// One tracked setup as it is sealed: its facts and the shares found.
+#[derive(Serialize, Deserialize)]
+struct SavedSetup {
+    facts: HoldFacts,
+    found: BTreeMap<PublicKey, (u8, [u8; 32])>,
 }
 
 /// How far a recovery has got. Holds no secret.
@@ -1130,9 +1167,16 @@ impl Node {
                     .ok_or(NodeError::Recovery("no recovery under way"))?;
                 let saved = RecoverSaved {
                     words: run.words.clone(),
-                    agreed: run.agreed.clone(),
-                    found: run.found.clone(),
+                    setups: run
+                        .setups
+                        .iter()
+                        .map(|s| SavedSetup {
+                            facts: s.facts.clone(),
+                            found: s.found.clone(),
+                        })
+                        .collect(),
                     holds: self.words_rt.hold_facts.clone(),
+                    older: self.words_rt.hold_older.clone(),
                 };
                 let plain = firl_protocol::encode(&saved);
                 let nonce: [u8; 12] = random_bytes();
@@ -1155,12 +1199,20 @@ impl Node {
                 let saved: RecoverSaved = firl_protocol::decode_canonical(&plain)
                     .map_err(|_| NodeError::Recovery("the saved recovery is damaged"))?;
                 self.words_rt.hold_facts = saved.holds;
+                self.words_rt.hold_older = saved.older;
                 self.words_rt.recover = Some(RecoverRun {
                     words: saved.words,
-                    agreed: saved.agreed,
-                    rsa: BTreeMap::new(),
-                    blindings: BTreeMap::new(),
-                    found: saved.found,
+                    setups: saved
+                        .setups
+                        .into_iter()
+                        .map(|s| SetupRun {
+                            facts: s.facts,
+                            blindings: BTreeMap::new(),
+                            rsa: BTreeMap::new(),
+                            found: s.found,
+                        })
+                        .collect(),
+                    asking: BTreeMap::new(),
                 });
                 Ok(())
             }
@@ -1881,40 +1933,26 @@ impl Node {
         }
         let facts = HoldFacts {
             owner,
+            kind,
             salt,
             needed,
             recovery_key,
             cert,
         };
-        // Refuse a disagreement before anything is kept.
-        let disagrees = |f: &HoldFacts| f.owner == owner && *f != facts;
-        if self.words_rt.hold_facts.values().any(disagrees)
-            || self
-                .words_rt
-                .recover
-                .as_ref()
-                .and_then(|r| r.agreed.as_ref())
-                .is_some_and(disagrees)
-        {
-            return Err(NodeError::Recovery(
-                "the friends' copies disagree: meet the friend with a different copy again",
-            ));
-        }
+        // A friend whose facts differ from the others' is kept apart (K222):
+        // it is its own setup, and its pieces are never combined with another's.
+        // A setup that doesn't fit the tracked ones refuses this friend only.
+        let older = older.and_then(|o| check_older(&o, owner, salt).ok());
         if let Some(run) = self.words_rt.recover.as_mut() {
-            if run.agreed.is_none() {
-                run.agreed = Some(facts.clone());
+            track(run, &facts)?;
+            if let Some(old) = &older {
+                let _ = track(run, old);
             }
         }
         self.words_rt.hold_facts.insert(from, facts.clone());
-        self.words_rt.hold_kind.insert(from, kind);
-        // The previous setup the friend keeps (K222). It is checked the same
-        // way as the newest; one that doesn't check is not kept, and the
-        // newest answer still stands.
         self.words_rt.hold_older.remove(&from);
-        if let Some(older) = older {
-            if let Ok(old) = check_older(&older, owner, salt) {
-                self.words_rt.hold_older.insert(from, old);
-            }
+        if let Some(old) = older {
+            self.words_rt.hold_older.insert(from, old);
         }
         Ok(facts)
     }
@@ -1938,89 +1976,102 @@ impl Node {
         }
         let words = canonical_words(words_list)
             .map_err(|_| NodeError::Recovery("could not read the words"))?;
-        // Facts that arrived before the words (a friend met earlier) agree by
-        // construction, so the first of them is the agreed set.
-        let agreed = self.words_rt.hold_facts.values().next().cloned();
-        self.words_rt.recover = Some(RecoverRun {
+        let mut run = RecoverRun {
             words: words.to_vec(),
-            agreed,
-            rsa: BTreeMap::new(),
-            blindings: BTreeMap::new(),
-            found: BTreeMap::new(),
-        });
+            setups: Vec::new(),
+            asking: BTreeMap::new(),
+        };
+        // Facts that arrived before the words (friends met earlier) are tracked now.
+        for facts in self
+            .words_rt
+            .hold_facts
+            .values()
+            .chain(self.words_rt.hold_older.values())
+        {
+            let _ = track(&mut run, facts);
+        }
+        self.words_rt.recover = Some(run);
         Ok(())
     }
 
     /// How far the recovery is ("N of K found"), or `None` if none runs. `K`
     /// is 0 until a friend's facts are in.
     pub fn words_recovery_progress(&self) -> Option<WordsRecoveryProgress> {
-        self.words_rt
-            .recover
-            .as_ref()
-            .map(|run| WordsRecoveryProgress {
-                found: run.found.len(),
-                needed: run.agreed.as_ref().map_or(0, |a| a.needed),
-            })
+        self.words_rt.recover.as_ref().map(progress_of)
     }
 
     /// The ask to send `friend` for its share: a fresh blinding per ask, kept
     /// while the friend is pending. Only for a friend whose facts agree.
-    pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Packet, NodeError> {
-        let rsa = self.words_rt.hold_kind.get(&friend) == Some(&ExchangeKind::Rsa);
+    pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Option<Packet>, NodeError> {
+        let newest = self.words_rt.hold_facts.get(&friend).cloned();
+        let older = self.words_rt.hold_older.get(&friend).cloned();
         let run = self
             .words_rt
             .recover
             .as_mut()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
-        if run.found.contains_key(&friend) {
-            return Err(NodeError::Recovery("this friend's share is already in"));
+        // The friend's own facts for a setup, newest first.
+        let mine = |s: &SetupRun| {
+            newest
+                .clone()
+                .filter(|f| *f == s.facts)
+                .or_else(|| older.clone().filter(|f| *f == s.facts))
+        };
+        let members = run.setups.iter().filter(|s| mine(s).is_some()).count();
+        if members == 0 {
+            return Err(NodeError::Recovery("this friend has not agreed the facts"));
         }
-        let agreed = run
-            .agreed
-            .clone()
-            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
-        match self.words_rt.hold_facts.get(&friend) {
-            Some(f) if *f == agreed => {}
-            _ => return Err(NodeError::Recovery("this friend has not agreed the facts")),
-        }
-        if rsa {
-            // RSA: the friend's key first (WordsKeyAsk), then the blinded ask.
-            return Ok(match run.rsa.get(&friend) {
+        // The first setup this friend is part of, whose share is not in yet.
+        let Some(idx) = run
+            .setups
+            .iter()
+            .position(|s| mine(s).is_some() && !s.found.contains_key(&friend))
+        else {
+            // Every setup this friend is part of has its share in already.
+            return Ok(None);
+        };
+        let theirs = mine(&run.setups[idx]).ok_or(NodeError::Recovery("not a member"))?;
+        let facts = run.setups[idx].facts.clone();
+        run.asking.insert(friend, theirs.clone());
+        if theirs.kind == ExchangeKind::Rsa {
+            // RSA: the friend's key for this setup first (WordsKeyAsk), then the blinded ask.
+            let setup = &run.setups[idx];
+            return Ok(Some(match setup.rsa.get(&friend) {
                 Some(ask) => Packet::WordsAsk {
                     purpose: WordsPurpose::Recover,
-                    owner: agreed.owner,
+                    owner: facts.owner,
                     kind: ExchangeKind::Rsa,
                     point: ask.m.to_vec(),
-                    salt: agreed.salt,
+                    salt: facts.salt,
                 },
                 None => Packet::WordsKeyAsk {
                     purpose: WordsPurpose::Recover,
-                    owner: agreed.owner,
-                    salt: agreed.salt.to_vec(),
+                    owner: facts.owner,
+                    salt: facts.salt.to_vec(),
                 },
-            });
+            }));
         }
         // Keep the blinding while the friend is pending, so a repeat ask asks
         // for the same point and gets the same answer.
-        if !run.blindings.contains_key(&friend) {
+        if !run.setups[idx].blindings.contains_key(&friend) {
             let blinding = loop {
                 let r: [u8; 32] = random_bytes();
                 if let Some(b) =
-                    firl_crypto::words_protocol::owner_blind(&run.words, &agreed.salt, &r)
+                    firl_crypto::words_protocol::owner_blind(&run.words, &facts.salt, &r)
                 {
                     break b;
                 }
             };
-            run.blindings.insert(friend, blinding);
+            run.setups[idx].blindings.insert(friend, blinding);
         }
-        let point = run.blindings[&friend].point.to_vec();
-        Ok(Packet::WordsAsk {
+        let point = run.setups[idx].blindings[&friend].point.to_vec();
+        Ok(Some(Packet::WordsAsk {
             purpose: WordsPurpose::Recover,
-            owner: agreed.owner,
+            owner: facts.owner,
             kind: ExchangeKind::Ecdh,
             point,
-            salt: agreed.salt,
-        })
+            salt: facts.salt,
+        }))
     }
 
     /// The friend's RSA key for a recovery, checked (modulus, then attestation)
@@ -2033,20 +2084,21 @@ impl Node {
         attestation: Vec<u8>,
         now: u64,
     ) -> Result<(), NodeError> {
-        let agreed_ok = self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa);
-        let facts_ok = |agreed: &HoldFacts, held: Option<&HoldFacts>| held == Some(agreed);
-        let agreed = self
+        let facts = self
             .words_rt
             .recover
             .as_ref()
-            .and_then(|r| r.agreed.clone())
-            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
-        if !agreed_ok || !facts_ok(&agreed, self.words_rt.hold_facts.get(&from)) {
+            .and_then(|r| r.asking.get(&from).cloned())
+            .ok_or(NodeError::Recovery("this friend has not been asked"))?;
+        let agreed_ok = facts.kind == ExchangeKind::Rsa
+            && (self.words_rt.hold_facts.get(&from) == Some(&facts)
+                || self.words_rt.hold_older.get(&from) == Some(&facts));
+        if !agreed_ok {
             return Err(NodeError::Recovery("this friend has not agreed the facts"));
         }
         let key = firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-        self.check_friend_attestation(agreed.owner, from, &agreed.salt, &n, &attestation, now)?;
+        self.check_friend_attestation(facts.owner, from, &facts.salt, &n, &attestation, now)?;
         let random: [u8; 64] = random_bytes();
         let blinding = firl_crypto::rsa_exchange::blinding(&random, &key)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
@@ -2055,68 +2107,13 @@ impl Node {
             .recover
             .as_mut()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
-        let m = firl_crypto::rsa_exchange::blind(&run.words, &agreed.salt, &key, &blinding)
+        let idx = setup_index(run, &facts)?;
+        let m = firl_crypto::rsa_exchange::blind(&run.words, &facts.salt, &key, &blinding)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-        run.rsa.insert(from, RsaRecoverAsk { key, blinding, m });
+        run.setups[idx]
+            .rsa
+            .insert(from, RsaRecoverAsk { key, blinding, m });
         Ok(())
-    }
-
-    /// A friend's RSA answer to a recovery ask: unblinds `y` and unmasks the
-    /// share with the copy's index. `WordsPending` keeps the ask open.
-    fn words_recovery_on_rsa_answer(
-        &mut self,
-        from: PublicKey,
-        answer: Packet,
-    ) -> Result<WordsRecoveryProgress, NodeError> {
-        let run = self
-            .words_rt
-            .recover
-            .as_mut()
-            .ok_or(NodeError::Recovery("no recovery under way"))?;
-        let agreed = run
-            .agreed
-            .clone()
-            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
-        match answer {
-            Packet::WordsPending => Ok(WordsRecoveryProgress {
-                found: run.found.len(),
-                needed: agreed.needed,
-            }),
-            Packet::WordsAnswer {
-                kind: ExchangeKind::Rsa,
-                answer,
-                stored,
-            } => {
-                let ask = run
-                    .rsa
-                    .remove(&from)
-                    .ok_or(NodeError::Recovery("no RSA ask for this friend"))?;
-                let y: [u8; 256] = answer
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-                let x = firl_crypto::rsa_exchange::unblind(&ask.key, &ask.m, &y, &ask.blinding)
-                    .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-                let copy = stored.ok_or(NodeError::Recovery("the friend holds no share"))?;
-                let fits = copy.kind == ExchangeKind::Rsa
-                    && copy.salt == agreed.salt
-                    && copy.recovery_key == agreed.recovery_key
-                    && copy.needed == agreed.needed
-                    && (1..=5).contains(&copy.index)
-                    && !run.found.values().any(|(i, _)| *i == copy.index);
-                if !fits {
-                    return Err(NodeError::Recovery("the friend's copy doesn't fit"));
-                }
-                let mask = firl_crypto::rsa_exchange::mask_rsa(&run.words, &x, copy.index);
-                let share = words::xor32(&copy.masked, &mask);
-                run.found.insert(from, (copy.index, share));
-                Ok(WordsRecoveryProgress {
-                    found: run.found.len(),
-                    needed: agreed.needed,
-                })
-            }
-            _ => Err(NodeError::Recovery("the friend refused")),
-        }
     }
 
     /// A friend's answer to a recovery ask. `WordsPending` keeps the ask open;
@@ -2127,27 +2124,64 @@ impl Node {
         from: PublicKey,
         answer: Packet,
     ) -> Result<WordsRecoveryProgress, NodeError> {
-        if self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa) {
-            return self.words_recovery_on_rsa_answer(from, answer);
-        }
         let run = self
             .words_rt
             .recover
             .as_mut()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
-        let Some(agreed) = run.agreed.clone() else {
-            return Err(NodeError::Recovery("no friend has said what it holds yet"));
+        let facts = run
+            .asking
+            .get(&from)
+            .cloned()
+            .ok_or(NodeError::Recovery("this friend has not been asked"))?;
+        let idx = setup_index(run, &facts)?;
+        let setup = &mut run.setups[idx];
+        let fits = |copy: &WordsShareCopy,
+                    kind: ExchangeKind,
+                    found: &BTreeMap<PublicKey, (u8, [u8; 32])>| {
+            copy.kind == kind
+                && copy.salt == facts.salt
+                && copy.recovery_key == facts.recovery_key
+                && copy.needed == facts.needed
+                && (1..=5).contains(&copy.index)
+                && !found.values().any(|(i, _)| *i == copy.index)
         };
-        let progress = |run: &RecoverRun| WordsRecoveryProgress {
-            found: run.found.len(),
-            needed: agreed.needed,
-        };
-        let Some(blinding) = run.blindings.remove(&from) else {
-            return Ok(progress(run));
+        if facts.kind == ExchangeKind::Rsa {
+            match answer {
+                Packet::WordsPending => return Ok(progress_of(run)),
+                Packet::WordsAnswer {
+                    kind: ExchangeKind::Rsa,
+                    answer,
+                    stored,
+                } => {
+                    let ask = setup
+                        .rsa
+                        .remove(&from)
+                        .ok_or(NodeError::Recovery("no RSA ask for this friend"))?;
+                    let y: [u8; 256] = answer
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                    let x = firl_crypto::rsa_exchange::unblind(&ask.key, &ask.m, &y, &ask.blinding)
+                        .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+                    let copy = stored.ok_or(NodeError::Recovery("the friend holds no share"))?;
+                    if !fits(&copy, ExchangeKind::Rsa, &setup.found) {
+                        return Err(NodeError::Recovery("the friend's copy doesn't fit"));
+                    }
+                    let mask = firl_crypto::rsa_exchange::mask_rsa(&run.words, &x, copy.index);
+                    let share = words::xor32(&copy.masked, &mask);
+                    setup.found.insert(from, (copy.index, share));
+                }
+                _ => return Err(NodeError::Recovery("the friend refused")),
+            }
+            return Ok(progress_of(run));
+        }
+        let Some(blinding) = setup.blindings.remove(&from) else {
+            return Ok(progress_of(run));
         };
         match answer {
             Packet::WordsPending => {
-                run.blindings.insert(from, blinding);
+                setup.blindings.insert(from, blinding);
             }
             Packet::WordsAnswer {
                 kind,
@@ -2158,13 +2192,7 @@ impl Node {
                 let Some(copy) = stored else {
                     return Err(NodeError::Recovery("the friend holds no share"));
                 };
-                let fits = copy.kind == ExchangeKind::Ecdh
-                    && copy.salt == agreed.salt
-                    && copy.recovery_key == agreed.recovery_key
-                    && copy.needed == agreed.needed
-                    && (1..=5).contains(&copy.index)
-                    && !run.found.values().any(|(i, _)| *i == copy.index);
-                if !fits {
+                if !fits(&copy, ExchangeKind::Ecdh, &setup.found) {
                     return Err(NodeError::Recovery("the friend's copy doesn't fit"));
                 }
                 let share = firl_crypto::words_protocol::owner_unmask(
@@ -2176,12 +2204,13 @@ impl Node {
                 )
                 .map_err(|_| NodeError::Recovery(REFUSED_POINT))?
                 .ok_or(NodeError::Recovery(REFUSED_POINT))?;
-                run.found
+                setup
+                    .found
                     .insert(from, (copy.index, words::share_bytes(&share)));
             }
             _ => return Err(NodeError::Recovery("the friend refused")),
         }
-        Ok(progress(run))
+        Ok(progress_of(run))
     }
 
     /// Finishes the recovery once K shares are in: rebuilds the secret and
@@ -2195,33 +2224,41 @@ impl Node {
             .take()
             .ok_or(NodeError::Recovery("no recovery under way"))?;
         self.words_rt.hold_facts.clear();
+        self.words_rt.hold_older.clear();
         self.words.recover = None;
         self.commit(Changes {
             words: true,
             ..Changes::default()
         })?;
-        let agreed = run
-            .agreed
-            .clone()
-            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
-        if run.found.len() < usize::from(agreed.needed) {
-            return Err(NodeError::Recovery("not enough friends yet"));
+        if run.setups.is_empty() {
+            return Err(NodeError::Recovery("no friend has said what it holds yet"));
         }
-        let mut shares = Vec::with_capacity(run.found.len());
-        for (index, bytes) in run.found.values() {
-            let share =
-                words::share_from_bytes(bytes).ok_or(NodeError::Recovery("a share is damaged"))?;
-            shares.push((*index, share));
+        // Each setup that has K shares is tried, newest first. Shares from
+        // different setups are never combined.
+        let mut order: Vec<&SetupRun> = run.setups.iter().collect();
+        order.sort_by_key(|s| std::cmp::Reverse(s.facts.cert.body.created_at));
+        let mut last = NodeError::Recovery("not enough friends yet");
+        for setup in order {
+            let needed = usize::from(setup.facts.needed);
+            if setup.found.len() < needed {
+                continue;
+            }
+            let mut shares = Vec::with_capacity(setup.found.len());
+            for (index, bytes) in setup.found.values() {
+                let share = words::share_from_bytes(bytes)
+                    .ok_or(NodeError::Recovery("a share is damaged"))?;
+                shares.push((*index, share));
+            }
+            match firl_crypto::words_protocol::rebuild_secret(
+                &shares,
+                needed,
+                &setup.facts.recovery_key,
+            ) {
+                Some(s) => return Ok((words::share_bytes(&s), setup.facts.cert.clone())),
+                None => last = NodeError::Recovery("the words or the friends' shares don't match"),
+            }
         }
-        let s = firl_crypto::words_protocol::rebuild_secret(
-            &shares,
-            usize::from(agreed.needed),
-            &agreed.recovery_key,
-        )
-        .ok_or(NodeError::Recovery(
-            "the words or the friends' shares don't match",
-        ))?;
-        Ok((words::share_bytes(&s), agreed.cert))
+        Err(last)
     }
 
     /// Finishes the recovery and makes the signed move (ADR 0069): the
@@ -2331,6 +2368,7 @@ impl Node {
     pub fn words_recovery_cancel(&mut self) {
         self.words_rt.recover = None;
         self.words_rt.hold_facts.clear();
+        self.words_rt.hold_older.clear();
         self.words.recover = None;
         // The erased state is saved too (a restart must not bring it back).
         let _ = self.commit(Changes {
@@ -2371,22 +2409,38 @@ impl<T: firl_ports::Transport> Driver<T> {
             .node()
             .words_meeting_peer(self.now())
             .ok_or(NodeError::Meet("no confirmed meeting"))?;
-        let ask = self.node().words_recovery_ask(friend)?;
-        let key_ask = matches!(ask, Packet::WordsKeyAsk { .. });
-        let (_, answer) = self.words_meeting_send(ask).await?;
-        if key_ask {
-            return match answer {
-                Packet::WordsKey { n, attestation } => {
-                    self.node()
-                        .words_recovery_on_key(friend, n, attestation, self.now())?;
-                    self.node()
-                        .words_recovery_progress()
-                        .ok_or(NodeError::Recovery("no recovery under way"))
-                }
-                _ => Err(NodeError::Recovery("the friend gave no key")),
+        // At most one ask per setup this friend is part of, and a key before
+        // each RSA ask. A pending answer ends this meeting's asks: the friend
+        // answers later.
+        let mut asked = 0;
+        for _ in 0..(2 * crate::words::MAX_SETUPS + 2) {
+            let Some(ask) = self.node().words_recovery_ask(friend)? else {
+                break;
             };
+            asked += 1;
+            let key_ask = matches!(ask, Packet::WordsKeyAsk { .. });
+            let (_, answer) = self.words_meeting_send(ask).await?;
+            if key_ask {
+                return match answer {
+                    Packet::WordsKey { n, attestation } => {
+                        self.node()
+                            .words_recovery_on_key(friend, n, attestation, self.now())?;
+                        continue;
+                    }
+                    _ => Err(NodeError::Recovery("the friend gave no key")),
+                };
+            }
+            if matches!(answer, Packet::WordsPending) {
+                break;
+            }
+            self.node().words_recovery_on_answer(friend, answer)?;
         }
-        self.node().words_recovery_on_answer(friend, answer)
+        if asked == 0 {
+            return Err(NodeError::Recovery("this friend's share is already in"));
+        }
+        self.node()
+            .words_recovery_progress()
+            .ok_or(NodeError::Recovery("no recovery under way"))
     }
 
     /// Recovery: seals the recovery under way with `chip` (the app's unlock).
@@ -2408,6 +2462,66 @@ impl<T: firl_ports::Transport> Driver<T> {
         let answer = self.node().words_meeting_reply(&reply, self.now())?;
         Ok((peer, answer))
     }
+}
+
+/// Tracks a setup in a recovery (K222). At most `MAX_SETUPS` recovery keys:
+/// a setup with a new key takes a free slot, or pushes out the oldest tracked
+/// key if its cert is newer. Certs are signed by the owner, so a friend can't
+/// push out a real setup with a made-up date. Another salt under a tracked
+/// key is kept apart as its own setup: never combined with the others.
+fn track(run: &mut RecoverRun, facts: &HoldFacts) -> Result<(), NodeError> {
+    if run.setups.iter().any(|s| s.facts == *facts) {
+        return Ok(());
+    }
+    let mut keys: Vec<PublicKey> = Vec::new();
+    for s in &run.setups {
+        if !keys.contains(&s.facts.recovery_key) {
+            keys.push(s.facts.recovery_key);
+        }
+    }
+    if !keys.contains(&facts.recovery_key) && keys.len() >= MAX_SETUPS {
+        let newest_at = |key: &PublicKey| {
+            run.setups
+                .iter()
+                .filter(|s| s.facts.recovery_key == *key)
+                .map(|s| s.facts.cert.body.created_at)
+                .max()
+                .unwrap_or(0)
+        };
+        let oldest = keys
+            .iter()
+            .min_by_key(|k| newest_at(k))
+            .copied()
+            .ok_or(NodeError::Recovery("no setup to replace"))?;
+        if facts.cert.body.created_at <= newest_at(&oldest) {
+            return Err(NodeError::Recovery("two setups are already tracked"));
+        }
+        run.setups.retain(|s| s.facts.recovery_key != oldest);
+    }
+    run.setups.push(SetupRun {
+        facts: facts.clone(),
+        blindings: BTreeMap::new(),
+        rsa: BTreeMap::new(),
+        found: BTreeMap::new(),
+    });
+    Ok(())
+}
+
+/// The progress of a recovery: the setup with the most shares found.
+fn progress_of(run: &RecoverRun) -> WordsRecoveryProgress {
+    let best = run.setups.iter().max_by_key(|s| s.found.len());
+    WordsRecoveryProgress {
+        found: best.map_or(0, |s| s.found.len()),
+        needed: best.map_or(0, |s| s.facts.needed),
+    }
+}
+
+/// The index of the tracked setup with these facts.
+fn setup_index(run: &RecoverRun, facts: &HoldFacts) -> Result<usize, NodeError> {
+    run.setups
+        .iter()
+        .position(|s| s.facts == *facts)
+        .ok_or(NodeError::Recovery("that setup is not tracked"))
 }
 
 /// Checks the previous setup a friend names in its hold answer (K222): the
@@ -2439,6 +2553,7 @@ fn check_older(
     }
     Ok(HoldFacts {
         owner,
+        kind: older.kind,
         salt: older.salt,
         needed: older.needed,
         recovery_key: older.recovery_key,
@@ -2831,5 +2946,120 @@ mod settings_tests {
         for n in [1, 2] {
             assert_eq!(friends_chosen_allowed(n), cfg!(feature = "dev"));
         }
+    }
+}
+
+#[cfg(test)]
+mod setup_tracking {
+    //! K222 (step 3): which setups a recovery tracks. Certs here are
+    //! unsigned: `track` only looks at their fields (the owner's signature is
+    //! checked when a hold answer arrives, in `words_on_hold_answer`).
+    use super::*;
+    use firl_protocol::records::{RecoveryBody, RecoveryCert};
+    use firl_types::Signature;
+
+    fn key(n: u8) -> PublicKey {
+        let mut b = [2u8; firl_types::PUBLIC_KEY_LEN];
+        b[1] = n;
+        PublicKey(b)
+    }
+
+    fn facts(recovery: u8, salt: u8, created_at: u64, kind: ExchangeKind) -> HoldFacts {
+        HoldFacts {
+            owner: key(200),
+            kind,
+            salt: [salt; 16],
+            needed: 3,
+            recovery_key: key(recovery),
+            cert: RecoveryCert {
+                body: RecoveryBody {
+                    version: firl_protocol::ProtocolVersion::CURRENT,
+                    key: key(200),
+                    recovery: Some(key(recovery)),
+                    friends: Vec::new(),
+                    created_at,
+                },
+                sig_key: Signature([0; 64]),
+                sig_recovery: None,
+            },
+        }
+    }
+
+    fn run() -> RecoverRun {
+        RecoverRun {
+            words: Vec::new(),
+            setups: Vec::new(),
+            asking: BTreeMap::new(),
+        }
+    }
+
+    fn tracked_keys(run: &RecoverRun) -> Vec<u8> {
+        let mut ks: Vec<u8> = run
+            .setups
+            .iter()
+            .map(|s| s.facts.recovery_key.0[1])
+            .collect();
+        ks.sort_unstable();
+        ks.dedup();
+        ks
+    }
+
+    #[test]
+    fn two_setups_at_most_and_the_newest_two_are_kept() {
+        let mut r = run();
+        track(&mut r, &facts(1, 1, 100, ExchangeKind::Ecdh)).unwrap();
+        track(&mut r, &facts(2, 2, 200, ExchangeKind::Ecdh)).unwrap();
+        assert_eq!(tracked_keys(&r), vec![1, 2]);
+        // A newer setup pushes out the oldest tracked key.
+        track(&mut r, &facts(3, 3, 300, ExchangeKind::Ecdh)).unwrap();
+        assert_eq!(tracked_keys(&r), vec![2, 3]);
+        // An older one than both kept is refused; nothing is pushed out.
+        assert!(track(&mut r, &facts(4, 4, 50, ExchangeKind::Ecdh)).is_err());
+        assert_eq!(tracked_keys(&r), vec![2, 3]);
+    }
+
+    #[test]
+    fn a_stale_friend_cannot_push_out_the_setup_the_others_hold() {
+        // The honest friends hold the newest setup (key 2) and the one before
+        // it (key 1). A friend that holds an older real setup (key 0, cert
+        // created earlier) can't take a slot from them.
+        let mut r = run();
+        track(&mut r, &facts(1, 1, 200, ExchangeKind::Ecdh)).unwrap();
+        track(&mut r, &facts(2, 2, 300, ExchangeKind::Ecdh)).unwrap();
+        assert!(track(&mut r, &facts(0, 9, 100, ExchangeKind::Ecdh)).is_err());
+        assert_eq!(tracked_keys(&r), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_made_up_salt_for_a_tracked_key_is_kept_apart_and_takes_no_slot() {
+        // A liar's salt for the newest key sits beside the honest one: both are
+        // tracked as separate setups, and the older key still gets its slot.
+        let mut r = run();
+        track(&mut r, &facts(2, 2, 300, ExchangeKind::Ecdh)).unwrap();
+        track(&mut r, &facts(2, 77, 300, ExchangeKind::Ecdh)).unwrap();
+        track(&mut r, &facts(1, 1, 200, ExchangeKind::Ecdh)).unwrap();
+        assert_eq!(tracked_keys(&r), vec![1, 2]);
+        assert_eq!(r.setups.len(), 3);
+        // Their shares are kept apart: each setup has its own found map.
+        assert!(r.setups.iter().all(|s| s.found.is_empty()));
+    }
+
+    #[test]
+    fn the_same_setup_named_twice_is_tracked_once() {
+        let mut r = run();
+        let f = facts(1, 1, 100, ExchangeKind::Ecdh);
+        track(&mut r, &f).unwrap();
+        track(&mut r, &f).unwrap();
+        assert_eq!(r.setups.len(), 1);
+    }
+
+    #[test]
+    fn progress_reports_the_setup_with_most_shares() {
+        let mut r = run();
+        track(&mut r, &facts(1, 1, 100, ExchangeKind::Ecdh)).unwrap();
+        track(&mut r, &facts(2, 2, 200, ExchangeKind::Ecdh)).unwrap();
+        r.setups[1].found.insert(key(9), (1, [0; 32]));
+        let p = progress_of(&r);
+        assert_eq!((p.found, p.needed), (1, 3));
     }
 }

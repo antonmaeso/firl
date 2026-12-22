@@ -470,4 +470,14 @@ The new phone keeps an older setup only if its cert checks, names the owner and 
 
 Step 2 tests: `the_hold_ask_names_the_setup_and_the_answer_names_the_kept_one`, `the_new_phone_keeps_the_older_setup_the_friend_names`, `a_forged_older_setup_is_not_kept_and_the_newest_answer_still_stands`, `a_kept_setup_is_refused_after_48_hours_and_the_newest_stands`, `an_ask_for_the_kept_setup_waits_for_its_own_unlock_then_is_refused_after_48_hours`.
 
-Still open (step 3): the new phone's recovery per setup (at most two setups tracked, pieces and blindings keyed by setup and friend, no combining across setups), and the caps and tie-break rules, which need ant's decision before they are built.
+Step 3, the new phone (built 2026-12-22, after ant chose "keep answers apart"):
+
+- Setups are told apart by their recovery key R, which the owner's signed cert names. At most two R's are tracked (`MAX_SETUPS`): a new R takes a free slot, or pushes out the R whose newest cert is oldest, but only if its cert is newer. Certs are checked to be signed by the owner before they count, so a friend can't push out a real setup with a made-up date.
+- A friend whose salt differs under a tracked R is kept apart as its own setup. It is never combined with another setup's pieces, and it doesn't take a slot.
+- Each friend contributes at most one newest and one older fact, so at most two setups per friend.
+- Pieces, blindings and RSA asks are kept per setup. The asks name the setup's salt, and the friend answers for that setup only.
+- The recovery finishes with the newest setup that has K shares. Its shares alone are used.
+- The sealed progress holds the setups' facts and their shares (format changed; no FFI signature changed). The Android thread should know that the sealed progress format changed.
+- Guessing: each setup's point is `H(words, salt)` with its own salt, so two setups give no shortcut (test `the_same_words_blind_to_different_points_under_two_setups`).
+
+Tests for step 3: `a_liar_with_a_made_up_salt_does_not_block_the_honest_friends`, `a_lying_friend_is_not_combined_and_the_disagreement_is_reported` (updated to the approved behaviour), and unit tests in `setup_tracking` for the cap, the newest two, stale friends, and made-up salts.

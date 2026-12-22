@@ -377,9 +377,13 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
         cert,
         older: None,
     };
-    let err = sim.d(0).node().words_on_hold_answer(sim.id(3), lie);
-    assert!(err.is_err(), "a disagreeing copy is not kept");
-    // The friends who agree still carry on.
+    // K222 (approved 2026-12-22): a disagreeing copy is kept apart as its own
+    // setup. It is not refused, and it is never combined with the others.
+    sim.d(0)
+        .node()
+        .words_on_hold_answer(sim.id(3), lie)
+        .expect("a disagreeing copy is kept apart, not refused");
+    // The friends who agree still carry on, and the count is theirs alone.
     sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends(&mut sim, 1, 2).unwrap();
     assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 2);
@@ -2011,4 +2015,60 @@ fn an_ask_for_the_kept_setup_waits_for_its_own_unlock_then_is_refused_after_48_h
         sim.now(),
     );
     assert!(matches!(later, Ok(Packet::Refused)));
+}
+
+/// K222 (step 3): a friend that names a made-up salt for the owner's real
+/// setup is kept apart. It doesn't block the honest friends, who finish.
+#[test]
+fn a_liar_with_a_made_up_salt_does_not_block_the_honest_friends() {
+    use firl_protocol::records::Packet;
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 5);
+    // Friend 3 answers first with a made-up salt for the same setup.
+    let Packet::WordsHoldAnswer {
+        owner,
+        kind,
+        needed,
+        recovery_key,
+        cert,
+        ..
+    } = real_hold(&mut sim, 3)
+    else {
+        panic!("the friend should answer");
+    };
+    let lie = Packet::WordsHoldAnswer {
+        owner,
+        kind,
+        salt: [9; 16],
+        needed,
+        recovery_key,
+        cert,
+        older: None,
+    };
+    sim.d(0)
+        .node()
+        .words_on_hold_answer(sim.id(3), lie)
+        .expect("a disagreeing copy is kept apart, not refused");
+    // The honest friends 1, 2 and 4 finish the recovery without friend 3.
+    hold(&mut sim, 1, 2);
+    hold(&mut sim, 4, 4);
+    ask_friends(&mut sim, 1, 2).unwrap();
+    ask_friends(&mut sim, 4, 4).unwrap();
+    let progress = sim.d(0).node().words_recovery_progress().unwrap();
+    assert_eq!(progress.found, 3);
+    assert!(sim.d(0).node().words_recovery_check().is_ok());
+}
+
+/// K222 (step 3): the blinded point depends on the setup's salt, so asking
+/// under two setups gives a guesser no shortcut: each setup's point is its own.
+#[test]
+fn the_same_words_blind_to_different_points_under_two_setups() {
+    let words =
+        firl_crypto::words::canonical_words(&["one".into(), "two".into(), "three".into()]).unwrap();
+    let r = [5u8; 32];
+    let a = firl_crypto::words_protocol::owner_blind(&words, &[1; 16], &r).unwrap();
+    let b = firl_crypto::words_protocol::owner_blind(&words, &[2; 16], &r).unwrap();
+    assert_ne!(a.point, b.point);
 }
