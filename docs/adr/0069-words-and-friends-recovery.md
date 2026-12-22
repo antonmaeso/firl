@@ -142,17 +142,20 @@ Open for the joint review: the Bluetooth meeting is a meeting too, and uses
 the same channel, so the same rules apply to it; the dev paste path has no
 channel and can't carry these steps.
 
-## The 48-hour wait for a words move: who starts the clock (open 🔒, 2026-12-22)
+## The 48-hour wait for a words move: who starts the clock (decided 2026-12-22, to build)
+
+ant chose "another member starts the clock" (proposal d below). It covers
+words moves only; Friends moves are unchanged. Until it is built, groups and
+two-person chats trust the mover's date, so the wait does not hold there.
 
 A words move is signed by R and the new key only. Its date (`created_at`) is
 set by whoever holds s, so a holder can backdate it. Contacts and the old
 phone now count the wait from the later of that date and when they first saw
 the move (stored as `words_seen`), so backdating can't skip it there. Groups
 do not: the rules count from `created_at` and accept a backdated move at once.
-**Until this is settled, the wait does not hold in groups. Settle before
-release.** Recorded as K202.
+Recorded as K202.
 
-Proposal (d): a third party starts the clock. A group accepts a words move
+Decided (d): a third party starts the clock. A group accepts a words move
 only once another current member (not the old or new key) has posted it in
 the log, and it takes effect only after a later entry by another such member,
 dated at least 48 hours after that posting. The old key's cancel stays as it
