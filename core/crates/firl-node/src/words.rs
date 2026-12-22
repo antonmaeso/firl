@@ -177,6 +177,36 @@ pub(crate) struct WordsRuntime {
     /// Until when the friend's help screen is open (a recovery is only
     /// answered then). Unix seconds; 0 when closed.
     pub help_until: u64,
+    /// The recovery under way on this (new) phone, if any.
+    pub recover: Option<RecoverRun>,
+}
+
+/// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
+/// only for now: sealing its progress under the chip is not built yet.
+pub(crate) struct RecoverRun {
+    /// The old key whose account is recovered.
+    pub owner: PublicKey,
+    /// The canonical words typed in (kept only while the recovery runs).
+    pub words: Vec<u8>,
+    /// The public salt, from a friend's copy.
+    pub salt: [u8; 16],
+    /// R = s·G, from a friend's copy of the recovery certificate.
+    pub recovery_key: PublicKey,
+    /// Friends needed (K).
+    pub needed: u8,
+    /// The blinding of each ask not yet answered, by friend.
+    pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
+    /// The shares found so far, by friend: (Shamir index, share bytes).
+    pub found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+}
+
+/// How far a recovery has got. Holds no secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordsRecoveryProgress {
+    /// Friends whose share has been unmasked so far ("N of K found").
+    pub found: usize,
+    /// Friends needed (K).
+    pub needed: u8,
 }
 
 /// Where the owner's words-and-friends setup is (a query, holds no secret).
@@ -646,6 +676,204 @@ impl Node {
     /// answered while it is open.
     pub fn words_open_help(&mut self, until: u64) {
         self.words_rt.help_until = until;
+    }
+}
+
+impl Node {
+    /// Recovery mode (ADR 0069): starts recovering `owner`'s account on this
+    /// phone with the words typed in. The salt, R and K come from a friend's
+    /// copy (the hold step, not built yet, supplies them). One recovery at a
+    /// time; the words are checked only by the final rebuild.
+    pub fn words_recovery_begin(
+        &mut self,
+        owner: PublicKey,
+        salt: [u8; 16],
+        recovery_key: PublicKey,
+        needed: u8,
+        words_list: &[String],
+    ) -> Result<(), NodeError> {
+        if self.words_rt.recover.is_some() {
+            return Err(NodeError::Recovery("a recovery is already under way"));
+        }
+        if !(1..=5).contains(&needed) {
+            return Err(NodeError::Recovery("friends needed must be 1 to 5"));
+        }
+        if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&words_list.len()) {
+            return Err(NodeError::Recovery("words must be 3 to 10"));
+        }
+        let words = canonical_words(words_list)
+            .map_err(|_| NodeError::Recovery("could not read the words"))?;
+        self.words_rt.recover = Some(RecoverRun {
+            owner,
+            words: words.to_vec(),
+            salt,
+            recovery_key,
+            needed,
+            blindings: BTreeMap::new(),
+            found: BTreeMap::new(),
+        });
+        Ok(())
+    }
+
+    /// How far the recovery is ("N of K found"), or `None` if none runs.
+    pub fn words_recovery_progress(&self) -> Option<WordsRecoveryProgress> {
+        self.words_rt
+            .recover
+            .as_ref()
+            .map(|run| WordsRecoveryProgress {
+                found: run.found.len(),
+                needed: run.needed,
+            })
+    }
+
+    /// The ask to send `friend` for its share: a fresh blinding per ask.
+    pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Packet, NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        if run.found.contains_key(&friend) {
+            return Err(NodeError::Recovery("this friend's share is already in"));
+        }
+        // Keep the blinding while the friend is pending, so a repeat ask asks
+        // for the same point and gets the same answer.
+        if !run.blindings.contains_key(&friend) {
+            let blinding = loop {
+                let r: [u8; 32] = random_bytes();
+                if let Some(b) = firl_crypto::words_protocol::owner_blind(&run.words, &run.salt, &r)
+                {
+                    break b;
+                }
+            };
+            run.blindings.insert(friend, blinding);
+        }
+        let point = run.blindings[&friend].point.to_vec();
+        Ok(Packet::WordsAsk {
+            purpose: WordsPurpose::Recover,
+            owner: run.owner,
+            point,
+        })
+    }
+
+    /// A friend's answer to a recovery ask. `WordsPending` keeps the ask open;
+    /// an answer with the friend's copy adds its share once unmasked. A copy
+    /// that doesn't fit this recovery (another salt, a repeated index) is
+    /// refused, and the friend isn't counted.
+    pub fn words_recovery_on_answer(
+        &mut self,
+        from: PublicKey,
+        answer: Packet,
+    ) -> Result<WordsRecoveryProgress, NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let Some(blinding) = run.blindings.remove(&from) else {
+            return Ok(WordsRecoveryProgress {
+                found: run.found.len(),
+                needed: run.needed,
+            });
+        };
+        match answer {
+            Packet::WordsPending => {
+                run.blindings.insert(from, blinding);
+            }
+            Packet::WordsAnswer { x, stored } => {
+                let Some(copy) = stored else {
+                    return Err(NodeError::Recovery("the friend holds no share"));
+                };
+                let fits = copy.salt == run.salt
+                    && (1..=5).contains(&copy.index)
+                    && !run.found.values().any(|(i, _)| *i == copy.index);
+                if !fits {
+                    return Err(NodeError::Recovery("the friend's copy doesn't fit"));
+                }
+                let share = firl_crypto::words_protocol::owner_unmask(
+                    &run.words,
+                    &blinding,
+                    &x,
+                    copy.index,
+                    &copy.masked,
+                )
+                .map_err(|_| NodeError::Recovery(REFUSED_POINT))?
+                .ok_or(NodeError::Recovery(REFUSED_POINT))?;
+                run.found
+                    .insert(from, (copy.index, words::share_bytes(&share)));
+            }
+            _ => return Err(NodeError::Recovery("the friend refused")),
+        }
+        Ok(WordsRecoveryProgress {
+            found: run.found.len(),
+            needed: run.needed,
+        })
+    }
+
+    /// Finishes the recovery once K shares are in: rebuilds the secret and
+    /// checks it against R. The recovery is erased either way (a wrong try
+    /// needs new meetings, ADR 0069). Returns the secret's 32 bytes for the
+    /// signed move, which is not built yet; the caller must not keep them.
+    pub(crate) fn words_recovery_finish(&mut self) -> Result<[u8; 32], NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .take()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        if run.found.len() < usize::from(run.needed) {
+            return Err(NodeError::Recovery("not enough friends yet"));
+        }
+        let mut shares = Vec::with_capacity(run.found.len());
+        for (index, bytes) in run.found.values() {
+            let share =
+                words::share_from_bytes(bytes).ok_or(NodeError::Recovery("a share is damaged"))?;
+            shares.push((*index, share));
+        }
+        let s = firl_crypto::words_protocol::rebuild_secret(
+            &shares,
+            usize::from(run.needed),
+            &run.recovery_key,
+        )
+        .ok_or(NodeError::Recovery(
+            "the words or the friends' shares don't match",
+        ))?;
+        Ok(words::share_bytes(&s))
+    }
+
+    /// Cancels the recovery and erases what it kept.
+    pub fn words_recovery_cancel(&mut self) {
+        self.words_rt.recover = None;
+    }
+
+    /// Checks a finished recovery: the shares must rebuild the secret that R
+    /// names. The recovery is erased either way. The signed move that follows
+    /// is not built yet (it will use the secret from `words_recovery_finish`).
+    pub fn words_recovery_check(&mut self) -> Result<(), NodeError> {
+        self.words_recovery_finish().map(|_| ())
+    }
+
+    /// The public salt and R of this phone's setup, if one exists. Both are
+    /// public: the friends' copies carry the salt, and the cert names R.
+    pub fn words_recovery_facts(&self) -> Option<(PublicKey, [u8; 16])> {
+        self.words.setup.as_ref().map(|s| (s.recovery_key, s.salt))
+    }
+}
+
+impl<T: firl_ports::Transport> Driver<T> {
+    /// Recovery: asks one friend for its share and records the answer. Safe to
+    /// repeat; a friend that hasn't unlocked yet leaves the count as it was.
+    pub async fn words_recovery_ask_friend(
+        &self,
+        friend: PublicKey,
+    ) -> Result<WordsRecoveryProgress, NodeError> {
+        let ask = self.node().words_recovery_ask(friend)?;
+        match self.ask(friend, ask).await {
+            Some(answer) => self.node().words_recovery_on_answer(friend, answer),
+            None => self
+                .node()
+                .words_recovery_progress()
+                .ok_or(NodeError::Recovery("no recovery under way")),
+        }
     }
 }
 
