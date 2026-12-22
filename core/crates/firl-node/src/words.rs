@@ -445,6 +445,12 @@ pub(crate) struct WordsState {
     /// 48-hour wait runs (ADR 0069). Cleared when the wait is over.
     #[serde(default)]
     pub pending_move: Option<PendingMove>,
+    /// The owner's setup before a replacement began. Kept until the new setup
+    /// has K friends (its cert then takes over), so the old setup and its cert
+    /// keep working while the new one is being enrolled. Cancelling the new
+    /// setup puts it back.
+    #[serde(default)]
+    pub previous: Option<OwnerSetup>,
 }
 
 /// A words move this phone signed, waiting out its 48 hours.
@@ -648,9 +654,11 @@ impl Node {
         if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&usize::from(word_count)) {
             return Err(NodeError::Recovery("words must be 3 to 10"));
         }
-        if let Some(old) = &self.words.setup {
-            if !old.enrolled.is_empty() {
-                return Err(NodeError::Recovery("friends are already enrolled"));
+        // A replacement is a new setup (ant, 2026-12-22). The old setup stays
+        // in `previous` until the new one has K friends, so it keeps working.
+        if let Some(old) = self.words.setup.take() {
+            if self.words.previous.is_none() {
+                self.words.previous = Some(old);
             }
         }
         let entropy: [u8; 16] = random_bytes();
@@ -870,6 +878,26 @@ impl Node {
         }
         self.my_recovery = Some(cert);
         self.cert_owed = self.contacts.keys().copied().collect();
+        // The new setup has taken over: the old one is no longer needed here.
+        self.words.previous = None;
+    }
+
+    /// Cancels a replacement setup that hasn't reached K friends: the new
+    /// setup is dropped and the previous one (and its cert) is put back as it
+    /// was. Refused when there is no previous setup to return to.
+    pub fn words_cancel_setup(&mut self) -> Result<(), NodeError> {
+        let Some(previous) = self.words.previous.take() else {
+            return Err(NodeError::Recovery("no earlier setup to go back to"));
+        };
+        // A seal still in progress for the new setup must not land later.
+        self.words_rt
+            .waits
+            .retain(|_, w| !matches!(w, KeyWait::Seal { .. }));
+        self.words.setup = Some(previous);
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
     }
 
     /// Friend side: the app couldn't make the key for request `id` (declined,

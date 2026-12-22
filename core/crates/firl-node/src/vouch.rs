@@ -45,7 +45,7 @@ use firl_protocol::records::{
 use firl_protocol::ProtocolVersion;
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A friend vouches for at most one new phone of the same key in this long
 /// (30 days).
@@ -82,6 +82,10 @@ pub(crate) struct Amigos {
     pub heard: BTreeMap<PublicKey, u64>,
     /// When each contact's vouched slots were last looked up.
     pub looked: BTreeMap<PublicKey, u64>,
+    /// Keys a contact hinted (ADR 0069, item 4): look at their slots next
+    /// round, whatever the usual schedule says.
+    #[serde(default)]
+    pub hinted: BTreeSet<PublicKey>,
     /// When a words move (old key, new key) was first seen here (ADR 0069).
     /// Its 48-hour wait counts from the later of this and the move's own
     /// date, so a backdated move can't skip the wait.
@@ -485,9 +489,11 @@ impl Node {
                 let words = cert.body.recovery;
                 let heard = a.heard.get(k).copied().unwrap_or(c.cert.body.met_at);
                 let looked = a.looked.get(k).copied().unwrap_or(0);
+                let hinted = a.hinted.contains(k);
                 let due = (!friends.is_empty() || words.is_some())
-                    && now >= heard.saturating_add(SILENT_SECS)
-                    && now >= looked.saturating_add(LOOKUP_EVERY_SECS);
+                    && (hinted
+                        || (now >= heard.saturating_add(SILENT_SECS)
+                            && now >= looked.saturating_add(LOOKUP_EVERY_SECS)));
                 due.then(|| {
                     let mut slots: Vec<Slot> = friends
                         .iter()
@@ -502,6 +508,7 @@ impl Node {
         due.truncate(LOOKUPS_PER_ROUND);
         for (_, k, _) in &due {
             self.amigos.looked.insert(*k, now);
+            self.amigos.hinted.remove(k);
         }
         if !due.is_empty() {
             let _ = self.commit(Changes {
@@ -510,6 +517,64 @@ impl Node {
             });
         }
         due.into_iter().map(|(_, k, s)| (k, s)).collect()
+    }
+
+    /// A contact says it has seen a words move from `old` (ADR 0069, item 4):
+    /// look at `old`'s slots next round. Only a contact can hint, and the hint
+    /// says nothing about anyone else.
+    pub(crate) fn on_move_hint(&mut self, from: PublicKey, old: PublicKey) -> Packet {
+        if !self.contacts.contains_key(&from) {
+            return Packet::Refused;
+        }
+        if self.amigos.hinted.insert(old) {
+            let _ = self.commit(Changes {
+                amigos: true,
+                ..Changes::default()
+            });
+        }
+        Packet::Ack
+    }
+
+    /// Whether a contact hinted this phone's own key (it is the lost one):
+    /// clears the hint, and says so once. Saved.
+    pub fn take_own_hint(&mut self) -> bool {
+        let me = self.id();
+        if self.amigos.hinted.remove(&me) {
+            let _ = self.commit(Changes {
+                amigos: true,
+                ..Changes::default()
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Who to hint about a words move from `old` (ADR 0069, item 4): the
+    /// contacts that share an active chat with `old`, and `old` itself if it
+    /// is a contact. Nothing else leaves this phone.
+    pub fn move_hint_targets(&self, old: PublicKey) -> Vec<PublicKey> {
+        let me = self.id();
+        let mut out = BTreeSet::new();
+        for (_, g) in self.groups() {
+            if !g.is_active(old) {
+                continue;
+            }
+            for k in self.contacts.keys() {
+                if *k != old && *k != me && g.is_active(*k) {
+                    out.insert(*k);
+                }
+            }
+        }
+        if self.contacts.contains_key(&old) {
+            out.insert(old);
+        }
+        out.into_iter().collect()
+    }
+
+    /// A contact's certified endpoint, if this phone knows it.
+    pub fn contact_endpoint(&self, k: PublicKey) -> Option<EndpointCert> {
+        self.contacts.get(&k).and_then(|c| c.endpoint.clone())
     }
 
     /// Does `rotation` move contact `k` by its friends, at `now`? It holds

@@ -492,6 +492,17 @@ impl<T: Transport> Driver<T> {
             let Some(new) = self.node().on_vouched_lookup(lost, &found, now) else {
                 continue;
             };
+            // Tell the contacts that share a chat with the lost key (ADR 0069,
+            // item 4): they look at its slots now, not after the usual days.
+            let targets = self.node().move_hint_targets(lost);
+            for target in targets {
+                let endpoint = self.node().contact_endpoint(target);
+                if let Some(endpoint) = endpoint {
+                    let _ = self
+                        .exchange(&endpoint, Packet::MoveHint { old: lost })
+                        .await;
+                }
+            }
             let own_slot = crate::directory::slot(crate::directory::Kind::Own, &new);
             let Ok(values) = dir.lookup(own_slot).await else {
                 continue;
@@ -549,7 +560,8 @@ impl<T: Transport> Driver<T> {
             || !lock(&self.looked_up)
                 .get(&me)
                 .is_some_and(|t| now < t + crate::own_move::OWN_MOVE_EVERY_SECS);
-        if due {
+        let hinted = self.node().take_own_hint();
+        if all || hinted || due {
             lock(&self.looked_up).insert(me, now);
             let slots = self.node().own_move_slots();
             let mut found = Vec::new();

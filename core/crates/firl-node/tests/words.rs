@@ -1355,3 +1355,78 @@ fn a_recovery_works_with_exactly_three_enrolled_and_enrolment_open() {
         Some(rot.body.new)
     );
 }
+
+/// Enrols three friends of a replacement setup (the owner's new words).
+fn enrol_replacement(sim: &mut Sim, n: usize) -> Vec<String> {
+    let now = sim.now();
+    let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
+    for i in 1..=n {
+        sim.d(0)
+            .words_enrol_start(
+                sim.id(i),
+                &words,
+                firl_protocol::records::ExchangeKind::Ecdh,
+                &owner_chip,
+            )
+            .unwrap();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "re-enrolment of friend {i} stalls");
+            sim.d(i).words_serve(&friend_chip(i)).unwrap();
+            if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored
+            {
+                break;
+            }
+        }
+    }
+    words
+}
+
+/// A replaced setup's cert takes effect on a contact only after 48 hours:
+/// until then the old cert (and its R) is still the one the contact holds.
+#[test]
+fn a_replaced_setup_keeps_the_old_cert_for_contacts_for_48_hours() {
+    const HOUR: u64 = 3600;
+    let mut sim = Sim::new();
+    enrol_n(&mut sim, 3);
+    sim.look();
+    sim.later(3 * DAY);
+    sim.look();
+    let (r_old, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    enrol_replacement(&mut sim, 3);
+    let (r_new, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    assert_ne!(r_old, r_new);
+    sim.look();
+    let owner = sim.id(0);
+    let seen = sim.now();
+    let contact = sim.d(1).node();
+    let r_of = |t: u64| {
+        contact
+            .contact_recovery_at(owner, t)
+            .and_then(|c| c.body.recovery)
+    };
+    assert_eq!(r_of(seen), Some(r_old));
+    assert_eq!(r_of(seen + 47 * HOUR), Some(r_old));
+    assert_eq!(r_of(seen + 49 * HOUR), Some(r_new));
+    let _ = owner;
+}
+
+/// A replacement that never reaches K friends can be cancelled: the earlier
+/// setup comes back, with its cert still the owner's recovery cert.
+#[test]
+fn a_cancelled_replacement_puts_the_earlier_setup_back() {
+    let mut sim = Sim::new();
+    enrol_n(&mut sim, 3);
+    let before = sim.d(0).node().words_progress().unwrap();
+    let (r_old, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    // Replacement begun; only one friend enrolled into it.
+    enrol_replacement(&mut sim, 1);
+    assert!(sim.d(0).node().words_progress().unwrap().enrolled == 1);
+    sim.d(0).node().words_cancel_setup().unwrap();
+    let after = sim.d(0).node().words_progress().unwrap();
+    assert_eq!(after.enrolled, before.enrolled);
+    assert_eq!(sim.d(0).node().words_recovery_facts().unwrap().0, r_old);
+    // Nothing to go back to once the setup is back.
+    assert!(sim.d(0).node().words_cancel_setup().is_err());
+}
