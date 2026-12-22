@@ -1699,3 +1699,38 @@ fn a_friend_that_never_answers_leaves_no_half_made_state() {
     sim.d(0).node().words_meeting_end();
     assert!(sim.d(0).node().words_meeting_peer(sim.now()).is_none());
 }
+
+/// A slow friend: its phone is asked before it has unlocked. The ask gives
+/// nothing yet and counts nothing; once the friend serves, the next ask
+/// counts it exactly once (ADR 0069).
+#[test]
+fn a_slow_friend_counts_once_when_it_answers_late() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 1);
+    meet_now(&sim, 0, 1);
+    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    // First ask: the friend hasn't unlocked, so nothing counts.
+    block_on(sim.d(0).words_meeting_ask()).unwrap();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    // Asking again before it answers changes nothing either.
+    block_on(sim.d(0).words_meeting_ask()).unwrap();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    // The friend unlocks and answers; the ask after that counts it once.
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the slow friend never answers");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        block_on(sim.d(0).words_meeting_ask()).unwrap();
+        if sim.d(0).node().words_recovery_progress().unwrap().found == 1 {
+            break;
+        }
+    }
+    // Asking again does not count it twice: the share is already in, so the
+    // ask is refused and the count stays at one.
+    assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
+    sim.d(0).node().words_meeting_end();
+}
