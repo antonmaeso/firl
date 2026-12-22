@@ -609,11 +609,11 @@ impl FirlNode {
         Ok(())
     }
 
-    /// Drops a request without answering. Local command.
-    ///
-    /// Stub: does nothing.
+    /// Drops a request without answering, and makes the asker's next ask for
+    /// it get an explicit refusal (ADR 0069). Local command. Unknown ids are
+    /// ignored.
     pub fn decline_share_request(&self, id: String) {
-        let _ = id;
+        let _ = self.phone.node().words_decline_request(&id);
     }
 
     /// Starts a words recovery on a new phone (ADR 0069, recovery mode). The

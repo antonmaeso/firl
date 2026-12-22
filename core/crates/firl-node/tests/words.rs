@@ -1642,3 +1642,95 @@ fn a_friend_is_held_and_asked_in_one_meeting() {
         before + 1
     );
 }
+
+/// A friend who declines a waiting request drops it, and the owner's next
+/// ask for it gets an explicit refusal (ADR 0069). Nothing stays waiting.
+#[test]
+fn a_declined_request_is_dropped_and_the_owner_is_refused() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 1);
+    meet_now(&sim, 0, 1);
+    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    // The friend has not unlocked: the request waits on its phone.
+    block_on(sim.d(0).words_meeting_ask()).unwrap();
+    let waiting = sim.d(1).node().words_friend_requests();
+    assert_eq!(waiting.len(), 1);
+    sim.d(1)
+        .node()
+        .words_decline_request(&waiting[0].0)
+        .unwrap();
+    assert!(sim.d(1).node().words_friend_requests().is_empty());
+    // Declining again, or an unknown request, is an error and changes nothing.
+    assert!(sim
+        .d(1)
+        .node()
+        .words_decline_request(&waiting[0].0)
+        .is_err());
+    // The owner's next ask is refused, which it sees as an error.
+    let refused = block_on(sim.d(0).words_meeting_ask());
+    assert!(refused.is_err(), "the owner must learn of the refusal");
+    sim.d(0).node().words_meeting_end();
+}
+
+/// A friend who never answers the ask in the meeting: the ask fails with an
+/// error the app can show ("touch again"), the count is unchanged, and the
+/// words step still ends with the meeting (ADR 0069). The words step can't
+/// wait on a phone that's gone: each request is one exchange, and the step
+/// closes five minutes after the meeting was confirmed.
+#[test]
+fn a_friend_that_never_answers_leaves_no_half_made_state() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 1);
+    meet_now(&sim, 0, 1);
+    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    // The friend drops off the network before the ask.
+    sim.lose(1);
+    let asked = block_on(sim.d(0).words_meeting_ask());
+    assert!(asked.is_err(), "an unanswered ask is an error, not a hang");
+    let p = sim.d(0).node().words_recovery_progress().unwrap();
+    assert_eq!(
+        p.found, 0,
+        "nothing counted for a friend that never answered"
+    );
+    sim.d(0).node().words_meeting_end();
+    assert!(sim.d(0).node().words_meeting_peer(sim.now()).is_none());
+}
+
+/// A slow friend: its phone is asked before it has unlocked. The ask gives
+/// nothing yet and counts nothing; once the friend serves, the next ask
+/// counts it exactly once (ADR 0069).
+#[test]
+fn a_slow_friend_counts_once_when_it_answers_late() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 1);
+    meet_now(&sim, 0, 1);
+    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    // First ask: the friend hasn't unlocked, so nothing counts.
+    block_on(sim.d(0).words_meeting_ask()).unwrap();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    // Asking again before it answers changes nothing either.
+    block_on(sim.d(0).words_meeting_ask()).unwrap();
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    // The friend unlocks and answers; the ask after that counts it once.
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the slow friend never answers");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        block_on(sim.d(0).words_meeting_ask()).unwrap();
+        if sim.d(0).node().words_recovery_progress().unwrap().found == 1 {
+            break;
+        }
+    }
+    // Asking again does not count it twice: the share is already in, so the
+    // ask is refused and the count stays at one.
+    assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
+    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
+    sim.d(0).node().words_meeting_end();
+}

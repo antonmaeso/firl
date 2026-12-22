@@ -273,10 +273,39 @@ pub(crate) fn attest_friend_key(
         now,
     )
     .map(|_| ())
-    .map_err(|refusal| match refusal {
+    .map_err(attestation_error)
+}
+
+/// What the owner tells the person about a friend's key that fails its check.
+/// A phone older than Android 11 gets its own message, so the owner can
+/// choose another friend (ADR 0069).
+#[cfg(feature = "host")]
+fn attestation_error(refusal: firl_attest::Refusal) -> NodeError {
+    match refusal {
         firl_attest::Refusal::OsTooOld => NodeError::Recovery(TOO_OLD),
         _ => NodeError::Recovery(NOT_ATTESTED),
-    })
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod attestation_error_tests {
+    use super::*;
+
+    /// A too-old friend gets the too-old error, and every other refusal the
+    /// generic one. Either way the key is refused before anything is blinded
+    /// or sent (the check runs first in each caller).
+    #[test]
+    fn a_too_old_phone_gets_its_own_error() {
+        assert!(matches!(
+            attestation_error(firl_attest::Refusal::OsTooOld),
+            NodeError::Recovery(TOO_OLD)
+        ));
+        assert!(matches!(
+            attestation_error(firl_attest::Refusal::Missing),
+            NodeError::Recovery(NOT_ATTESTED)
+        ));
+        assert!(TOO_OLD.contains("Android 11"));
+    }
 }
 
 /// Without the `host` feature there is no attestation check: every key is
@@ -1506,6 +1535,20 @@ impl Node {
                 stored,
             },
         );
+        Ok(())
+    }
+
+    /// Friend side: the person declines request `id` (ADR 0069). The request
+    /// is dropped, and the asker's next ask for the same point gets an
+    /// explicit `Refused`, so the owner learns it at once and nothing is left
+    /// waiting.
+    pub fn words_decline_request(&mut self, id: &str) -> Result<(), NodeError> {
+        let Some(op) = self.words_rt.friend_ops.remove(id) else {
+            return Err(NodeError::Recovery("no such request"));
+        };
+        self.words_rt
+            .answers
+            .insert((op.from, op.point), Packet::Refused);
         Ok(())
     }
 

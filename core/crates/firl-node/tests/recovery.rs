@@ -773,9 +773,8 @@ fn hand_overs_and_moves_survive_restarts() {
     // Carol still gets the move already signed.
     sim.look();
     assert!(sim.d(2).node().contact(sim.id(n)).is_some());
-    // Chat with the restored phone after restarts is not checked here: the
-    // group does not come back after these restarts in the words path (see
-    // the report to the coordinator); the restored-phone test covers chat.
+    // The group and its chat after restarts are checked in
+    // `a_restarted_recovered_phone_is_back_in_its_group_and_chats`.
 }
 
 /// 🔒 The recovery secret is never saved: after a restart mid-recovery the
@@ -867,4 +866,32 @@ fn a_restart_mid_recovery_keeps_the_sealed_progress() {
     sim.restart(n);
     let later = now + MOVED_CARD_SECS + 1;
     assert!(!sim.d(n).node().recovering(later));
+}
+
+/// The restart gap from `hand_overs_and_moves_survive_restarts`: after the
+/// words recovery, the restored phone and a friend restart, and the group
+/// (and its chat) still comes back both ways. Nothing is lost in the restart.
+#[test]
+fn a_restarted_recovered_phone_is_back_in_its_group_and_chats() {
+    let (mut sim, g, words) = words_friends();
+    let (old, bob) = (sim.id(0), sim.id(1));
+    let n = words_recovers(&mut sim, &words);
+    let new = sim.id(n);
+    sim.look();
+    sim.restart(n);
+    sim.restart(1);
+    sim.look();
+    assert!(
+        sim.d(n).node().contact(bob).is_some(),
+        "bob still a contact"
+    );
+    assert_eq!(sim.status(n, g, new), Some(Status::Active), "group back");
+    assert_eq!(sim.status(1, g, old), Some(Status::Moved));
+    assert_eq!(sim.status(1, g, new), Some(Status::Active));
+    block_on(sim.d(n).send(g, "after restarts")).unwrap();
+    sim.settle();
+    assert!(sim.texts(1, g).contains(&"after restarts".to_string()));
+    block_on(sim.d(1).send(g, "back to you")).unwrap();
+    sim.settle();
+    assert!(sim.texts(n, g).contains(&"back to you".to_string()));
 }
