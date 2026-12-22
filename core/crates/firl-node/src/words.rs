@@ -369,11 +369,7 @@ impl Node {
         let identity = self.identity.clone();
         let cert = RecoveryCert::sign(
             body,
-            |b| {
-                identity
-                    .sign(b)
-                    .map_err(|_| NodeError::Recovery("could not sign the cert"))
-            },
+            |b| identity.sign(b).map_err(NodeError::Sign),
             |b| {
                 firl_crypto::words_protocol::sign_with_secret(&set.s, b)
                     .ok_or(NodeError::Recovery("could not sign the cert"))
@@ -1218,5 +1214,62 @@ mod tests {
         let bytes = firl_protocol::encode(&st);
         let back: WordsState = firl_protocol::decode_canonical(&bytes).unwrap();
         assert_eq!(back, st);
+    }
+}
+
+#[cfg(test)]
+mod signer_tests {
+    use super::*;
+    use crate::identity::Identity;
+    use firl_ports::{DeviceSigner, MemoryStore, SignError, SoftwareSigner};
+    use std::sync::Arc;
+
+    /// A device key that needs the person to unlock before it signs.
+    struct Refuses {
+        key: PublicKey,
+        answer: SignError,
+    }
+
+    impl DeviceSigner for Refuses {
+        fn public_key(&self) -> PublicKey {
+            self.key
+        }
+        fn sign(&self, _msg: &[u8]) -> Result<firl_types::Signature, SignError> {
+            Err(self.answer)
+        }
+    }
+
+    fn refusing_node(answer: SignError) -> Node {
+        let key = SoftwareSigner::generate().public_key();
+        let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
+        let mut n = Node::create(
+            identity,
+            Box::new(MemoryStore::new()),
+            Node::new_pickle_key(),
+            1_800_000_000,
+        )
+        .unwrap();
+        // The phone works until it needs the person's unlock to sign.
+        n.identity = Identity::new(Arc::new(Refuses { key, answer }));
+        n
+    }
+
+    #[test]
+    fn a_setup_that_needs_an_unlock_fails_and_leaves_nothing_behind() {
+        for answer in [SignError::NeedsAuth, SignError::Cancelled] {
+            let mut n = refusing_node(answer);
+            let err = n.words_begin_setup(3, 6, 1_800_000_000).unwrap_err();
+            assert_eq!(err, NodeError::Sign(answer), "the app gets the reason");
+            assert!(n.words_progress().is_none(), "no setup kept");
+            assert!(n.words_key_waits().is_empty(), "no chip operation kept");
+        }
+    }
+
+    #[test]
+    fn a_failed_setup_keeps_an_earlier_setup() {
+        let mut n = refusing_node(SignError::NeedsAuth);
+        let before = n.words_progress();
+        let _ = n.words_begin_setup(3, 6, 1_800_000_000);
+        assert_eq!(n.words_progress(), before);
     }
 }
