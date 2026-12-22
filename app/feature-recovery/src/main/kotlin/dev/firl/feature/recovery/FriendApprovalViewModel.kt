@@ -40,6 +40,9 @@ class FriendApprovalViewModel(
 ) : ViewModel() {
     private val state = MutableStateFlow(FriendApprovalState())
 
+    /** Requests the person said "Not now" to. The core keeps them until they expire, so they're hidden here. */
+    private val dismissed = mutableSetOf<String>()
+
     /** The screen's state. */
     val ui: StateFlow<FriendApprovalState> = state.asStateFlow()
 
@@ -54,7 +57,7 @@ class FriendApprovalViewModel(
     fun refresh() {
         viewModelScope.launch {
             try {
-                val requests = withContext(io) { recovery.shareRequests() }
+                val requests = withContext(io) { recovery.shareRequests() }.filterNot { it.id in dismissed }
                 val canKeep = withContext(io) { recovery.friendCanKeepPiece() }
                 state.update { old ->
                     old.copy(
@@ -84,6 +87,7 @@ class FriendApprovalViewModel(
 
     /** The person declined: the request is dropped without an answer. */
     fun decline(id: String) = act(id) {
+        dismissed += id
         recovery.declineShareRequest(id)
         state.update { s -> s.copy(requests = s.requests.filterNot { it.request.id == id }) }
     }

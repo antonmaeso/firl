@@ -22,6 +22,16 @@ class FriendApprovalViewModelTest {
     private fun model() = FriendApprovalViewModel(phone, main.dispatcher)
 
     @Test
+    fun notNowHidesTheRequestEvenThoughTheCoreKeepsIt() {
+        val model = model()
+        model.refresh()
+        assertTrue(model.ui.value.requests.any { it.request.id == "r1" })
+        model.decline("r1")
+        model.refresh()
+        assertTrue(model.ui.value.requests.none { it.request.id == "r1" })
+    }
+
+    @Test
     fun aPhoneThatIsTooOldRefusesToHelpAndSaysWhy() {
         phone.friendTooOld = true
         val model = model()

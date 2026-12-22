@@ -198,6 +198,7 @@ private fun Screens(wanted: MutableStateFlow<String?>) {
         }
         // The old phone's warning shows wherever the app is (words move, ADR 0069).
         OldPhoneWarningGate(recoveryPort, route)
+        FriendRequestGate(recoveryPort, route)
     }
 }
 
