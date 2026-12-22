@@ -1088,6 +1088,7 @@ dependencies = [
  "bip39",
  "blake3",
  "chacha20poly1305",
+ "crypto-bigint",
  "firl-types",
  "p256",
  "proptest",

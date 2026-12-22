@@ -182,3 +182,30 @@ is, and still counts while the move is waiting.
 - Cost: a rule change in firl-rules (group.rs) for Authority::Words, new
   property tests, and a sim scenario. It is consensus-critical and needs an
   ADR with ant's approval, so it is proposed here only.
+
+## Exchange kind RSA (2026-12-22, built in firl-crypto)
+
+Why: Android binds a per-use unlock to a key agreement only on Android 17
+(API 37), which about 1% of phones ran on 1 October 2026. A 2024 measurement
+(DroidCCT, arXiv 2601.11745) found Keystore ECDH failing on many phones that
+claim it, and RSA decryption failing far less. So the friends' step uses RSA-2048.
+iPhone's secure chip does P-256, so an ECDH kind is kept in the code for it
+later, and isn't offered on Android.
+
+What is built (firl-crypto `rsa_exchange`): `h = FDH(words, salt, n)` (384
+bytes, bound to the friend's key), a blinding `m = h * r^e mod n` with a fresh
+`r`, the check `y^e == m` on the friend's answer, the unblinding
+`x = y * r^-1 = h^d mod n`, and `mask_rsa(words, x, i)`. Only public
+operations run in the library; the friend's `y = m^d mod n` runs on the
+chip, and in tests with a fixed test key. Refused: an even modulus, a modulus
+not 2048 bits, an exponent other than 65537, an answer not below `n`, and an
+answer that doesn't check. A pinned vector guards the point and the mask.
+
+Dependency: `crypto-bigint` 0.7 (alloc) as a normal dependency of firl-crypto,
+already in the lock. No `rsa` crate in the library.
+
+Not yet proven, to test on the three phones: raw (unpadded) decryption in the
+Keystore, on StrongBox and on TEE; that the output is the full 256 bytes; and
+that a friend's key is bound to that friend by attestation. Not yet done in
+core: the share record doesn't store the exchange kind yet, and the FFI does
+not expose the exchange.
