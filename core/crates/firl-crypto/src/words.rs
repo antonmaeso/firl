@@ -113,6 +113,12 @@ pub fn words_from_entropy(random: &[u8], count: usize) -> Result<Vec<String>, Wo
     Ok(out)
 }
 
+/// Whether `word` is one of the 2,048 BIP39 English words (the list the
+/// words are made from, ADR 0069). Pure; checks one word at a time.
+pub fn is_word(word: &str) -> bool {
+    crate::recovery::wordlist_index(word).is_some()
+}
+
 /// The canonical bytes of the words: the words in order, single spaces
 /// between them, lower case. Refuses a wrong count and words not in the list.
 pub fn canonical_words(words: &[String]) -> Result<Zeroizing<Vec<u8>>, WordsError> {

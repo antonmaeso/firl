@@ -25,13 +25,6 @@ fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], NodeError> {
     }
 }
 
-fn words6() -> Vec<String> {
-    ["abandon", "ability", "able", "about", "above", "absent"]
-        .iter()
-        .map(|w| w.to_string())
-        .collect()
-}
-
 #[test]
 fn friends_enrol_one_at_a_time_and_the_secret_is_erased_at_five() {
     let mut sim = Sim::new();
@@ -83,9 +76,14 @@ fn wrong_words_do_not_open_the_setup() {
     }
     sim.meet(0, 1);
     let now = sim.now();
-    sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
-    let mut wrong = words6();
-    wrong[5] = "abstract".into();
+    let right = sim.d(0).words_setup(3, 6, now, &owner_chip).unwrap();
+    let mut wrong = right.clone();
+    wrong[5] = if wrong[5] == "abstract" {
+        "absurd"
+    } else {
+        "abstract"
+    }
+    .into();
     assert!(sim
         .d(0)
         .words_enrol_start(
@@ -95,6 +93,15 @@ fn wrong_words_do_not_open_the_setup() {
             &owner_chip
         )
         .is_err());
+    // Nothing was started for friend 1, so the right words enrol it.
+    sim.d(0)
+        .words_enrol_start(
+            sim.id(1),
+            &right,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
 }
 
 #[test]
@@ -1354,4 +1361,164 @@ fn a_recovery_works_with_exactly_three_enrolled_and_enrolment_open() {
         contact.on_vouched_lookup(owner, &found, seen + 49 * 3600),
         Some(rot.body.new)
     );
+}
+
+/// Enrols three friends of a replacement setup (the owner's new words).
+fn enrol_replacement(sim: &mut Sim, n: usize) -> Vec<String> {
+    let now = sim.now();
+    let words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
+    for i in 1..=n {
+        sim.d(0)
+            .words_enrol_start(
+                sim.id(i),
+                &words,
+                firl_protocol::records::ExchangeKind::Ecdh,
+                &owner_chip,
+            )
+            .unwrap();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "re-enrolment of friend {i} stalls");
+            sim.d(i).words_serve(&friend_chip(i)).unwrap();
+            if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored
+            {
+                break;
+            }
+        }
+    }
+    words
+}
+
+/// A replaced setup's cert takes effect on a contact only after 48 hours:
+/// until then the old cert (and its R) is still the one the contact holds.
+#[test]
+fn a_replaced_setup_keeps_the_old_cert_for_contacts_for_48_hours() {
+    const HOUR: u64 = 3600;
+    let mut sim = Sim::new();
+    enrol_n(&mut sim, 3);
+    sim.look();
+    sim.later(3 * DAY);
+    sim.look();
+    let (r_old, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    enrol_replacement(&mut sim, 3);
+    let (r_new, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    assert_ne!(r_old, r_new);
+    sim.look();
+    let owner = sim.id(0);
+    let seen = sim.now();
+    let contact = sim.d(1).node();
+    let r_of = |t: u64| {
+        contact
+            .contact_recovery_at(owner, t)
+            .and_then(|c| c.body.recovery)
+    };
+    assert_eq!(r_of(seen), Some(r_old));
+    assert_eq!(r_of(seen + 47 * HOUR), Some(r_old));
+    assert_eq!(r_of(seen + 49 * HOUR), Some(r_new));
+    let _ = owner;
+}
+
+/// A replacement that never reaches K friends can be cancelled: the earlier
+/// setup comes back, with its cert still the owner's recovery cert.
+#[test]
+fn a_cancelled_replacement_puts_the_earlier_setup_back() {
+    let mut sim = Sim::new();
+    enrol_n(&mut sim, 3);
+    let before = sim.d(0).node().words_progress().unwrap();
+    let (r_old, _) = sim.d(0).node().words_recovery_facts().unwrap();
+    // Replacement begun; only one friend enrolled into it.
+    enrol_replacement(&mut sim, 1);
+    assert!(sim.d(0).node().words_progress().unwrap().enrolled == 1);
+    sim.d(0).node().words_cancel_setup().unwrap();
+    let after = sim.d(0).node().words_progress().unwrap();
+    assert_eq!(after.enrolled, before.enrolled);
+    assert_eq!(sim.d(0).node().words_recovery_facts().unwrap().0, r_old);
+    // Nothing to go back to once the setup is back.
+    assert!(sim.d(0).node().words_cancel_setup().is_err());
+}
+
+/// ADR 0069 item 4, end to end: a contact (phone 1) sees the owner's words
+/// move first and hints the chat-mates of the owner. Chat-mate 4 looks at
+/// once and starts its 48 hours from that sight. The old phone (the owner)
+/// is hinted too, so it warns at once, and its cancel reaches the words slot
+/// that 4 looks at.
+#[test]
+fn a_hint_gets_the_old_phone_to_warn_and_cancel_in_time() {
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, r) = setup_move_with_chat();
+    // Phone 1 is a contact that has been silent for the owner for three days
+    // (the owner's phone is off), so its own schedule makes it look now; the
+    // owner's phone looked just before the move came out, so it isn't due.
+    sim.later(3 * DAY);
+    block_on(sim.d(0).directory_round(false));
+    publish_words_move(&sim, &rot);
+    // Control: the owner's phone isn't due, so it doesn't warn.
+    block_on(sim.d(0).directory_round(false));
+    assert!(sim.d(0).node().pending_move().is_none());
+    // Phone 1 sees the move first, and hints the owner and its chat-mate 4.
+    block_on(sim.d(1).directory_round(false));
+    // The hint makes the owner's phone look at once: it warns.
+    block_on(sim.d(0).directory_round(false));
+    assert!(
+        sim.d(0).node().pending_move().is_some(),
+        "the old phone warns"
+    );
+    // Chat-mate 4 was hinted too, so it looks at once and starts its 48
+    // hours from that sight.
+    let found_before = words_slot_now(&sim, owner, r);
+    block_on(sim.d(4).directory_round(false));
+    let now = sim.now();
+    assert!(!sim
+        .d(4)
+        .node()
+        .on_move_first_seen(owner, &found_before, now));
+    // The old phone cancels; the cancel reaches the words slot.
+    let seen = sim.now();
+    block_on(sim.d(0).cancel_move()).unwrap();
+    let found_after = words_slot_now(&sim, owner, r);
+    // 49 hours on: a contact that saw the move without the cancel follows it
+    // (the control); with the cancel in the slot, it refuses it.
+    let t = seen + 49 * HOUR;
+    let mut contact = sim.d(4).node();
+    assert_eq!(
+        contact.on_vouched_lookup(owner, &found_before, t),
+        Some(rot.body.new)
+    );
+    assert_eq!(contact.on_vouched_lookup(owner, &found_after, t), None);
+}
+
+/// The world of `setup_move`, with a chat: the owner, phone 1 and phone 4
+/// are in one active group, and 1 and 4 are contacts.
+fn setup_move_with_chat() -> (Sim, KeyRotation, PublicKey, PublicKey) {
+    let (sim, rot, owner, r) = setup_move();
+    sim.meet(1, 4);
+    block_on(sim.d(0).create_group("us", &[sim.id(1), sim.id(4)])).unwrap();
+    sim.settle();
+    (sim, rot, owner, r)
+}
+
+/// The old phone's warning for a words move shows when it takes effect from
+/// its first sight, not from the date in the move (a backdated move), and a
+/// move the person kept isn't asked about again on later looks.
+#[test]
+fn a_kept_words_move_is_not_asked_about_again_and_a_backdated_one_shows_its_real_time() {
+    let (sim, rot, owner, r) = setup_move();
+    publish_words_move(&sim, &rot);
+    // Found two days after it was signed: backdated.
+    sim.later(2 * DAY);
+    let found = words_slot_now(&sim, owner, r);
+    let now = sim.now();
+    assert!(sim.d(0).node().on_own_move_found(&found, now).unwrap());
+    let view = sim.d(0).node().pending_move_view().unwrap();
+    assert!(rot.body.created_at < now, "the move is backdated");
+    assert_eq!(
+        view.takes_effect_at,
+        now + firl_protocol::records::SOCIAL_RECOVERY_DELAY_SECS,
+        "counted from when this phone first sees it"
+    );
+    sim.d(0).node().keep_move().unwrap();
+    assert!(sim.d(0).node().pending_move_view().is_none());
+    assert!(!sim.d(0).node().on_own_move_found(&found, now).unwrap());
+    assert!(sim.d(0).node().pending_move_view().is_none());
 }

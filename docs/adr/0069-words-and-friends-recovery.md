@@ -1,6 +1,6 @@
 # ADR 0069: Recovery with words and friends (blinded shares, 48-hour wait)
 
-- **Status:** accepted by the user on 2026-12-22 ("update and implement the feature"). Implementation pending; see the trial below.
+- **Status:** accepted by the user on 2026-12-22 ("update and implement the feature"). Group wait built on branch words-group-wait (K220); the phone trial is still to do; see below.
 - **Date:** 2026-12-22
 - **Consensus-critical:** yes (a new authority with a 48-hour wait; protocol version 3)
 - **Design:** https://claude.ai/artifact/Cu6AJFjqrYn1RPGcUQHJFK (the full analysis; this ADR is the decision record)
@@ -142,46 +142,57 @@ Open for the joint review: the Bluetooth meeting is a meeting too, and uses
 the same channel, so the same rules apply to it; the dev paste path has no
 channel and can't carry these steps.
 
-## The 48-hour wait for a words move: who starts the clock (decided 2026-12-22, to build)
+## The 48-hour wait for a words move in a group: another member starts the clock (built, K220)
 
-ant chose "another member starts the clock" (proposal d below). It covers
-words moves only; Friends moves are unchanged. Until it is built, groups and
-two-person chats trust the mover's date, so the wait does not hold there.
+ant chose "another member starts the clock" (proposal d). It covers words
+moves only; Friends moves are unchanged. Contacts and the old phone already
+count from when they first saw the move (`words_seen`). Groups now do the
+same with entries in the log.
 
-A words move is signed by R and the new key only. Its date (`created_at`) is
-set by whoever holds s, so a holder can backdate it. Contacts and the old
-phone now count the wait from the later of that date and when they first saw
-the move (stored as `words_seen`), so backdating can't skip it there. Groups
-do not: the rules count from `created_at` and accept a backdated move at once.
-Recorded as K220.
+A words move is signed by R and the new key only, so its `created_at` can be
+backdated. A group must not trust it. The rules now work like this:
 
-Decided (d): a third party starts the clock. A group accepts a words move
-only once another current member (not the old or new key) has posted it in
-the log, and it takes effect only after a later entry by another such member,
-dated at least 48 hours after that posting. The old key's cancel stays as it
-is, and still counts while the move is waiting.
+- **The move entry** (`KeyChange::Rotation` with `Words`) is kept with no effect
+  (`Reject::AwaitingApply`). It is stored, so every phone has the same log.
+- **`KeyChange::WordsSeen(of)`**: a member who is not the old or new key says
+  it has seen the move `of`. It changes nothing by itself. Honest phones post
+  it once, when they first see the move (their own clock, never `created_at`).
+- **`KeyChange::WordsApply(of)`**: applies the move. The applier must be a
+  member who is not the old or new key. A `WordsSeen` of `of` by another
+  member (not the old or new key) must be in the applier's causal past, sent
+  at least 48 hours (`SOCIAL_RECOVERY_DELAY_SECS`) before the applier's
+  `sent_at`. The old key's cancel stops it when it is ordered before the apply.
+  The cert counted at the move's `created_at` must still name `R`.
+- **Honest phones** (`firl-node` `tick`, and the simulator's `tick`): post their
+  own `WordsSeen` for each waiting move, and post `WordsApply` 48 hours after
+  that sighting, unless a cancel is stored. They never rely on someone else's
+  sighting, so a late or dated one from another phone doesn't matter.
+- **Create and Add** can't carry words moves (`carried_rank` returns `None`), so
+  the words path only runs through the entries above.
+- **Versions 1 and 2**: the words path is new in version 3, and nothing before
+  it had a `Words` move, so logs from versions 1 and 2 replay as before. The
+  existing replay tests pass unchanged.
 
-- Determinism: the outcome depends only on the entries and their `sent_at`
-  values. Once a qualifying entry exists, the move's state doesn't change, so
-  phones agree once they hold the same entries, whatever order they arrived in.
-- Colluding member: they can post the move at the earliest time their causal
-  past allows, never earlier, since `sent_at` can't go before the entries they
-  have seen (K2, ADR 0027). They can't backdate their posting, but they can
-  post it at once, so the clock starts with a real, visible entry.
-- The old key's cancel: a cancel by the old key that comes before the activating
-  entry stops the move, as now.
-- No message needed: other members' phones post the first entry (when they
-  first see the move) and the activating entry (48 hours later) by themselves
-  while online, so the clock doesn't wait for a person to write.
-- Small groups: a two-person chat has only one possible clock (the friend). If
-  they don't write, the move waits. That is safe but slow, and the wait extends
-  rather than shrinks.
-- Friends moves: the same weakness exists if K friends collude, since they
-  sign created_at. Honest friends refuse a stale date (ASK_FRESH_SECS), so it
-  needs the friends' cooperation as well.
-- Cost: a rule change in firl-rules (group.rs) for Authority::Words, new
-  property tests, and a sim scenario. It is consensus-critical and needs an
-  ADR with ant's approval, so it is proposed here only.
+### Limit: a colluding member can shorten the wait (accepted)
+
+The rules bound `sent_at` only from below: an entry can't be dated before the
+entries it had seen (its floor, K2, ADR 0027). Nothing bounds it from above
+against the real time. So a member who posts the sighting can set its
+`sent_at` to the floor, which is the move's own claimed time, and the apply
+can follow at once. Only that member's phone can do this, and it needs one
+member of the chat to collude. Honest phones never do it: each sights the
+move at its own clock. A thief who has only the words can't post a group
+entry, because only a member's key can author one, so the thief alone can't
+use it. The `colluding_member_can_date_its_sighting_back_to_the_floor` test
+pins this limit. Recorded as K220 in known-issues.md.
+
+### Other options considered
+
+- Starting the clock at the move's own `sent_at` (the honest relayer's time):
+  it's the same as the sighting for a single relayer. It was not chosen because
+  a `WordsSeen` from each honest member is clearer and needs no extra rule.
+- A fixed trusted clock in the rules: not possible, since the replay can't read
+  the real time.
 
 ## Exchange kind RSA (2026-12-22, built in firl-crypto)
 
@@ -417,3 +428,33 @@ The test asserts the current behaviour and notes it.
 - The words cert becomes the owner's recovery cert, and goes to every contact, as soon as K friends are enrolled, even while enrolment is still open (ant's rule: no recovery before three friends). Later friends don't change it.
 - A new setup's cert replaces the old one once its K friends are enrolled. Contacts apply a newer cert after their 48 hours (the cert-update rule), and the old cert keeps working until then.
 - Test: a recovery with exactly three enrolled and enrolment open (`a_recovery_works_with_exactly_three_enrolled_and_enrolment_open`). Not yet tested: a replacement setup's old cert still working during its 48 hours (contact side).
+
+## Replacing a setup, and the move hint (part 5, 2026-12-22)
+
+- **Replacing a setup.** A new setup can start while friends are enrolled under the old one (ant, 2026-12-22: changing friends is a new setup). The old setup is kept in `words.previous` until the new one has K friends, and its cert stays the owner's recovery cert until then. Contacts apply the new cert after their 48 hours, and the old cert works until then (test `a_replaced_setup_keeps_the_old_cert_for_contacts_for_48_hours`). `words_cancel_setup` puts the old setup back when the new one never reached K (test `a_cancelled_replacement_puts_the_earlier_setup_back`).
+- **Not done:** friends still delete their old share when the new share is stored, not 48 hours after the new cert takes effect. A friend can't see when the cert takes effect, so this needs a signal or a timer; decision needed.
+- **Move hint (item 4).** `Packet::MoveHint { old }` (protocol 3). A phone that has counted a words move from `old` (in its lookup) sends the hint to the contacts that share an active chat with `old`, and to `old` if it is a contact. The receiver, a contact, marks `old` as hinted, so its next lookup of `old`'s slots happens at once, even if it was just looked at or the contact is silent. The old phone's own hint triggers its own lookup. A hint from a non-contact is refused. The hint carries only the key, so it tells nothing about other contacts. Tests: `a_move_hint_makes_the_next_lookup_of_the_lost_key_happen_at_once`, `a_move_hint_from_a_stranger_is_refused`.
+- **Not done:** an end-to-end sim scenario where a counting move makes chat-mates hint each other through the driver (the test drives the handler directly).
+
+## The move hint, end to end, and cancels from first sight (part 6, 2026-12-22)
+
+- **Hint at first sight.** A phone hints the chat-mates of the lost key (and the lost key if it is a contact) when it first sees a words move from it, not when the move counts. The first sight starts the 48 hours, so the hint is what lets the old phone warn and cancel inside the wait. `Node::on_move_first_seen` decides it.
+- **Cancels measured from first sight.** A cancel is compared with the words move's effective time as `words_effective_at` gives it (first sight for words moves), on the old phone's side and on contacts' side. Before, a cancel made after the move's signing date plus 48 hours was refused as "already took effect", so an old phone that warned late could not cancel.
+- **Test:** `a_hint_gets_the_old_phone_to_warn_and_cancel_in_time` (sim): the contact with the schedule due hints the owner and its chat-mate; the owner warns at once (control: not before the hint); the chat-mate records its first sight; the owner cancels; a contact that saw the move without the cancel follows it at 49 hours (control), and with the cancel it refuses it.
+- **Not done (decision needed):** the friends' old shares, and recovery during the overlap of a replacement setup. The hold step (`WordsHoldAnswer`) gives one copy per friend, so a new phone can't choose between two setups, and friends that moved to the new setup disagree with friends that haven't. Keeping the old copy and key until the new cert takes effect needs the ask or the hold answer to name the setup, and the RSA key answer to pick the matching key. Proposed: name the setup by its salt in the hold answer, and let the ask carry the salt; that is a packet change within protocol 3.
+
+## Protocol 3 end step: the 24-word path is removed (part 7, 2026-12-22)
+
+Decided by ant in the design thread (2026-12-22): the 24-word `RecoveryKey` recovery is removed, and the words path is the only recovery. This records the list and its limits.
+
+**Limits.** Version 1 and 2 logs replay exactly as before. The `Authority::RecoveryKey` variant number stays reserved. A version 3 record (rotation or revocation) that uses `RecoveryKey` is refused. The golden v1 and v2 logs from main (made by "Enforce recovery wait in chats") are the replay check.
+
+**The list.**
+1. `firl-protocol`: `KeyRotation::verify` and `KeyRevocation::verify` refuse `RecoveryKey` in version 3 (`check_recovery_key_ended`). Done in a local work-in-progress, with its protocol tests (`a_version_3_record_with_the_24_word_path_is_refused`).
+2. `firl-rules`: group entries verify rotations, so the refusal applies to them; no rule change is needed. The rules tests' 24-word moves are written as version 2, the shape they were before. Done in the same work-in-progress.
+3. `firl-node`: the 24-word moves are no longer written (`on_handover` refuses to make one under version 3). The eight 24-word tests in `tests/recovery.rs` (roadmap 2.5) must be converted to the words path or to refusal. They are not yet converted, so this step is not on this branch yet.
+4. `firl-node` (`set_up_recovery`, `begin_recovery`, `recovery_secret`) and `firl-ffi`: the 24-word setup and recovery calls go, or become refusals, once the app no longer calls them. Needs a coordinated change with the Android thread.
+5. `firl-prototype` (the old simulator) still builds 24-word moves in `sim.rs`; it's retired or moved to version 2 with the rest.
+6. The `RecoveryKey` variant stays in the code, documented as reserved, and the docs (`records.md`, `wire-format.md`) say so.
+
+**Status.** Steps 1 and 2 are written and pass their own tests, but they break the 24-word node tests, so they sit on the local branch `protocol3-end-wip`, not on this branch. Steps 3 to 6 are not started.

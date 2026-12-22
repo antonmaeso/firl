@@ -107,3 +107,17 @@ async fn a_new_phone_recovers_with_three_of_five_friends() {
     let now = (firl_node::driver::system_clock())();
     assert!(ends >= now + 47 * 3600 && ends <= now + 48 * 3600 + 60);
 }
+
+/// The entry screens check each typed word against the 2,048 words: a word
+/// that isn't one is named, and the set is complete only with every word.
+#[test]
+fn typed_words_are_checked_against_the_2048_word_list() {
+    use firl_ffi::check_secret_words;
+    let check = check_secret_words(vec!["abandon".into(), "zzzz".into()], 2);
+    assert_eq!(check.unknown, vec![2]);
+    assert!(!check.complete);
+    let check = check_secret_words(vec!["abandon".into(), "zoo".into()], 2);
+    assert!(check.unknown.is_empty());
+    assert!(check.complete);
+    assert!(!check_secret_words(vec!["abandon".into()], 2).complete);
+}

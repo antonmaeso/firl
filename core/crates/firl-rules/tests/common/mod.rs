@@ -11,6 +11,7 @@ use p256::ecdsa::{Signature as EcdsaSignature, SigningKey};
 use std::convert::Infallible;
 
 /// A test person with a P-256 key derived from `seed`.
+#[derive(Clone)]
 pub struct Key {
     sk: SigningKey,
     pub pk: PublicKey,
