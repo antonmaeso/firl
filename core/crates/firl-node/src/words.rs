@@ -489,6 +489,12 @@ pub(crate) struct WordsState {
     /// new setup's share is stored), until the app reports them deleted.
     #[serde(default)]
     pub to_delete: Vec<Vec<u8>>,
+    /// Friend side (K222, ADR 0069 addendum): the share copy of an owner's
+    /// previous setup, kept until `until` after the new setup's copy was
+    /// stored here, with that setup's RSA key. So friends that still hold the
+    /// old setup can answer a recovery during the overlap.
+    #[serde(default)]
+    pub overlap: BTreeMap<PublicKey, RetiredCopy>,
     /// The words move this phone signed at the end of a recovery, while its
     /// 48-hour wait runs (ADR 0069). Cleared when the wait is over.
     #[serde(default)]
@@ -540,11 +546,70 @@ pub(crate) struct MakeRequest {
     pub salt: Vec<u8>,
 }
 
+/// How long a friend keeps the previous setup's copy after the owner's new
+/// setup is stored here (K222): the overlap the owner's old setup gets too.
+pub const OVERLAP_SECS: u64 = 48 * 60 * 60;
+
+/// A previous setup's share copy, kept for the overlap (K222), with the RSA
+/// key made for that setup (empty when the setup had none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RetiredCopy {
+    /// The copy as it was held.
+    pub copy: WordsShareCopy,
+    /// When the copy and its key are erased (unix seconds).
+    pub until: u64,
+    /// The RSA key made for that setup, deleted with the copy.
+    #[serde(default)]
+    pub key: Option<FriendRsaKey>,
+}
+
 impl WordsState {
     /// Stores a friend's share for `owner`, replacing an older copy (a new
-    /// setup by the owner replaces the old one).
-    pub fn hold(&mut self, owner: PublicKey, copy: WordsShareCopy) {
+    /// setup by the owner replaces the old one). The older copy is kept for
+    /// the overlap (K222), unless it is the same setup, with its RSA key.
+    pub fn hold(
+        &mut self,
+        owner: PublicKey,
+        copy: WordsShareCopy,
+        now: u64,
+        retired: Option<FriendRsaKey>,
+    ) {
+        if let Some(old) = self.holds.get(&owner).cloned() {
+            if old.salt != copy.salt {
+                self.overlap.insert(
+                    owner,
+                    RetiredCopy {
+                        copy: old,
+                        until: now.saturating_add(OVERLAP_SECS),
+                        key: retired,
+                    },
+                );
+            }
+        }
+        // The same setup as the kept copy: that copy is no longer needed.
+        if self
+            .overlap
+            .get(&owner)
+            .is_some_and(|p| p.copy.salt == copy.salt)
+        {
+            self.overlap.remove(&owner);
+        }
         self.holds.insert(owner, copy);
+    }
+
+    /// Erases the previous copies whose overlap is over, and returns the
+    /// RSA keys of those (for the caller to delete).
+    pub fn expire(&mut self, now: u64) -> Vec<FriendRsaKey> {
+        let gone: Vec<PublicKey> = self
+            .overlap
+            .iter()
+            .filter(|(_, p)| now >= p.until)
+            .map(|(o, _)| *o)
+            .collect();
+        gone.iter()
+            .filter_map(|o| self.overlap.remove(o))
+            .filter_map(|p| p.key)
+            .collect()
     }
 
     /// The share held for `owner`, if any.
@@ -830,6 +895,34 @@ impl Node {
     }
 
     /// Queues a key id for deletion (empty ids are not keys made for a setup).
+    /// Friend side: the salt of the share copy this phone holds for `owner`.
+    pub fn words_holds_salt(&self, owner: &PublicKey) -> Option<Vec<u8>> {
+        self.words.holds.get(owner).map(|c| c.salt.to_vec())
+    }
+
+    /// Friend side (K222): the salt of the previous setup's copy this phone
+    /// still keeps for `owner`, if any, and when it is erased.
+    pub fn words_overlap(&self, owner: &PublicKey) -> Option<(Vec<u8>, u64)> {
+        self.words
+            .overlap
+            .get(owner)
+            .map(|p| (p.copy.salt.to_vec(), p.until))
+    }
+
+    /// Erases the previous setups' copies whose overlap is over (K222). Runs
+    /// on each stored copy; a query for tests and the app's step can call it too.
+    pub fn words_expire_overlap(&mut self, now: u64) {
+        self.expire_overlap(now);
+    }
+
+    /// Erases the previous setups' copies whose overlap is over (K222), and
+    /// queues their RSA keys for deletion.
+    pub(crate) fn expire_overlap(&mut self, now: u64) {
+        for key in self.words.expire(now) {
+            self.queue_delete(key.key_id);
+        }
+    }
+
     fn queue_delete(&mut self, key_id: Vec<u8>) {
         if !key_id.is_empty() && !self.words.to_delete.contains(&key_id) {
             self.words.to_delete.push(key_id);
@@ -1582,18 +1675,35 @@ impl Node {
         &mut self,
         from: PublicKey,
         copy: WordsShareCopy,
+        now: u64,
     ) -> Result<Packet, NodeError> {
         if !self.contacts.contains_key(&from) || !(1..=5).contains(&copy.index) {
             return Ok(Packet::Refused);
         }
-        // The new setup's share is stored: the key of the previous setup goes.
+        // The new setup's share is stored. The previous setup's RSA key goes
+        // with its copy after the overlap (K222). With no copy of the previous
+        // setup kept, it goes at once, as before.
         let current = self.words.friend_keys.get(&from).map(|k| k.salt.clone());
-        if current.as_deref() == Some(&copy.salt[..]) {
-            if let Some(retired) = self.words.retired_keys.remove(&from) {
+        let new_setup = current.as_deref() == Some(&copy.salt[..]);
+        let kept_old = self
+            .words
+            .holds
+            .get(&from)
+            .is_some_and(|old| old.salt != copy.salt);
+        let retired = if new_setup {
+            self.words.retired_keys.remove(&from)
+        } else {
+            None
+        };
+        if kept_old {
+            self.words.hold(from, copy, now, retired);
+        } else {
+            if let Some(retired) = retired {
                 self.queue_delete(retired.key_id);
             }
+            self.words.hold(from, copy, now, None);
         }
-        self.words.hold(from, copy);
+        self.expire_overlap(now);
         self.commit(Changes {
             words: true,
             ..Changes::default()
@@ -2429,7 +2539,7 @@ mod tests {
             recovery_key: key(9),
             cert: None,
         };
-        st.hold(key(1), copy.clone());
+        st.hold(key(1), copy.clone(), 0, None);
         assert_eq!(st.held_for(&key(1)), Some(&copy));
         assert!(st.held_for(&key(2)).is_none());
         let bytes = firl_protocol::encode(&st);

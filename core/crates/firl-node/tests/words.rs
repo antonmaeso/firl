@@ -1098,7 +1098,8 @@ fn an_owners_old_key_is_deleted_only_once_the_new_share_is_stored() {
         recovery_key: owner,
         cert: None,
     };
-    sim.d(1).node().words_on_store(owner, copy).unwrap();
+    let now = sim.now();
+    sim.d(1).node().words_on_store(owner, copy, now).unwrap();
     assert_eq!(sim.d(1).node().words_keys_to_delete(), vec![old.clone()]);
     // The app reports it deleted: nothing is left to delete.
     sim.d(1).node().words_key_deleted(&old).unwrap();
@@ -1733,4 +1734,51 @@ fn a_slow_friend_counts_once_when_it_answers_late() {
     assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
     assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
     sim.d(0).node().words_meeting_end();
+}
+
+/// K222 (step 1): when a friend stores the new setup's copy, it keeps the old
+/// setup's copy for 48 hours, then erases it. The new copy stays.
+#[test]
+fn a_friend_keeps_the_old_copy_for_the_overlap_then_erases_it() {
+    let mut sim = Sim::new();
+    let old = enrol_five(&mut sim);
+    let old_salt = sim.d(1).node().words_holds_salt(&sim.id(0)).unwrap();
+    // The owner replaces the setup and enrols friend 1 again with the new words.
+    let now = sim.now();
+    let new = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
+    assert_ne!(old, new);
+    sim.d(0)
+        .words_enrol_start(
+            sim.id(1),
+            &new,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the new enrolment stalls");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored {
+            break;
+        }
+    }
+    let owner = sim.id(0);
+    let stored = sim.now();
+    let (kept, until) = sim
+        .d(1)
+        .node()
+        .words_overlap(&owner)
+        .expect("old copy kept");
+    assert_eq!(kept, old_salt, "the old setup's copy is the one kept");
+    assert_eq!(until, stored + 48 * 3600);
+    assert_ne!(sim.d(1).node().words_holds_salt(&owner).unwrap(), old_salt);
+    // Still kept at 47 hours; erased at 48.
+    sim.later(47 * 3600);
+    sim.d(1).node().words_expire_overlap(sim.now());
+    assert!(sim.d(1).node().words_overlap(&owner).is_some());
+    sim.later(3600 + 1);
+    sim.d(1).node().words_expire_overlap(sim.now());
+    assert!(sim.d(1).node().words_overlap(&owner).is_none());
 }

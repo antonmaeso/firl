@@ -915,7 +915,7 @@ impl Node {
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
             Packet::MoveHint { old } => self.on_move_hint(from, old),
-            Packet::WordsStore(copy) if contact => self.words_on_store(from, copy)?,
+            Packet::WordsStore(copy) if contact => self.words_on_store(from, copy, now)?,
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             // Friend mailboxes (ADR 0043 §8), between people who met.
             p @ (Packet::MailboxDeposit { .. }
