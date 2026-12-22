@@ -65,12 +65,12 @@ private class FakeNode : FirlNodeInterface {
     override fun shareRequests(): List<uniffi.firl_ffi.ShareRequest> = emptyList()
     override fun startWordsRecovery(words: List<String>) = Unit
     override fun wordsRecoveryStatus() = uniffi.firl_ffi.WordsRecoveryStatus(
-        state = uniffi.firl_ffi.WordsRecoveryState.NOT_STARTED,
+        state = uniffi.firl_ffi.WordsRecoveryState.NotStarted,
         found = 0u,
         needed = 3u,
     )
     override fun wordsStatus() = uniffi.firl_ffi.WordsStatus(
-        state = uniffi.firl_ffi.WordsState.NOT_SET_UP,
+        state = uniffi.firl_ffi.WordsState.NotSetUp,
         shape = uniffi.firl_ffi.WordsShape(friendsChosen = 5u, wordCount = 6u),
         friendsEnrolled = 0u,
         friendsNeeded = 3u,
