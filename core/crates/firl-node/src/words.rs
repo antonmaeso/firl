@@ -477,6 +477,33 @@ struct RecoverSaved {
     older: BTreeMap<PublicKey, HoldFacts>,
 }
 
+/// The tag at the start of the sealed progress (K222). A saved recovery
+/// without it was sealed by an older version of firl.
+const SAVED_TAG: &[u8] = b"WRS1";
+
+/// Shown for a saved recovery from an older version. It is not erased: the
+/// person erases it by starting again.
+const OLDER_FORMAT: &str = "This recovery was started in an older version of firl. Start it again.";
+
+/// Shown for a saved recovery that is tagged but doesn't decode. It is not
+/// erased: the person can start again.
+const DAMAGED: &str = "The saved recovery is damaged. You can start it again.";
+
+/// The plaintext to seal: the tag, then the progress.
+fn seal_saved(saved: &RecoverSaved) -> Vec<u8> {
+    let mut plain = SAVED_TAG.to_vec();
+    plain.extend_from_slice(&firl_protocol::encode(saved));
+    plain
+}
+
+/// Reads a sealed progress: an older version or damage is a clear error.
+fn open_saved(plain: &[u8]) -> Result<RecoverSaved, NodeError> {
+    let body = plain
+        .strip_prefix(SAVED_TAG)
+        .ok_or(NodeError::Recovery(OLDER_FORMAT))?;
+    firl_protocol::decode_canonical(body).map_err(|_| NodeError::Recovery(DAMAGED))
+}
+
 /// One tracked setup as it is sealed: its facts and the shares found.
 #[derive(Serialize, Deserialize)]
 struct SavedSetup {
@@ -1178,7 +1205,7 @@ impl Node {
                     holds: self.words_rt.hold_facts.clone(),
                     older: self.words_rt.hold_older.clone(),
                 };
-                let plain = firl_protocol::encode(&saved);
+                let plain = seal_saved(&saved);
                 let nonce: [u8; 12] = random_bytes();
                 let sealed = seal_secret(&key, &nonce, &plain)
                     .map_err(|_| NodeError::Recovery("could not seal the recovery"))?;
@@ -1196,8 +1223,7 @@ impl Node {
                     .ok_or(NodeError::Recovery("no saved recovery"))?;
                 let plain = open_secret(&key, &sealed.sealed)
                     .ok_or(NodeError::Recovery("the words don't open this recovery"))?;
-                let saved: RecoverSaved = firl_protocol::decode_canonical(&plain)
-                    .map_err(|_| NodeError::Recovery("the saved recovery is damaged"))?;
+                let saved = open_saved(&plain)?;
                 self.words_rt.hold_facts = saved.holds;
                 self.words_rt.hold_older = saved.older;
                 self.words_rt.recover = Some(RecoverRun {
@@ -1976,6 +2002,15 @@ impl Node {
         }
         let words = canonical_words(words_list)
             .map_err(|_| NodeError::Recovery("could not read the words"))?;
+        // Starting again erases a saved recovery: it may be from an older
+        // version, and the person chose to start over.
+        if self.words.recover.is_some() {
+            self.words.recover = None;
+            self.commit(Changes {
+                words: true,
+                ..Changes::default()
+            })?;
+        }
         let mut run = RecoverRun {
             words: words.to_vec(),
             setups: Vec::new(),
@@ -3061,5 +3096,47 @@ mod setup_tracking {
         r.setups[1].found.insert(key(9), (1, [0; 32]));
         let p = progress_of(&r);
         assert_eq!((p.found, p.needed), (1, 3));
+    }
+}
+
+#[cfg(test)]
+mod saved_format {
+    //! The sealed progress format (K222): the current one reads back; an older
+    //! one and a damaged one give their own clear errors.
+    use super::*;
+
+    fn saved() -> RecoverSaved {
+        RecoverSaved {
+            words: vec![1, 2, 3],
+            setups: Vec::new(),
+            holds: BTreeMap::new(),
+            older: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn the_current_format_reads_back() {
+        let back = open_saved(&seal_saved(&saved())).expect("reads back");
+        assert_eq!(back.words, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn an_older_format_says_to_start_again() {
+        // The older format had no tag: the bytes start with the encoding itself.
+        let old = firl_protocol::encode(&saved());
+        match open_saved(&old) {
+            Err(NodeError::Recovery(msg)) => assert_eq!(msg, OLDER_FORMAT),
+            _ => panic!("an older format should be named as one"),
+        }
+    }
+
+    #[test]
+    fn damage_says_it_is_damaged_and_offers_to_start_again() {
+        let mut plain = SAVED_TAG.to_vec();
+        plain.extend_from_slice(&[0xff, 0x00, 0x13]);
+        match open_saved(&plain) {
+            Err(NodeError::Recovery(msg)) => assert_eq!(msg, DAMAGED),
+            _ => panic!("damage should be named as damage"),
+        }
     }
 }

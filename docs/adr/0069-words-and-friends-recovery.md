@@ -477,7 +477,8 @@ Step 3, the new phone (built 2026-12-22, after ant chose "keep answers apart"):
 - Each friend contributes at most one newest and one older fact, so at most two setups per friend.
 - Pieces, blindings and RSA asks are kept per setup. The asks name the setup's salt, and the friend answers for that setup only.
 - The recovery finishes with the newest setup that has K shares. Its shares alone are used.
-- The sealed progress holds the setups' facts and their shares (format changed; no FFI signature changed). The Android thread should know that the sealed progress format changed.
+- The sealed progress holds the setups' facts and their shares, and starts with the tag `WRS1`. No FFI signature changed. A saved recovery from an older version (no tag) is not erased; it fails with "This recovery was started in an older version of firl. Start it again.". A tagged one that doesn't decode fails with "The saved recovery is damaged. You can start it again.". Starting again (`words_recovery_begin`) erases the saved recovery. Neither error erases anything by itself.
+- Not tested end to end: an old-format blob sealed by a real older build. The format check is unit-tested on the bytes.
 - Guessing: each setup's point is `H(words, salt)` with its own salt, so two setups give no shortcut (test `the_same_words_blind_to_different_points_under_two_setups`).
 
 Tests for step 3: `a_liar_with_a_made_up_salt_does_not_block_the_honest_friends`, `a_lying_friend_is_not_combined_and_the_disagreement_is_reported` (updated to the approved behaviour), and unit tests in `setup_tracking` for the cap, the newest two, stale friends, and made-up salts.
