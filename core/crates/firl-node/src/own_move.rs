@@ -85,6 +85,8 @@ impl Node {
                 moves
             })
             .filter(|r| self.own_move_counts(&friends, needed, r, now))
+            // The person kept this very move: it isn't asked about again.
+            .filter(|r| self.own_move_kept.as_ref() != Some(r))
             .filter(|r| {
                 // Already cancelled by this phone: nothing to ask about.
                 !self
@@ -146,14 +148,14 @@ impl Node {
         Some(MoveView {
             new: m.body.new,
             friends,
-            takes_effect_at: m.effective_at(),
+            takes_effect_at: self.words_effective_at(m),
         })
     }
 
     /// The person says the move is theirs (or doesn't mind): nothing is
     /// cancelled, and the kept move is dropped.
     pub fn keep_move(&mut self) -> Result<(), NodeError> {
-        self.own_move = None;
+        self.own_move_kept = self.own_move.take();
         self.commit(Changes {
             own_move: true,
             ..Changes::default()
