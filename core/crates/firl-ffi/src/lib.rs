@@ -548,6 +548,18 @@ pub enum RecoveryState {
     },
 }
 
+/// A move from this phone's key that its friends signed, which the owner
+/// hasn't decided on yet (K153, ADR 0063 part 7): [`FirlNode::pending_move`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PendingMove {
+    /// The phone the move takes this key to.
+    pub new_phone: Person,
+    /// The friends who signed it.
+    pub friends: Vec<Person>,
+    /// When it takes effect if nothing is cancelled (unix seconds).
+    pub takes_effect_at: u64,
+}
+
 /// Three Amigos recovery on a new phone (ADR 0063): [`FirlNode::lost_phone`].
 /// Holds no key or secret: people and their ids.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -1621,6 +1633,41 @@ impl FirlNode {
         let lost = self.contact(&lost_id)?;
         let phone = self.phone.clone();
         run(async move { Ok(phone.vouch_for(new, lost).await?) }).await
+    }
+
+    /// On the old phone (K153): a move from this phone's key that its
+    /// friends signed and that is still waiting, if the owner hasn't
+    /// decided on it. `None` otherwise.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn pending_move(&self) -> Option<PendingMove> {
+        let node = self.phone.node();
+        let m = node.pending_move_view()?;
+        Some(PendingMove {
+            new_phone: person(&node, &m.new),
+            friends: m.friends.iter().map(|k| person(&node, k)).collect(),
+            takes_effect_at: m.takes_effect_at,
+        })
+    }
+
+    /// On the old phone (K153): the owner says the move is theirs (or
+    /// doesn't mind). Nothing is cancelled; the question goes away.
+    ///
+    /// Local command, saved at once. Errors: `Failed` (the store).
+    pub fn keep_move(&self) -> Result<(), FirlError> {
+        self.phone.node().keep_move().map_err(Into::into)
+    }
+
+    /// On the old phone (K153): the owner cancels the move. Signs the
+    /// cancel with this phone's key, posts it into every group this phone
+    /// shares, and publishes it next to the friends' cards, so contacts
+    /// refuse the move. Returns how many groups got it.
+    ///
+    /// Network command (`suspend`). Errors: `RecoveryFailed` (no move to
+    /// cancel, or it already took effect), `Failed`.
+    pub async fn cancel_move(&self) -> Result<u32, FirlError> {
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.cancel_move().await? as u32) }).await
     }
 
     /// On a new phone: the Three Amigos recovery under way, once a friend

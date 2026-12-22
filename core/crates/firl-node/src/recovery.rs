@@ -526,6 +526,10 @@ impl Node {
         if let std::collections::btree_map::Entry::Vacant(e) = self.contacts.entry(new) {
             contact.keys = card.keys.clone();
             contact.endpoint = Some(card.endpoint.clone());
+            // Not a name anyone chose: the next meeting may replace it.
+            if contact.name == first_name(&old) {
+                contact.name = first_name(&new);
+            }
             e.insert(contact);
         }
         self.contact_recovery.remove(&old);

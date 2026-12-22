@@ -371,6 +371,12 @@ pub struct Node {
     pub(crate) cert_owed: BTreeSet<PublicKey>,
     /// Three Amigos recovery, saved (ADR 0063).
     pub(crate) amigos: crate::vouch::Amigos,
+    /// A friends-signed move away from this key, kept for the person to
+    /// decide (K153, `own_move`); saved in the `me` table.
+    pub(crate) own_move: Option<firl_protocol::records::KeyRotation>,
+    /// The cancel this phone posted for its move, to publish in the vouched
+    /// slots (K153); saved in the `me` table.
+    pub(crate) own_cancel: Option<firl_protocol::records::KeyChangeCancel>,
     /// As a friend: new phones met whose owner said whose they are (new →
     /// lost key). In memory: a restart needs another word from the owner.
     pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
@@ -459,6 +465,8 @@ impl Node {
             contact_recovery_next: BTreeMap::new(),
             cert_owed: BTreeSet::new(),
             amigos: crate::vouch::Amigos::default(),
+            own_move: None,
+            own_cancel: None,
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),

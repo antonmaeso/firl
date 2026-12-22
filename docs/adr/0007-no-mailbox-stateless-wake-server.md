@@ -1,8 +1,16 @@
 # ADR 0007: No mailbox; stateless wake-up server with sealed tokens
 
-- **Status:** accepted; partly superseded by ADR 0043 (friends' phones may hold sealed mail; firl's servers still hold nothing)
-- **Date:** 2026-12-11
+- **Status:** accepted; **partly superseded** on 2026-12-19 by the mailbox decision (see the update below)
+- **Date:** 2026-12-11; updated 2026-12-19
 - **Consensus-critical:** no
+
+## Update 2026-12-19: mailboxes run by people, not by firl
+
+- **firl's servers still hold no data.** The wake-up server stays stateless and firl runs no mailbox. Nothing in this update changes that.
+- **Mailboxes and relays may be run by users** on devices they keep on: a Raspberry Pi, a PC, a Mac, or a phone on a charger. These are a separate standalone app (working name `firl-mailbox`). They hold sealed, padded blobs until the recipient picks them up, and forward encrypted QUIC bytes between phones that can't reach each other directly.
+- **Who may leave mail:** the mailbox owner decides, through access tickets they sign, bound to a person's device and not transferable. Strangers can use a mailbox only with a ticket from its owner.
+- The rule "members relay messages for each other" stays. Mail held for someone who isn't online can now also live on a user's mailbox, as well as with members.
+- Detail: ADR 0043 (friend relays and mailboxes) and the mailbox app spec (to become `docs/protocol/mailbox-interface.md`).
 
 ## Context
 Sleeping phones need waking; the user wants servers to hold no data.

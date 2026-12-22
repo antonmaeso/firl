@@ -23,30 +23,29 @@ import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
 import dev.firl.platform.KeyUnlock
 import dev.firl.platform.Notifier
-import dev.firl.platform.PhoneTouch
+import dev.firl.domain.DebugEvent
+import dev.firl.platform.TouchLog
 import dev.firl.platform.PhotoPicker
-import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
 import dev.firl.platform.TextSharer
 import dev.firl.platform.android.AndroidTextSharer
 import dev.firl.platform.android.AndroidNotifier
 import dev.firl.platform.android.AndroidPhotoPicker
 import dev.firl.platform.android.FilesFolder
-import dev.firl.platform.android.CarrierTouch
 import dev.firl.platform.android.PrefsSettings
 import dev.firl.platform.android.UnlockState
-import dev.firl.platform.android.ZxingQrScanner
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
-/** What every variant shares. The variant adds its [dev.firl.domain.PhoneOpener]. */
+/** The Bluetooth meeting's steps in the debug log: fixed names and numbers only (ADR 0081). */
+internal fun touchLog(log: DebugLog) =
+    TouchLog { step, number -> log.note(DebugEvent.BLUETOOTH, count = number, detail = step) }
+
+/** What every variant shares. The variant adds its [dev.firl.domain.PhoneOpener], touch and QR scanner. */
 val appModule = module {
     single<Settings> { PrefsSettings(androidContext()) }
     single<AppFolder> { FilesFolder(androidContext()) }
-    single<QrScanner> { ZxingQrScanner() }
-    // NFC where the phone has it, else Bluetooth held close (ADR 0068).
-    single<PhoneTouch> { CarrierTouch(androidContext()) }
     single<PhotoPicker> { AndroidPhotoPicker() }
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.
@@ -73,7 +72,7 @@ val appModule = module {
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }
     viewModel { YouViewModel(get(), get(), get(), debugLog = get(), sharer = get()) }
-    viewModel { MeetViewModel(get()) }
+    viewModel { MeetViewModel(get(), debug = get()) }
     viewModel { NewGroupViewModel(get()) }
     viewModel { (id: String) -> ChatDetailsViewModel(get(), id) }
     viewModel { params -> ChatViewModel(get(), params.get()) }

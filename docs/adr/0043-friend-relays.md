@@ -1,8 +1,20 @@
 # ADR 0043: Friends relay and hold mail for each other, by request and opt-in
 
 - **Status:** accepted (the user, in the chat: the whole of it on 2026-12-20, the new `Direct` body on 2026-12-22; revised 2026-12-18 after the answers to Q1, Q3, Q5 and Q6: phones only, no home relays). Changes PLAN.md §7, PLAN.md §15 decision 7, ADR 0007 (partly superseded: friends' devices may hold mail, firl's servers still hold nothing) and ADR 0033 point 4. Mailboxes (section 8) are built in the core; relaying live traffic (sections 3 and 4) isn't yet
-- **Date:** 2026-12-14
+- **Date:** 2026-12-14; updated 2026-12-19
 - **Consensus-critical:** no. It adds `Direct` bodies, a list of relays in `EndpointCert` and mailbox packets (wire changes, ADR 0033); `MetCert` and the group rules don't change. The protocol version doesn't change (it is 2 since ADR 0063): a phone that doesn't know the new `Direct` body acks and drops it, and refuses the new packets, so it simply has no mailbox.
+
+## Update 2026-12-19 (supersedes the 2026-12-18 answers where they differ)
+
+The user's answers of 2026-12-18 and 2026-12-19 change the points below. Where this update and the rest of the ADR disagree, this update wins.
+
+1. **Relays and mailboxes are a separate, standalone app** (working name `firl-mailbox`), not only phones. It runs on an always-on device: a Raspberry Pi, a Windows PC, a Mac, or a phone on a charger. Its design is in the mailbox app spec.
+2. **Home relays are in scope**, including a Raspberry Pi. This replaces the 2026-12-18 "phones only, no home relays" answer. The device dials out to a relay, so no port forwarding is needed. Pairing is a one-time code shown on the device, checked in an encrypted handshake.
+3. **Strangers may use a mailbox, but only with a ticket from its owner.** Replaces "only people you met" in sections 1 and 2. Tickets are signed by the owner only, bound to one person's device, not transferable, and revocable. A friend can vouch for someone, but the vouch only shows as a label. A guest can leave mail and use the relay, but can't pass access on.
+4. **Mailboxes are not discoverable.** Owners share a mailbox with the people they choose, through a MailboxList over Olm. Nothing is published.
+5. **Delivery is exactly once in effect.** Each message has an id (the hash of its signed bytes). Receivers drop known ids, mailboxes store each blob once, and receivers send a signed `Delivered` record so holders delete their copies (mailbox spec, section 17).
+
+Still true: firl's servers hold nothing; holders can't read mail; mail is sealed and padded; the sender gets a signed receipt; a full mailbox refuses rather than drops; the sender is hidden behind a go-between when one is online (section 8).
 
 ## Context
 Phones talk directly whenever they can (iroh hole punching). When they can't,

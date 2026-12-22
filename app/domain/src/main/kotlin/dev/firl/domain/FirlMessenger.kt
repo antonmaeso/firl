@@ -166,6 +166,18 @@ class FirlMessenger(
         )
     }
 
+    override fun pendingMove(): MovePending? = node.pendingMove()?.let { m ->
+        MovePending(
+            newPhone = m.newPhone.toDomain(),
+            friends = m.friends.map { it.toDomain() },
+            takesEffectAt = m.takesEffectAt.toLong(),
+        )
+    }
+
+    override suspend fun keepMove() = translate { node.keepMove() }
+
+    override suspend fun cancelMove(): Int = translate { node.cancelMove().toInt() }
+
     override val byCode: CodeMeeting? = devCodes?.let(::FirlCodeMeeting)
 }
 

@@ -244,3 +244,159 @@ fn friends_chosen_just_now_dont_move_an_older_group() {
     assert!(!active(4, n), "the group refuses the move");
     assert!(active(4, 0));
 }
+
+/// K153 (ADR 0063 part 7): the old phone, still in hand, finds a move its
+/// recovery friends signed that it didn't make, and cancels it in the
+/// groups it shares. Phone 0 is not lost here: it is the one that cancels.
+#[test]
+fn the_old_phone_cancels_a_move_it_did_not_make() {
+    let (mut sim, g) = before_the_loss_alive();
+    // A new phone (5) takes the move, vouched by friends 1, 2 and 3.
+    vouched(&mut sim);
+    sim.look();
+    // Phone 0 looked at its own vouched slots: the move is waiting, kept.
+    let pending = sim.d(0).node().pending_move().map(|r| r.body.new);
+    assert_eq!(pending, Some(sim.id(5)));
+    // The person cancels: posted into the group 0 shares with 1 and 4.
+    let posted = block_on(sim.d(0).cancel_move()).unwrap();
+    assert_eq!(posted, 1);
+    assert!(sim.d(0).node().pending_move().is_none());
+    sim.settle();
+    // Phone 1 has the cancel, and the group still counts 0 as a member.
+    let k = sim.id(0);
+    let seen = sim.d(1).node().group(g).unwrap().last_seq(k);
+    assert_eq!(seen, sim.d(0).node().group(g).unwrap().last_seq(k));
+    assert!(sim.d(1).node().group(g).unwrap().is_active(k));
+    // After the 48 hours, the move doesn't take effect in the group.
+    sim.later(3 * DAY);
+    sim.settle();
+    sim.look();
+    assert!(sim.d(1).node().group(g).unwrap().is_active(k));
+}
+
+/// Nothing to cancel without a move, and no cancel after it took effect.
+#[test]
+fn a_cancel_needs_a_move_that_is_still_waiting() {
+    let (mut sim, _) = before_the_loss_alive();
+    assert!(block_on(sim.d(0).cancel_move()).is_err());
+    vouched(&mut sim);
+    sim.look();
+    assert!(sim.d(0).node().pending_move().is_some());
+    sim.later(3 * DAY);
+    sim.look();
+    assert!(block_on(sim.d(0).cancel_move()).is_err());
+}
+
+/// The setup of `before_the_loss`, but phone 0 keeps its key.
+fn before_the_loss_alive() -> (Sim, firl_protocol::records::GroupId) {
+    let mut sim = Sim::new();
+    for _ in 0..5 {
+        sim.phone(false);
+    }
+    for i in 1..5 {
+        sim.meet(0, i);
+    }
+    sim.meet(1, 4);
+    let g = block_on(sim.d(0).create_group("us", &[sim.id(1), sim.id(4)])).unwrap();
+    sim.settle();
+    let friends = [sim.id(1), sim.id(2), sim.id(3)];
+    block_on(sim.d(0).choose_recovery_friends(&friends, None)).unwrap();
+    sim.settle();
+    sim.later(2 * DAY);
+    sim.settle();
+    (sim, g)
+}
+
+/// 🔒 K153: a move signed by strangers in K's own vouched slots isn't kept
+/// for the person to cancel, so nobody is asked about a forgery.
+#[test]
+fn a_forged_move_in_the_old_phones_own_slots_is_not_kept() {
+    use firl_node::directory;
+    use firl_ports::Directory;
+    use firl_protocol::records::{Authority, KeyRotation, RotationBody};
+    use firl_protocol::ProtocolVersion;
+    let (mut sim, _) = before_the_loss_alive();
+    // Strangers 5 and 6 (not K's friends) sign a move to 7.
+    sim.phone(false);
+    sim.phone(false);
+    sim.phone(false);
+    let mut forgers = vec![sim.id(5), sim.id(6)];
+    forgers.sort();
+    let body = RotationBody {
+        version: ProtocolVersion::CURRENT,
+        old: sim.id(0),
+        new: sim.id(7),
+        created_at: sim.now(),
+        authority: Authority::Friends(forgers),
+    };
+    let by: BTreeMap<PublicKey, Identity> = [5, 6, 7]
+        .into_iter()
+        .map(|i| (sim.id(i), sim.phones[i].identity.clone()))
+        .collect();
+    let rotation = KeyRotation::sign(body, |k, b| by[&k].sign(b)).unwrap();
+    for f in 1..4 {
+        let (slot, value) = directory::seal_vouched(&sim.id(f), &rotation).unwrap();
+        block_on(sim.dir.publish(slot, value)).unwrap();
+    }
+    let k = sim.id(0);
+    let found: Vec<_> = (1..4)
+        .map(|f| {
+            let slot = directory::vouched_slot(&k, &sim.id(f));
+            (slot, block_on(sim.dir.lookup(slot)).unwrap())
+        })
+        .collect();
+    let now = sim.now();
+    assert!(!sim.d(0).node().on_own_move_found(&found, now).unwrap());
+    assert!(sim.d(0).node().pending_move().is_none());
+}
+
+/// K153: a contact who finds the old phone's cancel in the vouched slots
+/// refuses the move; the same move, looked at before the cancel was
+/// published, is still followed (the control).
+#[test]
+fn a_contact_refuses_a_move_the_old_phone_cancelled() {
+    use firl_node::directory;
+    use firl_ports::Directory;
+    let (mut sim, _) = before_the_loss_alive();
+    vouched(&mut sim);
+    sim.look();
+    let k = sim.id(0);
+    let found = |sim: &Sim| -> Vec<_> {
+        (1..4)
+            .map(|f| {
+                let slot = directory::vouched_slot(&k, &sim.id(f));
+                (slot, block_on(sim.dir.lookup(slot)).unwrap())
+            })
+            .collect()
+    };
+    // Before the cancel: a snapshot of the cards, and the cancel itself.
+    let before = found(&sim);
+    block_on(sim.d(0).cancel_move()).unwrap();
+    let after = found(&sim);
+    // Past the 48 hours: the snapshot without the cancel is followed (the
+    // control), the cards with it are refused by contact K's contact 4.
+    sim.later(3 * DAY);
+    let now = sim.now();
+    assert_eq!(
+        sim.d(4).node().on_vouched_lookup(k, &before, now),
+        Some(sim.id(5))
+    );
+    assert_eq!(sim.d(4).node().on_vouched_lookup(k, &after, now), None);
+}
+
+/// K153: a kept move, and the cancel after it, survive the old phone
+/// restarting.
+#[test]
+fn the_kept_move_survives_a_restart() {
+    let (mut sim, _) = before_the_loss_alive();
+    vouched(&mut sim);
+    sim.look();
+    assert!(sim.d(0).node().pending_move().is_some());
+    sim.restart(0);
+    assert!(sim.d(0).node().pending_move().is_some());
+    block_on(sim.d(0).cancel_move()).unwrap();
+    sim.restart(0);
+    assert!(sim.d(0).node().pending_move().is_none());
+    // The cancel is still there for the friends' cards to be cancelled again.
+    assert!(!sim.d(0).node().own_cancel_values().is_empty());
+}

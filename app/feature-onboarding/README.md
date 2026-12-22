@@ -8,7 +8,7 @@
 One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
-- `SetupScreen` + `SetupViewModel`: relay field (http/https), opens through `PhoneSession`. Opens straight away with the chosen relay or the build's own (ADR 0040); asks only when there is neither or opening failed. Then says where to go (`afterSetup`, `AfterSetup`): the welcome on a new phone nobody knows until it was done or skipped, the Recover screen when a recovery needs its words again, else the chats.
+- `SetupScreen` + `SetupViewModel`: opens the phone through `PhoneSession` straight away, with the chosen relay or the build's own (ADR 0040), showing only "firl" and a progress circle. If opening fails it says why, with **Try again** and **Use another relay**; the relay field (http/https) shows only then, or when the build has no relay. Then says where to go (`afterSetup`, `AfterSetup`): the welcome on a new phone nobody knows until it was done or skipped, the Recover screen when a recovery needs its words again, else the chats.
 - `WelcomeScreen` + `WelcomeViewModel` (roadmap 3.2, screen 1, ADR 0062): a name and photo (kept in `Settings.ownName` and `Settings.ownPhoto`, picked with `PhotoPicker`; sent only to each person met, ADR 0065; `PhoneSession.profileChanged` is called when they change) or **Skip**; then why the recovery words matter, **Show my words** or **Later**; and "Lost your phone? Your recovery friends bring you back" (ADR 0063) or "Recover with your 24 words". The words and Recover screens are `:feature-recovery`'s; `:app` moves between them.
 
 **Not responsible for:**
@@ -32,6 +32,7 @@ Command: open the phone. Query: `Messenger.recovery()` (where to go next).
 
 ## Invariants & security guarantees
 - A relay without `http://`/`https://` is refused before anything opens (`aRelayWithoutSchemeIsRefused`).
+- The opening screen doesn't show the relay when there is one to use (`startingNeverShowsTheRelay`, `aFailedStartAsksForTheRelayOnlyOnRequest`).
 - The welcome shows once, only on a phone nobody knows (`aNewPhoneGoesToTheWelcome`, `wherePhonesGoOnceOpen`); the name never leaves the phone (`theNameIsKeptOnThisPhone`).
 - No Android imports, no other feature (`:architecture-tests`).
 

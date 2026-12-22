@@ -1,5 +1,7 @@
 package dev.firl.platform.android
 
+import dev.firl.platform.TouchProblem
+
 import java.util.UUID
 
 // Meeting over Bluetooth LE up close, without Android (ADR 0068). An advert
@@ -33,6 +35,9 @@ internal const val TAG_BYTES = 4
 /** What a frame adds to the payload: version, tag, 2-byte length. */
 internal const val FRAME_HEAD = 1 + TAG_BYTES + 2
 
+/** Far more than a meeting code; a limit on what a stranger can make us keep. */
+internal const val MAX_BYTES = 4096
+
 /** At most a frame this big is kept from a stranger (the payload limit is the NFC one). */
 internal const val MAX_FRAME = FRAME_HEAD + MAX_BYTES
 
@@ -45,11 +50,35 @@ internal const val WANTED_MTU = 247
 /** The transmit power the advert declares: Android's "low" level, in dBm. */
 internal const val TX_LOW_DBM = -15
 
-/** Most signal a phone may lose on the way and still be "close": about 30 cm (ADR 0068 point 3; tune with T20–T22). */
-internal const val MAX_PATH_LOSS = 42
+/**
+ * Most signal a phone may lose on the way and still be "close": 10 cm, the
+ * user's limit (ADR 0068 point 3). Measured 2026-12-18 (SM-A055F and
+ * BV9800Pro): 14–20 dB back to back, 45–48 dB at 10 cm.
+ */
+internal const val MAX_PATH_LOSS = 50
+
+/**
+ * How much more loss the dialled phone accepts than the dialler: two phones
+ * hear each other a few dB apart, and with the same limit on both sides the
+ * dialled one refused phones the dialler had found close. The dialler keeps
+ * the strict limit.
+ */
+internal const val ANSWER_MARGIN_DB = 6
+
+/** How often the loudest phone's path loss goes to the debug log while phones are heard. */
+internal const val LOSS_NOTE_EVERY_MS = 2_000L
+
+/** After a failed dial, the dialler waits this long before the next: Android needs the old link gone. */
+internal const val RETRY_AFTER_MS = 1_000L
 
 /** Readings older than this are forgotten. */
 internal const val NEAR_WINDOW_MS = 3_000L
+
+/** The longest one dial may take before it is dropped and tried again (ADR 0068). */
+internal const val DIAL_LIMIT_MS = 10_000L
+
+/** How long the dialler waits for Android's MTU answer before going on without it. */
+internal const val MTU_WAIT_MS = 1_500L
 
 /** A phone counts as close only after this many readings in the window. */
 internal const val MIN_READINGS = 2
@@ -190,17 +219,34 @@ internal class Nearby(private val now: () -> Long) {
     }
 
     /** Is the phone with [tag] close now? */
-    fun isClose(tag: Tag): Boolean {
+    fun isClose(tag: Tag, limit: Int = MAX_PATH_LOSS): Boolean {
         forgetOld(now())
         val losses = seen[tag]?.map { it.second } ?: return false
-        return losses.size >= MIN_READINGS && median(losses) <= MAX_PATH_LOSS
+        return losses.size >= MIN_READINGS && median(losses) <= limit
+    }
+
+    /**
+     * What to tell the person, if anything: [TouchProblem.CROWDED] when more
+     * than one phone is close, [TouchProblem.TOO_FAR] when phones were heard
+     * often enough to judge and none is close (one reading says nothing yet).
+     */
+    fun notice(): TouchProblem? = when (closest()) {
+        Closest.Crowded -> TouchProblem.CROWDED
+        Closest.TooFar -> if (seen.values.any { it.size >= MIN_READINGS }) TouchProblem.TOO_FAR else null
+        else -> null
+    }
+
+    /** The smallest path loss (median, dB) of a phone heard often enough to judge; null if none. */
+    fun loudest(): Int? {
+        forgetOld(now())
+        return seen.values.filter { it.size >= MIN_READINGS }.minOfOrNull { r -> median(r.map { it.second }) }
     }
 
     /** The one close phone, if there is exactly one. */
-    fun closest(): Closest {
+    fun closest(limit: Int = MAX_PATH_LOSS): Closest {
         forgetOld(now())
         if (seen.isEmpty()) return Closest.Nobody
-        val close = seen.keys.filter { isClose(it) }
+        val close = seen.keys.filter { isClose(it, limit) }
         return when (close.size) {
             0 -> Closest.TooFar
             1 -> Closest.One(close.single())
@@ -221,4 +267,55 @@ internal class Nearby(private val now: () -> Long) {
         val s = xs.sorted()
         return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
     }
+}
+
+/**
+ * The order of one dial's steps (ADR 0068), apart from Android: services are
+ * looked up once, after the MTU answer or, if Android never gives one (seen
+ * on Android 9), after [MTU_WAIT_MS]; and the dial ends once, by finishing,
+ * failing or reaching [DIAL_LIMIT_MS], so a stuck step can't keep the phone
+ * dialling forever.
+ */
+internal class DialSteps {
+    private var discovered = false
+    private var ended = false
+
+    /** Whether to look up the services now: true only the first time, and not after the end. */
+    @Synchronized
+    fun discoverNow(): Boolean {
+        if (discovered || ended) return false
+        discovered = true
+        return true
+    }
+
+    /** Whether this ends the dial: true only the first time. */
+    @Synchronized
+    fun end(): Boolean {
+        if (ended) return false
+        ended = true
+        return true
+    }
+
+    /** The time limit came: whether it ends the dial now (it hadn't ended yet). */
+    fun timeUp(): Boolean = end()
+
+    /** Whether the dial has ended. */
+    @get:Synchronized val isOver: Boolean get() = ended
+}
+
+/**
+ * One swap per attempt (ADR 0068 point 12): phones held together would
+ * otherwise swap again and again, each swap a new meeting, and the two
+ * phones ended up comparing different ones (phone run 2026-12-18: a second
+ * swap 13 s after the first, while the handshake was still on its way).
+ * A new attempt (Start touch, or the Meet screen after a meeting ended)
+ * opens a new screen, with a new one of these.
+ */
+internal class OneSwap {
+    @Volatile var done = false
+        private set
+
+    /** True the first time: this swap may go ahead; false after. */
+    @Synchronized
+    fun take(): Boolean = !done.also { done = true }
 }

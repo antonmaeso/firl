@@ -13,7 +13,9 @@
 # Flows tagged `two-people` meet terminal phones (`firl`, built with
 # `cd core && cargo build --release -p firl-cli`) through
 # scripts/maestro-peer.py, which this starts on 127.0.0.1; without `firl`
-# they are skipped. Each flow gets new terminal phones.
+# they are skipped. Each flow gets new terminal phones. Flows tagged
+# `bluetooth` switch Bluetooth on (put back at the end) and are skipped on a
+# phone without Bluetooth LE; the others get the Bluetooth permissions granted.
 #
 # DELETES firl dev's data on the phone. Needs Maestro (docs/running.md) and adb.
 # Maestro's analytics are switched off.
@@ -26,7 +28,7 @@ device="" flows=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --device) device=$2; shift ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) flows+=("e2e/one-phone/${1%.yaml}.yaml") ;;
   esac
   shift
@@ -43,24 +45,50 @@ peer=""
 if [ -x core/target/release/firl ]; then
   python3 scripts/maestro-peer.py --device "$device" --adb "$adb" --port "$port" >/dev/null 2>&1 &
   peer=$!
-  trap 'kill $peer 2>/dev/null || true' EXIT
   for _ in $(seq 50); do curl -fs "http://127.0.0.1:$port/stop" >/dev/null 2>&1 && break; sleep 0.2; done
 fi
 
-failed=() skipped=()
+# Meeting over Bluetooth (ADR 0068): flows tagged `bluetooth` need it on, and
+# Bluetooth LE; the phone's own setting is put back at the end.
+features=$("$adb" -s "$device" shell pm list features | tr -d '\r')
+bluetooth_was=$("$adb" -s "$device" shell settings get global bluetooth_on | tr -d '\r')
+bluetooth() { "$adb" -s "$device" shell cmd bluetooth_manager "$1" >/dev/null 2>&1 || "$adb" -s "$device" shell svc bluetooth "$1" >/dev/null 2>&1 || true; }
+put_back() {
+  [ -z "$peer" ] || kill "$peer" 2>/dev/null || true
+  if [ "$bluetooth_was" = 0 ]; then bluetooth disable; elif [ "$bluetooth_was" = 1 ]; then bluetooth enable; fi
+}
+trap put_back EXIT
+
+failed=() skipped=() no_ble=()
 for flow in "${flows[@]}"; do
   [ -f "$flow" ] || { echo "✗ no flow $flow" >&2; exit 2; }
   if grep -q "two-people" "$flow"; then
     if [ -z "$peer" ]; then skipped+=("$(basename "$flow" .yaml)"); continue; fi
     curl -fs "http://127.0.0.1:$port/stop" >/dev/null
   fi
+  ble=0
+  if grep -q "tags: \[.*bluetooth" "$flow"; then
+    if ! grep -q "android.hardware.bluetooth_le" <<<"$features"; then no_ble+=("$(basename "$flow" .yaml)"); continue; fi
+    ble=1
+  fi
   "$adb" -s "$device" shell pm clear "$APP" >/dev/null
   "$adb" -s "$device" shell pm grant "$APP" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
   "$adb" -s "$device" shell run-as "$APP" sh -c "'mkdir -p files/phone && touch files/phone/e2e-software-keys'"
+  if [ $ble = 1 ]; then
+    # The flow asks for the permission itself (and picks Bluetooth on a phone with NFC).
+    bluetooth enable
+  else
+    # A phone without NFC meets over Bluetooth: granted, as Android would
+    # otherwise ask on every Meet screen.
+    for p in BLUETOOTH_SCAN BLUETOOTH_ADVERTISE BLUETOOTH_CONNECT; do
+      "$adb" -s "$device" shell pm grant "$APP" "android.permission.$p" 2>/dev/null || true
+    done
+  fi
   echo "── $(basename "$flow" .yaml)"
   if ! maestro --device "$device" test -e "PEER=http://127.0.0.1:$port" "$flow"; then failed+=("$(basename "$flow" .yaml)"); fi
 done
 "$adb" -s "$device" shell am force-stop "$APP"
+[ ${#no_ble[@]} = 0 ] || echo "– skipped (no Bluetooth LE on this phone): ${no_ble[*]}"
 [ ${#skipped[@]} = 0 ] || echo "– skipped (no terminal client: cd core && cargo build --release -p firl-cli): ${skipped[*]}"
 if [ ${#failed[@]} -gt 0 ]; then echo "✗ failed: ${failed[*]}"; exit 1; fi
-echo "✓ $(( ${#flows[@]} - ${#skipped[@]} )) flows passed"
+echo "✓ $(( ${#flows[@]} - ${#skipped[@]} - ${#no_ble[@]} )) flows passed"

@@ -212,6 +212,17 @@ interface Messenger {
     /** How mailboxes are used on this phone, or null: only dev builds have it. */
     val devMail: DevMail? get() = null
 
+    /** On the old phone (K153): a move its friends signed that the owner hasn't decided on, or null. */
+    fun pendingMove(): MovePending? = null
+
+    /** On the old phone (K153): the owner says the move is theirs. */
+    suspend fun keepMove() {}
+
+    /** On the old phone (K153): cancels the move; returns how many groups got the cancel. */
+    suspend fun cancelMove(): Int {
+        throw UnsupportedOperationException()
+    }
+
     /** Moving the clock on, or null: only dev builds have it (ADR 0063 part 8). */
     val devClock: DevClock? get() = null
 

@@ -69,6 +69,8 @@ const RETRY_ROUND_SECS: u64 = 30;
 const WAITING_CHAT_MIN_SECS: u64 = 15;
 /// …and at least this often while the app runs.
 const WAITING_CHAT_MAX_SECS: u64 = 120;
+/// How often "not them" is sent before giving up ([`Driver::cancel_meeting`]).
+const CANCEL_TRIES: usize = 3;
 /// Groups this phone doesn't share with a contact (a new invitation, or
 /// made up) that are retried because that contact poked about them: how
 /// many per contact, and for how long.
@@ -213,6 +215,8 @@ pub struct Driver<T: Transport> {
     sending: AtomicBool,
     /// When to try unsent messages again after an error.
     queue_backoff: Mutex<Backoff>,
+    /// When to try again to hand a contact this phone's recovery cert.
+    cert_backoff: Mutex<BTreeMap<PublicKey, Backoff>>,
     /// Asks the wake-up server to wake contacts out of reach (ADR 0046).
     waker: Mutex<Option<Arc<dyn WakeSender>>>,
     /// When each contact was last woken. Not saved.
@@ -315,6 +319,7 @@ impl<T: Transport> Driver<T> {
             retries: Mutex::new(retries),
             sending: AtomicBool::new(false),
             queue_backoff: Mutex::new(Backoff::default()),
+            cert_backoff: Mutex::new(BTreeMap::new()),
             waker: Mutex::new(None),
             woken: Mutex::new(BTreeMap::new()),
             directory: Mutex::new(None),
@@ -535,6 +540,26 @@ impl<T: Transport> Driver<T> {
                 self.flush(out).await;
             }
         }
+        // K153: this phone's own vouched slots, once a day (or on every
+        // round in tests with `all`). Bound first: a guard in a `for` head
+        // would live across the awaits.
+        let now = self.now();
+        let me = self.node().id();
+        let due = all
+            || !lock(&self.looked_up)
+                .get(&me)
+                .is_some_and(|t| now < t + crate::own_move::OWN_MOVE_EVERY_SECS);
+        if due {
+            lock(&self.looked_up).insert(me, now);
+            let slots = self.node().own_move_slots();
+            let mut found = Vec::new();
+            for slot in slots {
+                if let Ok(values) = dir.lookup(slot).await {
+                    found.push((slot, values));
+                }
+            }
+            let _ = self.node().on_own_move_found(&found, now);
+        }
         let now = self.now();
         let slots = self.node().moved_slots();
         for (contact, slot) in slots {
@@ -570,6 +595,24 @@ impl<T: Transport> Driver<T> {
                 self.flush(out).await;
             }
         }
+    }
+
+    /// K153: cancels the move this phone was asked about (see
+    /// `Node::cancel_move`), and sends the cancel to the groups it reached.
+    /// Returns how many groups got it.
+    pub async fn cancel_move(&self) -> Result<usize, NodeError> {
+        let now = self.now();
+        let (posted, out) = self.node().cancel_move(now)?;
+        self.flush(out).await;
+        // Next to the friends' cards, so contacts outside the shared groups
+        // refuse the move too (K153). Bound first: no guard across awaits.
+        if let Some(dir) = self.dir() {
+            let values = self.node().own_cancel_values();
+            for (slot, value) in values {
+                let _ = dir.publish(slot, value).await;
+            }
+        }
+        Ok(posted)
     }
 
     /// The node, for queries and local commands. Don't hold it across an
@@ -614,7 +657,8 @@ impl<T: Transport> Driver<T> {
 
     /// When [`Driver::retry`] has work next: a contact's next try, unsent
     /// messages after an error, a waiting chat's next try, the next pick-up
-    /// of mail friends hold (ADR 0043). `None`: nothing
+    /// of mail friends hold (ADR 0043), a recovery cert someone met hasn't
+    /// got yet. `None`: nothing
     /// until [`Driver::changes`] says so.
     pub fn retry_due(&self) -> Option<u64> {
         let now = self.now();
@@ -628,7 +672,14 @@ impl<T: Transport> Driver<T> {
             .map(|w| times.get(&w.n).map_or(now, |(due, _)| *due))
             .min();
         let mail = self.pick_up_due(now, &node);
-        [contacts, unsent, chats, mail].into_iter().flatten().min()
+        let certs = node.recovery_cert().and_then(|_| {
+            let waits = lock(&self.cert_backoff);
+            let owed = node.recovery_cert_owed();
+            owed.iter()
+                .map(|p| waits.get(p).map_or(now, |b| b.due))
+                .min()
+        });
+        [contacts, unsent, chats, mail, certs].into_iter().flatten().min()
     }
 
     /// The transport.
@@ -714,8 +765,9 @@ impl<T: Transport> Driver<T> {
     /// **apart from [`Driver::step`]**: a phone out of reach takes a whole
     /// timeout, which mustn't delay messages from the others. Contacts are
     /// tried side by side for the same reason.
-    /// Unsent messages are sent alongside ([`Driver::send_queued`]), and mail
-    /// friends hold is picked up when due (ADR 0043).
+    /// Unsent messages are sent alongside ([`Driver::send_queued`]), people met
+    /// since get this phone's recovery cert, and mail friends hold is picked up
+    /// when due (ADR 0043).
     pub async fn retry(&self) {
         let now = self.now();
         self.node().drop_old_mail(now);
@@ -731,6 +783,7 @@ impl<T: Transport> Driver<T> {
         if lock(&self.queue_backoff).due <= now {
             work.push(Box::pin(self.send_queued()));
         }
+        work.push(Box::pin(self.give_recovery_cert()));
         work.push(Box::pin(self.try_waiting_chats(false)));
         let mail_due = {
             let node = self.node();
@@ -972,6 +1025,7 @@ impl<T: Transport> Driver<T> {
         // What waited (for the network, or for an unlock: K134) goes first.
         *lock(&self.queue_backoff) = Backoff::default();
         self.send_queued().await;
+        lock(&self.cert_backoff).clear();
         self.give_recovery_cert().await;
         self.ask_vouches().await;
         let mut shared: BTreeMap<PublicKey, Vec<GroupId>> = BTreeMap::new();
@@ -1133,18 +1187,27 @@ impl<T: Transport> Driver<T> {
         let now = self.now();
         let out = self.node().choose_recovery_friends(friends, words, now)?;
         self.flush(out).await;
+        lock(&self.cert_backoff).clear();
         self.give_recovery_cert().await;
         Ok(())
     }
 
     /// Hands this phone's latest recovery cert to the contacts that don't
-    /// have it yet, side by side.
+    /// have it yet, side by side: those whose turn it is, as each failure
+    /// doubles the wait.
     async fn give_recovery_cert(&self) {
         let (owed, cert) = {
             let node = self.node();
             (node.recovery_cert_owed(), node.recovery_cert().cloned())
         };
         let Some(cert) = cert else { return };
+        let now = self.now();
+        let owed: Vec<PublicKey> = {
+            let waits = lock(&self.cert_backoff);
+            owed.into_iter()
+                .filter(|p| waits.get(p).is_none_or(|b| b.due <= now))
+                .collect()
+        };
         let give = |peer: PublicKey| {
             let packet = Packet::Proofs(ProofSet {
                 recovery: vec![cert.clone()],
@@ -1153,6 +1216,11 @@ impl<T: Transport> Driver<T> {
             Box::pin(async move {
                 if matches!(self.ask(peer, packet).await, Some(Packet::Ack)) {
                     self.node().recovery_cert_given(peer);
+                    lock(&self.cert_backoff).remove(&peer);
+                } else {
+                    let now = self.now();
+                    let mut waits = lock(&self.cert_backoff);
+                    waits.entry(peer).or_default().failed(now);
                 }
             }) as BoxFuture<'_, ()>
         };
@@ -1300,10 +1368,18 @@ impl<T: Transport> Driver<T> {
     }
 
     /// The owner said it isn't them (or left): the other phone is told.
+    /// Tried again, as the first may go to a connection that died with
+    /// their app: the transport drops it when that fails. The same frame
+    /// each time, so it can only end the meeting it was made for, and a
+    /// copy that did arrive is refused as already read.
     pub async fn cancel_meeting(&self) {
         let cancel = self.node().cancel_meeting();
         if let Some((to, frame)) = cancel {
-            let _ = self.meeting_request(&to, frame).await;
+            for _ in 0..CANCEL_TRIES {
+                if self.meeting_request(&to, frame.clone()).await.is_ok() {
+                    break;
+                }
+            }
         }
     }
 

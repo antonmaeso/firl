@@ -62,8 +62,32 @@ Questions this ADR answers:
      re-signed (modified) app can't meet the genuine one. This field is
      written by Android's keystore, outside the TEE: it is as trustworthy as
      the verified OS above it.
-   - Not checked: certificate dates (Android writes unreliable ones;
-     revocation does that job) and the verified-boot hash (OS builds vary).
+   - every certificate above the leaf was valid when the key was made
+     (amended 2026-12-20, review finding 1: an expired intermediate passed
+     before). "When the key was made" is the creation time the Keystore
+     writes in the attestation's software list (tag 701, milliseconds),
+     or now if it is absent or later than now. Intermediates are judged by
+     the dates the phone sends, as of that time. So a key made while its
+     chain was valid stays accepted after the chain expires; remote
+     provisioning issues short-lived intermediates, and this is why.
+     The root is judged by our own copy of its dates when we hold one: a
+     phone may send an old copy that has expired (the Blackview BV9800Pro
+     carries one that ended 2026-05-24), and the root is trusted by its key
+     anyway. Roots we hold no copy of are judged by the phone's copy. A
+     certificate whose dates can't be read is refused.
+     **Trust limit:** the creation time is in the software-enforced list,
+     written by Android's keystore outside the TEE. That is the same trust
+     the application id already relies on (above), but a phone with a
+     compromised OS can write any creation time. The worst it gains is a
+     check made as of an earlier date, so an expired intermediate can pass
+     for a key that claims an earlier creation time. Revocation (K130) is
+     what stops a leaked batch key; the date check does not.
+     Not verified against a real phone chain yet: no test chain with this
+     tag from a phone is in the repo (K131). The leaf's own dates are not
+     used: Keystore sets them to 1970 unless the app asks otherwise, and
+     firl's key generation doesn't ask.
+   - Not checked: the leaf's dates (above) and the verified-boot hash (OS
+     builds vary).
 3. **The challenge is fixed**: Android sets it only when a key is made and
    can't attest an existing key again, so it can't be a value from the
    meeting. Freshness comes from elsewhere: the proof only says "this key

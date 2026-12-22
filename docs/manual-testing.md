@@ -103,20 +103,21 @@ S1 passes when S1-1 to S1-5 and S1-10 are ✅. Write the answer in
 
 ## Meeting by touch (ADR 0037, handshake ADR 0045)
 
-Two phones A and B with NFC on, both on **Meet someone**.
+Two phones A and B with Bluetooth on, both on **Meet someone**. "Touch" below means: hold
+them back to back (Bluetooth, ADR 0068). NFC is in dev builds only (T7, T27, T28).
 A touch can't be automated: these are always by hand. Cases on, if you use them.
 
 | # | Steps | Expected |
 |---|---|---|
 | T1 🔒 | Touch them back to back until both ask. Compare the names and the emoji | "Is this contact-…?" on both, names matching crosswise; the **same 4 emoji in the same order** on both; 0 contacts until confirmed |
 | T2 | After T1, **Confirm** on A, then on B | A: "Waiting for contact-…", with "They confirm" still turning; then both "Met contact-…" with every step ticked, 1 contact each |
-| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | B is back to touching at once; A says "… said it isn't you, or the emoji differed. Nothing was kept." within a few seconds; nobody is added on either phone |
+| T3 🔒 | Touch again; **Confirm** on A, **Not them** on B | Both say "Meeting stopped" and wait for **Start touch**; A also says "… said it isn't you, or the emoji differed. Nothing was kept." within a few seconds; nobody is added on either phone |
 | T4 | Pull the phones apart at once | "Too quick: touch again and hold still", or nothing; the next touch works |
 | T5 🔒 | B on the chats screen, A on Meet someone; touch | A: "Open “Meet someone” on the other phone too", or nothing; B shows nothing |
 | T6 🔒 | Three phones: A asks about B; touch A with C before tapping | A still asks about B |
-| T7 | Switch NFC off on A, then on again, without closing firl | A says "NFC is off", then "Touch phones to meet"; a touch works |
+| T7 | Dev build on phones with NFC, switched to NFC with the chip: switch NFC off on A, then on again, without closing firl | A says "NFC is off", then "Touch phones to meet"; a touch works |
 | T8 | Meet by touch 10 times (**Not them** each time) | Note how many touches worked at once |
-| T10 🔒 | Emoji differ (pretend they do): touch, then **Not them** on A before anyone confirms | Both phones go back to touching; neither lists the other; touching again shows **different** emoji than before |
+| T10 🔒 | Emoji differ (pretend they do): touch, then **Not them** on A before anyone confirms | Both phones say "Meeting stopped"; neither lists the other; after **Start touch** on both, touching again shows **different** emoji than before |
 | T11 | Touch; **Confirm** on B first, then on A | Same as T2 with the roles swapped: both "Met contact-…", 1 contact each |
 | T13 | Touch; when the emoji show on both, press Back on A | B says "… said it isn't you, or the emoji differed. Nothing was kept." within seconds, not after 5 minutes (K91) |
 | T14 | Touch; turn on airplane mode on A, tap **Confirm** on A; turn it off | A shows the network problem and **Confirm** again (not "Waiting for …"); tapping it completes the meeting once B confirms (K91) |
@@ -126,15 +127,20 @@ A touch can't be automated: these are always by hand. Cases on, if you use them.
 | T15 | Before meeting: A gives the name "Ana" and a photo (Welcome, or **You** > **Add a photo**), B the name "Bo" and no photo. Touch, compare, **Confirm** on both (ADR 0065) | A asks "Is this Bo?" with B's letter; B asks "Is this Ana?" with A's photo, large, above the emoji. After both confirm: People, chats and the person screen show "Ana" with her photo on B, "Bo" on A |
 | T16 | After T15: B renames A to "Mum"; A changes her photo; meet again | B still calls her "Mum", with the **new** photo. A's new name only shows on B after a meeting (K147) |
 | T17 🔒 | A picks a large photo (a panorama, or one from the camera with location on); then meet B | A sees a square cut from the middle; B shows the same square. The photo is made anew on A (256 × 256), so no place or camera details are sent |
-| T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while NFC is off |
-| T20 | Two phones with NFC off (or without NFC), both on **Meet someone**; hold them 30 cm apart and keep still | Both say "Hold the phones together" and "Bluetooth is on"; the next step asks "Is this contact-…?" on both; the same 4 emoji. Note how many seconds it took (ADR 0068) |
-| T21 🔒 | Like T20, with the phones across the room (about 3 m) | Neither asks; the screen says "Hold the phones closer together, back to back" (or nothing); nobody is added |
+| T9 | On A, touch and pull apart at once so it says "Too quick…"; tap **Start touch** on both; touch again | "Ready: hold the phones back to back now" replaces the problem; the next touch asks "Is this contact-…?" on both. **Start touch** isn't shown while Bluetooth is off |
+| T20 | Two phones, with or without NFC, both on **Meet someone**; hold them 10 cm apart or closer and keep still | Both say "Hold the phones together" and "Bluetooth is on"; the next step asks "Is this contact-…?" on both; the same 4 emoji. Note how many seconds it took (ADR 0068) |
+| T21 🔒 | Like T20, with the phones 30 cm apart, then across the room (about 3 m) | Neither asks; the screen says "Hold the phones closer together, back to back" (or nothing); nobody is added |
 | T22 🔒 | Like T20, with three phones (A, B, C) held together | Nobody asks; A says "More than one phone is close…" (or nothing); nobody is added |
-| T23 🔒 | Like T20; on B, when the emoji show, **Not them** (or leave A's screen first) | "… said it isn't you, or the emoji differed. Nothing was kept." on the other phone; nobody is added |
+| T23 🔒 | Like T20; on B, when the emoji show, **Not them** (or leave A's screen first) | "… said it isn't you, or the emoji differed. Nothing was kept." on the other phone; nobody is added. Still held together, neither asks again until **Start touch** on both (ADR 0068 point 14) |
 | T24 | Turn Bluetooth off on A, then on, without closing firl | A says "Bluetooth is off", then "Hold the phones together"; a touch works again |
-| T25 | First run on a phone with NFC off: refuse the Bluetooth permission, then tap **Start touch** and allow it | "Allow Bluetooth" first; after allowing, the phones can meet |
+| T25 | First run: refuse the Bluetooth permission, then tap **Start touch** and allow it | "Allow Bluetooth" first; after allowing, the phones can meet |
 | T26 | Leave **Meet someone** on A during a Bluetooth meeting; open it again | Nothing is shown as met; A's Bluetooth stops (the phone doesn't stay advertising in the background) |
-| T27 | Meet by Bluetooth (T20), then by NFC on a phone with NFC (T1), in the same session | Both meetings work; the second uses NFC and says so ("NFC is on") |
+| T27 | Dev build: meet by Bluetooth (T20), then by NFC on a phone with NFC (T1), in the same session | Both meetings work; the second uses NFC and says so ("NFC is on") |
+| T28 | Dev build on a phone with NFC, new install: open **Meet someone**; tap the chip; close firl and open Meet again; tap the chip again | It starts on Bluetooth ("Bluetooth is on", switch on, "Hold the phones together", ADR 0068 point 12); the tap turns to "NFC is on"; still NFC after the restart; the second tap goes back to Bluetooth. With Bluetooth off the switch is still there. A phone without NFC shows a plain chip, no switch |
+| T29 🔒 | Install the release build (`app-hardware-release.apk`); open **Meet someone**; look in Android's app info → Permissions | No "Use a code instead", nothing to scan or paste; Android lists no Camera permission for firl (QR codes are dev only, ADR 0068 point 12; also checked by `scripts/check-release-apk.sh`) |
+| T30 | Release build on a phone with NFC: open **Meet someone**; meet another phone (T20) | "Bluetooth is on" as a plain chip, with no switch and no word about NFC (ADR 0068 point 13); they meet |
+
+Automated: T20, T23, T24 and T26 by `python3 scripts/phone-tests.py --bluetooth` (phones back to back); T25 by the Maestro flow `bluetooth-permission`.
 
 ## Hardware keys (roadmap 3.1, ADR 0060)
 Only a real phone can show these: StrongBox or not, the unlock prompt, a
@@ -155,21 +161,21 @@ model, Android version, and what **You → Security → Your key** says.
 | H9 | At the prompt in H7, tap away / cancel | "Meeting failed: unlock the phone, then confirm again" with **Confirm**; the prompt doesn't come back by itself for a minute; the next Confirm asks again |
 | H10 🔒 | Two phones where H1/H2 said "checked": meet by touch (T1, T2) | Works as before (dev builds meet without checking; the check itself is the H1–H3 verdict) |
 | H11 🔒 | `adb backup` / device transfer of the app (Android 12+: `adb shell bmgr backupnow dev.firl.dev`) | Nothing of firl is backed up (`no_backup`); the storage key file is in the no-backup files and useless without this phone's keystore |
-| H12 🔒 | Phone with a screen lock: close firl (swipe it away), wait 6 minutes, open firl | The unlock prompt shows over the set-up screen; after unlocking, the chats screen (no "Couldn't start"). Again, but dismiss the prompt: "Couldn't start: unlock the phone, then tap Start"; **Start** at once: the prompt shows again (not kept quiet); unlock, the chats screen |
+| H12 🔒 | Phone with a screen lock: close firl (swipe it away), wait 6 minutes, open firl | The unlock prompt shows over the set-up screen; after unlocking, the chats screen (no "Couldn't start"). Again, but dismiss the prompt: "Couldn't start: unlock the phone, then tap Try again"; **Try again** at once: the prompt shows again (not kept quiet); unlock, the chats screen |
 
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.
 
-`python3 scripts/phone-tests.py` does B1, B3 and B5 on the two phones by
-itself, and with `--all` also B4, B6, B8–B10, B14 and B16 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
+`python3 scripts/phone-tests.py` does B1, T20 and B5 on the two phones by
+itself, and with `--all` also B6, B8–B10, B14 and B16 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
 B10 with this computer as the third person), and O3 and O6 (`--only recovery`: it reads the words from the screen's
-accessibility tree, which `FLAG_SECURE` doesn't hide). Left for people: the camera (B2),
+accessibility tree, which `FLAG_SECURE` doesn't hide). Left for people: meeting by code (B2–B4, dev only; the core tests the refusals of B4),
 mobile data (B7), B11, and how it feels.
 
 | # | Steps | Expected |
 |---|---|---|
-| B1 | Install on A and B, open firl; on the welcome **Skip**, then **Later** | No question about a relay; **You** shows the public test relay. Chats screen: "You are me · 0 contacts" |
+| B1 | Install on A and B, open firl; on the welcome **Skip**, then **Later** | Only "firl" and a turning circle while it starts, at no moment a relay field; **You** shows the public test relay. Chats screen: "You are me · 0 contacts" |
 | B2 | A and B: **Meet someone**, **Use a code instead**; B **Scan their code** at A's QR; then A scans B's | B shows "Now let them take your code" and about how long is left, then both "Met contact-…"; the chats screen says 1 contact |
 | B3 | Same as B2, but copy A's code and paste it on B (e.g. through a note app), and back | Same result |
 | B4 🔒 | On B, take a code A showed more than 2 minutes ago (a screenshot) | "Meeting failed"; no contact |
@@ -177,7 +183,7 @@ mobile data (B7), B11, and how it feels.
 | B6 | B answers; both write several messages quickly | Same messages, same order on both |
 | B7 | Turn B's Wi-Fi off (mobile data on), A writes, B reads | Arrives over mobile data (the Pi reachable from outside) |
 | B8 | B in airplane mode; A writes twice; B back online and opens the app | B gets both, in order |
-| B9 | Close B from recents, reopen | Opens straight to the chats; old messages there, not shown as new |
+| B9 | Close B from recents, reopen | Opens straight to the chats, never showing a relay field; old messages there, not shown as new |
 | B10 🔒 | Three phones: A met B and C, B and C haven't met; A starts a chat with B and C | "Not allowed: …"; no chat appears anywhere |
 | B11 | Like B2, but after B scanned A, wait until B says the time ran out, then scan both ways again | B keeps its QR code until then, and says "Time ran out: start again on both phones"; the second try meets |
 | B12 | Open each screen in light, then dark mode (system setting) | Navy top bar with a gold line under it, serif titles; maroon buttons, my messages maroon and theirs on paper; light status-bar icons; all text readable in both modes |
@@ -214,6 +220,7 @@ mobile data (B7), B11, and how it feels.
 | B44 | Paste a very long text (more than 150 words) into a chat's message field; then paste one word of 2,000 letters; then start a chat named with 60 characters | The field stops after the 150th word, and at 1,500 characters for the long word, and each message is sent; the chat's name is cut to 40 characters |
 | B45 | Three phones in a chat. On A turn off automatic date and time and set the clock 2 hours back. B and C each write a message; A goes to the People tab and back to Chats | A's chats list says the clock seems about 2 hours behind and to turn on automatic time; B's and C's messages don't show on A yet. Turn automatic time back on: the warning goes and the messages arrive |
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
+| B46 🔒 | Old phone O is still in use. Friends vouch for a new phone N of O's account (Three Amigos). Open the app on O and go to You | The card "Your friends are moving this account to a new phone" names the friends who signed it, with **Cancel the move** and **It's me**. Tap **Cancel the move**: the card goes, and a contact who opens the new move still refuses it. Restart O's app before choosing: the card is still there |
 | B50 | A and B have the app open on a chat. B writes three messages a few seconds apart; then both leave the phones alone, screen on, for 10 minutes (K39, ADR 0090) | Each message shows on A within a second or two, not in a burst. While idle, Android's battery screen (or `adb shell dumpsys batterystats`) shows firl using next to no CPU; writing again still arrives at once |
 
 ## Mail with friends (ADR 0043, dev build)
@@ -251,7 +258,7 @@ a screen lock.
 | R1 🔒 | On a phone with a screen lock: install the release APK with `adb install -r app-hardware-release.apk`; open **firl** (not **firl dev**); type a relay and start; then **You** | Both icons are there, named "firl" and "firl dev". firl opens on the set-up screen with no relay filled in. Starting may ask to unlock; then the chats screen. **You** → **Your key** says "separate security chip (StrongBox), checked" or "secure area (TEE), checked" (never "Software key"). Close and reopen firl: the same identity, no new set-up. No crash |
 | R2 🔒 | In firl (release): take a screenshot (power + volume down); start the phone's screen recorder, then stop it; open Recents | Android refuses the screenshot (or saves a black image); the recording is black where firl is; firl's card in Recents is blank |
 | R3 🔒 | With the phone on a cable: `adb shell dumpsys package dev.firl \| grep -E "flags=\|privateFlags="`, then `adb shell bmgr backupnow dev.firl` | `flags` has no `ALLOW_BACKUP`; `bmgr` says backup isn't allowed for `dev.firl` (or that it has no data to back up), never `Success`. The same for `dev.firl.dev` |
-| R4 | In firl dev: take a screenshot of the meeting screen; then `python3 scripts/phone-tests.py` | The screenshot works (dev builds keep them for the phone tests); the phone tests pass (B1, B3, B5) |
+| R4 | In firl dev: take a screenshot of the meeting screen; then `python3 scripts/phone-tests.py` | The screenshot works (dev builds keep them for the phone tests); the phone tests pass (B1, T20, B5) |
 | R5 🔒 | In firl dev, chat with a unique word (e.g. `zebrafish42`); then `adb logcat -d \| grep -c zebrafish42` | `0`: firl logs no message text |
 | R6 | In firl dev: **Meet someone** | **Use a code instead** is there, and the codes work (B2, B3) |
 | R7 🔒 | In firl (release) on a phone without a screen lock (Settings → Security → Screen lock: None; clear firl's data first) | Starting says "Couldn't start: Set a screen lock (PIN, pattern or password) first"; nothing opens |
@@ -372,6 +379,8 @@ Screenshot/video:
 ```
 
 ## Results log
+
+- **2026-12-18, Bluetooth meeting (ADR 0068), SM-A055F (Android 15, no NFC) and BV9800Pro (Android 9, Bluetooth chosen):** phones within 30 cm measured 18 dB path loss (limit 42). Found and fixed: the Blackview's dial stuck for good when Android gave no MTU answer (no dial after that; old connections leaked); a refused permission was never asked again; "NFC is off" shown on a phone without NFC; too far / crowded never shown. After the fixes both phones asked "Is this …?" with the same 4 emoji about 8 s after opening Meet. The first `phone-tests.py --bluetooth` run then found two more: the screen didn't follow Bluetooth being switched off (T24), and adverts were never stopped (stopped with a new callback), so a phone kept advertising after leaving Meet (T26 🔒) and each restart added a tag, making the other phone see a crowd (T20, T23 failed).
 
 | Date | Build | Device | Cases | Result | Notes |
 |---|---|---|---|---|---|

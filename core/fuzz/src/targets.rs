@@ -501,7 +501,7 @@ pub fn attestation(data: &[u8]) {
     let key = firl_types::PublicKey([2; 33]);
     let policy = firl_attest::Policy::google();
     assert!(
-        firl_attest::verify(&policy, &key, data).is_err(),
+        firl_attest::verify(&policy, &key, data, NOW).is_err(),
         "a made-up key passed attestation"
     );
 }

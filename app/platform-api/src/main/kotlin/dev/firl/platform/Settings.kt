@@ -28,6 +28,16 @@ interface Settings {
 
     /** Was the welcome done or skipped? Then it isn't shown again. */
     var welcomed: Boolean
+
+    /**
+     * Dev builds, on a phone with NFC: meet over Bluetooth (the default, ADR 0068 point
+     * 12) or NFC, as the person chose on the Meet screen. Kept across
+     * restarts; Compose sees changes. Ignored on a phone without NFC and in
+     * release builds, which always use Bluetooth (point 13). This default is for fakes; the app's is true.
+     */
+    var meetByBluetooth: Boolean
+        get() = false
+        set(value) = Unit
 }
 
 /** How the app looks: as the phone is set ([SYSTEM], the default), or always [LIGHT] or [DARK]. */

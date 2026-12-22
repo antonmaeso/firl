@@ -33,6 +33,7 @@ import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
 import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
+import uniffi.firl_ffi.PendingMove as CorePendingMove
 
 private val ME = CorePerson("aa", "me", true)
 private val ANA = CorePerson("bb", "contact-bb", false)
@@ -54,6 +55,11 @@ private class FakeNode : FirlNodeInterface {
     val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), 1u, 1_800_000_000uL, null)
 
     val calls = mutableListOf<String>()
+    override fun pendingMove(): CorePendingMove? = null
+    override fun keepMove() {
+        calls += "keep move"
+    }
+    override suspend fun cancelMove(): UInt = 0u
     override suspend fun addMember(chatId: String, contactId: String) {
         refuse?.let { throw it }
         calls += "add $contactId to $chatId"

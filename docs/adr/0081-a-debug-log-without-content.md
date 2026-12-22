@@ -24,7 +24,10 @@ there is nothing to look at.
 3. **What it notes:** each start (version code), the phone opening or not
    (the problem's kind), each background catch-up (done, timed out, failed),
    a changed relay (not the address), and crashes (then Android's own crash
-   handling, as before).
+   handling, as before). Since 2026-12-18 also each step of meeting over
+   Bluetooth (`BLUETOOTH`, ADR 0068): the step's fixed name (`TouchStep`)
+   and a number (path loss in dB, Android's status code, chunks or bytes),
+   given through the `TouchLog` port, so the same shape holds.
 4. **The person shares it** from **You → Help → Share debug log**, through
    Android's share sheet: it leaves the phone only when they pick an app.
    In every build, release included.
