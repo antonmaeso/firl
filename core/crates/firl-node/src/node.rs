@@ -18,8 +18,8 @@ use firl_engine::sync::{
 };
 use firl_ports::Store;
 use firl_protocol::records::{
-    Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet,
-    ProofSet, RecoveryCert, WordsPurpose,
+    Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, KeyChange, MetCert,
+    Packet, ProofSet, RecoveryCert, WordsPurpose, SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_protocol::{decode_canonical, encode};
 use firl_rules::Group;
@@ -1150,13 +1150,59 @@ impl Node {
     /// `None`: nothing until something changes (K39).
     pub fn tick_due(&self, now: u64) -> Option<u64> {
         let me = self.id();
-        self.groups
+        let acks = self
+            .groups
             .iter()
             .filter(|(_, g)| g.is_active(me) && g.needs_ack(me))
             .map(|(id, _)| {
                 self.ack_owed
                     .get(id)
                     .map_or(now, |since| since.saturating_add(ACK_DELAY_SECS))
+            });
+        let words = self.groups.keys().filter_map(|id| self.words_due(*id, now));
+        acks.chain(words).min()
+    }
+
+    /// The words moves this phone still owes in `group` (ADR 0069, K220),
+    /// as `KeyChange`s to post now: its own sighting of each waiting move,
+    /// and the apply 48 hours after that sighting, unless the old key
+    /// cancelled.
+    fn words_actions(&self, group: GroupId, now: u64) -> Vec<KeyChange> {
+        let me = self.id();
+        let Some(g) = self.groups.get(&group).filter(|g| g.is_active(me)) else {
+            return Vec::new();
+        };
+        g.words_awaiting()
+            .into_iter()
+            .filter(|w| w.old != me && w.new != me)
+            .filter(|w| g.is_active(w.old) && g.status(w.new).is_none())
+            .filter_map(|w| match g.words_seen_by(me, w.of) {
+                None => Some(KeyChange::WordsSeen(w.of)),
+                Some(seen)
+                    if now >= seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
+                        && !g.cancelled_since(w.old, w.created_at) =>
+                {
+                    Some(KeyChange::WordsApply(w.of))
+                }
+                Some(_) => None,
+            })
+            .collect()
+    }
+
+    /// When [`Node::words_actions`] next has something to post in `group`:
+    /// now for a new sighting, 48 hours after this phone's sighting for the
+    /// apply, `None` when nothing is owed.
+    fn words_due(&self, group: GroupId, now: u64) -> Option<u64> {
+        let me = self.id();
+        let g = self.groups.get(&group).filter(|g| g.is_active(me))?;
+        g.words_awaiting()
+            .into_iter()
+            .filter(|w| w.old != me && w.new != me)
+            .filter(|w| g.is_active(w.old) && g.status(w.new).is_none())
+            .filter(|w| !g.cancelled_since(w.old, w.created_at))
+            .map(|w| {
+                g.words_seen_by(me, w.of)
+                    .map_or(now, |seen| seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS))
             })
             .min()
     }
@@ -1178,6 +1224,16 @@ impl Node {
                 && self.post(group, Body::Seen, now).is_ok()
             {
                 out.pokes.extend(self.poke_all(group).pokes);
+            }
+        }
+        // Words moves (ADR 0069, K220): sight each one, and apply it 48 hours
+        // after this phone's own sighting.
+        let groups: Vec<GroupId> = self.groups.keys().copied().collect();
+        for group in groups {
+            for change in self.words_actions(group, now) {
+                if self.post(group, Body::KeyChange(change), now).is_ok() {
+                    out.pokes.extend(self.poke_all(group).pokes);
+                }
             }
         }
         Ok(out)
