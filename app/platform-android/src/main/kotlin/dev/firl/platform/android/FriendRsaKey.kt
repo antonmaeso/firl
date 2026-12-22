@@ -31,7 +31,9 @@ sealed interface FriendAnswer {
 }
 
 /**
- * A friend's RSA key for recovery (ADR 0069), one per owner being helped.
+ * A friend's RSA key for recovery (ADR 0069), one per enrolment or move. The
+ * core names each key with an opaque id (never the owner's key), so a friend can
+ * briefly hold an old and a new key for the same owner.
  *
  * Limits (set by the core thread, 2026-12-22): in the TEE, never StrongBox
  * (ADR 0069: RSA decryption failed often there on some phones); decrypt only, no
@@ -52,20 +54,20 @@ object FriendRsaKey {
     /** The longest unlock window allowed, on Android 9 and 10 without a strong biometric. */
     const val FALLBACK_WINDOW_SECONDS = 5
 
-    /** Name of the key for [ownerId] in the Keystore. */
-    fun alias(ownerId: String): String = PREFIX + ownerId
+    /** Name of the key for [keyId] in the Keystore. */
+    fun alias(keyId: String): String = PREFIX + keyId
 
-    /** Whether a key for [ownerId] exists in the Keystore. */
-    fun exists(ownerId: String): Boolean = keyStore().containsAlias(alias(ownerId))
+    /** Whether a key for [keyId] exists in the Keystore. */
+    fun exists(keyId: String): Boolean = keyStore().containsAlias(alias(keyId))
 
     /**
-     * Makes the key for [ownerId] if it doesn't exist, with [attestationChallenge]
+     * Makes the key for [keyId] if it doesn't exist, with [attestationChallenge]
      * from the core, and returns its public key (DER, X.509). [strongBiometric]
      * says whether the phone has a strong biometric enrolled (Android 11 and up
      * always allow the phone's PIN; Android 9 and 10 don't, so the window is used there).
      */
-    fun create(ownerId: String, attestationChallenge: ByteArray, strongBiometric: Boolean): ByteArray {
-        val name = alias(ownerId)
+    fun create(keyId: String, attestationChallenge: ByteArray, strongBiometric: Boolean): ByteArray {
+        val name = alias(keyId)
         if (!keyStore().containsAlias(name)) {
             val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
             generator.initialize(spec(name, attestationChallenge, strongBiometric))
@@ -80,8 +82,8 @@ object FriendRsaKey {
      * [android.hardware.biometrics.BiometricPrompt.CryptoObject] for the per-use
      * unlock; on the short window the unlock comes before the call instead.
      */
-    fun decryptCipher(ownerId: String): Cipher {
-        val key = keyStore().getKey(alias(ownerId), null) as? PrivateKey
+    fun decryptCipher(keyId: String): Cipher {
+        val key = keyStore().getKey(alias(keyId), null) as? PrivateKey
             ?: throw IllegalStateException("no friend key for this owner")
         return Cipher.getInstance("RSA/ECB/NoPadding").apply { init(Cipher.DECRYPT_MODE, key) }
     }
@@ -99,7 +101,7 @@ object FriendRsaKey {
      */
     fun decrypt(
         activity: Activity,
-        ownerId: String,
+        keyId: String,
         blinded: ByteArray,
         strongBiometric: Boolean,
         onAnswer: (FriendAnswer) -> Unit,
@@ -110,11 +112,11 @@ object FriendRsaKey {
             return
         }
         if (windowSeconds(strongBiometric) > 0) {
-            unlockWindow(activity, ownerId, blinded, onAnswer)
+            unlockWindow(activity, keyId, blinded, onAnswer)
             return
         }
         val cipher = try {
-            decryptCipher(ownerId)
+            decryptCipher(keyId)
         } catch (e: KeyPermanentlyInvalidatedException) {
             onAnswer(FriendAnswer.Failed("this friend key is gone: the owner must choose a new friend"))
             return
@@ -180,7 +182,7 @@ object FriendRsaKey {
      */
     fun unlockWindow(
         activity: Activity,
-        ownerId: String,
+        keyId: String,
         blinded: ByteArray,
         onAnswer: (FriendAnswer) -> Unit,
     ) {
@@ -193,7 +195,7 @@ object FriendRsaKey {
             onAnswer(FriendAnswer.NoScreenLock)
             return
         }
-        pending = PendingWindow(ownerId, blinded, onAnswer)
+        pending = PendingWindow(keyId, blinded, onAnswer)
         activity.startActivityForResult(intent, WINDOW_REQUEST)
     }
 
@@ -209,13 +211,13 @@ object FriendRsaKey {
         if (resultCode != Activity.RESULT_OK) {
             waiting.onAnswer(FriendAnswer.Cancelled)
         } else {
-            waiting.onAnswer(decryptInWindow(waiting.ownerId, waiting.blinded))
+            waiting.onAnswer(decryptInWindow(waiting.keyId, waiting.blinded))
         }
         return true
     }
 
-    private fun decryptInWindow(ownerId: String, blinded: ByteArray): FriendAnswer = try {
-        FriendAnswer.Done(decryptCipher(ownerId).doFinal(blinded))
+    private fun decryptInWindow(keyId: String, blinded: ByteArray): FriendAnswer = try {
+        FriendAnswer.Done(decryptCipher(keyId).doFinal(blinded))
     } catch (e: UserNotAuthenticatedException) {
         FriendAnswer.Failed("the unlock ran out before the answer: try again")
     } catch (e: KeyPermanentlyInvalidatedException) {
@@ -225,7 +227,7 @@ object FriendRsaKey {
     }
 
     private class PendingWindow(
-        val ownerId: String,
+        val keyId: String,
         val blinded: ByteArray,
         val onAnswer: (FriendAnswer) -> Unit,
     )
@@ -234,9 +236,9 @@ object FriendRsaKey {
 
     private var pending: PendingWindow? = null
 
-    /** Deletes the key for [ownerId] (the owner removed the recovery). */
-    fun delete(ownerId: String) {
-        keyStore().deleteEntry(alias(ownerId))
+    /** Deletes the key for [keyId] (the core's DeleteRsa, when a setup is erased). */
+    fun delete(keyId: String) {
+        keyStore().deleteEntry(alias(keyId))
     }
 
     /** The unlock window for this phone, in seconds; -1 means one unlock per use. */
