@@ -24,6 +24,12 @@ network, and also checks the phone's own key when it opens.
   P-256 signing key that needs user authentication, locked bootloader and a
   verified (or policy-listed self-signed) OS, and the same app (package +
   signing digests) as the policy names. See the crate docs for the order.
+- `verify_rsa_decrypt(policy, n, e, challenge, proof, now)`: the same chain
+  and platform checks for a friend's RSA key (ADR 0069): the leaf key is
+  `(n, e)`; e = 65537 and 2048 bits; decrypt only, no padding; no validity
+  window; user authentication for each use, or, on Android 9 and 10 only, at
+  most 5 s after one unlock; challenge as given (the words exchange's
+  `key_challenge`).
 - `Anchors`: Google's two hardware attestation roots built in (pinned by
   public key, files in `src/roots/`, from
   `https://android.googleapis.com/attestation/root`), more can be added.
@@ -47,7 +53,10 @@ network, and also checks the phone's own key when it opens.
 - `Refusal` (`reason()`, `Display`): `Missing`, `Malformed`, `BrokenChain`,
   `UnknownRoot`, `Revoked`, `Expired`, `OtherKey`, `NoAttestation`, `TooOld`,
   `Software`, `WrongChallenge`, `WrongKind`, `NoUserAuth`, `UntrustedOs`,
-  `OtherApp`.
+  `OtherApp`, `WrongUse` (RSA key not decrypt-only, unpadded, 2048 bits,
+  e = 65537), `TimeWindow` (validity window, or unlocked too long).
+- `verify_rsa_decrypt(&Policy, n: &[u8], e: u64, challenge: &[u8], &[u8], now: u64)`,
+  `RSA_BITS`, `RSA_EXPONENT`, `MAX_UNLOCK_WINDOW_SECS`.
 - `encode_android`, `CHALLENGE`, `MAX_PROOF`, `MAX_CHAIN`,
   `ANDROID_KEY_ATTESTATION`; `Verifier`, `AndroidKeyAttestation`.
 

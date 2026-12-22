@@ -57,9 +57,18 @@ pub(crate) struct Auths<'a> {
 pub(crate) mod tag {
     pub const PURPOSE: u32 = 1;
     pub const ALGORITHM: u32 = 2;
+    pub const KEY_SIZE: u32 = 3;
+    pub const PADDING: u32 = 5;
     pub const EC_CURVE: u32 = 10;
+    pub const RSA_PUBLIC_EXPONENT: u32 = 200;
+    pub const ACTIVE_DATETIME: u32 = 400;
+    pub const ORIGINATION_EXPIRE_DATETIME: u32 = 401;
+    pub const USAGE_EXPIRE_DATETIME: u32 = 402;
     pub const NO_AUTH_REQUIRED: u32 = 503;
     pub const USER_AUTH_TYPE: u32 = 504;
+    pub const AUTH_TIMEOUT: u32 = 505;
+    pub const ALLOW_WHILE_ON_BODY: u32 = 506;
+    pub const OS_VERSION: u32 = 705;
     pub const ORIGIN: u32 = 702;
     pub const ROOT_OF_TRUST: u32 = 704;
     pub const APPLICATION_ID: u32 = 709;

@@ -283,3 +283,43 @@ facts; the kind comes from that friend's hold answer. The rebuilt secret is chec
 (`words_recovery_check`), so a wrong share is found. Pending RSA asks are kept in
 memory only, so after a restart the key is asked again. Tested with three of five
 software friends (`three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes`).
+
+## Attestation of a friend's RSA key (part 3, 2026-12-22)
+
+Built in `firl-attest` as `verify_rsa_decrypt`, and checked by the owner (at
+enrolment and at recovery) before any blinded value is made with the key, so
+none leaves the owner's phone for an unattested key. The check reuses the
+identity keys' chain code (chain signatures, roots, dates as of creation,
+revocation, the attestation only in the leaf, version 3 or later, secure
+hardware, locked and verified OS, the app). For the RSA key it also requires:
+
+- the leaf's key is the offered modulus and exponent, with e = 65537 and
+  2048 bits;
+- decryption only, no padding (`WrongUse` otherwise);
+- no validity window (`TimeWindow`);
+- the owner's unlock for each use (`NoUserAuth` otherwise), or on Android 9
+  and 10 only, at most 5 seconds after one unlock (`TimeWindow` otherwise).
+- challenge: `firl_crypto::rsa_exchange::key_challenge(friend, owner, salt)`,
+  a hash of the label, the friend's identity key, the owner's identity key
+  and the setup's salt.
+
+Tests: 12 chain tests in `firl-attest` (accepted; software; wrong challenge;
+sign or padded use; wrong size or exponent; no unlock; window; unlock windows
+on Android 9, 10 and 11; another modulus; unknown root; missing or identity
+proof). `firl-crypto` tests the challenge. Dates are judged as of the key's
+creation, as for identity keys (PR 101).
+
+**Release gate.** `check_friend_attestation` skips the check only in dev builds
+(as for identity keys). Every other build calls `attest_friend_key`, which
+refuses every key when the app has set no policy (`Node::words_set_attestation`)
+or when the build has no `host` feature. A unit test checks that a modulus with
+65537 dividing (p - 1) is refused without a policy (the case where e divides
+the totient). That test is not a real key: the refusal comes from the missing
+attestation whatever the modulus looks like.
+
+**Open, to decide with the Android part (e).** The challenge includes the
+setup's salt, but a friend's key is stored before the setup (the tests store
+it first). A key made before the setup can't carry the salt. Options: the friend's
+phone makes the key when the owner's enrolment asks for it, with the salt sent
+in the key ask (a packet change), or the challenge drops the salt. Not decided;
+the current code follows the coordinator's spec (salt in the challenge).

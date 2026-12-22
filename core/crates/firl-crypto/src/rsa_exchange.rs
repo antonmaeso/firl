@@ -357,3 +357,38 @@ mod tests {
         );
     }
 }
+
+/// The label the friends' RSA keys are made under (ADR 0069).
+pub const KEY_LABEL: &[u8] = b"firl/words-rsa-key/v1";
+
+/// The attestation challenge for a friend's RSA key (ADR 0069): a hash of the
+/// key's label, the friend's identity key, the owner's identity key and the
+/// setup's salt, each with its length in front. The key can then only be used
+/// for this friend, this owner and this setup.
+pub fn key_challenge(friend: &[u8], owner: &[u8], salt: &[u8]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("firl/words-rsa-key-challenge/v1");
+    for part in [KEY_LABEL, friend, owner, salt] {
+        hasher.update(&(part.len() as u64).to_be_bytes());
+        hasher.update(part);
+    }
+    *hasher.finalize().as_bytes()
+}
+
+#[cfg(test)]
+mod challenge_tests {
+    use super::key_challenge;
+
+    #[test]
+    fn the_challenge_names_the_friend_the_owner_and_the_salt() {
+        let base = key_challenge(b"friend", b"owner", b"salt");
+        assert_eq!(base, key_challenge(b"friend", b"owner", b"salt"));
+        assert_ne!(base, key_challenge(b"other", b"owner", b"salt"));
+        assert_ne!(base, key_challenge(b"friend", b"other", b"salt"));
+        assert_ne!(base, key_challenge(b"friend", b"owner", b"other"));
+        // Lengths are part of the hash: shifting bytes between fields changes it.
+        assert_ne!(
+            key_challenge(b"ab", b"c", b"d"),
+            key_challenge(b"a", b"bc", b"d")
+        );
+    }
+}

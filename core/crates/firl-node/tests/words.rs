@@ -739,7 +739,7 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
     assert!(sim
         .d(0)
         .node()
-        .words_on_key(sim.id(1), even, vec![])
+        .words_on_key(sim.id(1), even, vec![], sim.now())
         .is_err());
     // Nothing was blinded: the enrolment still asks for the key.
     assert!(matches!(

@@ -201,15 +201,81 @@ pub(crate) fn kind_allowed(kind: ExchangeKind) -> bool {
     cfg!(feature = "dev") || kind == ExchangeKind::Rsa
 }
 
-/// The attestation check on a friend's RSA key (ADR 0069, part 3). Not built
-/// yet, so a release build refuses every RSA key; dev builds skip it, as for
-/// identity keys.
-fn check_friend_attestation(_n: &[u8], _attestation: &[u8]) -> Result<(), NodeError> {
-    if cfg!(feature = "dev") {
-        Ok(())
-    } else {
-        Err(NodeError::Recovery("the friend's key isn't attested yet"))
+/// Why a friend's RSA key was refused for lack of attestation.
+const NOT_ATTESTED: &str = "the friend's key isn't attested";
+
+impl crate::node::Node {
+    /// Owner side: the friend's RSA key must be attested before anything is
+    /// blinded with it (ADR 0069). Dev builds skip the check, as for identity
+    /// keys; every other build runs [`attest_friend_key`].
+    pub(crate) fn check_friend_attestation(
+        &self,
+        owner: PublicKey,
+        friend: PublicKey,
+        salt: &[u8],
+        n: &[u8],
+        attestation: &[u8],
+        now: u64,
+    ) -> Result<(), NodeError> {
+        if cfg!(feature = "dev") {
+            return Ok(());
+        }
+        #[cfg(feature = "host")]
+        let policy = self.words_rt.attest.as_ref();
+        #[cfg(not(feature = "host"))]
+        let policy: Option<&()> = None;
+        attest_friend_key(policy, owner, friend, salt, n, attestation, now)
     }
+
+    /// Sets the policy that checks friends' RSA keys (the app's own, ADR 0069).
+    #[cfg(feature = "host")]
+    pub fn words_set_attestation(&mut self, policy: firl_attest::Policy) {
+        self.words_rt.attest = Some(policy);
+    }
+}
+
+/// Checks that `attestation` proves the RSA key `n` is a decryption key in
+/// the friend's hardware, made for this friend, this owner and this salt (ADR
+/// 0069). Without a policy, or without the `host` feature, every key is
+/// refused. Nothing is blinded with `n` until this passes.
+#[cfg(feature = "host")]
+pub(crate) fn attest_friend_key(
+    policy: Option<&firl_attest::Policy>,
+    owner: PublicKey,
+    friend: PublicKey,
+    salt: &[u8],
+    n: &[u8],
+    attestation: &[u8],
+    now: u64,
+) -> Result<(), NodeError> {
+    let policy = policy.ok_or(NodeError::Recovery(NOT_ATTESTED))?;
+    let challenge =
+        firl_crypto::rsa_exchange::key_challenge(friend.as_bytes(), owner.as_bytes(), salt);
+    firl_attest::verify_rsa_decrypt(
+        policy,
+        n,
+        u64::from(firl_crypto::rsa_exchange::RSA_E),
+        &challenge,
+        attestation,
+        now,
+    )
+    .map(|_| ())
+    .map_err(|_| NodeError::Recovery(NOT_ATTESTED))
+}
+
+/// Without the `host` feature there is no attestation check: every key is
+/// refused.
+#[cfg(not(feature = "host"))]
+pub(crate) fn attest_friend_key(
+    _policy: Option<&()>,
+    _owner: PublicKey,
+    _friend: PublicKey,
+    _salt: &[u8],
+    _n: &[u8],
+    _attestation: &[u8],
+    _now: u64,
+) -> Result<(), NodeError> {
+    Err(NodeError::Recovery(NOT_ATTESTED))
 }
 
 /// A friend's request waiting for this phone's unlock.
@@ -232,6 +298,11 @@ pub(crate) struct FriendOp {
 /// In memory only (not saved): what is in progress, and answers to repeat.
 #[derive(Default)]
 pub(crate) struct WordsRuntime {
+    /// How friends' RSA keys are checked (ADR 0069): the app's own policy,
+    /// set when the node opens. Without one, a release build refuses every
+    /// friend's key.
+    #[cfg(feature = "host")]
+    pub attest: Option<firl_attest::Policy>,
     /// Chip operations waiting for the app, by operation id.
     pub waits: BTreeMap<String, KeyWait>,
     /// The enrolment under way, if any.
@@ -789,20 +860,31 @@ impl Node {
         from: PublicKey,
         n: Vec<u8>,
         attestation: Vec<u8>,
+        now: u64,
     ) -> Result<(), NodeError> {
-        let Some(run) = self.words_rt.enrol.as_mut() else {
-            return Err(NodeError::Recovery("no enrolment under way"));
+        let salt = {
+            let Some(run) = self.words_rt.enrol.as_ref() else {
+                return Err(NodeError::Recovery("no enrolment under way"));
+            };
+            if run.friend != from
+                || run.answered
+                || run.kind != ExchangeKind::Rsa
+                || run.rsa.is_some()
+            {
+                return Err(NodeError::Recovery("the key isn't expected"));
+            }
+            run.salt
         };
-        if run.friend != from || run.answered || run.kind != ExchangeKind::Rsa || run.rsa.is_some()
-        {
-            return Err(NodeError::Recovery("the key isn't expected"));
-        }
         let key = firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-        check_friend_attestation(&n, &attestation)?;
+        let owner = self.id();
+        self.check_friend_attestation(owner, from, &salt, &n, &attestation, now)?;
         let random: [u8; 64] = random_bytes();
         let blinding = firl_crypto::rsa_exchange::blinding(&random, &key)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        let Some(run) = self.words_rt.enrol.as_mut() else {
+            return Err(NodeError::Recovery("no enrolment under way"));
+        };
         let m = firl_crypto::rsa_exchange::blind(&run.words, &run.salt, &key, &blinding)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
         run.rsa = Some(RsaEnrolRun { key, blinding, m });
@@ -1332,6 +1414,7 @@ impl Node {
         from: PublicKey,
         n: Vec<u8>,
         attestation: Vec<u8>,
+        now: u64,
     ) -> Result<(), NodeError> {
         let agreed_ok = self.words_rt.hold_kind.get(&from) == Some(&ExchangeKind::Rsa);
         let facts_ok = |agreed: &HoldFacts, held: Option<&HoldFacts>| held == Some(agreed);
@@ -1346,7 +1429,7 @@ impl Node {
         }
         let key = firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
-        check_friend_attestation(&n, &attestation)?;
+        self.check_friend_attestation(agreed.owner, from, &agreed.salt, &n, &attestation, now)?;
         let random: [u8; 64] = random_bytes();
         let blinding = firl_crypto::rsa_exchange::blinding(&random, &key)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
@@ -1617,7 +1700,8 @@ impl<T: firl_ports::Transport> Driver<T> {
         if key_ask {
             return match answer {
                 Packet::WordsKey { n, attestation } => {
-                    self.node().words_recovery_on_key(friend, n, attestation)?;
+                    self.node()
+                        .words_recovery_on_key(friend, n, attestation, self.now())?;
                     self.node()
                         .words_recovery_progress()
                         .ok_or(NodeError::Recovery("no recovery under way"))
@@ -1727,7 +1811,7 @@ impl<T: firl_ports::Transport> Driver<T> {
         if key_ask {
             return match answer {
                 Packet::WordsKey { n, attestation } => {
-                    self.node().words_on_key(to, n, attestation)?;
+                    self.node().words_on_key(to, n, attestation, self.now())?;
                     Ok(EnrolStep::Waiting)
                 }
                 _ => Err(NodeError::Recovery("the friend gave no key")),
@@ -1938,5 +2022,38 @@ mod kind_policy_tests {
     fn rsa_is_always_accepted_and_ecdh_only_in_dev_builds() {
         assert!(kind_allowed(ExchangeKind::Rsa));
         assert_eq!(kind_allowed(ExchangeKind::Ecdh), cfg!(feature = "dev"));
+    }
+}
+
+#[cfg(test)]
+mod attestation_gate_tests {
+    use super::attest_friend_key;
+
+    /// A 2048-bit modulus with 65537 dividing (p - 1) for its factor p (here
+    /// 131075 = 2 * 65537 + 1), so e divides the totient: the case the
+    /// attestation keeps out (ADR 0069). Not a real key; the refusal must come
+    /// from the missing attestation, whatever the modulus looks like.
+    const E_DIVIDES_TOTIENT_N: &str = "8000c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000b7a4e69fbcbf";
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_key_is_refused_before_anything_is_blinded_when_no_policy_is_set() {
+        let key = |n: u64| firl_crypto::words_protocol::recovery_public_key(&p256::Scalar::from(n));
+        let (owner, friend) = (key(1), key(2));
+        let n = hex(E_DIVIDES_TOTIENT_N);
+        assert!(
+            firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E).is_ok()
+        );
+        #[cfg(feature = "host")]
+        let none = None;
+        #[cfg(not(feature = "host"))]
+        let none: Option<&()> = None;
+        assert!(attest_friend_key(none, owner, friend, &[0; 16], &n, &[], 0).is_err());
     }
 }
