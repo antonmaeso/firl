@@ -709,6 +709,12 @@ impl Node {
             .collect()
     }
 
+    /// The attestation challenge this phone's friend key for `owner` and `salt`
+    /// is made with (ADR 0069). A query: no I/O.
+    pub fn words_key_challenge(&self, owner: PublicKey, salt: &[u8]) -> [u8; 32] {
+        key_challenge_for(self.id(), owner, salt)
+    }
+
     /// Friend side: the keys the app must make now, for enrolments asked of
     /// this phone (ADR 0069). Each comes with the challenge to make it with.
     pub fn words_key_makes(&self) -> Vec<(String, [u8; 32])> {
@@ -748,6 +754,30 @@ impl Node {
                 salt: make.salt,
             },
         );
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Owner side: ends enrolment early, with at least K friends enrolled
+    /// (ADR 0069 step 5). Erases the sealed secret from this phone. Friends
+    /// are also added until `friends_chosen`, when it ends by itself.
+    pub fn words_end_enrolment(&mut self) -> Result<(), NodeError> {
+        let setup = self
+            .words
+            .setup
+            .as_mut()
+            .ok_or(NodeError::Recovery("no setup"))?;
+        if setup.finished {
+            return Ok(());
+        }
+        if !setup.recoverable() {
+            return Err(NodeError::Recovery(
+                "recovery needs this many friends enrolled first",
+            ));
+        }
+        setup.finish();
         self.commit(Changes {
             words: true,
             ..Changes::default()
@@ -870,6 +900,15 @@ impl Node {
                 Ok(())
             }
         }
+    }
+
+    /// Enrols a friend with the RSA exchange (the Android exchange, ADR 0069).
+    pub fn words_enrol_rsa(
+        &mut self,
+        friend: PublicKey,
+        words_list: &[String],
+    ) -> Result<String, NodeError> {
+        self.words_enrol(friend, words_list, ExchangeKind::Rsa)
     }
 
     /// Starts enrolling `friend` with the words typed in (ADR 0069 step 3).

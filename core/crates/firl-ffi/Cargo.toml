@@ -29,6 +29,10 @@ uniffi = "0.33"
 
 [dev-dependencies]
 tempfile = "3"
+# The enrolment test's stand-ins for the owner's chip (HMAC) and a friend's key
+# (RSA decryption, attestation skipped in dev builds).
+blake3 = "1"
+firl-crypto = { path = "../firl-crypto", features = ["software-chip"] }
 # A local Mainline DHT for the recovery test (`mainline::Testnet`).
 mainline = { version = "8", default-features = false, features = ["async"] }
 # A software stand-in for the app's hardware key in tests (DER signatures).
@@ -47,3 +51,7 @@ required-features = ["dev"]
 # the workspace forbids. This crate's own code is checked below.
 [lints.rust]
 missing_docs = "warn"
+
+[[test]]
+name = "enrolment"
+required-features = ["dev"]

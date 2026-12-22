@@ -352,3 +352,21 @@ on `WordsPending`, a bad modulus is refused and nothing is stored, an unknown
 request is refused, and a new setup's ask is not answered with the old key
 (`a_friend_makes_a_new_key_for_each_setup_and_refuses_a_bad_one`). The deletion of
 the retired key on `WordsStore` is not covered by a test yet.
+
+## FFI calls for the setup (part 3, step 3, 2026-12-22)
+
+Built in `firl-ffi/src/words_recovery.rs`, tested by `tests/enrolment.rs` with
+software keys (dev build): `set_words_shape` (3 to 5 friends, 3 to 10 words; the
+shape is kept in memory for this session, not saved yet), `begin_words_setup`
+(needs a friend key attached; starts the owner's chip seal), `enrol_friend`
+(RSA; waits for the owner's chip, then steps the enrolment until the friend has
+answered; a timeout says the friend's phone is making its key or hasn't answered),
+`finish_enrolment` (needs K friends; ends by itself at N), `words_status`,
+`words_key_challenge` and `start_friend_key_makes`, with `KeyOp::RsaDecrypt`
+(the friend's answer) and `KeyOp::MakeRsa` (the key, output: modulus then
+attestation). The new phone's recovery calls are still stubs.
+
+**Not covered:** the release path end to end (attestation of the friend's key
+and the e-divides-φ(n) refusal in a release build), the friend's phone making a
+key on a real device, and the retired-key deletion on `WordsStore` (see step 2).
+The joint review should cover these.
