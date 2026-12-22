@@ -43,6 +43,17 @@ android {
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
+        // Debug builds (dev test phones) sign with one stable key from a CI secret, so each new build
+        // installs over the last. Without the secret, the default debug key is used. Never the release key.
+        val devKeystore = env("FIRL_DEV_KEYSTORE")
+        if (devKeystore != null) {
+            create("devDebug") {
+                storeFile = file(devKeystore)
+                storePassword = env("FIRL_DEV_KEYSTORE_PASSWORD") ?: throw GradleException("FIRL_DEV_KEYSTORE_PASSWORD isn't set")
+                keyAlias = env("FIRL_DEV_KEY_ALIAS") ?: "firl-dev"
+                keyPassword = env("FIRL_DEV_KEYSTORE_PASSWORD") ?: throw GradleException("FIRL_DEV_KEYSTORE_PASSWORD isn't set")
+            }
+        }
         if (releaseKeystore != null) {
             create("release") {
                 storeFile = file(releaseKeystore)
@@ -68,6 +79,9 @@ android {
         }
     }
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.findByName("devDebug") ?: signingConfigs.getByName("debug")
+        }
         getByName("release") {
             // The release key when one is given (a build for friends), else the
             // debug key, so CI's release APK installs on test phones (K151).
