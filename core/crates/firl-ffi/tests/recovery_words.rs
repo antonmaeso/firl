@@ -69,8 +69,8 @@ async fn a_new_phone_recovers_with_three_of_five_friends() {
     ));
 
     // Three friends, each met in person and asked in that meeting.
-    for i in 1..=3 {
-        let friend = &phones[i].0;
+    for (i, phone) in (1..=3).zip(&phones[1..=3]) {
+        let friend = &phone.0;
         friend.open_help_for(owner_id.clone()).unwrap();
         touch_meet(&newphone, friend).await;
         newphone.recovery_hold_in_meeting().await.unwrap();
