@@ -101,3 +101,43 @@ the new phone needs). Tests: `a_friend_holding_for_two_owners_names_only_the_one
 `k_below_the_minimum_or_above_five_is_refused` (crates/firl-node/tests/words.rs).
 
 Still open: sealed progress, the signed move after the check, the FFI wiring.
+
+## The recovery steps run inside a confirmed meeting (2026-12-22)
+
+The hold step (`Packet::WordsHoldAsk`) and the blinded ask
+(`Packet::WordsAsk` with `Recover`) are no longer packets a remote contact
+can send. They travel inside a meeting, as one more step after both people
+have confirmed.
+
+What was added to firl-meet (the accepted ADR 0045 handshake is unchanged:
+same messages, emoji comparison, confirm and MetCert; a normal meeting closes
+as before):
+
+- `Inner::Words(Vec<u8>)`: one more variant on the confirm channel, sealed
+  like the others. It carries an encoded words request or its answer; the
+  node decodes it. Nothing else in `Inner` or `Msg` changed.
+- The channel is used only after both have confirmed. The window for the
+  words step starts at that confirmation and lasts `WORDS_WINDOW_SECS`
+  (5 minutes). The friend has that time to pick whom it helps and to unlock.
+
+Node rules (firl-node, `meeting.rs`):
+
+- A words request is answered only on a confirmed meeting, from the other
+  phone of that meeting, within the window. Only the hold step and the
+  recovery ask are answered; anything else is refused.
+- When the window passes, the meeting's keys are dropped. `words_meeting_end`
+  drops them when a step ends. A failed or cancelled step leaves no state
+  behind except the facts already kept, which are unproven and per friend.
+- `handle()` refuses `WordsHoldAsk` and recovery `WordsAsk` from any ordinary
+  session. The enrolment ask (`WordsAsk` with `Enrol`) still goes through
+  `handle()`, as the owner's setup did before; it is only reachable from a
+  contact and only for that contact's own share.
+
+Tests (crates/firl-node/tests/words.rs): three of five through meetings;
+a closed help screen refused; a remote contact refused outside a meeting;
+the window closes five minutes after confirmation; the keys are dropped
+when the step ends; a lying friend and K out of range are still refused.
+
+Open for the joint review: the Bluetooth meeting is a meeting too, and uses
+the same channel, so the same rules apply to it; the dev paste path has no
+channel and can't carry these steps.
