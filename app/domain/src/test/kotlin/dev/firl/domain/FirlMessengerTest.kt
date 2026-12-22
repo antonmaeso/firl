@@ -67,6 +67,7 @@ private class FakeNode : FirlNodeInterface {
     override suspend fun finishWordsRecovery() = Unit
     override fun setWordsShape(shape: uniffi.firl_ffi.WordsShape) = Unit
     override fun startFriendKeyMakes() = Unit
+    override fun startFriendKeyDeletes() = Unit
     override fun wordsKeyChallenge(ownerId: String, salt: ByteArray): ByteArray = ByteArray(32)
     override fun wordsShapeOrDefault(): uniffi.firl_ffi.WordsShape =
         uniffi.firl_ffi.WordsShape(friendsChosen = 5u, wordCount = 6u)
