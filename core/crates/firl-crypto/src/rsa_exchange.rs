@@ -289,6 +289,8 @@ mod tests {
     }
 
     /// A pinned vector: every phone must compute the same point and mask.
+    /// Cross-checked with an independent Python computation (the `blake3`
+    /// package and integer arithmetic), which gave the same values.
     #[test]
     fn the_point_and_mask_are_pinned() {
         let key = test_key();
