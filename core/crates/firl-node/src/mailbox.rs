@@ -4,7 +4,7 @@
 //! - **Sender.** What a contact is missing (key shares waiting in the
 //!   outbox, this phone's own messages in shared groups) is sealed once into
 //!   **letters** and saved. Each is left with up to [`COPIES`] of the
-//!   contact's holders. A holder's signed receipt is checked before the
+//!   contact's holders. A holder's receipt is checked before the
 //!   letter counts as held. A letter goes once the contact is known to have
 //!   what is in it.
 //! - **Go-between.** The sender asks a friend who is online to pass the
@@ -15,6 +15,7 @@
 //! - **Receiver.** What it picks up is treated as if the sender had
 //!   delivered it: Olm says who wrote it, the rules decide the rest.
 
+use crate::identity::random_bytes;
 use crate::node::{Node, NodeError, Outgoing};
 use crate::persist::Changes;
 use firl_engine::sessions::Received;
@@ -25,7 +26,7 @@ use firl_mailbox::{
 };
 use firl_protocol::records::{Direct, GroupId, MailboxBlob, Packet};
 use firl_protocol::{decode_canonical, encode};
-use firl_types::{PublicKey, Signature};
+use firl_types::PublicKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,19 +82,22 @@ pub(crate) struct Pass {
 }
 
 /// A deposit of this phone's a go-between is passing on.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Passing {
     letter: u64,
     holder: PublicKey,
+    receipt_key: [u8; 32],
     via: PublicKey,
     until: u64,
 }
 
 /// A deposit to make: `bytes` to `holder`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Deposit {
     pub letter: u64,
     pub holder: PublicKey,
+    /// Secret, so not printable: with it a receipt could be made up.
+    pub receipt_key: [u8; 32],
     pub bytes: Vec<u8>,
 }
 
@@ -102,17 +106,13 @@ pub fn deposit_hash(deposit: &[u8]) -> [u8; 32] {
     firl_crypto::hash(&[b"firl/mailbox-deposit-id/1", deposit])
 }
 
-/// Whether `sig` is `holder`'s receipt that it keeps `sealed` until
-/// `held_until`. A receipt for other bytes, another time, or another
-/// holder's key doesn't pass.
-pub fn receipt_is_valid(
-    holder: &PublicKey,
-    sealed: &[u8],
-    held_until: u64,
-    sig: &Signature,
-) -> bool {
-    let msg = firl_mailbox::receipt_message(sealed, held_until);
-    firl_crypto::verify(holder, &msg, sig).is_ok()
+/// A holder's receipt that it keeps `letter` until `held_until`. Made with
+/// the random key the sender put into the deposit, so only someone who
+/// opened it can give one: not a go-between. (BLAKE3 with a secret first
+/// part of fixed length is a sound MAC.)
+pub fn receipt(receipt_key: &[u8; 32], letter: &[u8], held_until: u64) -> [u8; 32] {
+    let until = held_until.to_be_bytes();
+    firl_crypto::hash(&[b"firl/mailbox-receipt/1", receipt_key, &until, letter])
 }
 
 // ---------- the sender ----------
@@ -302,12 +302,14 @@ impl Node {
                     continue;
                 }
                 // A key that isn't one: the next holder may do.
+                let receipt_key = random_bytes();
                 let sealed = MailboxPublicKey::from_bytes(h.key)
-                    .and_then(|key| seal_deposit(key, peer.as_bytes(), &l.sealed));
+                    .and_then(|key| seal_deposit(key, peer.as_bytes(), &receipt_key, &l.sealed));
                 if let Ok(bytes) = sealed {
                     return Some(Deposit {
                         letter: *n,
                         holder: h.id,
+                        receipt_key,
                         bytes,
                     });
                 }
@@ -345,6 +347,7 @@ impl Node {
         let passing = Passing {
             letter: d.letter,
             holder: d.holder,
+            receipt_key: d.receipt_key,
             via,
             until: now.saturating_add(PASS_SECS),
         };
@@ -356,19 +359,20 @@ impl Node {
         self.no_way.insert((via, holder), now);
     }
 
-    /// `holder` answered a deposit of `letter`. True if its receipt counts.
+    /// `holder` answered a deposit of `letter` made with `receipt_key`. True
+    /// if its receipt counts.
     pub(crate) fn on_receipt(
         &mut self,
         letter: u64,
         holder: PublicKey,
-        held_until: u64,
-        sig: &Signature,
+        receipt_key: &[u8; 32],
+        (held_until, proof): (u64, [u8; 32]),
         now: u64,
     ) -> bool {
         let Some(l) = self.letters.get_mut(&letter) else {
             return false;
         };
-        if held_until <= now || !receipt_is_valid(&holder, &l.sealed, held_until, sig) {
+        if held_until <= now || proof != receipt(receipt_key, &l.sealed, held_until) {
             return false;
         }
         l.held.insert(holder, held_until);
@@ -384,7 +388,7 @@ impl Node {
         &mut self,
         from: PublicKey,
         deposit: [u8; 32],
-        receipt: Option<(u64, Signature)>,
+        receipt: Option<(u64, [u8; 32])>,
         now: u64,
     ) {
         // Only the one it was given to may say.
@@ -392,8 +396,8 @@ impl Node {
             return;
         }
         let p = self.passing.remove(&deposit).expect("just looked up");
-        let kept = receipt
-            .is_some_and(|(until, sig)| self.on_receipt(p.letter, p.holder, until, &sig, now));
+        let kept =
+            receipt.is_some_and(|r| self.on_receipt(p.letter, p.holder, &p.receipt_key, r, now));
         if !kept {
             self.no_way.insert((from, p.holder), now);
             // Another way is tried at once.
@@ -444,23 +448,22 @@ impl Node {
     }
 
     /// Keeps a deposit handed over by `from`, for a friend the owner said
-    /// yes to. The answer is a signed receipt; `None` if it isn't kept.
+    /// yes to. The answer is a receipt; `None` if it isn't kept.
     fn keep_mail(&mut self, from: PublicKey, deposit: &[u8], now: u64) -> Option<Packet> {
         if deposit.len() > MAX_DEPOSIT {
             return None;
         }
         let key = self.saved_mailbox_key()?;
-        let (slot, letter) = open_deposit(&key, deposit).ok()?;
-        let slot = firl_crypto::parse_public_key(&slot).ok()?;
+        let d = open_deposit(&key, deposit).ok()?;
+        let slot = firl_crypto::parse_public_key(&d.slot).ok()?;
         if !self.relay.holding.contains(&slot) || !self.contacts.contains_key(&slot) {
             return None;
         }
-        let kept = self.mail.deposit(now, slot, from, letter.clone()).ok()?;
+        let kept = self.mail.deposit(now, slot, from, d.letter.clone()).ok()?;
         self.save_mail().ok()?;
-        let msg = firl_mailbox::receipt_message(&letter, kept.held_until);
         Some(Packet::MailboxKept {
             held_until: kept.held_until,
-            sig: self.identity.sign(&msg).ok()?,
+            proof: receipt(&d.receipt_key, &d.letter, kept.held_until),
         })
     }
 
@@ -570,6 +573,7 @@ mod tests {
         let d = Deposit {
             letter: 0,
             holder,
+            receipt_key: [5; 32],
             bytes: vec![1; 100],
         };
         node.passed_on(&d, via, 100);
@@ -580,5 +584,15 @@ mod tests {
         node.on_passed(via, hash, None, 101);
         assert!(node.passing.is_empty());
         assert!(node.no_way.contains_key(&(via, holder)));
+    }
+
+    /// 🔒 A receipt is for one deposit, one letter and one time.
+    #[test]
+    fn a_receipt_covers_the_time_and_the_exact_bytes() {
+        let r = receipt(&[5; 32], b"letter", 100);
+        assert_eq!(r, receipt(&[5; 32], b"letter", 100));
+        assert_ne!(r, receipt(&[6; 32], b"letter", 100), "another deposit");
+        assert_ne!(r, receipt(&[5; 32], b"Letter", 100), "other bytes");
+        assert_ne!(r, receipt(&[5; 32], b"letter", 101), "another time");
     }
 }

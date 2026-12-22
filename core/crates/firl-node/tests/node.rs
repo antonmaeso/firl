@@ -2956,7 +2956,7 @@ fn holder_key(sim: &Sim, holder: usize) -> MailboxPublicKey {
 /// A deposit of `letter` for `slot`, sealed to `holder`.
 fn deposit_for(sim: &Sim, holder: usize, slot: usize, letter: &[u8]) -> Packet {
     let slot = sim.id(slot);
-    let deposit = seal_deposit(holder_key(sim, holder), slot.as_bytes(), letter).unwrap();
+    let deposit = seal_deposit(holder_key(sim, holder), slot.as_bytes(), &[5; 32], letter).unwrap();
     Packet::MailboxDeposit { deposit }
 }
 
@@ -2979,7 +2979,10 @@ fn half_minutes(sim: &Sim, n: usize) {
 /// Alice (0) and Bob (1) chat. Carol (2) holds Bob's mail and knows both.
 /// Dan (3) knows Alice and Carol, and just chatted with Alice.
 fn bob_has_a_mailbox() -> (Sim, GroupId) {
-    let sim = Sim::new(4);
+    bob_has_a_mailbox_in(Sim::new(4))
+}
+
+fn bob_has_a_mailbox_in(sim: Sim) -> (Sim, GroupId) {
     for (i, j) in [(0, 1), (1, 2), (0, 2), (0, 3), (2, 3)] {
         sim.meet(i, j);
     }
@@ -3038,6 +3041,34 @@ fn a_message_reaches_someone_who_is_never_online_with_the_sender() {
     assert_eq!(sim.texts(bob, g), ["see you at 8"], "shown once");
 }
 
+/// Every phone lies locked in a pocket, where its identity key signs nothing
+/// (ADR 0060): the mail is still passed on, kept and handed over.
+#[test]
+fn locked_phones_still_pass_on_and_hold_mail() {
+    let locks: Vec<_> = (0..4)
+        .map(|_| {
+            Arc::new(Lockable {
+                key: SoftwareSigner::generate(),
+                locked: false.into(),
+            })
+        })
+        .collect();
+    let ids = locks.iter().map(|l| Identity::new(l.clone())).collect();
+    let (sim, g) = bob_has_a_mailbox_in(Sim::with(ids));
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "good night")).unwrap();
+    for l in &locks {
+        l.locked.store(true, Ordering::SeqCst);
+    }
+    half_minutes(&sim, 3);
+    let (now, seq) = (sim.now(), last_seq(&sim, 0, g));
+    assert_eq!(sim.d(0).node().with_a_friend(g, seq, now).len(), 1);
+    sim.set_online(0, false);
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), ["good night"]);
+}
+
 /// Nobody to pass it on: Alice asks Carol herself.
 #[test]
 fn without_a_go_between_the_holder_is_asked_directly() {
@@ -3080,18 +3111,15 @@ fn a_go_between_that_goes_silent_is_replaced() {
         assert!(!d.windows(33).any(|w| w == sim.id(1).as_bytes()));
         assert!(!d.windows(9).any(|w| w == b"my secret"));
     }
-    // 🔒 A receipt Dan signs himself doesn't count, and nor does Carol
-    // answering for a deposit she wasn't asked to pass on.
+    // 🔒 Dan can't open the deposit, so a receipt he makes up doesn't count,
+    // nor one from Carol, who wasn't asked to pass it on.
     let until = now + 1000;
-    let forged = |by: usize| {
-        let msg = firl_mailbox::receipt_message(&deposits[0], until);
-        sim.phones[by].identity.sign(&msg).unwrap()
-    };
+    let forged = firl_node::mailbox::receipt(&[0; 32], &deposits[0], until);
     let hash = firl_node::mailbox::deposit_hash(&deposits[0]);
     for by in [2, 3] {
         let claim = Packet::MailboxPassed {
             deposit: hash,
-            receipt: Some((until, forged(by))),
+            receipt: Some((until, forged)),
         };
         assert!(acked(sim.hand_over(by, 0, claim)));
         assert!(sim.d(0).node().with_a_friend(g, seq, now).is_empty());
@@ -3288,34 +3316,12 @@ fn a_friend_holds_mail_for_another_friend_until_they_pick_it_up() {
     agree(&sim, bob, carol);
     let blob = vec![5u8; 1024];
     let kept = sim.hand_over(alice, carol, deposit_for(&sim, carol, bob, &blob.clone()));
-    // The holder's receipt is signed by its identity key over the blob.
-    let Some(Packet::MailboxKept { held_until, sig }) = kept else {
+    // The receipt is made with the key inside the deposit.
+    let Some(Packet::MailboxKept { held_until, proof }) = kept else {
         panic!("a kept deposit should be answered with a receipt");
     };
-    let holder = sim.id(carol);
-    assert!(firl_node::mailbox::receipt_is_valid(
-        &holder, &blob, held_until, &sig
-    ));
-    assert!(!firl_node::mailbox::receipt_is_valid(
-        &holder,
-        &blob,
-        held_until + 1,
-        &sig
-    ));
-    assert!(!firl_node::mailbox::receipt_is_valid(
-        &sim.id(alice),
-        &blob,
-        held_until,
-        &sig
-    ));
-    let mut other_blob = blob.clone();
-    other_blob[0] ^= 1;
-    assert!(!firl_node::mailbox::receipt_is_valid(
-        &holder,
-        &other_blob,
-        held_until,
-        &sig
-    ));
+    let expected = firl_node::mailbox::receipt(&[5; 32], &blob, held_until);
+    assert_eq!(proof, expected);
 
     // Bob picks it up from Carol, and nobody else can.
     let Some(Packet::MailboxBlobs(blobs)) =

@@ -11,25 +11,24 @@ mail and holds the rules a holder applies, so both can be tested without a
 phone, a network or a clock. `firl-node` stores the entries.
 
 ## Responsibilities
-- Sealing (`seal.rs`, HPKE): a **letter** to the receiver, padded to 1, 4 or 16 KiB, and around it a **deposit** to the holder that names whose mail it is, so a go-between doesn't see it.
+- Sealing (`seal.rs`, HPKE): a **letter** to the receiver, padded to 1, 4 or 16 KiB, and around it a **deposit** to the holder that names whose mail it is and carries a one-time receipt key, so a go-between sees neither.
 - Padding sizes (1, 4, 16, 64 KiB). The largest blob a holder keeps is 16 KiB by default and can be set to 1, 4 or 16 KiB in Settings; 64 KiB (photos, files) is never kept.
 - Limits from Settings: total 1 to 50 MiB (default 5 MiB), one friend's share (default 1 MiB).
 - Per-sender limit: one sender may use at most half of a friend's share.
 - Refusals in a fixed order: not padded, too large, total full, friend full, sender full.
 - Expiry after 14 days; mail is deleted only when the receiver acks it.
-- `receipt_message`: the bytes the holder signs for a kept blob (label, time it is held until, the blob); the app signs with the identity key.
 - A receipt (id and the time it expires) for each kept blob; the same blob left twice gets the first receipt and is kept once.
 - `drop_slot`: deletes everything kept for a slot (when it stops being a friend or its key moves).
 - `stored` and `restore`: save and reload the holder, with ids continuing after the largest.
 
 **Not responsible for:**
-- Signing receipts (`firl-node` signs `receipt_message` with the identity key) and checking them (`mailbox::receipt_is_valid` there).
+- Making and checking the receipt sent to the sender (`firl-node`, `mailbox::receipt`).
 - Olm, the wire format, the go-between path, or deciding whose mail is held (`firl-node`, `firl-protocol`).
 - Storage on disk (`firl-node`, table `mail`).
 - Clocks and timers: the caller passes the time in.
 
 ## Public API
-- `MailboxSecretKey` (`generate`, `from_bytes`, `to_bytes`, `public`), `MailboxPublicKey` (`from_bytes`, `to_bytes`); `seal_letter(key, message)`, `open_letter(secret, letter)`, `seal_deposit(key, slot, letter)`, `open_deposit(secret, deposit)`, `SealError`; `MAX_LETTER` (largest message), `max_letter_in(bucket)`, `MAX_DEPOSIT`, `SLOT_LEN`.
+- `MailboxSecretKey` (`generate`, `from_bytes`, `to_bytes`, `public`), `MailboxPublicKey` (`from_bytes`, `to_bytes`); `seal_letter(key, message)`, `open_letter(secret, letter)`, `seal_deposit(key, slot, receipt_key, letter)`, `open_deposit(secret, deposit) -> Deposit`, `SealError`; `MAX_LETTER` (largest message), `max_letter_in(bucket)`, `MAX_DEPOSIT`, `SLOT_LEN`, `RECEIPT_KEY_LEN`.
 - `padded_size(len)`: the smallest padding bucket that holds `len` bytes.
 - `Limits::new(total, per_friend)`, `Limits::default()`, `with_max_blob(bytes)`: checked limits.
 - `Holder<Slot, Sender>`: `new`, `restore`, `stored`, `deposit`, `fetch`, `ack`, `drop_slot`, `expire`, `set_limits`, `total_used`, `slot_used`, `len`, `is_empty`.
@@ -62,7 +61,7 @@ None. Callers invoke `deposit`, `fetch`, `ack` and `expire` directly.
 in Settings, which keeps the old value.
 
 ## Testing
-- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (24 tests).
+- Unit tests: `core/crates/firl-mailbox/src/tests.rs` (23 tests).
 - Run: `cd core && cargo test -p firl-mailbox`.
 
 ## Related flows & ADRs

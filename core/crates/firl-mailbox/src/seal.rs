@@ -3,13 +3,15 @@
 //!
 //! ```text
 //! letter  = seal(receiver's mailbox key, length (4, big-endian) ‖ message ‖ zeros)
-//! deposit = seal(holder's mailbox key, slot (33) ‖ letter)
+//! deposit = seal(holder's mailbox key, slot (33) ‖ receipt key (32) ‖ letter)
 //! ```
 //!
 //! The **letter** is what the holder keeps: padded so its whole size is one
 //! of [`crate::PADDING_BUCKETS`], and only the receiver opens it. The
 //! **deposit** is what travels to the holder: it hides whose slot it is from
-//! a go-between who passes it on. HPKE base mode doesn't say who sealed it:
+//! a go-between who passes it on. The **receipt key** is a random secret of
+//! the sender's, new for every deposit: whoever can prove they know it opened
+//! the deposit, so it is what a holder's receipt is made with. HPKE base mode doesn't say who sealed it:
 //! the message inside is Olm encrypted, which does.
 
 use crate::HELD_BUCKETS;
@@ -25,6 +27,8 @@ pub const SLOT_LEN: usize = 33;
 /// What HPKE adds: the encapsulated key and the tag.
 const SEAL_LEN: usize = 32 + 16;
 const LENGTH_LEN: usize = 4;
+/// Bytes of a deposit's receipt key.
+pub const RECEIPT_KEY_LEN: usize = 32;
 /// The longest message a letter of `bucket` bytes holds.
 pub const fn max_letter_in(bucket: usize) -> usize {
     bucket - SEAL_LEN - LENGTH_LEN
@@ -166,30 +170,45 @@ pub fn open_letter(key: &MailboxSecretKey, letter: &[u8]) -> Result<Vec<u8>, Sea
     Ok(rest[..len].to_vec())
 }
 
+/// What a deposit holds, as its holder sees it. Not printable: the receipt
+/// key is a secret between the sender and the holder.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Deposit {
+    /// Whose mail it is.
+    pub slot: [u8; SLOT_LEN],
+    /// What the holder makes its receipt with.
+    pub receipt_key: [u8; RECEIPT_KEY_LEN],
+    /// The letter to keep.
+    pub letter: Vec<u8>,
+}
+
 /// Wraps `letter` for `slot` so only the holder whose mailbox key is
-/// `holder` sees whose it is.
+/// `holder` sees whose it is. `receipt_key` must be random and new.
 pub fn seal_deposit(
     holder: MailboxPublicKey,
     slot: &[u8; SLOT_LEN],
+    receipt_key: &[u8; RECEIPT_KEY_LEN],
     letter: &[u8],
 ) -> Result<Vec<u8>, SealError> {
     let mut plain = slot.to_vec();
+    plain.extend_from_slice(receipt_key);
     plain.extend_from_slice(letter);
     seal(holder, DEPOSIT_INFO, &plain)
 }
 
-/// Opens a deposit made to this phone: the slot and the letter to keep.
-pub fn open_deposit(
-    key: &MailboxSecretKey,
-    deposit: &[u8],
-) -> Result<([u8; SLOT_LEN], Vec<u8>), SealError> {
+/// Opens a deposit made to this phone.
+pub fn open_deposit(key: &MailboxSecretKey, deposit: &[u8]) -> Result<Deposit, SealError> {
     let plain = open(key, DEPOSIT_INFO, deposit)?;
-    let (slot, letter) = plain
-        .split_first_chunk::<SLOT_LEN>()
-        .ok_or(SealError::Forged)?;
-    Ok((*slot, letter.to_vec()))
+    let (slot, rest) = plain.split_first_chunk().ok_or(SealError::Forged)?;
+    let (receipt_key, letter) = rest.split_first_chunk().ok_or(SealError::Forged)?;
+    Ok(Deposit {
+        slot: *slot,
+        receipt_key: *receipt_key,
+        letter: letter.to_vec(),
+    })
 }
 
 /// The largest deposit a holder or go-between takes: a full letter, its
-/// slot and the outer seal.
-pub const MAX_DEPOSIT: usize = HELD_BUCKETS[HELD_BUCKETS.len() - 1] + SLOT_LEN + SEAL_LEN;
+/// slot, the receipt key and the outer seal.
+pub const MAX_DEPOSIT: usize =
+    HELD_BUCKETS[HELD_BUCKETS.len() - 1] + SLOT_LEN + RECEIPT_KEY_LEN + SEAL_LEN;

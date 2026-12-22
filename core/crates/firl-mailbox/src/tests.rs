@@ -291,17 +291,6 @@ fn a_saved_holder_restores_its_mail_and_ids() {
 }
 
 #[test]
-fn a_receipt_message_covers_the_time_and_the_exact_bytes() {
-    let sealed = vec![3u8; KB];
-    let m = receipt_message(&sealed, 100);
-    assert!(m.starts_with(RECEIPT_LABEL));
-    assert_ne!(m, receipt_message(&sealed, 101), "the time is covered");
-    let mut changed = sealed.clone();
-    changed[0] ^= 1;
-    assert_ne!(m, receipt_message(&changed, 100), "the bytes are covered");
-}
-
-#[test]
 fn a_letter_opens_only_for_its_receiver_and_is_padded() {
     let (bob, eve) = (MailboxSecretKey::generate(), MailboxSecretKey::generate());
     for (len, size) in [
@@ -343,22 +332,21 @@ fn a_deposit_hides_the_slot_from_everyone_but_the_holder() {
     );
     let slot = [2u8; SLOT_LEN];
     let letter = seal_letter(bob.public(), b"hi").unwrap();
-    let deposit = seal_deposit(carol.public(), &slot, &letter).unwrap();
+    let deposit = seal_deposit(carol.public(), &slot, &[5; 32], &letter).unwrap();
     assert!(deposit.len() <= MAX_DEPOSIT);
-    assert_eq!(
-        open_deposit(&carol, &deposit).unwrap(),
-        (slot, letter.clone())
-    );
+    let opened = open_deposit(&carol, &deposit).unwrap();
+    assert!(opened.slot == slot && opened.receipt_key == [5; 32] && opened.letter == letter);
+    assert!(!deposit.windows(32).any(|w| w == [5; 32]));
     // The go-between can't open it, and the slot isn't in it.
-    assert_eq!(open_deposit(&dan, &deposit), Err(SealError::Forged));
+    assert!(open_deposit(&dan, &deposit).is_err());
     assert!(!deposit.windows(SLOT_LEN).any(|w| w == slot));
     // One seal isn't the other: a letter to Carol isn't a deposit.
     let to_carol = seal_letter(carol.public(), b"hi").unwrap();
-    assert_eq!(open_deposit(&carol, &to_carol), Err(SealError::Forged));
+    assert!(open_deposit(&carol, &to_carol).is_err());
     // Two deposits of the same letter don't look alike.
     assert_ne!(
         deposit,
-        seal_deposit(carol.public(), &slot, &letter).unwrap()
+        seal_deposit(carol.public(), &slot, &[5; 32], &letter).unwrap()
     );
 }
 

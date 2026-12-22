@@ -91,12 +91,12 @@ the QUIC-authenticated remote endpoint id.
 | `VouchAsk(RotationBody)` | `Ack` / `Refused` | v2: the new phone asks a chosen friend to sign; answered later with `Vouch` once the friend's owner confirmed |
 | `Vouch { body, sig }` | `Ack` / `Refused` | v2: a friend's signature over the rotation body |
 | `Vouched(KeyRotation)` | `Ack` / `Refused` | v2: the complete rotation, for the friend to publish |
-| `MailboxDeposit { deposit }` | `MailboxKept { held_until, sig }` / `Refused` | friend mailboxes (ADR 0043 §8): a deposit sealed to the answerer (below), naming whose mail it is; kept only if the answerer's owner agreed to hold that friend's mail |
+| `MailboxDeposit { deposit }` | `MailboxKept { held_until, proof }` / `Refused` | friend mailboxes (ADR 0043 §8): a deposit sealed to the answerer (below), naming whose mail it is; kept only if the answerer's owner agreed to hold that friend's mail |
 | `MailboxPass { holder, deposit }` | `Ack` / `Refused` | "pass this deposit to `holder`", so the holder doesn't see who it is from; `Ack`: the answerer knows the holder and will try |
-| `MailboxPassed { deposit, receipt }` | `Ack` | the go-between says what became of it: `deposit` is `BLAKE3("firl/mailbox-deposit-id/1" ‖ deposit)`, `receipt` the holder's `(held_until, sig)`, or none |
+| `MailboxPassed { deposit, receipt }` | `Ack` | the go-between says what became of it: `deposit` is `BLAKE3("firl/mailbox-deposit-id/1" ‖ deposit)`, `receipt` the holder's `(held_until, proof)`, or none |
 | `MailboxFetch { slot }` | `MailboxBlobs(blobs)` / `Refused` | `slot`'s own phone picks up its mail: the blobs kept, oldest first, up to 512 KiB per answer |
 | `MailboxAck { slot, ids }` | `Ack` / `Refused` | `slot`'s phone has taken these blobs; the answerer deletes them |
-| `MailboxKept { held_until, sig }` | (answer only) | the holder's receipt: `sig` is its identity key's signature over `"firl/mailbox-receipt/1" ‖ held_until (u64, big-endian) ‖ sealed blob` (`firl_mailbox::receipt_message`); the sender checks it against the holder's key |
+| `MailboxKept { held_until, proof }` | (answer only) | the holder's receipt: `proof` is `BLAKE3("firl/mailbox-receipt/1" ‖ receipt key (32) ‖ held_until (u64, big-endian) ‖ letter)`, with the receipt key from inside the deposit; the sender compares it with its own. No signature: a phone's identity key works only shortly after an unlock |
 
 ### Mail held by friends (ADR 0043; not consensus-critical)
 Sealed with HPKE base mode, X25519 + HKDF-SHA256 + ChaCha20-Poly1305
@@ -106,7 +106,8 @@ Sealed with HPKE base mode, X25519 + HKDF-SHA256 + ChaCha20-Poly1305
   `length (u32 big-endian) ‖ encoded Direct ‖ zeros`, padded so the whole
   sealed letter is exactly 1, 4 or 16 KiB.
 - **Deposit**, to the holder's mailbox key, `info` = `firl/mailbox-deposit/1`:
-  `receiver's identity key (33) ‖ letter`.
+  `receiver's identity key (33) ‖ receipt key (32) ‖ letter`. The receipt
+  key is random and new for every deposit.
 
 The `Direct` in a letter is one from the sender's outbox, or a sync reply
 (`Response::Messages`) with messages the sender wrote.

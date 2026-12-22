@@ -99,7 +99,7 @@ fn packets_round_trip_as_frames() {
         },
         Packet::MailboxPassed {
             deposit: [4; 32],
-            receipt: Some((1_000, a.sign(b"receipt").unwrap())),
+            receipt: Some((1_000, [6; 32])),
         },
         Packet::MailboxFetch { slot: a.pk },
         Packet::MailboxBlobs(vec![MailboxBlob {
@@ -112,7 +112,7 @@ fn packets_round_trip_as_frames() {
         },
         Packet::MailboxKept {
             held_until: 1_000,
-            sig: a.sign(b"receipt").unwrap(),
+            proof: [6; 32],
         },
     ];
     for p in packets {

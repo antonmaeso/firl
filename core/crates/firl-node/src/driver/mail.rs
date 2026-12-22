@@ -74,13 +74,13 @@ impl<T: Transport> Driver<T> {
         let deposit = Packet::MailboxDeposit {
             deposit: d.bytes.clone(),
         };
-        let Some(Packet::MailboxKept { held_until, sig }) = self.ask(d.holder, deposit).await
+        let Some(Packet::MailboxKept { held_until, proof }) = self.ask(d.holder, deposit).await
         else {
             return false;
         };
         let now = self.now();
         self.node()
-            .on_receipt(d.letter, d.holder, held_until, &sig, now)
+            .on_receipt(d.letter, d.holder, &d.receipt_key, (held_until, proof), now)
     }
 
     /// Passes on what friends asked this phone to, and tells them how it
@@ -92,7 +92,7 @@ impl<T: Transport> Driver<T> {
                 let hash = deposit_hash(&p.deposit);
                 let deposit = Packet::MailboxDeposit { deposit: p.deposit };
                 let receipt = match self.ask(p.holder, deposit).await {
-                    Some(Packet::MailboxKept { held_until, sig }) => Some((held_until, sig)),
+                    Some(Packet::MailboxKept { held_until, proof }) => Some((held_until, proof)),
                     _ => None,
                 };
                 let passed = Packet::MailboxPassed {

@@ -201,9 +201,15 @@ both who is online, and Bob picks it up when he comes back.
     Q8: Alice can now reach a holder of Bob's she never met, through a
     friend who did.
   - Bob isn't hidden: he picks up from his own slot with his own endpoint.
-- **The sender sees it.** The holder answers a deposit with a signed
-  receipt ("held until T") over the hash of the sealed blob, passed back
-  through the go-between; Alice checks it against the holder's key. Alice's bubble then gets its own look among the
+- **The sender sees it.** The holder answers a deposit with a
+  receipt ("held until T") over the sealed blob, passed back
+  through the go-between; Alice checks it. (Changed 2026-12-22: first
+  planned as a signature by the holder's identity key. That key works only
+  within minutes of an unlock (ADR 0060), so a phone in a pocket could
+  never have kept mail. The receipt is now a keyed hash with a one-time
+  secret that Alice seals into the deposit: only she and the holder know
+  it, so the go-between still can't forge one. It proves nothing to third
+  parties, which nobody needs.) Alice's bubble then gets its own look among the
   delivery colours (ADR 0042): not yet with Bob, but safe with a friend;
   tapping it says "Waiting with a friend until Bob is back". Alice sees
   which friend, because she chose them; nobody else does. When Bob's

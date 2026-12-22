@@ -32,8 +32,8 @@
 mod seal;
 
 pub use seal::{
-    max_letter_in, open_deposit, open_letter, seal_deposit, seal_letter, MailboxPublicKey,
-    MailboxSecretKey, SealError, MAX_DEPOSIT, MAX_LETTER, SLOT_LEN,
+    max_letter_in, open_deposit, open_letter, seal_deposit, seal_letter, Deposit, MailboxPublicKey,
+    MailboxSecretKey, SealError, MAX_DEPOSIT, MAX_LETTER, RECEIPT_KEY_LEN, SLOT_LEN,
 };
 
 use std::collections::BTreeMap;
@@ -49,20 +49,6 @@ pub const DEFAULT_MAX_BLOB: usize = 16 << 10;
 /// The sizes a holder may be set to keep: text sizes only, never the 64 KiB
 /// bucket that photos and files would need.
 pub const HELD_BUCKETS: [usize; 3] = [1 << 10, 4 << 10, 16 << 10];
-
-/// What a holder's receipt signs: this label, the time the mail is held
-/// until (big-endian seconds), then the blob exactly as it was sent. The
-/// sender checks it against the holder's key (ADR 0043 §8).
-pub const RECEIPT_LABEL: &[u8] = b"firl/mailbox-receipt/1";
-
-/// The bytes a holder signs for a blob it keeps until `held_until`.
-pub fn receipt_message(sealed: &[u8], held_until: u64) -> Vec<u8> {
-    let mut m = Vec::with_capacity(RECEIPT_LABEL.len() + 8 + sealed.len());
-    m.extend_from_slice(RECEIPT_LABEL);
-    m.extend_from_slice(&held_until.to_be_bytes());
-    m.extend_from_slice(sealed);
-    m
-}
 
 /// How long a holder keeps mail: 14 days.
 pub const EXPIRY_SECS: u64 = 14 * 24 * 60 * 60;

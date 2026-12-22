@@ -199,13 +199,15 @@ pub enum Packet {
         ids: Vec<u64>,
     },
     /// The answer to [`Packet::MailboxDeposit`] when the blob is kept: the
-    /// time it's held until, and the holder's signature over
-    /// `firl_mailbox::receipt_message` (ADR 0043 §8).
+    /// time it's held until, and a proof made with the receipt key inside
+    /// the deposit, which only its holder could open (ADR 0043 §8). Not a
+    /// signature: a phone's identity key works only shortly after its owner
+    /// unlocked it, and holders are mostly asleep.
     MailboxKept {
         /// When the holder deletes it if nobody picks it up (seconds).
         held_until: u64,
-        /// The holder's identity-key signature over the receipt message.
-        sig: Signature,
+        /// `firl_node::mailbox::receipt` over the letter and the time.
+        proof: [u8; 32],
     },
     /// A sender to a go-between: pass this deposit to `holder`, so the
     /// holder doesn't see who it is from. Answered `Ack` when the
@@ -224,7 +226,7 @@ pub enum Packet {
         deposit: [u8; 32],
         /// The holder's receipt, as in [`Packet::MailboxKept`]; `None`: the
         /// holder refused or couldn't be reached.
-        receipt: Option<(u64, Signature)>,
+        receipt: Option<(u64, [u8; 32])>,
     },
 }
 
