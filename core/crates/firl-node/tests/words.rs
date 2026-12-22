@@ -469,3 +469,106 @@ fn a_recovery_makes_a_signed_move_from_the_old_key_to_the_new_phone() {
     assert_eq!(rot.body.authority, Authority::Words(r));
     assert!(rot.verify().is_ok());
 }
+
+/// A 2048-bit TEST KEY (generated for the crypto tests), used only here.
+const TEST_RSA_N: &str = "b6fa7dca6943750df6e7ac8827d224b04bd825f9e09a6cd2141c55852ec03ea999680c0a83add10bae7148125bf871b5bdd50fd1dcbe099f5691b2edb5414d4a957d6e97f42a22f3ccdcafe32c87400b31d92f1251be267c5e3ab8bd480275ab3a5f978196e2942465bb9925ca9010eb4640e9ba11d3f4259fb0f6cf5a81968a5a36179f099f93d4f23cb76c6756dde4bf1af47a60370c42564590a265369f3bb2786e72f2dad74cbc801c9b41a254ad23338a5cc1e20a9e2773dc13500c0049ab2fc22263cf79984df0f79585f28d4de2eddf6dcd41ac755b3b8127d7df18721917586acaa3ca10cd85bcfa5797343aefbb670e25b64c13a7596c0b1e3c15e3";
+
+fn test_rsa_n() -> Vec<u8> {
+    let s = TEST_RSA_N.trim();
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_friend_answers_a_key_ask_from_its_owner_with_the_stored_key() {
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let (owner, n) = (sim.id(0), test_rsa_n());
+    sim.d(1)
+        .node()
+        .words_store_friend_key(owner, n.clone(), vec![5; 40])
+        .unwrap();
+    let ask = Packet::WordsKeyAsk {
+        purpose: WordsPurpose::Enrol,
+        owner,
+    };
+    let (answer, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, ask, now, &mut Vec::new())
+        .unwrap();
+    match answer {
+        Packet::WordsKey {
+            n: got,
+            attestation,
+        } => {
+            assert_eq!(got, n);
+            assert_eq!(attestation, vec![5; 40]);
+        }
+        other => panic!("expected the key, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_key_ask_from_a_stranger_or_a_remote_recovery_is_refused() {
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let now = sim.now();
+    let owner = sim.id(0);
+    sim.d(1)
+        .node()
+        .words_store_friend_key(owner, test_rsa_n(), vec![5; 40])
+        .unwrap();
+    let stranger = Packet::WordsKeyAsk {
+        purpose: WordsPurpose::Enrol,
+        owner,
+    };
+    let (answer, _) = sim
+        .d(1)
+        .node()
+        .handle(sim.id(2), stranger, now, &mut Vec::new())
+        .unwrap();
+    assert!(matches!(answer, Packet::Refused));
+    let recover = Packet::WordsKeyAsk {
+        purpose: WordsPurpose::Recover,
+        owner,
+    };
+    let (answer, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, recover, now, &mut Vec::new())
+        .unwrap();
+    assert!(
+        matches!(answer, Packet::Refused),
+        "recovery keys only in a meeting"
+    );
+}
+
+#[test]
+fn a_friend_refuses_to_store_a_key_that_is_not_a_2048_bit_odd_modulus() {
+    let mut sim = Sim::new();
+    for _ in 0..2 {
+        sim.phone(false);
+    }
+    let owner = sim.id(0);
+    let mut even = test_rsa_n();
+    let last = even.len() - 1;
+    even[last] &= !1;
+    assert!(sim
+        .d(1)
+        .node()
+        .words_store_friend_key(owner, even, vec![])
+        .is_err());
+    assert!(!sim.d(1).node().words_holds(&owner));
+}

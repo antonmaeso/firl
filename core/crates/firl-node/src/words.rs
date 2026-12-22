@@ -286,6 +286,20 @@ pub(crate) struct WordsState {
     pub holds: BTreeMap<PublicKey, WordsShareCopy>,
     /// The new phone's recovery under way, sealed (none if not saved).
     pub recover: Option<RecoverSealed>,
+    /// Friend side (RSA, ADR 0069): the RSA public key this phone made for
+    /// each owner, with its attestation. Public; no secret is kept here.
+    #[serde(default)]
+    pub friend_keys: BTreeMap<PublicKey, FriendRsaKey>,
+}
+
+/// A friend's RSA public key for one owner, with the attestation chain made
+/// with it (ADR 0069, WordsKey).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FriendRsaKey {
+    /// The modulus, 256 big-endian bytes.
+    pub n: Vec<u8>,
+    /// The attestation chain made with the key.
+    pub attestation: Vec<u8>,
 }
 
 impl WordsState {
@@ -298,6 +312,56 @@ impl WordsState {
     /// The share held for `owner`, if any.
     pub fn held_for(&self, owner: &PublicKey) -> Option<&WordsShareCopy> {
         self.holds.get(owner)
+    }
+}
+
+impl crate::node::Node {
+    /// Friend side: stores the RSA key this phone made for `owner`, after
+    /// checking the modulus (2048 bits, odd, e = 65537). Replaces an older key
+    /// for the same owner. Refused keys are not stored.
+    pub fn words_store_friend_key(
+        &mut self,
+        owner: PublicKey,
+        n: Vec<u8>,
+        attestation: Vec<u8>,
+    ) -> Result<(), NodeError> {
+        firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
+            .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        self.words
+            .friend_keys
+            .insert(owner, FriendRsaKey { n, attestation });
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
+    }
+
+    /// Friend side: the answer to a [`Packet::WordsKeyAsk`]. Enrolment is
+    /// only for a contact who is the owner; recovery only while the help
+    /// screen is open for a share this phone holds, as for a blinded ask.
+    /// Recovery asks are only answered in a meeting (handle() refuses them).
+    pub fn words_on_key_ask(
+        &self,
+        from: PublicKey,
+        purpose: WordsPurpose,
+        owner: PublicKey,
+        now: u64,
+    ) -> Packet {
+        let allowed = match purpose {
+            WordsPurpose::Enrol => owner == from && self.contacts.contains_key(&from),
+            WordsPurpose::Recover => {
+                self.words_rt.help_until >= now
+                    && self.words_rt.help_owner == Some(owner)
+                    && self.words.held_for(&owner).is_some()
+            }
+        };
+        match self.words.friend_keys.get(&owner) {
+            Some(key) if allowed => Packet::WordsKey {
+                n: key.n.clone(),
+                attestation: key.attestation.clone(),
+            },
+            _ => Packet::Refused,
+        }
     }
 }
 

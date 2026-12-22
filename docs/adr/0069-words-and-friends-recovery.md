@@ -230,3 +230,14 @@ friend's identity key, the old key and the salt. Dev builds skip that check, as
 for identity keys; dev builds therefore don't have this protection. The check
 itself and the node side are the next steps; the records are in place and
 tested for round trip.
+
+## Friend side of the RSA key (part 2a, 2026-12-22)
+
+A friend stores the RSA public key it made for each owner, with its
+attestation chain (`WordsState.friend_keys`, public, no secret). `WordsKeyAsk`
+is answered with `WordsKey` under the same gates as a blinded ask: enrolment
+only for a contact who is the owner; recovery only in a meeting, while the help
+screen is open for a share the phone holds (`handle()` refuses recovery key asks
+outside a meeting). A modulus that isn't a 2048-bit odd number with e = 65537 is
+refused and not stored. Not yet: the chip makes the key and does the RSA
+decryption (FFI), and the owner's side and the attestation check (parts 2b to 3).
