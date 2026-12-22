@@ -167,6 +167,9 @@ pub struct ShareRequest {
     pub kind: ShareKind,
 }
 
+/// How long the friend's help screen stays open (ADR 0069), in seconds.
+const HELP_SECS: u64 = 10 * 60;
+
 /// Why a friend's phone was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ShareKind {
@@ -307,12 +310,39 @@ impl FirlNode {
         Err(not_built_yet())
     }
 
-    /// Requests this phone's friends are answering or waiting on (friend
-    /// side). Query, in memory; nothing is answered yet.
+    /// Opens this phone's help screen for the owner the person picked, for
+    /// ten minutes (friend side, ADR 0069). A recovery is answered only for
+    /// that owner, and only while the screen is open. Local command.
     ///
-    /// Stub: always empty.
+    /// Errors: `NotFound` (the owner isn't a contact of this phone).
+    pub fn open_help_for(&self, owner_id: String) -> Result<(), FirlError> {
+        let owner = self.contact(&owner_id)?;
+        let now = (firl_node::driver::system_clock())();
+        self.phone.node().words_open_help(owner, now + HELP_SECS);
+        Ok(())
+    }
+
+    /// Closes the help screen: nothing is answered until it is opened again.
+    /// Local command.
+    pub fn close_help(&self) {
+        self.phone.node().words_close_help();
+    }
+
+    /// Requests this phone's friends are answering or waiting on (friend
+    /// side), queued until the person unlocks. Query, in memory.
     pub fn share_requests(&self) -> Vec<ShareRequest> {
-        Vec::new()
+        let node = self.phone.node();
+        node.words_friend_requests()
+            .into_iter()
+            .map(|(id, from, purpose)| ShareRequest {
+                id,
+                asker_name: node.name_of(from).unwrap_or_default().to_string(),
+                kind: match purpose {
+                    firl_node::words::WordsPurpose::Enrol => ShareKind::Enrol,
+                    firl_node::words::WordsPurpose::Recover => ShareKind::Recover,
+                },
+            })
+            .collect()
     }
 
     /// Answers a request after the person asked for help: starts the ECDH

@@ -13,9 +13,9 @@
 //! the state and says which step is next. Nothing here touches the network.
 //! Serialised state is saved by `persist` (the `me` table, key `words`).
 
+pub use firl_protocol::records::WordsPurpose;
 use firl_protocol::records::{
-    Authority, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody, WordsPurpose,
-    WordsShareCopy,
+    Authority, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody, WordsShareCopy,
 };
 
 /// The enrolment backstop: 30 days (ADR 0069, proposed default).
