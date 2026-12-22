@@ -1564,3 +1564,81 @@ fn typed_words_are_checked_against_the_setup_and_nothing_is_left_behind() {
     sim.d(0).node().words_check_cancel();
     assert!(sim.d(0).node().words_key_waits().is_empty());
 }
+
+/// The app is told once when an enrolment asks this phone for its key, so it
+/// can make the key under the unlock (ADR 0069). Nothing is reported for a
+/// key already made, or for a request that was answered.
+#[test]
+fn a_friend_is_told_once_when_an_enrolment_asks_for_its_key() {
+    use firl_node::watch::{Event, Watcher};
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let mut w = Watcher::new(&mut sim.d(1).node());
+    let now = sim.now();
+    let owner = sim.id(0);
+    let ask = |salt: u8| Packet::WordsKeyAsk {
+        purpose: WordsPurpose::Enrol,
+        owner,
+        salt: vec![salt; 16],
+    };
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+
+    let (first, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, ask(7), now, &mut Vec::new())
+        .unwrap();
+    assert!(matches!(first, Packet::WordsPending));
+    let news = w.changes(&mut sim.d(1).node());
+    assert_eq!(news, vec![Event::KeyNeeded]);
+    // Looking again with the key still waiting reports nothing new.
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+
+    // A second enrolment is a new request: told once more.
+    let (second, _) = sim
+        .d(1)
+        .node()
+        .handle(owner, ask(8), now, &mut Vec::new())
+        .unwrap();
+    assert!(matches!(second, Packet::WordsPending));
+    assert_eq!(w.changes(&mut sim.d(1).node()), vec![Event::KeyNeeded]);
+
+    // Once both keys are made, nothing is waiting and nothing is reported.
+    friend_makes_key(&mut sim, 1);
+    assert!(sim.d(1).node().words_key_makes().is_empty());
+    assert!(w.changes(&mut sim.d(1).node()).is_empty());
+}
+
+/// The hold and the ask with one friend can both run in the same confirmed
+/// meeting, inside its five minutes: no protocol rule needs a second meeting
+/// (ADR 0069). Each step is still refused outside the window.
+#[test]
+fn a_friend_is_held_and_asked_in_one_meeting() {
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 1);
+    meet_now(&sim, 0, 1);
+    let held = block_on(sim.d(0).words_meeting_hold()).unwrap();
+    let _ = held;
+    let before = sim.d(0).node().words_recovery_progress().unwrap().found;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the ask in the same meeting stalls");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        let p = block_on(sim.d(0).words_meeting_ask()).unwrap();
+        if p.found > before {
+            break;
+        }
+    }
+    sim.d(0).node().words_meeting_end();
+    assert_eq!(
+        sim.d(0).node().words_recovery_progress().unwrap().found,
+        before + 1
+    );
+}

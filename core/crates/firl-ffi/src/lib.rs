@@ -478,6 +478,10 @@ pub enum Event {
         /// The other person.
         contact: Person,
     },
+    /// An enrolment asks this phone for its friend key: call
+    /// [`FirlNode::start_friend_key_makes`] (under the unlock), then
+    /// [`FirlNode::finish_key_op`] with each result. Once per request.
+    KeyNeeded,
 }
 
 /// One emoji of a meeting, with its name (to say aloud, or for screen
@@ -872,6 +876,7 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
         watch::Event::MailChanged(k) => Event::MailChanged {
             contact: person(node, &k),
         },
+        watch::Event::KeyNeeded => Event::KeyNeeded,
         watch::Event::WaitingChatChanged(n) => Event::ChatChanged {
             chat_id: format!("{WAITING}{n}"),
         },
