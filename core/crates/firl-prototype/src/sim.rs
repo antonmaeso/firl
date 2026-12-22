@@ -1014,8 +1014,10 @@ impl Sim {
         let old = old_cert.body.key;
         let identity = self.phones[wi].identity.clone();
         let new = identity.id();
+        // The 24-word path ended in version 3 (ADR 0069, part 7): this
+        // record is a version 2 one, as the old simulator always wrote.
         let body = RotationBody {
-            version: ProtocolVersion::CURRENT,
+            version: ProtocolVersion(2),
             old,
             new,
             created_at: self.now,
@@ -1172,7 +1174,7 @@ impl Sim {
         let r = secret.public_key();
         let old = old_cert.body.key;
         let body = RevocationBody {
-            version: ProtocolVersion::CURRENT,
+            version: ProtocolVersion(2),
             key: old,
             created_at: self.now,
             authority: Authority::RecoveryKey(r),

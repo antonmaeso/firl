@@ -76,6 +76,21 @@ pub mod dev_vouches {
     }
 }
 
+/// Version 3 ends the 24-word `Authority::RecoveryKey` path (ADR 0069, part 7):
+/// its variant number stays reserved so that version 1 and 2 logs still
+/// replay exactly, but a version 3 record that uses it is refused.
+fn check_recovery_key_ended(
+    version: ProtocolVersion,
+    authority: &Authority,
+) -> Result<(), RecordError> {
+    if version >= ProtocolVersion(3) && matches!(authority, Authority::RecoveryKey(_)) {
+        return Err(RecordError::Malformed(
+            "the 24-word recovery path ended in version 3 (ADR 0069)",
+        ));
+    }
+    Ok(())
+}
+
 /// Who vouches for a key change. The record proves these keys signed; the
 /// rules check they have that power for this key (the recovery key is the
 /// one registered for it, the friends are enough of its chosen friends, the
@@ -224,6 +239,7 @@ impl KeyRotation {
     pub fn verify(&self) -> Result<(), RecordError> {
         let b = &self.body;
         b.version.check().map_err(RecordError::Version)?;
+        check_recovery_key_ended(b.version, &b.authority)?;
         if b.old == b.new {
             return Err(RecordError::Malformed("old and new key are the same"));
         }
@@ -303,6 +319,7 @@ impl KeyRevocation {
     pub fn verify(&self) -> Result<(), RecordError> {
         let b = &self.body;
         b.version.check().map_err(RecordError::Version)?;
+        check_recovery_key_ended(b.version, &b.authority)?;
         b.authority.check_shape(&[b.key])?;
         check_sigs(&b.authority.signers(b.key), &self.sigs, &b.signing_bytes())
     }

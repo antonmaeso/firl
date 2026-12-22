@@ -214,6 +214,7 @@ pub(crate) fn kind_allowed(kind: ExchangeKind) -> bool {
 const NOT_ATTESTED: &str = "the friend's key isn't attested";
 /// A friend on Android older than 11 can't be a recovery friend: the owner
 /// should choose another friend (ADR 0069).
+#[cfg(feature = "host")]
 const TOO_OLD: &str = "this friend's phone is too old to be a recovery friend (Android 11 or later): choose another friend";
 
 impl crate::node::Node {
