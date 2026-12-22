@@ -312,6 +312,11 @@ impl Node {
         let carried = match self.my_moves.iter().find(|m| m.rotation.body.old == old) {
             Some(m) => m.clone(),
             None => {
+                // The 24-word path ended in version 3 (ADR 0069, part 7): this
+                // phone writes no new move of that kind.
+                if ProtocolVersion::CURRENT > ProtocolVersion(2) {
+                    return Ok(Packet::Refused);
+                }
                 let Some(secret) = self.recovery_secret.as_ref() else {
                     return Ok(Packet::Refused);
                 };
