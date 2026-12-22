@@ -107,7 +107,34 @@ class WordsRecoveryViewModel(
      * typed words stay so the person can type them again in the same meeting. While the core has no
      * words-only check, a phone that can't check yet still goes on (the enrolment check decides).
      */
-    fun addFriendWithTypedWords(contactId: String) {
+    fun addFriendWithTypedWords(contactId: String) = runChecks { words ->
+        state.update { it.copy(busy = true) }
+        try {
+            withContext(io) { recovery.enrolFriend(contactId, words) }
+            // The typed words leave the state only once the friend is added.
+            state.update { it.copy(typed = emptyList(), unknownAt = emptyList()) }
+        } catch (e: WordsRecoveryProblem) {
+            when (e.problem) {
+                RecoveryProblem.WRONG_WORDS -> state.update { it.copy(entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
+                RecoveryProblem.FRIEND_TOO_OLD -> state.update { it.copy(problem = TOO_OLD_TO_ENROL) }
+                else -> state.update { it.copy(problem = e.forPeople()) }
+            }
+        } catch (e: Exception) {
+            state.update { it.copy(problem = e.forPeople()) }
+        } finally {
+            val progress = withContext(io) { recovery.progress() }
+            state.update { it.copy(busy = false, progress = progress) }
+        }
+    }
+
+    /**
+     * Checks the typed words before the friend is met, then runs [onReady]. Nothing is sent here: the
+     * friend is added when the meeting hands over the person (see [addFriendWithTypedWords]).
+     */
+    fun checkTypedWords(onReady: () -> Unit) = runChecks { onReady() }
+
+    /** The checks shared by both: the words are in the list, are this setup's, and the owner unlocked. */
+    private fun runChecks(onFits: suspend (List<String>) -> Unit) {
         val words = state.value.typed
         val wanted = state.value.progress.shape.wordCount
         state.update { it.copy(busy = true, entryProblem = null) }
@@ -126,24 +153,9 @@ class WordsRecoveryViewModel(
                     state.update { it.copy(busy = false, problem = "Unlock the phone, then try again") }
                     return@launch
                 }
-                SetupWordsCheck.FITS -> Unit
+                SetupWordsCheck.FITS -> state.update { it.copy(busy = false) }
             }
-            try {
-                withContext(io) { recovery.enrolFriend(contactId, words) }
-                // The typed words leave the state only once the friend is added.
-                state.update { it.copy(typed = emptyList(), unknownAt = emptyList()) }
-            } catch (e: WordsRecoveryProblem) {
-                when (e.problem) {
-                    RecoveryProblem.WRONG_WORDS -> state.update { it.copy(entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
-                    RecoveryProblem.FRIEND_TOO_OLD -> state.update { it.copy(problem = TOO_OLD_TO_ENROL) }
-                    else -> state.update { it.copy(problem = e.forPeople()) }
-                }
-            } catch (e: Exception) {
-                state.update { it.copy(problem = e.forPeople()) }
-            } finally {
-                val progress = withContext(io) { recovery.progress() }
-                state.update { it.copy(busy = false, progress = progress) }
-            }
+            onFits(words)
         }
     }
 

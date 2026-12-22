@@ -27,7 +27,7 @@ internal class UnlockingMessenger(
         attempts = 2,
         waitMillis = waitMillis,
         stillLocked = { FirlProblem(FirlProblem.Kind.MEETING_FAILED, UNLOCK_TO_CONFIRM) },
-    ) { inner.confirmMeeting() }
+    ) { inner.confirmMeeting() }.also { person -> if (person != null) MeetingHandoff.met(person) }
 
     // Three Amigos recovery (ADR 0063): each signs with the identity key.
     override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) =
