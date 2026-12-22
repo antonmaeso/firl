@@ -189,8 +189,10 @@ pub enum WordsRecoveryState {
     Collecting,
     /// Enough friends answered: finishing is possible.
     Ready,
-    /// The move is signed and takes effect after 48 hours.
+    /// The move is signed and takes effect after 48 hours (`wait_ends_at`).
     Finished,
+    /// The old phone cancelled the signed move: it won't take effect.
+    Cancelled,
 }
 
 /// Progress of a words recovery (a query; holds no word).
@@ -202,6 +204,9 @@ pub struct WordsRecoveryStatus {
     pub found: u32,
     /// Friends needed (K).
     pub needed: u32,
+    /// When the 48-hour wait ends (Unix seconds), while the move waits
+    /// (`Finished`) or was cancelled (`Cancelled`). `None` otherwise.
+    pub wait_ends_at: Option<u64>,
 }
 
 /// The answer to [`FirlNode::ask_friend_for_recovery`].
@@ -632,11 +637,25 @@ impl FirlNode {
     ///
     /// Stub: always `NotStarted`.
     pub fn words_recovery_status(&self) -> WordsRecoveryStatus {
-        match self.phone.node().words_recovery_progress() {
-            None => WordsRecoveryStatus {
-                state: WordsRecoveryState::NotStarted,
-                found: 0,
-                needed: 0,
+        let node = self.phone.node();
+        match node.words_recovery_progress() {
+            None => match node.words_pending_move(now()) {
+                Some((ends, cancelled)) => WordsRecoveryStatus {
+                    state: if cancelled {
+                        WordsRecoveryState::Cancelled
+                    } else {
+                        WordsRecoveryState::Finished
+                    },
+                    found: 0,
+                    needed: 0,
+                    wait_ends_at: Some(ends),
+                },
+                None => WordsRecoveryStatus {
+                    state: WordsRecoveryState::NotStarted,
+                    found: 0,
+                    needed: 0,
+                    wait_ends_at: None,
+                },
             },
             Some(p) => WordsRecoveryStatus {
                 state: if p.needed > 0 && p.found >= usize::from(p.needed) {
@@ -646,6 +665,7 @@ impl FirlNode {
                 },
                 found: p.found as u32,
                 needed: u32::from(p.needed),
+                wait_ends_at: None,
             },
         }
     }

@@ -441,6 +441,19 @@ pub(crate) struct WordsState {
     /// new setup's share is stored), until the app reports them deleted.
     #[serde(default)]
     pub to_delete: Vec<Vec<u8>>,
+    /// The words move this phone signed at the end of a recovery, while its
+    /// 48-hour wait runs (ADR 0069). Cleared when the wait is over.
+    #[serde(default)]
+    pub pending_move: Option<PendingMove>,
+}
+
+/// A words move this phone signed, waiting out its 48 hours.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingMove {
+    /// When the move was signed (Unix seconds).
+    pub created_at: u64,
+    /// The old phone cancelled it (ADR 0069, item 3).
+    pub cancelled: bool,
 }
 
 /// A friend's RSA public key for one owner, with the attestation chain made
@@ -1835,11 +1848,39 @@ impl Node {
             rotation: rotation.clone(),
             old_cert: Some(cert),
         });
+        self.words.pending_move = Some(PendingMove {
+            created_at: now,
+            cancelled: false,
+        });
         self.commit(Changes {
             recovery: true,
+            words: true,
             ..Changes::default()
         })?;
         Ok(rotation)
+    }
+
+    /// The words move this phone signed, while its 48 hours run: when they end
+    /// (Unix seconds), and whether the old phone cancelled it. `None` once the
+    /// wait is over, or if no move was signed. A query.
+    pub fn words_pending_move(&self, now: u64) -> Option<(u64, bool)> {
+        let p = self.words.pending_move.as_ref()?;
+        let ends = p
+            .created_at
+            .saturating_add(firl_protocol::records::SOCIAL_RECOVERY_DELAY_SECS);
+        (now < ends).then_some((ends, p.cancelled))
+    }
+
+    /// Records that the old phone cancelled this phone's pending words move
+    /// (ADR 0069). The move is not published again.
+    pub fn words_note_move_cancelled(&mut self) -> Result<(), NodeError> {
+        if let Some(p) = self.words.pending_move.as_mut() {
+            p.cancelled = true;
+        }
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
     }
 
     /// Cancels the recovery and erases what it kept.

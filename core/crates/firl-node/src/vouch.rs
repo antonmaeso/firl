@@ -608,13 +608,20 @@ impl Node {
         now: u64,
     ) -> Option<PublicKey> {
         // K153: a cancel the old key posted during the wait stops the move.
-        let cancels: Vec<_> = found
-            .iter()
-            .flat_map(|(slot, values)| directory::open_vouched_cancels(&k, slot, values))
-            .collect();
         let words = self
             .contact_recovery_at(k, now)
             .and_then(|c| c.body.recovery);
+        let mut cancels: Vec<_> = found
+            .iter()
+            .flat_map(|(slot, values)| directory::open_vouched_cancels(&k, slot, values))
+            .collect();
+        if let Some(r) = words {
+            cancels.extend(
+                found
+                    .iter()
+                    .flat_map(|(slot, values)| directory::open_words_cancels(&k, &r, slot, values)),
+            );
+        }
         self.note_words_seen(k, words, found, now);
         let best = found
             .iter()
