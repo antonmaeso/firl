@@ -9,9 +9,10 @@
 | `firl-crypto` | yes | firl-types | argon2, blake3, chacha20poly1305, crypto-bigint, p256, sha2, zeroize |
 | `firl-engine` | yes | firl-crypto, firl-protocol, firl-rules, firl-types | serde, vodozemac |
 | `firl-ffi` | no | firl-node, firl-types | tokio, uniffi |
+| `firl-mailbox` | no | — | hpke |
 | `firl-meet` | no | firl-crypto, firl-protocol, firl-types | serde, snow, zeroize |
 | `firl-net-iroh` | no | firl-ports | futures-lite, iroh, mainline, tokio |
-| `firl-node` | no | firl-attest, firl-crypto, firl-engine, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, p256, serde, tokio |
+| `firl-node` | no | firl-attest, firl-crypto, firl-engine, firl-mailbox, firl-meet, firl-net-iroh, firl-ports, firl-protocol, firl-rules, firl-store-sqlcipher, firl-types, firl-wake | chacha20poly1305, getrandom, p256, serde, tokio |
 | `firl-ports` | no | firl-types | getrandom, p256 |
 | `firl-protocol` | yes | firl-crypto, firl-types | postcard, serde |
 | `firl-prototype` | no | firl-crypto, firl-engine, firl-ports, firl-protocol, firl-rules, firl-types | getrandom, rand, serde |
@@ -28,6 +29,7 @@ graph TD
     firl_crypto["firl-crypto"]
     firl_engine["firl-engine"]
     firl_ffi["firl-ffi"]
+    firl_mailbox["firl-mailbox"]
     firl_meet["firl-meet"]
     firl_net_iroh["firl-net-iroh"]
     firl_node["firl-node"]
@@ -56,6 +58,7 @@ graph TD
     firl_node --> firl_attest
     firl_node --> firl_crypto
     firl_node --> firl_engine
+    firl_node --> firl_mailbox
     firl_node --> firl_meet
     firl_node --> firl_net_iroh
     firl_node --> firl_ports

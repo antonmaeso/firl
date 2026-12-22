@@ -24,6 +24,8 @@ pub mod driver;
 #[cfg(feature = "host")]
 pub mod host;
 mod identity;
+pub mod mail_log;
+pub mod mailbox;
 #[cfg(feature = "dev")]
 pub mod meet;
 pub mod meeting;
@@ -34,6 +36,7 @@ mod opened;
 pub mod own_move;
 mod persist;
 mod recovery;
+mod relay;
 pub mod replica;
 mod unfriend;
 mod unread;
@@ -63,6 +66,7 @@ pub use node::{
 };
 pub use persist::LoadError;
 pub use recovery::{check_recovery_words, WordsCheck};
+pub use relay::Helper;
 pub use unread::Summary;
 pub use unsent::Unsent;
 pub use vouch::LostKey;

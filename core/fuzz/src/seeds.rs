@@ -7,7 +7,7 @@ use crate::targets;
 use firl_crypto::recovery::RecoverySecret;
 use firl_engine::sync::{Request, Response, Summary};
 use firl_protocol::records::{
-    DirectBody, DirectPlain, EndpointCert, Envelope, Packet, PacketFrame,
+    DirectBody, DirectPlain, EndpointCert, Envelope, Packet, PacketFrame, RelayNote,
 };
 use firl_protocol::{encode, to_frame, ProtocolVersion};
 
@@ -96,6 +96,11 @@ fn frame(w: &World) -> Vec<Vec<u8>> {
     let plain = DirectPlain {
         version: ProtocolVersion::CURRENT,
         body: DirectBody::Hello,
+    };
+    out.push(with(&[16], &encode(&plain)));
+    let plain = DirectPlain {
+        version: ProtocolVersion::CURRENT,
+        body: DirectBody::Relay(RelayNote::Answer { key: Some([7; 32]) }),
     };
     out.push(with(&[16], &encode(&plain)));
     out

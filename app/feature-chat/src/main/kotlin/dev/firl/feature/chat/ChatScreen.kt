@@ -176,6 +176,7 @@ private fun ReceiptDialog(message: Message, onClose: () -> Unit, onRemove: () ->
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (r.have.isNotEmpty()) People("Delivered to", r.have)
+                if (r.withFriend.isNotEmpty()) People("Waiting with a friend until they're back", r.withFriend)
                 if (r.waiting.isNotEmpty()) People("Not delivered yet", r.waiting)
                 r.note?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -74,6 +74,13 @@ threads to the end, even if the coroutine is cancelled).
 | `recovery()` → `RecoveryStatus` | Q (in memory) | none | all |
 | `useDirectory(bootstrap)` (the Mainline DHT; empty: the usual nodes) | C (returns at once; the client starts on this library's threads) | none (`recovery().hasDirectory` stays false) | all |
 | `checkRecoveryWords(words)` (function) → `WordsCheck` | Q (no I/O) | none | all |
+| `mailWith(contactId)` → `MailWith` (`they`: `MailHelp` `NotAsked`/`Asked`/`Yes`/`No`/`Stopped`; `asksMe`, `iHold`; ADR 0043) | Q (in memory) | `NotFound` | all |
+| `mailRequests()` → who asks this phone to hold their mail | Q | none | all |
+| `askToHold(contactId)` | C | `NotFound`, `OutOfReach`, `Failed` | all |
+| `stopAsking(contactId)`, `stopHolding(contactId)` | C | `NotFound`, `Failed` | all |
+| `answerHold(contactId, yes)` (🔒 only when the owner chose) | C | `NotFound`, `Failed` | all |
+| `mailSettings()` / `setMailSettings(settings)` (`MailSettings`: `on`, `totalMib` 1 to 50, `largestKib` 1, 4 or 16; 1 MiB per friend) | Q / C | none / `NotAllowed`, `Failed` | all |
+| `mailMonitor()` → `MailMonitor` (`held`, `left`, `toPass`, `steps`: `MailStep` `at`, `what`) | Q (in memory) | none | **dev** |
 | `meetCode()` | C (in memory) | `MeetingFailed` | **dev** |
 | `whoseCode(code)` (ADR 0037) | Q | `MeetingFailed` | **dev** |
 | `meet(code)` → new contact or none | N | `MeetingFailed`, `Failed` | **dev** |
@@ -83,7 +90,7 @@ threads to the end, even if the coroutine is cancelled).
 | Record `Person` (`id`, `name`, `isMe`) | data | | all |
 | Record `Chat` (`id`, `name`, `members`, `active`, `last`, `unread`, `lastAt`) | data | | all |
 | Record `Message` (`id`, `author`, `sentAt`, `text`, `delivery`, `unsent`) | data; ids of unsent ones start `unsent-` | | all |
-| Record `Delivery` (`reached` of `members`; `have`, `waiting`) | data | | all |
+| Record `Delivery` (`reached` of `members`; `have`, `waiting`, and `withFriend`: those of `waiting` for whom a friend keeps it) | data | | all |
 | Enum `Unsent` (`Queued`, `Refused`) | data | | all |
 | Record `Note` (`id`, `by`, `at`, `what`, `place`), enum `What` (`Started`, `Added`, `Left`) | data | | all |
 | Record `Meeting` (`id`, `person`, `emoji`, `state`), record `Emoji` (`symbol`, `name`), enum `MeetingState` (`Comparing`, `WaitingForThem`, `Met`, `Cancelled`, `Expired`) | data; `Debug` leaves out the emoji | | all |
@@ -97,7 +104,7 @@ Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files
 ## Commands / events
 Commands and queries are the methods above; the app reaches the core in no
 other way (no keys, records or sync). `EventListener::on_event` gets `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`,
-`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MessageReceived` (once per message, never for
+`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MailChanged` (read `mailWith` again), `MessageReceived` (once per message, never for
 messages already there when the phone was opened). Events say what to read
 again; they are not a log to rebuild state from.
 
@@ -112,7 +119,7 @@ again; they are not a log to rebuild state from.
 - 🔒 Recovery words cross this layer only as `setUpRecovery`'s result and as the input of `recover` and `checkRecoveryWords`; they are never kept, and never in an error (`recovery_words_are_made_and_checked`, Kotlin `aNewPhoneRecoversOnlyWithValidWordsAndADirectory`). They are plain strings on both sides (K140).
 - A phone someone knows can't recover, and its words can't be replaced (`aPhoneSomeoneKnowsCantRecover`).
 - 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text: the app logs nothing (a Konsist rule) and maps them to `:domain` models whose `toString()` hides it (ADR 0070).
-- Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all seven, and for the call that gives the test relay; `scripts/check-release-apk.sh` checks the release APK's library the same way, ADR 0070).
+- Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all of them, and for the call that gives the test relay; `scripts/check-release-apk.sh` checks the release APK's library the same way, ADR 0070).
 - 🔒 Every signature from the app's `HardwareKey` is turned into the core's form and checked against its public key before use; a wrong one is `Unavailable`, a locked key `NeedsAuth` (the core tries again later) (`a_phone_with_the_apps_key_meets_chats_and_reopens`, `aKotlinKeyMeetsAndALockedOneWaits`). A key that isn't P-256, or a storage key that isn't 32 bytes, is `CannotStart` (`a_bad_key_or_storage_key_cannot_start`, `aShortStorageKeyCannotStart`).
 - No `unwrap`/`expect` on a path Kotlin can reach. A panic below still doesn't cross into Kotlin: UniFFI catches it (as `InternalException`; this needs the default `panic = "unwind"`), and in this library's threads it becomes `FirlError::Failed`. If the system can't start threads, opening fails with `CannotStart`.
 - A chat the rules don't allow is an error, and no chat appears (`mistakes_are_errors_not_crashes`). Writing in a chat one has left is an error at once, and nothing is kept (`mistakes_are_errors_not_crashes`).
@@ -127,13 +134,14 @@ again; they are not a log to rebuild state from.
 - `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`); what `keyProtection` says, and `KeyError` → `SignError` (`key_protection_says_where_the_key_lives_or_why_not`).
 - `tests/recovery.rs` (feature `dev`, roadmap 3.2): words made, replaced until the first meeting, checked word by word; a recovery needs valid words, a directory and an empty phone; 🔒 errors never hold the words; a phone restored from the words is found by a friend's background work through a local Mainline DHT (`mainline::Testnet`) and chats in the old chat (`a_recovered_phone_is_found_by_a_friends_background_work`, about 80 s).
 - `tests/two_phones.rs` (feature `dev`): two phones meet (by code, and by touch with emoji: `two_phones_meet_by_touch_and_chat`), chat, restart; 🔒 "Not them" keeps nothing on either phone (`not_them_keeps_nothing`); mistakes are errors (including leaving twice); a phone opened with the app's key (DER signatures, no attestation in dev) meets, chats and reopens (`a_phone_with_the_apps_key_meets_chats_and_reopens`).
+- `tests/two_phones.rs`, friends' mail: three phones over the real network; Carol holds Bob's mail only after her yes, Alice's message shows as with a friend, and Bob gets it while Alice is off (`a_friend_holds_mail`); sizes that aren't offered are refused and the choices survive a restart (`mail_settings_are_checked_and_survive_a_restart`).
 - `kotlin-tests/`: the same from Kotlin on this computer (meeting by touch: `meetByTouch`), a listener that throws, a key held in Kotlin (`HardwareKeyTest`: a JVM P-256 key with DER signatures, a locked key at Confirm), and, with `FIRL_TEST_RELAY` set, through a real relay; `RecoveryTest`: words, the word check, recovering only with valid words and a directory, the words needed again after a reopen, a known phone can't recover.
 - Run: `cd core && cargo nextest run -p firl-ffi --features dev`, and `scripts/test-ffi.sh` (needs Gradle and Java 17+).
 - `tests/` and the Kotlin `FirlMessengerTest`: the Three Amigos calls map to the core and refusals come back as `RecoveryFailed`; the core behaviour is tested in `firl-node` (`tests/amigos.rs`).
 
 ## Related flows & ADRs
-- Flows: `docs/architecture/flows/meeting.md`, `send-message.md`, `sync-catch-up.md`, `recovery-qr.md`, `onboarding.md`.
-- ADRs: 0063, 0066, 0033, 0035, 0037, 0041, 0045, 0047, 0060, 0062.
+- Flows: `docs/architecture/flows/friend-mailbox.md`, `meeting.md`, `send-message.md`, `sync-catch-up.md`, `recovery-qr.md`, `onboarding.md`.
+- ADRs: 0043, 0063, 0066, 0033, 0035, 0037, 0041, 0045, 0047, 0060, 0062.
 
 ## Review (1.12)
 Roadmap 1.12, 2026-12-14: every exported item read against `CLAUDE.md`

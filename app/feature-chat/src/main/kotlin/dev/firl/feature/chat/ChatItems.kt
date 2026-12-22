@@ -85,8 +85,11 @@ internal fun delivered(message: Message): String? {
     return when {
         d.members == 0 -> null
         d.reached >= d.members -> "Delivered"
-        d.reached == 0 -> "Not delivered yet"
-        else -> "Delivered to ${d.reached} of ${d.members}"
+        d.reached == 0 && d.withFriend.isEmpty() -> "Not delivered yet"
+        d.reached == 0 && d.withFriend.size >= d.members -> "Waiting with a friend"
+        d.reached == 0 -> "Waiting with a friend for ${d.withFriend.size} of ${d.members}"
+        d.withFriend.isEmpty() -> "Delivered to ${d.reached} of ${d.members}"
+        else -> "Delivered to ${d.reached} of ${d.members}, ${d.withFriend.size} with a friend"
     }
 }
 
@@ -101,7 +104,8 @@ internal fun toneOf(message: Message): BubbleTone {
     val d = message.delivery ?: return BubbleTone.PLAIN
     return when {
         d.members == 0 || d.reached >= d.members -> BubbleTone.PLAIN
-        d.reached == 0 -> BubbleTone.WAITING
+        // Safe with friends for everyone: it no longer depends on this phone (ADR 0043).
+        d.reached == 0 && d.withFriend.size < d.members -> BubbleTone.WAITING
         else -> BubbleTone.PARTLY
     }
 }
@@ -111,6 +115,8 @@ internal data class Receipt(
     val note: String?,
     val have: List<String>,
     val waiting: List<String>,
+    /** For whom a friend's phone keeps it until they're back (not in [waiting]). */
+    val withFriend: List<String> = emptyList(),
     /** Can it still be taken back? Only while it hasn't left the phone. */
     val removable: Boolean,
 )
@@ -135,9 +141,19 @@ internal fun receiptOf(message: Message): Receipt? {
             val d = message.delivery
             val note = when {
                 d == null || d.members == 0 -> "Nobody else is in this chat now."
+                d.withFriend.isNotEmpty() ->
+                    "A friend who agreed to hold their mail keeps it, sealed: the friend can't read it. " +
+                        "Delivered means their phone has it, not that they read it."
                 else -> "Delivered means their phone has it, not that they read it."
             }
-            Receipt(note, d?.have.orEmpty().map { it.name }, d?.waiting.orEmpty().map { it.name }, removable = false)
+            val withFriend = d?.withFriend.orEmpty()
+            Receipt(
+                note,
+                have = d?.have.orEmpty().map { it.name },
+                waiting = d?.waiting.orEmpty().filter { it !in withFriend }.map { it.name },
+                withFriend = withFriend.map { it.name },
+                removable = false,
+            )
         }
     }
 }

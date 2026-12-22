@@ -2,6 +2,7 @@
 //! notifications. Pure: it only reads the [`Node`].
 
 use crate::node::{ChatLine, Node};
+use crate::relay::Helper;
 use firl_protocol::records::GroupId;
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +30,9 @@ pub enum Event {
     MeetingChanged,
     /// A waiting chat (ADR 0064) came, was made, failed or was cancelled.
     WaitingChatChanged(u64),
+    /// Something about holding mail between this phone and a contact
+    /// changed (ADR 0043): asked, answered or stopped, by either side.
+    MailChanged(PublicKey),
 }
 
 #[derive(Default, PartialEq)]
@@ -41,7 +45,13 @@ struct Seen {
     reached: BTreeMap<PublicKey, u64>,
     /// This phone's unsent messages, and whether each was refused.
     unsent: Vec<(u64, bool)>,
+    /// Which of this phone's messages wait with a friend, and for whom.
+    held: BTreeSet<(u64, PublicKey)>,
 }
+
+/// What a contact said about this phone's mail, whether they ask this phone
+/// to hold theirs, and whether it does.
+type Mail = (Option<Helper>, bool, bool);
 
 /// The random numbers of a meeting: every meeting has its own.
 type Meeting = [[u8; 16]; 2];
@@ -54,6 +64,8 @@ pub struct Watcher {
     meeting: Option<(u64, crate::meeting::MeetingState)>,
     /// Waiting chats and whether each has a problem.
     waiting: BTreeMap<u64, bool>,
+    /// Contacts with whom there is something about mail.
+    mail: BTreeMap<PublicKey, Mail>,
 }
 
 impl Watcher {
@@ -65,6 +77,7 @@ impl Watcher {
             chats: BTreeMap::new(),
             meeting: None,
             waiting: BTreeMap::new(),
+            mail: BTreeMap::new(),
         };
         w.changes(node);
         w
@@ -115,14 +128,17 @@ impl Watcher {
                 .map(|u| (u.n, u.refused))
                 .collect();
             let old = self.chats.get(&group);
+            let held = node.held_with_friends(group);
             // Nothing arrived, and every message could be read already.
             if old.is_some_and(|o| {
                 o.members == members && o.log == log && o.lines.values().all(|read| *read)
             }) {
-                let moved = |o: &&mut Seen| o.reached != reached || o.unsent != unsent;
+                let moved =
+                    |o: &&mut Seen| o.reached != reached || o.unsent != unsent || o.held != held;
                 if let Some(o) = self.chats.get_mut(&group).filter(moved) {
                     o.reached = reached;
                     o.unsent = unsent;
+                    o.held = held;
                     events.push(Event::ChatChanged(group));
                 }
                 continue;
@@ -147,6 +163,7 @@ impl Watcher {
                 lines,
                 reached,
                 unsent,
+                held,
             };
             match old {
                 None => events.push(Event::ChatAdded(group)),
@@ -154,7 +171,8 @@ impl Watcher {
                     if o.members != now.members
                         || o.lines != now.lines
                         || o.reached != now.reached
-                        || o.unsent != now.unsent =>
+                        || o.unsent != now.unsent
+                        || o.held != now.held =>
                 {
                     events.push(Event::ChatChanged(group))
                 }
@@ -178,6 +196,20 @@ impl Watcher {
             }
         }
         self.waiting = waiting;
+        let asks: BTreeSet<PublicKey> = node.hold_requests().copied().collect();
+        let mail: BTreeMap<PublicKey, Mail> = (self.contacts.keys().copied())
+            .map(|id| {
+                let holds = node.holds_mail_for(id);
+                (id, (node.helper(id), asks.contains(&id), holds))
+            })
+            .filter(|(_, m)| *m != (None, false, false))
+            .collect();
+        for id in self.contacts.keys() {
+            if self.mail.get(id) != mail.get(id) {
+                events.push(Event::MailChanged(*id));
+            }
+        }
+        self.mail = mail;
         events
     }
 }

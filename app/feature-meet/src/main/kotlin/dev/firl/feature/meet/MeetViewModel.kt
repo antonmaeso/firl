@@ -2,6 +2,9 @@ package dev.firl.feature.meet
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.firl.domain.FirlProblem
+import dev.firl.domain.DebugLog
+import dev.firl.domain.DebugEvent
 import dev.firl.domain.Change
 import dev.firl.domain.Meeting
 import dev.firl.domain.MeetingState
@@ -44,8 +47,10 @@ data class MeetState(
     /** Got theirs, and the meeting isn't done: about how long there still is. */
     val secondsLeft: Int? = null,
     val problem: String? = null,
-    /** Goes up each time the person taps Start touch: NFC listens again from scratch. */
+    /** Goes up each time the person taps Start touch: the phone listens again from scratch. */
     val touchAttempt: Int = 0,
+    /** A meeting was refused, here or there: nothing listens until the person taps Start touch (ADR 0068 point 14). */
+    val paused: Boolean = false,
     /** This build meets by code too (dev builds only, ADR 0033, 0070). */
     val byCode: Boolean = false,
 ) {
@@ -74,6 +79,8 @@ class MeetViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Outlives the screen: telling the other phone when it is left (K91). */
     private val outlive: CoroutineScope = CoroutineScope(SupervisorJob() + io),
+    /** Where a failed touch is noted, without content (ADR 0081). */
+    private val debug: DebugLog? = null,
 ) : ViewModel() {
     /** This phone's confirm didn't get to the other phone: offer Confirm again (K91). */
     private var confirmFailed = false
@@ -186,23 +193,26 @@ class MeetViewModel(
     /**
      * What a phone touching this one gets, on any thread: a fresh touch
      * each time. Null refuses the touch: while emoji are being compared,
-     * the person on the screen can't change (the core refuses too).
+     * the person on the screen can't change (the core refuses too), and
+     * after a refused meeting until Start touch.
      */
     fun codeForTouch(): ByteArray? = try {
-        if (state.value.meeting?.state == MeetingState.COMPARING) null else messenger.touchOffer()
+        if (meetingUnderWay() || state.value.paused) null else messenger.touchOffer()
     } catch (e: Exception) {
         null
     }
 
     /** A touch gave the other phone's bytes: the core runs the handshake. */
     fun touched(theirs: ByteArray) {
-        if (state.value.meeting?.state == MeetingState.COMPARING || state.value.busy) return
+        if (meetingUnderWay() || state.value.busy || state.value.paused) return
         state.update { it.copy(status = "Touched: checking…", problem = null) }
         viewModelScope.launch {
             val shown = try {
                 messenger.touched(theirs)
             } catch (e: Exception) {
-                if (state.value.meeting == null) state.update { it.copy(status = null, problem = e.forPeople()) }
+                debug?.note(DebugEvent.TOUCH_FAILED, detail = (e as? FirlProblem)?.kind, error = e)
+                // A fresh attempt: Bluetooth swaps once per attempt (ADR 0068 point 12).
+                if (state.value.meeting == null) state.update { it.copy(status = null, problem = e.forPeople(), touchAttempt = it.touchAttempt + 1) }
                 return@launch
             }
             // Null: the other phone runs the handshake; MeetingChanged follows.
@@ -248,17 +258,26 @@ class MeetViewModel(
                 } else {
                     "Time ran out: touch again"
                 }
-                state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, problem = why) }
+                // A fresh attempt, so the phones can touch again (Bluetooth swaps once per
+                // attempt): at once if time ran out, after Start touch if it was refused.
+                state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, problem = why, touchAttempt = it.touchAttempt + 1, paused = m.state == MeetingState.CANCELLED) }
             }
         }
     }
+
+    /**
+     * 🔒 No other touch while a meeting is compared or waits for the other
+     * phone's Confirm: phones held together over Bluetooth would otherwise
+     * start a second meeting under the first.
+     */
+    private fun meetingUnderWay() = state.value.meeting?.state.let { it == MeetingState.COMPARING || it == MeetingState.WAITING_FOR_THEM }
 
     private fun underWay() = state.value.run {
         busy || secondsLeft != null || meeting?.state.let { it == MeetingState.COMPARING || it == MeetingState.WAITING_FOR_THEM }
     }
 
     /**
-     * The person tapped Start touch: NFC listens again from scratch. Each
+     * The person tapped Start touch: the phone listens again from scratch. Each
      * touch gets a fresh payload by itself. A finished meeting by touch is
      * cleared off the screen.
      */
@@ -267,6 +286,7 @@ class MeetViewModel(
         state.update {
             it.copy(
                 touchAttempt = it.touchAttempt + 1,
+                paused = false,
                 status = "Ready: hold the phones back to back now",
                 problem = null,
                 meeting = if (done) null else it.meeting,
@@ -277,7 +297,7 @@ class MeetViewModel(
 
     /** A touch gave nothing. */
     fun touchFailed(why: TouchProblem) {
-        if (underWay()) return // they already met by this touch, or by code
+        if (underWay() || state.value.paused) return // they already met by this touch, or by code
         val text = when (why) {
             TouchProblem.BROKEN -> "Too quick: touch again and hold still"
             TouchProblem.NOT_READY -> "Open “Meet someone” on the other phone too"
@@ -331,7 +351,9 @@ class MeetViewModel(
         val m = state.value.meeting
         dismissed = m?.id
         touchedBy = null
-        state.update { it.copy(meeting = null, confirm = null, waitingFor = null, status = null, secondsLeft = null) }
+        state.update {
+            it.copy(meeting = null, confirm = null, waitingFor = null, status = null, secondsLeft = null, touchAttempt = it.touchAttempt + 1, paused = true)
+        }
         if (m != null) viewModelScope.launch { messenger.cancelMeeting() }
     }
 

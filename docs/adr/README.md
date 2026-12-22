@@ -46,7 +46,7 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0040](0040-public-test-relay-in-dev-builds.md) | Dev builds use a public test relay unless told otherwise | no |
 | [0041](0041-notifications-and-catching-up.md) | Notifications, and catching up every 15 minutes | no |
 | [0042](0042-writing-a-message-queues-it.md) | Writing a message keeps it on the phone; it's sent in the background | no |
-| [0043](0043-friend-relays.md) | Friends relay and hold mail for each other, by request and opt-in (proposed) | no |
+| [0043](0043-friend-relays.md) | Friends relay and hold mail for each other, by request and opt-in | no |
 | [0044](0044-byte-pipe-framing.md) | Exchanges over a byte pipe (Bluetooth), framed in `firl-ports` | no |
 | [0045](0045-meeting-handshake-noise-xx.md) | Meeting handshake: Noise XX with a key commitment over iroh (Android) | no |
 | [0046](0046-wake-up-tokens-and-server.md) | Wake-up tokens sealed to the server's key, and the stateless wake-up server (proposed: handing tokens over needs approval) | no (handing over: a `DirectBody` variant) |
@@ -64,7 +64,7 @@ Template: `docs/templates/adr.md`. Supersede with a new ADR; don't rewrite accep
 | [0065](0065-names-and-photos-at-the-meeting.md) | Names and photos are swapped at the meeting, inside the card (proposed) | no |
 | [0066](0066-dev-fewer-vouches.md) | Dev builds can lower how many friends must vouch (1 or 2), set in the app; release builds never (Three Amigos testing) | yes |
 | [0067](0067-excused-only-when-the-effect-ran.md) | A revocation's own turn is skipped only if its effect, run at a final action, took someone out (K156) | yes |
-| [0068](0068-meet-over-bluetooth-up-close.md) | Meeting over Bluetooth held close, where there is no NFC (Android first); emoji are the check | no |
+| [0068](0068-meet-over-bluetooth-up-close.md) | Meeting over Bluetooth held close (Android first; NFC in dev builds only); emoji are the check | no |
 | [0070](0070-release-variant-and-release-safety.md) | A release flavour built against the core without `dev`, checked in CI for dev parts; `FLAG_SECURE`, no backups, no logging (proposed; number may change) | no |
 | [0080](0080-a-build-for-friends.md) | A build for friends: the release key only in a hand-run CI environment, R8 without renaming, n0's public relay as the build's default (proposed; number may change) | no |
 | [0081](0081-a-debug-log-without-content.md) | A debug log on the phone that takes no text (fixed events, numbers, enums, error types and code locations), shared by the person from You → Help (proposed; number may change) | no |

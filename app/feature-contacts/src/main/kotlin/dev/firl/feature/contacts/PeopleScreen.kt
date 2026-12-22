@@ -64,7 +64,9 @@ private fun FriendRow(friend: Friend, onOpen: () -> Unit) = Row(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            when (friend.sharedChats) {
+            if (friend.asksToHold) {
+                "Asks you to hold their mail"
+            } else when (friend.sharedChats) {
                 0 -> "Met in person · no chats yet"
                 1 -> "Met in person · 1 chat together"
                 else -> "Met in person · ${friend.sharedChats} chats together"

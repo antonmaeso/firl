@@ -1123,6 +1123,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "firl-mailbox"
+version = "0.1.0"
+dependencies = [
+ "hpke",
+]
+
+[[package]]
 name = "firl-meet"
 version = "0.1.0"
 dependencies = [
@@ -1154,6 +1161,7 @@ dependencies = [
  "firl-attest",
  "firl-crypto",
  "firl-engine",
+ "firl-mailbox",
  "firl-meet",
  "firl-net-iroh",
  "firl-ports",

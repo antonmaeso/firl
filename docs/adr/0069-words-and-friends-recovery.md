@@ -153,7 +153,7 @@ set by whoever holds s, so a holder can backdate it. Contacts and the old
 phone now count the wait from the later of that date and when they first saw
 the move (stored as `words_seen`), so backdating can't skip it there. Groups
 do not: the rules count from `created_at` and accept a backdated move at once.
-Recorded as K202.
+Recorded as K220.
 
 Decided (d): a third party starts the clock. A group accepts a words move
 only once another current member (not the old or new key) has posted it in

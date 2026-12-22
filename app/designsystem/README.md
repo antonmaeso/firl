@@ -21,7 +21,7 @@ One look for every screen, and components more than one feature needs.
 - `QrCode`: a code drawn as a QR, black on white.
 - `TouchPicture`: two phones held together.
 - `Steps`: how far someone is, e.g. touch, confirm, finish.
-- `NoteCard`, `DevNote`, `StatusChip`: an explanation, something only the dev build does, a state.
+- `NoteCard`, `DevNote`, `StatusChip`: an explanation, something only the dev build does, a state. `ToggleChip`: a state chip that is also a switch (the whole chip toggles; read as one switch).
 - `WideButton`, `WideOutlinedButton`: a screen's choices, full width.
 - `FirlIcons`: the mockups' line icons.
 - `shortWhen`, `dayOf`, `timeOf`: a time as short as it can be said (`TimesTest`).
@@ -35,7 +35,7 @@ One look for every screen, and components more than one feature needs.
 `FirlTabs(selected, onSelect)`, `FirlTab`,
 `BarAction(text, onClick)`, `MessageBubble(text, mine, author, footer, tone, onClick)`, `BubbleTone`, `Avatar(name, modifier, size, personId, photo)`, `LocalPersonPhoto`, `LocalPhotoDecoder`,
 `QrCode(text)`, `qrModules(text)`, `TouchPicture()`, `Steps(names, at)`,
-`NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `WideButton(…)`,
+`NoteCard(text, icon)`, `DevNote(text)`, `StatusChip(text, icon)`, `ToggleChip(text, icon, label, checked, onChange)`, `WideButton(…)`,
 `WideOutlinedButton(…)`, `FirlIcons`, `ProblemText(problem)`, `shortWhen(atSecs)`, `dayOf(atSecs)`, `timeOf(atSecs)`; the
 palette (`FirlPalette`, `FirlLightScheme`, `FirlDarkScheme`) and `FirlTypography`.
 

@@ -1,6 +1,5 @@
 package dev.firl.feature.settings
 
-import android.app.Activity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -19,17 +19,15 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,6 +38,9 @@ import dev.firl.designsystem.ProblemText
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.designsystem.dayOf
+import dev.firl.designsystem.timeOf
+import dev.firl.domain.MailReport
+import dev.firl.domain.MailSettings
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
 import dev.firl.platform.Appearance
@@ -105,7 +106,7 @@ fun YouScreen(
                 ProblemText("That photo couldn't be read. Try another one.", Modifier.padding(horizontal = 20.dp))
             }
             Group("Friends") {
-                Entry("Meet someone", "Touch phones with a friend", onMeet)
+                Entry("Meet someone", "Hold your phones together", onMeet)
                 Entry("Everyone met", if (ui.met == 1) "1 person" else "${ui.met} people", onPeople)
             }
             Group("Security") {
@@ -133,15 +134,6 @@ fun YouScreen(
                         model::nextVouchesNeeded,
                     )
                 }
-                if (ui.vouchesNeeded != null) {
-                    var keyCheck by rememberSaveable { mutableStateOf("Not run yet") }
-                    val activity = LocalContext.current as? Activity
-                    Entry(
-                        "Key check (ADR 0069)",
-                        "$keyCheck. Tap to run; it asks for your unlock twice",
-                        activity?.let { act -> { KeyCheck.run(act) { keyCheck = it } } },
-                    )
-                }
             }
             // Last, so the entries above stay where scripts/phone-tests.py finds them.
             Group("Recovery") {
@@ -161,6 +153,16 @@ fun YouScreen(
                     Entry("Lost phone? Your friends vouch", "Meet your recovery friends with this phone", onLost)
                 }
             }
+            ui.mail?.let { MailSettingsGroup(it, ui.holdsFor, ui.mailAsks, model, onPeople) }
+            if (ui.hasMailMonitor) {
+                Group("Dev build: mailboxes") {
+                    Entry(
+                        "Mailbox monitor",
+                        "What this phone holds, left with friends, passed on, picked up, refused and let expire",
+                        model::readMailMonitor,
+                    )
+                }
+            }
             if (model.canShareDebugLog) {
                 Group("Help") {
                     Entry(
@@ -174,6 +176,96 @@ fun YouScreen(
     }
     ui.editing?.let { RelayDialog(it, ui.relayProblem, model, onRestart) }
     ui.editingName?.let { NameDialog(it, model) }
+    ui.mailReport?.let { MailMonitorDialog(it, model) }
+    if (ui.turningMailOff) {
+        AlertDialog(
+            onDismissRequest = model::keepMailOn,
+            title = { Text("Stop holding mail?") },
+            text = {
+                Text(
+                    "Your phone holds mail for ${ui.holdsFor.joinToString()}. They'll be told, and have to ask you " +
+                        "again if you turn it back on. What your phone has now, they can still pick up.",
+                )
+            },
+            confirmButton = { TextButton(model::turnMailOff) { Text("Stop") } },
+            dismissButton = { TextButton(model::keepMailOn) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Holding friends' mail (ADR 0043): whether, how much, and the largest message. */
+@Composable
+private fun MailSettingsGroup(
+    mail: MailSettings,
+    holdsFor: List<String>,
+    asks: List<String>,
+    model: YouViewModel,
+    onPeople: () -> Unit,
+) = Group("Mail for friends") {
+    Row(
+        Modifier.fillMaxWidth().toggleable(mail.on, role = Role.Switch, onValueChange = model::holdMail)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Hold mail for friends", style = MaterialTheme.typography.titleMedium)
+            Quiet(
+                when {
+                    !mail.on -> "Off: your phone keeps and passes on nothing for others"
+                    holdsFor.isEmpty() -> "For nobody yet. Friends can ask, and you say yes or no to each"
+                    else -> "For ${holdsFor.joinToString()}. Sealed: you can't read it"
+                },
+            )
+        }
+        Switch(mail.on, onCheckedChange = null)
+    }
+    if (asks.isNotEmpty()) Entry("Waiting for your answer", asks.joinToString(), onPeople)
+    if (mail.on) {
+        Choice("Space for all friends together", MailSettings.TOTALS_MB, mail.totalMb, "MB", model::chooseMailTotal)
+        Choice("Largest message", MailSettings.LARGEST_KB, mail.largestKb, "KB", model::chooseLargestMail)
+    }
+}
+
+/** One of a few sizes, side by side. */
+@Composable
+private fun Choice(title: String, sizes: List<Int>, chosen: Int, unit: String, onChoose: (Int) -> Unit) = Column(
+    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+) {
+    Text("$title, in $unit", style = MaterialTheme.typography.titleMedium)
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        sizes.forEachIndexed { i, size ->
+            SegmentedButton(
+                selected = size == chosen,
+                onClick = { onChoose(size) },
+                shape = SegmentedButtonDefaults.itemShape(i, sizes.size),
+            ) { Text("$size") }
+        }
+    }
+}
+
+/** Dev builds: how friend mailboxes are used on this phone. */
+@Composable
+private fun MailMonitorDialog(report: MailReport, model: YouViewModel) = AlertDialog(
+    onDismissRequest = model::closeMailMonitor,
+    title = { Text("Mailbox monitor") },
+    text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            MonitorPart("Held here for friends", report.held)
+            MonitorPart("Waiting for people who are away", report.left)
+            MonitorPart("To pass on now", listOf("${report.toPass}"))
+            MonitorPart("Since the app started, newest first", report.steps.map { "${timeOf(it.atSecs)}  ${it.what}" })
+        }
+    },
+    confirmButton = { TextButton(model::readMailMonitor) { Text("Refresh") } },
+    dismissButton = { TextButton(model::closeMailMonitor) { Text("Close") } },
+)
+
+@Composable
+private fun MonitorPart(title: String, lines: List<String>) {
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+    for (line in lines.ifEmpty { listOf("Nothing") }) Quiet(line)
 }
 
 /**

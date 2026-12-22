@@ -2,6 +2,7 @@ package dev.firl.feature.contacts
 
 import dev.firl.domain.Change
 import dev.firl.domain.Chat
+import dev.firl.domain.MailWith
 import dev.firl.domain.Person
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
@@ -29,6 +30,18 @@ class PeopleViewModelTest {
         val model = PeopleViewModel(phone, main.dispatcher)
         runCurrent()
         assertEquals(listOf(Friend(ana, 1), Friend(bo, 0)), model.ui.value.friends)
+    }
+
+    @Test
+    fun whoAsksToHaveMailHeldIsShown() = runTest(main.dispatcher) {
+        val phone = FakeMessenger()
+        phone.contacts += listOf(ana, bo)
+        val model = PeopleViewModel(phone, main.dispatcher)
+        runCurrent()
+        phone.mail[bo.id] = MailWith(asksMe = true)
+        phone.emit(Change.MailChanged(bo))
+        runCurrent()
+        assertEquals(listOf(Friend(ana, 0), Friend(bo, 0, asksToHold = true)), model.ui.value.friends)
     }
 
     @Test

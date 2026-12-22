@@ -33,6 +33,16 @@ enum class DebugEvent {
 
     /** The app crashed; the error's type and where it happened follow. */
     CRASH,
+
+    /**
+     * A step of meeting over Bluetooth (ADR 0068); the detail is the step's
+     * fixed name, the number its value (dB of path loss, Android's status
+     * code, chunks or bytes), never anything about a person.
+     */
+    BLUETOOTH,
+
+    /** A touch's handshake failed; the detail is the problem's kind, the error's types follow. */
+    TOUCH_FAILED,
 }
 
 /**

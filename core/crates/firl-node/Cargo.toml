@@ -19,6 +19,7 @@ host = ["dep:firl-store-sqlcipher", "dep:firl-net-iroh", "dep:tokio", "dep:firl-
 
 [dependencies]
 firl-types = { path = "../firl-types" }
+firl-mailbox = { path = "../firl-mailbox" }
 firl-crypto = { path = "../firl-crypto" }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 firl-protocol = { path = "../firl-protocol" }

@@ -61,7 +61,11 @@ contacts don't know yet.
 4. **Recovery keys travel at the meeting**: the (dev) meeting code carries
    the shower's `RecoveryCert`; proofs (`ProofsAsk` answers) carry it too,
    so groups register it (ADR 0023) and a phone that set up recovery later
-   still gets it to contacts who create groups with it.
+   still gets it to contacts who create groups with it. *Corrected
+   2026-12-20:* a meeting by touch (ADR 0045), the only kind in release
+   builds, didn't hand it over, so a friend without a chat made since couldn't
+   find the recovered phone. It is now sent right after such a meeting, in
+   the `Proofs` packet ADR 0063 already uses, and again until it arrives.
 5. **The flow** (`docs/architecture/flows/recovery-qr.md`):
    1. New phone `N`: `begin_recovery(words)` signs `RecoveryCert(N, R)`,
       keeps the secret **in memory only**, publishes its moved card, and

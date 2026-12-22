@@ -241,6 +241,62 @@ pub enum Packet {
         /// The owner's signed words cert (see [`WordsShareCopy::cert`]).
         cert: Option<RecoveryCert>,
     },
+    /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves
+    /// mail with a holder. Only the holder can open the deposit, which
+    /// names whose mail it is and holds a letter the holder can't read
+    /// (`firl_mailbox::seal_deposit`). Answered [`Packet::MailboxKept`], or
+    /// `Refused`.
+    MailboxDeposit {
+        /// The sealed deposit.
+        deposit: Vec<u8>,
+    },
+    /// `slot`'s own phone asks for the mail kept for it. Answered with
+    /// [`Packet::MailboxBlobs`], or `Refused` unless `slot` is the caller.
+    MailboxFetch {
+        /// The caller's own identity.
+        slot: PublicKey,
+    },
+    /// The answer to [`Packet::MailboxFetch`]: the blobs kept for the caller,
+    /// oldest first, each with the id the caller acknowledges it by.
+    MailboxBlobs(Vec<MailboxBlob>),
+    /// `slot`'s phone has taken these blobs; the answerer deletes them.
+    /// Answered `Ack`, or `Refused` unless `slot` is the caller.
+    MailboxAck {
+        /// The caller's own identity.
+        slot: PublicKey,
+        /// The ids of the blobs taken.
+        ids: Vec<u64>,
+    },
+    /// The answer to [`Packet::MailboxDeposit`] when the blob is kept: the
+    /// time it's held until, and a proof made with the receipt key inside
+    /// the deposit, which only its holder could open (ADR 0043 §8). Not a
+    /// signature: a phone's identity key works only shortly after its owner
+    /// unlocked it, and holders are mostly asleep.
+    MailboxKept {
+        /// When the holder deletes it if nobody picks it up (seconds).
+        held_until: u64,
+        /// `firl_node::mailbox::receipt` over the letter and the time.
+        proof: [u8; 32],
+    },
+    /// A sender to a go-between: pass this deposit to `holder`, so the
+    /// holder doesn't see who it is from. Answered `Ack` when the
+    /// go-between knows the holder and will try ([`Packet::MailboxPassed`]
+    /// says how it went), or `Refused`.
+    MailboxPass {
+        /// Who should hold it.
+        holder: PublicKey,
+        /// The deposit, sealed to the holder.
+        deposit: Vec<u8>,
+    },
+    /// The go-between to the sender: what became of a deposit. Answered
+    /// `Ack`.
+    MailboxPassed {
+        /// Which deposit (`firl_node::mailbox::deposit_hash`).
+        deposit: [u8; 32],
+        /// The holder's receipt, as in [`Packet::MailboxKept`]; `None`: the
+        /// holder refused or couldn't be reached.
+        receipt: Option<(u64, [u8; 32])>,
+    },
 }
 
 /// The blinded exchange a words share uses (ADR 0069). ECDH is for iPhone,
@@ -290,6 +346,22 @@ impl std::fmt::Debug for WordsShareCopy {
     }
 }
 
+/// One blob a holder keeps for a friend (see [`Packet::MailboxBlobs`]).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxBlob {
+    /// The holder's id for it, given back in [`Packet::MailboxAck`].
+    pub id: u64,
+    /// The padded, sealed blob.
+    pub sealed: Vec<u8>,
+}
+
+// Sealed mail is never printed.
+impl std::fmt::Debug for MailboxBlob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MailboxBlob({}, {} bytes)", self.id, self.sealed.len())
+    }
+}
+
 // Sync payloads may hold group content: never printed.
 impl std::fmt::Debug for Packet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -316,6 +388,23 @@ impl std::fmt::Debug for Packet {
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
             Packet::Refused => f.write_str("Refused"),
+            Packet::MailboxDeposit { deposit } => {
+                write!(f, "MailboxDeposit({} bytes)", deposit.len())
+            }
+            Packet::MailboxPass { holder, deposit } => {
+                write!(f, "MailboxPass({holder:?}, {} bytes)", deposit.len())
+            }
+            Packet::MailboxPassed { receipt, .. } => {
+                write!(f, "MailboxPassed(kept: {})", receipt.is_some())
+            }
+            Packet::MailboxFetch { slot } => write!(f, "MailboxFetch({slot:?})"),
+            Packet::MailboxBlobs(blobs) => write!(f, "MailboxBlobs({} blobs)", blobs.len()),
+            Packet::MailboxAck { slot, ids } => {
+                write!(f, "MailboxAck({slot:?}, {} ids)", ids.len())
+            }
+            Packet::MailboxKept { held_until, .. } => {
+                write!(f, "MailboxKept(until {held_until})")
+            }
         }
     }
 }

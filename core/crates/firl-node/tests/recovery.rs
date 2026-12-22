@@ -703,3 +703,73 @@ fn typed_words_are_checked_word_by_word() {
     assert_eq!(check.valid, RecoverySecret::from_words(&joined).is_ok());
     assert_eq!(check_recovery_words("").count, 0);
 }
+
+/// Two phones that met by touch, the only meeting in release builds.
+fn touched(words_before: bool) -> (Sim, Option<String>) {
+    let mut sim = Sim::new();
+    let (_, words) = sim.phone(words_before);
+    sim.phone(false);
+    touch(&sim, 0, 1);
+    (sim, words)
+}
+
+fn touch(sim: &Sim, i: usize, j: usize) {
+    let now = sim.now();
+    let ti = sim.d(i).node().touch_offer(now).unwrap();
+    let tj = sim.d(j).node().touch_offer(now).unwrap();
+    block_on(sim.d(i).touched(&tj)).unwrap();
+    block_on(sim.d(j).touched(&ti)).unwrap();
+    assert!(block_on(sim.d(i).confirm_meeting()).unwrap().is_none());
+    assert!(block_on(sim.d(j).confirm_meeting()).unwrap().is_some());
+}
+
+/// 🔒 A meeting by touch hands over the recovery cert too, so a friend
+/// without any chat made since finds the recovered phone (phone run
+/// 2026-12-20: only the dev meeting by code did).
+#[test]
+fn a_friend_met_by_touch_finds_the_recovered_phone() {
+    let (mut sim, words) = touched(true);
+    sim.settle();
+    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
+    let n = alice_recovers(&mut sim, &words.unwrap());
+    sim.look();
+    assert!(sim.d(n).node().contact(sim.id(1)).is_some());
+    assert!(sim.d(1).node().contact(sim.id(n)).is_some());
+}
+
+/// Words set up after a first meeting reach the friend at the next one,
+/// also when their phone is out of reach right after it.
+#[test]
+fn meeting_again_by_touch_hands_over_later_words() {
+    let (sim, _) = touched(false);
+    let now = sim.now();
+    let _ = sim.d(0).node().set_up_recovery(now).unwrap();
+    touch(&sim, 0, 1);
+    let bob = sim.phones[1].endpoint;
+    sim.net.world.lock().unwrap().offline.insert(bob);
+    sim.settle();
+    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_none());
+    sim.net.world.lock().unwrap().offline.remove(&bob);
+    sim.settle();
+    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
+}
+
+/// A recovered contact whose name here was only made from their old key
+/// gets the one from their new key, so the name they send at the next
+/// meeting counts (phone run 2026-12-20). A name chosen here stays.
+#[test]
+fn a_recovered_contact_is_not_stuck_with_the_old_keys_name() {
+    for chosen in [None, Some("Mum")] {
+        let (mut sim, words) = touched(true);
+        sim.settle();
+        if let Some(name) = chosen {
+            sim.d(1).node().rename(sim.id(0), name).unwrap();
+        }
+        let n = alice_recovers(&mut sim, &words.unwrap());
+        sim.look();
+        sim.d(n).node().set_profile("Ana", Vec::new()).unwrap();
+        touch(&sim, n, 1);
+        let want = chosen.unwrap_or("Ana");
+        assert_eq!(sim.d(1).node().name_of(sim.id(n)), Some(want));
+    }
+}

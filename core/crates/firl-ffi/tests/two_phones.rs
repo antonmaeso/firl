@@ -2,8 +2,8 @@
 //! connections, no relay).
 
 use firl_ffi::{
-    Event, EventListener, FirlError, FirlNode, HardwareKey, KeyError, KeyLevel, MeetingState,
-    Person, What,
+    Event, EventListener, FirlError, FirlNode, HardwareKey, KeyError, KeyLevel, MailHelp,
+    MailSettings, MailWith, MeetingState, Person, What,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -171,6 +171,7 @@ async fn two_phones_meet_chat_and_restart() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     let all = firl_ffi::Delivery {
+        with_friend: vec![],
         reached: 1,
         members: 1,
         have: vec![a.node.contacts()[0].clone()],
@@ -589,4 +590,114 @@ async fn a_bad_key_or_storage_key_cannot_start() {
     }
     let bad = FirlNode::open(folder, Arc::new(NotAKey), vec![5; 32], None, false).await;
     assert!(matches!(bad, Err(FirlError::CannotStart { .. })));
+}
+
+/// ADR 0043: Bob asks Carol to hold his mail, she says yes; while he is
+/// away, Alice's message waits with her, and Bob gets it from her.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_friend_holds_mail() {
+    let (a, b, c) = (phone().await, phone().await, phone().await);
+    let bob = meet(&a, &b).await;
+    let carol = meet(&b, &c).await;
+    meet(&a, &c).await;
+    let chat = a.node.create_chat("pals".into(), vec![bob.id.clone()]);
+    let chat = chat.await.unwrap().id;
+    b.log
+        .wait("chat", |e| {
+            matches!(e, Event::ChatAdded { .. }).then_some(())
+        })
+        .await;
+
+    let nothing = MailWith {
+        they: MailHelp::NotAsked,
+        asks_me: false,
+        i_hold: false,
+    };
+    assert_eq!(b.node.mail_with(carol.id.clone()), Ok(nothing));
+    b.node.ask_to_hold(carol.id.clone()).unwrap();
+    let asked = b.node.mail_with(carol.id.clone()).unwrap();
+    assert_eq!(asked.they, MailHelp::Asked);
+    let changed = |e: &Event| match e {
+        Event::MailChanged { contact } => Some(contact.clone()),
+        _ => None,
+    };
+    let asker = c.log.wait("the ask", changed).await;
+    assert_eq!(asker.id, bob.id);
+    assert_eq!(c.node.mail_requests(), vec![asker]);
+    assert!(
+        !c.node.mail_with(bob.id.clone()).unwrap().i_hold,
+        "🔒 not yet"
+    );
+    c.node.answer_hold(bob.id.clone(), true).unwrap();
+    assert!(c.node.mail_with(bob.id.clone()).unwrap().i_hold);
+    until("Carol's yes", || {
+        b.node.mail_with(carol.id.clone()).unwrap().they == MailHelp::Yes
+    })
+    .await;
+
+    // Bob's phone tells Alice, then goes away.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    b.node.stop().await;
+    let bobs = b.dir;
+    drop(b.node);
+    a.node.send(chat.clone(), "see you there".into()).unwrap();
+    let delivery = || {
+        let all = a.node.messages(chat.clone()).unwrap();
+        all.last().and_then(|m| m.delivery.clone())
+    };
+    until("a friend keeping it", || {
+        delivery().is_some_and(|d| !d.with_friend.is_empty())
+    })
+    .await;
+    let d = delivery().unwrap();
+    assert_eq!((d.waiting, d.with_friend), (vec![bob.clone()], vec![bob]));
+    assert_eq!(c.node.mail_monitor().held.len(), 1);
+
+    // Alice's phone goes off; Bob's comes back and asks Carol.
+    a.node.stop().await;
+    let (b, log) = open(&bobs).await;
+    connect(&b, &c.node);
+    log.wait("Alice's message from Carol", |e| match e {
+        Event::MessageReceived { message, .. } => {
+            (message.text.as_deref() == Some("see you there")).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+
+    c.node
+        .stop_holding(c.node.contacts()[0].id.clone())
+        .unwrap();
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(150);
+    while !done() {
+        assert!(Instant::now() < end, "no {what}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_settings_are_checked_and_survive_a_restart() {
+    let a = phone().await;
+    let first = a.node.mail_settings();
+    let set = |on, total_mib, largest_kib| MailSettings {
+        on,
+        total_mib,
+        largest_kib,
+    };
+    assert_eq!(first, set(true, 5, 16));
+    for bad in [set(true, 0, 16), set(true, 51, 16), set(true, 5, 64)] {
+        let refused = a.node.set_mail_settings(bad);
+        assert!(matches!(refused, Err(FirlError::NotAllowed { .. })));
+        assert_eq!(a.node.mail_settings(), first);
+    }
+    a.node.set_mail_settings(set(false, 1, 4)).unwrap();
+    a.node.stop().await;
+    drop(a.node);
+    let (again, _) = open(&a.dir).await;
+    assert_eq!(again.mail_settings(), set(false, 1, 4));
+    let unknown = "00".repeat(33);
+    assert_eq!(again.ask_to_hold(unknown), Err(FirlError::NotFound));
 }

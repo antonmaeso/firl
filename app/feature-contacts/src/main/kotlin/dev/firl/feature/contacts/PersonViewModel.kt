@@ -3,6 +3,7 @@ package dev.firl.feature.contacts
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.Chat
+import dev.firl.domain.MailWith
 import dev.firl.domain.Messenger
 import dev.firl.domain.Person
 import dev.firl.domain.forPeople
@@ -32,6 +33,10 @@ data class PersonState(
     val vouching: List<Person>? = null,
     /** Vouched: the name of the contact whose new phone this is. */
     val vouchedFor: String? = null,
+    /** Holding mail, both ways (ADR 0043). */
+    val mail: MailWith = MailWith(),
+    /** Showing what holding their mail means, to accept or decline. */
+    val answeringMail: Boolean = false,
     /** Not a contact (any more), whichever side ended it: leave the screen. */
     val gone: Boolean = false,
     val problem: String? = null,
@@ -61,8 +66,18 @@ class PersonViewModel(
                 messenger.contacts().find { it.id == personId } to
                     messenger.chats().filter { c -> c.active && c.members.any { it.id == personId } }
             }
+            val mail = if (person == null) MailWith() else withContext(io) { messenger.mailWith(personId) }
             // A removed contact's name stays while the screen closes.
-            state.update { it.copy(person = person ?: it.person, shared = shared, gone = person == null) }
+            state.update {
+                it.copy(
+                    person = person ?: it.person,
+                    shared = shared,
+                    mail = mail,
+                    // They took the question back: there is nothing to answer.
+                    answeringMail = it.answeringMail && mail.asksMe,
+                    gone = person == null,
+                )
+            }
         } catch (e: Exception) {
             state.update { it.copy(problem = e.forPeople()) }
         }
@@ -118,6 +133,40 @@ class PersonViewModel(
             try {
                 withContext(io) { messenger.vouchFor(personId, lost.id) }
                 state.update { it.copy(vouchedFor = lost.name) }
+            } catch (e: Exception) {
+                state.update { it.copy(problem = e.forPeople()) }
+            }
+        }
+    }
+
+    /** Asks them to hold this phone's mail while it's off (ADR 0043). */
+    fun askToHold() = changeMail { messenger.askToHold(personId) }
+
+    /** Stops asking them, or has them stop holding this phone's mail. */
+    fun stopAsking() = changeMail { messenger.stopAsking(personId) }
+
+    /** Shows what holding their mail means. Nothing is held before [answerMail]. */
+    fun readMailRequest() = state.update { it.copy(answeringMail = it.mail.asksMe, problem = null) }
+
+    /** Decides later: the question stays. */
+    fun answerMailLater() = state.update { it.copy(answeringMail = false) }
+
+    /** The owner's answer, given in the dialog of [readMailRequest]. */
+    fun answerMail(yes: Boolean) {
+        if (!state.value.answeringMail) return
+        answerMailLater()
+        changeMail { messenger.answerHold(personId, yes) }
+    }
+
+    /** Stops holding their mail. */
+    fun stopHolding() = changeMail { messenger.stopHolding(personId) }
+
+    private fun changeMail(change: () -> Unit) {
+        state.update { it.copy(problem = null) }
+        viewModelScope.launch {
+            try {
+                withContext(io) { change() }
+                reload()
             } catch (e: Exception) {
                 state.update { it.copy(problem = e.forPeople()) }
             }

@@ -2,10 +2,11 @@
 //! A.2/A.3). Every future here completes at once (no real IO), so a tiny
 //! `block_on` is enough.
 
+use firl_mailbox::{seal_deposit, MailboxPublicKey};
 use firl_node::driver::{Clock, Driver};
 use firl_node::meeting::{MeetingState, MeetingView};
 use firl_node::waiting_chat::WaitProblem;
-use firl_node::{Identity, Node};
+use firl_node::{Helper, Identity, Node};
 use firl_ports::{
     Address, Batch, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport,
     TransportError,
@@ -38,10 +39,15 @@ struct World {
     refused: usize,
     /// Who answered, in order.
     reached: Vec<[u8; 32]>,
+    /// The same, with who asked.
+    calls: Vec<([u8; 32], [u8; 32])>,
     /// Phones that never answer and never fail: the caller waits.
     stuck: BTreeSet<[u8; 32]>,
     /// How long every request takes, on this clock.
     slow: Option<(Arc<AtomicU64>, u64)>,
+    /// The next requests that time out: a connection kept to an app that
+    /// was killed since.
+    stale: usize,
 }
 
 /// An in-memory network shared by every phone.
@@ -66,8 +72,12 @@ impl Transport for Net {
             if w.offline.contains(&to.endpoint) || w.offline.contains(&self.me) {
                 w.refused += 1;
                 None
+            } else if w.stale > 0 {
+                w.stale -= 1;
+                None
             } else {
                 w.reached.push(to.endpoint);
+                w.calls.push((self.me, to.endpoint));
                 if let Some((clock, secs)) = &w.slow {
                     clock.fetch_add(*secs, Ordering::SeqCst);
                 }
@@ -777,6 +787,29 @@ fn a_missed_poke_comes_due_later_k39() {
         assert!(rounds < 50, "never quiet");
     }
     assert_eq!(sim.texts(1, g), vec!["later"]);
+}
+
+/// 🔒 K39 with ADR 0047: a recovery cert that didn't reach someone met by
+/// touch comes due again by itself, or they could never find the phone
+/// recovered with the words; once it arrived nothing is due.
+#[test]
+fn a_recovery_cert_that_did_not_arrive_comes_due_k39() {
+    let sim = Sim::new(2);
+    let _ = sim.d(0).node().set_up_recovery(sim.now()).unwrap();
+    sim.touch_and_confirm(0, 1);
+    for i in 0..2 {
+        block_on(sim.d(i).step()); // the meeting's own pairwise messages
+    }
+    sim.set_online(1, false);
+    block_on(sim.d(0).retry());
+    assert!(sim.d(0).retry_due().expect("a retry is due") > sim.now());
+    sim.set_online(1, true);
+    let mut rounds = 0;
+    while run_when_due(&sim) {
+        rounds += 1;
+        assert!(rounds < 50, "never quiet");
+    }
+    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
 }
 
 /// K39: whatever makes `retry` due while its loop sleeps must wake it. A
@@ -2093,6 +2126,35 @@ fn not_them_ends_the_meeting_on_both_phones() {
     assert_eq!(sim.d(0).contacts().len(), 1);
 }
 
+/// 🔒 "Not them" reaches the other phone also when the first try goes to a
+/// connection that died with its app (phone run 2026-12-20: the other
+/// phone offered Confirm until time ran out).
+#[test]
+fn not_them_is_sent_again_after_a_dead_connection() {
+    let sim = Sim::new(2);
+    sim.touch(0, 1);
+    sim.net.world.lock().unwrap().stale = 1;
+    block_on(sim.d(0).cancel_meeting());
+    assert_eq!(
+        sim.d(1).node().meeting(sim.now()).unwrap().state,
+        MeetingState::Cancelled
+    );
+}
+
+/// Out of reach for good: "Not them" ends here all the same, and gives up.
+#[test]
+fn not_them_gives_up_on_a_phone_out_of_reach() {
+    let sim = Sim::new(2);
+    sim.touch(0, 1);
+    sim.net.world.lock().unwrap().offline.insert([2; 32]);
+    block_on(sim.d(0).cancel_meeting());
+    assert_eq!(
+        sim.d(0).node().meeting(sim.now()).unwrap().state,
+        MeetingState::Cancelled
+    );
+    assert!(block_on(sim.d(0).confirm_meeting()).is_err());
+}
+
 /// 🔒 A touch more than a minute old starts nothing.
 #[test]
 fn an_expired_touch_starts_nothing() {
@@ -2921,4 +2983,622 @@ fn a_contact_away_gets_the_cert_later() {
         .node()
         .contact_recovery_at(sim.id(0), sim.now())
         .is_some());
+}
+
+// Friend mailboxes (ADR 0043 §8): Carol holds mail for her friends Alice and Bob.
+
+/// `who` asks `holder` to hold their mail, and the owner says yes.
+fn agree(sim: &Sim, who: usize, holder: usize) {
+    sim.d(who).node().ask_to_hold(sim.id(holder)).unwrap();
+    sim.settle();
+    let asked: Vec<_> = sim.d(holder).node().hold_requests().copied().collect();
+    assert_eq!(asked, [sim.id(who)], "the owner is asked");
+    sim.d(holder).node().answer_hold(sim.id(who), true).unwrap();
+    sim.settle();
+    assert!(sim.d(holder).node().holds_mail_for(sim.id(who)));
+}
+
+/// The key `holder` gave with its yes, as someone it holds mail for knows it.
+fn holder_key(sim: &Sim, holder: usize) -> MailboxPublicKey {
+    let id = sim.id(holder);
+    let given = sim
+        .phones
+        .iter()
+        .find_map(|p| match p.driver.node().helper(id) {
+            Some(Helper::Yes { key, .. }) => Some(key),
+            _ => None,
+        });
+    MailboxPublicKey::from_bytes(given.expect("holds for someone")).unwrap()
+}
+
+/// A deposit of `letter` for `slot`, sealed to `holder`.
+fn deposit_for(sim: &Sim, holder: usize, slot: usize, letter: &[u8]) -> Packet {
+    let slot = sim.id(slot);
+    let deposit = seal_deposit(holder_key(sim, holder), slot.as_bytes(), &[5; 32], letter).unwrap();
+    Packet::MailboxDeposit { deposit }
+}
+
+fn refused(answer: Option<Packet>) -> bool {
+    matches!(answer, Some(Packet::Refused))
+}
+
+fn acked(answer: Option<Packet>) -> bool {
+    matches!(answer, Some(Packet::Ack))
+}
+
+/// Time passes, and everyone does their background work.
+fn half_minutes(sim: &Sim, n: usize) {
+    for _ in 0..n {
+        sim.later(31);
+        sim.settle();
+    }
+}
+
+/// Alice (0) and Bob (1) chat. Carol (2) holds Bob's mail and knows both.
+/// Dan (3) knows Alice and Carol, and just chatted with Alice.
+fn bob_has_a_mailbox() -> (Sim, GroupId) {
+    bob_has_a_mailbox_in(Sim::new(4))
+}
+
+fn bob_has_a_mailbox_in(sim: Sim) -> (Sim, GroupId) {
+    for (i, j) in [(0, 1), (1, 2), (0, 2), (0, 3), (2, 3)] {
+        sim.meet(i, j);
+    }
+    let g = block_on(sim.d(0).create_group("two", &[sim.id(1)])).unwrap();
+    let other = block_on(sim.d(0).create_group("dan", &[sim.id(3)])).unwrap();
+    agree(&sim, 1, 2);
+    block_on(sim.d(0).send(other, "hi Dan")).unwrap();
+    sim.settle();
+    (sim, g)
+}
+
+/// Did phone `i` ask phone `j` anything since the calls were last cleared?
+fn called(sim: &Sim, i: usize, j: usize) -> bool {
+    let pair = (sim.phones[i].endpoint, sim.phones[j].endpoint);
+    sim.net.world.lock().unwrap().calls.contains(&pair)
+}
+
+fn last_seq(sim: &Sim, i: usize, g: GroupId) -> u64 {
+    let node = sim.d(i).node();
+    node.group(g).unwrap().last_seq(node.id())
+}
+
+/// The point of it all: Alice and Bob are never online together, and Bob
+/// reads her message. 🔒 Carol only ever hears from Dan about it.
+#[test]
+fn a_message_reaches_someone_who_is_never_online_with_the_sender() {
+    let (mut sim, g) = bob_has_a_mailbox();
+    let (alice, bob, carol, dan) = (0, 1, 2, 3);
+    sim.set_online(bob, false);
+    sim.net.world.lock().unwrap().calls.clear();
+    block_on(sim.d(alice).send(g, "see you at 8")).unwrap();
+    half_minutes(&sim, 2);
+    assert!(called(&sim, alice, dan) && called(&sim, dan, carol));
+    assert!(!called(&sim, alice, carol), "Carol sees only Dan");
+    let seq = last_seq(&sim, alice, g);
+    let waits_for = |sim: &Sim| {
+        let now = sim.now();
+        sim.d(alice).node().with_a_friend(g, seq, now)
+    };
+    assert_eq!(waits_for(&sim), [sim.id(bob)].into());
+
+    // Everyone's app restarts; nothing is lost.
+    for i in [alice, bob, carol] {
+        sim.restart(i);
+    }
+    assert_eq!(waits_for(&sim), [sim.id(bob)].into());
+    sim.set_online(alice, false);
+    sim.set_online(bob, true);
+    block_on(sim.d(bob).catch_up());
+    assert_eq!(sim.texts(bob, g), ["see you at 8"]);
+
+    // Bob's phone says so when it can: nothing waits with a friend then.
+    sim.set_online(alice, true);
+    half_minutes(&sim, 3);
+    assert!(waits_for(&sim).is_empty());
+    assert_eq!(sim.texts(bob, g), ["see you at 8"], "shown once");
+}
+
+/// Every phone lies locked in a pocket, where its identity key signs nothing
+/// (ADR 0060): the mail is still passed on, kept and handed over.
+#[test]
+fn locked_phones_still_pass_on_and_hold_mail() {
+    let locks: Vec<_> = (0..4)
+        .map(|_| {
+            Arc::new(Lockable {
+                key: SoftwareSigner::generate(),
+                locked: false.into(),
+            })
+        })
+        .collect();
+    let ids = locks.iter().map(|l| Identity::new(l.clone())).collect();
+    let (sim, g) = bob_has_a_mailbox_in(Sim::with(ids));
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "good night")).unwrap();
+    for l in &locks {
+        l.locked.store(true, Ordering::SeqCst);
+    }
+    half_minutes(&sim, 3);
+    let (now, seq) = (sim.now(), last_seq(&sim, 0, g));
+    assert_eq!(sim.d(0).node().with_a_friend(g, seq, now).len(), 1);
+    sim.set_online(0, false);
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), ["good night"]);
+}
+
+/// Dev builds: every phone's monitor tells its part of the story, and what
+/// is held and left; nothing in it when all is delivered.
+#[test]
+fn the_monitor_shows_how_mail_travels() {
+    use firl_node::mail_log::Step;
+    let (sim, g) = bob_has_a_mailbox();
+    let [alice, bob, carol, dan] = [0, 1, 2, 3].map(|i| sim.id(i));
+    let monitor = |i: usize| sim.d(i).node().mail_monitor(sim.now());
+    let steps = |i| -> Vec<Step> { monitor(i).steps.into_iter().map(|(_, s)| s).collect() };
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    half_minutes(&sim, 3);
+
+    let left = monitor(0).left[&bob];
+    // The message, and the key share it is read with.
+    let letters = left.letters;
+    assert_eq!((letters, left.with_friends, left.expired), (2, 2, 0));
+    let held = monitor(2).held[&bob];
+    assert_eq!(held.letters, letters);
+    let (to, holder) = (bob, carol);
+    for step in [
+        Step::Sealed { to, letters },
+        Step::WithGoBetween { via: dan, holder },
+        Step::Left { to, holder },
+    ] {
+        assert!(steps(0).contains(&step), "{step:?} in {:?}", steps(0));
+    }
+    let (from, kept) = (alice, true);
+    assert!(steps(3).contains(&Step::TookToPass { from, holder }));
+    assert!(steps(3).contains(&Step::Passed { from, holder, kept }));
+    // 🔒 Carol's phone knows Dan handed it over, not that Alice wrote.
+    let (owner, bytes) = (bob, 1024);
+    assert!(steps(2).contains(&Step::Kept {
+        owner,
+        from: dan,
+        bytes
+    }));
+    assert!(!format!("{:?}", steps(2)).contains(&format!("{alice:?}")));
+
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert!(steps(1).contains(&Step::Collected { holder, letters }));
+    assert!(steps(2).contains(&Step::PickedUp { owner, letters }));
+    assert!(monitor(2).held.is_empty());
+}
+
+/// Mail nobody fetches is deleted after 14 days, also when nothing else
+/// happens on the holder's phone, and stays deleted.
+#[test]
+fn old_mail_is_deleted_without_anyone_asking() {
+    let (mut sim, g) = bob_has_a_mailbox();
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    half_minutes(&sim, 3);
+    assert_eq!(sim.d(2).node().mail_monitor(sim.now()).held.len(), 1);
+    sim.set_online(0, false);
+    sim.set_online(3, false);
+    sim.later(15 * 24 * 3600);
+    block_on(sim.d(2).retry());
+    assert!(sim.d(2).node().mail_monitor(sim.now()).held.is_empty());
+    sim.restart(2);
+    assert!(sim.d(2).node().mail_monitor(sim.now()).held.is_empty());
+}
+
+/// Screens hear when someone asks, answers or stops, and when a message
+/// gets to a friend; each once.
+#[test]
+fn the_watcher_reports_mail_changes() {
+    use firl_node::watch::{Event, Watcher};
+    let (sim, g) = bob_has_a_mailbox();
+    let watch = |i: usize| Watcher::new(&mut sim.d(i).node());
+    let (mut a, mut b, mut d) = (watch(0), watch(1), watch(3));
+    let [bob, dan] = [1, 3].map(|i| sim.id(i));
+    sim.meet(1, 3);
+    b.changes(&mut sim.d(1).node());
+    d.changes(&mut sim.d(3).node());
+    sim.d(1).node().ask_to_hold(dan).unwrap();
+    sim.settle();
+    assert_eq!(b.changes(&mut sim.d(1).node()), [Event::MailChanged(dan)]);
+    assert_eq!(d.changes(&mut sim.d(3).node()), [Event::MailChanged(bob)]);
+    sim.d(3).node().answer_hold(bob, true).unwrap();
+    sim.settle();
+    assert_eq!(b.changes(&mut sim.d(1).node()), [Event::MailChanged(dan)]);
+    assert_eq!(d.changes(&mut sim.d(3).node()), [Event::MailChanged(bob)]);
+    assert!(b.changes(&mut sim.d(1).node()).is_empty(), "once");
+
+    sim.set_online(1, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    a.changes(&mut sim.d(0).node());
+    half_minutes(&sim, 3);
+    let news = a.changes(&mut sim.d(0).node());
+    assert!(news.contains(&Event::ChatChanged(g)), "{news:?}");
+}
+
+/// Nobody to pass it on: Alice asks Carol herself.
+#[test]
+fn without_a_go_between_the_holder_is_asked_directly() {
+    let (sim, g) = bob_has_a_mailbox();
+    sim.set_online(1, false);
+    sim.set_online(3, false);
+    block_on(sim.d(0).send(g, "hi")).unwrap();
+    half_minutes(&sim, 5);
+    sim.set_online(0, false);
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), ["hi"]);
+}
+
+/// Dan says he'll pass it on and then is gone: after a while Alice takes
+/// another way.
+#[test]
+fn a_go_between_that_goes_silent_is_replaced() {
+    let (sim, g) = bob_has_a_mailbox();
+    sim.set_online(1, false);
+    let seen = Arc::new(Liar::default());
+    sim.net
+        .world
+        .lock()
+        .unwrap()
+        .phones
+        .insert(sim.phones[3].endpoint, seen.clone());
+    block_on(sim.d(0).send(g, "my secret")).unwrap();
+    for _ in 0..2 {
+        sim.later(31);
+        block_on(sim.d(0).retry());
+    }
+    let deposits = seen.deposits.lock().unwrap().clone();
+    assert!(!deposits.is_empty(), "Dan was asked");
+    let (now, seq) = (sim.now(), last_seq(&sim, 0, g));
+    assert!(sim.d(0).node().with_a_friend(g, seq, now).is_empty());
+
+    // 🔒 What Dan has shows neither Bob nor the text.
+    for d in &deposits {
+        assert!(!d.windows(33).any(|w| w == sim.id(1).as_bytes()));
+        assert!(!d.windows(9).any(|w| w == b"my secret"));
+    }
+    // 🔒 Dan can't open the deposit, so a receipt he makes up doesn't count,
+    // nor one from Carol, who wasn't asked to pass it on.
+    let until = now + 1000;
+    let forged = firl_node::mailbox::receipt(&[0; 32], &deposits[0], until);
+    let hash = firl_node::mailbox::deposit_hash(&deposits[0]);
+    for by in [2, 3] {
+        let claim = Packet::MailboxPassed {
+            deposit: hash,
+            receipt: Some((until, forged)),
+        };
+        assert!(acked(sim.hand_over(by, 0, claim)));
+        assert!(sim.d(0).node().with_a_friend(g, seq, now).is_empty());
+    }
+
+    half_minutes(&sim, 10);
+    sim.set_online(0, false);
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), ["my secret"]);
+}
+
+/// Says yes to everything, and does nothing.
+#[derive(Default)]
+struct Liar {
+    deposits: Mutex<Vec<Vec<u8>>>,
+}
+
+impl Inbound for Liar {
+    fn answer(&self, _: [u8; 32], _: &[u8], request: &[u8]) -> Option<Vec<u8>> {
+        let request = from_frame::<PacketFrame>(request).ok()?.packet;
+        if let Packet::MailboxPass { deposit, .. } = request {
+            self.deposits.lock().unwrap().push(deposit);
+        }
+        Some(to_frame(&PacketFrame::new(Packet::Ack)))
+    }
+}
+
+/// Bob has two holders and one is away: the other gets it. Back again, it
+/// gets a copy too, and Bob sees the message once.
+#[test]
+fn a_second_holder_takes_over_and_two_copies_show_once() {
+    let (sim, g) = bob_has_a_mailbox();
+    sim.meet(1, 3);
+    agree(&sim, 1, 3);
+    sim.set_online(1, false);
+    sim.set_online(2, false);
+    block_on(sim.d(0).send(g, "one")).unwrap();
+    half_minutes(&sim, 3);
+    let seq = last_seq(&sim, 0, g);
+    let waits = |sim: &Sim| sim.d(0).node().with_a_friend(g, seq, sim.now()).len();
+    assert_eq!(waits(&sim), 1, "with Dan");
+    sim.set_online(2, true);
+    half_minutes(&sim, 6);
+    sim.set_online(0, false);
+    // Only Carol is there: she got a copy too.
+    sim.set_online(3, false);
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), ["one"]);
+    sim.set_online(3, true);
+    block_on(sim.d(1).catch_up());
+    assert_eq!(sim.texts(1, g), ["one"]);
+}
+
+/// More messages than letters, and Bob comes back to Alice before he gets
+/// to his mail: nothing is lost, locked or out of order.
+#[test]
+fn many_messages_and_a_direct_sync_first_lose_nothing() {
+    let (sim, g) = bob_has_a_mailbox();
+    sim.set_online(1, false);
+    let texts: Vec<String> = (0..45).map(|i| format!("message {i}")).collect();
+    for t in &texts {
+        block_on(sim.d(0).send(g, t)).unwrap();
+    }
+    half_minutes(&sim, 5);
+    sim.set_online(2, false);
+    sim.set_online(1, true);
+    block_on(sim.d(1).catch_up());
+    half_minutes(&sim, 2);
+    assert_eq!(sim.texts(1, g), texts);
+    sim.set_online(2, true);
+    half_minutes(&sim, 25);
+    assert_eq!(sim.texts(1, g), texts);
+}
+
+/// 🔒 Nobody holds mail without having said yes, and no is no.
+#[test]
+fn mail_is_held_only_after_the_owner_said_yes() {
+    let sim = Sim::new(4);
+    for (i, j) in [(0, 1), (1, 2), (0, 2), (2, 3)] {
+        sim.meet(i, j);
+    }
+    let (alice, bob, carol, dan) = (0, 1, 2, 3);
+    // Carol holds Dan's mail, so her key is known; not Bob's.
+    agree(&sim, dan, carol);
+    let deposit = |sim: &Sim| {
+        let d = deposit_for(sim, carol, bob, &[3; 1024]);
+        sim.hand_over(alice, carol, d)
+    };
+    assert!(refused(deposit(&sim)), "never asked");
+    sim.d(bob).node().ask_to_hold(sim.id(carol)).unwrap();
+    sim.settle();
+    assert!(refused(deposit(&sim)), "not answered");
+    assert_eq!(sim.d(bob).node().helper(sim.id(carol)), Some(Helper::Asked));
+    let answer = |yes| {
+        let id = sim.id(bob);
+        sim.d(carol).node().answer_hold(id, yes).unwrap();
+        sim.settle();
+    };
+    answer(false);
+    assert!(refused(deposit(&sim)), "declined");
+    assert_eq!(sim.d(bob).node().helper(sim.id(carol)), Some(Helper::No));
+    // A yes to nothing changes nothing.
+    answer(true);
+    assert!(refused(deposit(&sim)));
+
+    // Bob may ask again. This time she says yes, and later stops.
+    agree(&sim, bob, carol);
+    assert!(matches!(deposit(&sim), Some(Packet::MailboxKept { .. })));
+    let bobs = sim.id(bob);
+    sim.d(carol).node().stop_holding(bobs).unwrap();
+    sim.settle();
+    let helper = sim.d(bob).node().helper(sim.id(carol));
+    assert!(matches!(helper, Some(Helper::Ended { .. })));
+    assert!(refused(deposit(&sim)), "stopped");
+    // What she had taken is still his to pick up.
+    let fetch = Packet::MailboxFetch { slot: sim.id(bob) };
+    let mail = sim.hand_over(bob, carol, fetch);
+    assert!(matches!(mail, Some(Packet::MailboxBlobs(b)) if b.len() == 1));
+}
+
+/// Settings: off as a whole tells everyone, declines new asks and passes
+/// nothing on. It's remembered, like the limits.
+#[test]
+fn relaying_for_friends_can_be_turned_off() {
+    let (mut sim, _) = bob_has_a_mailbox();
+    let (alice, bob, carol, dan) = (0, 1, 2, 3);
+    let limits = |sim: &Sim| {
+        let l = sim.d(carol).node().mail_limits();
+        (l.total_bytes(), l.per_friend_bytes(), l.max_blob())
+    };
+    let set = sim
+        .d(carol)
+        .node()
+        .set_mail_limits(1 << 20, 1 << 18, 4096)
+        .unwrap();
+    set.unwrap();
+    let small = |sim: &Sim| deposit_for(sim, carol, bob, &[3; 4096]);
+    let large = deposit_for(&sim, carol, bob, &[3; 16 << 10]);
+    assert!(refused(sim.hand_over(alice, carol, large)));
+    let kept = sim.hand_over(alice, carol, small(&sim));
+    assert!(matches!(kept, Some(Packet::MailboxKept { .. })));
+    let late = small(&sim);
+
+    sim.d(carol).node().set_relay_for_friends(false).unwrap();
+    sim.settle();
+    sim.restart(carol);
+    assert_eq!(limits(&sim), (1 << 20, 1 << 18, 4096));
+    assert!(!sim.d(carol).node().relays_for_friends());
+    let helper = sim.d(bob).node().helper(sim.id(carol));
+    assert!(matches!(helper, Some(Helper::Ended { .. })));
+    assert!(refused(sim.hand_over(alice, carol, late)));
+    let pass = Packet::MailboxPass {
+        holder: sim.id(dan),
+        deposit: vec![1; 2000],
+    };
+    assert!(refused(sim.hand_over(alice, carol, pass)));
+    sim.d(dan).node().ask_to_hold(sim.id(carol)).unwrap();
+    sim.settle();
+    assert_eq!(sim.d(dan).node().helper(sim.id(carol)), Some(Helper::No));
+    assert_eq!(sim.d(carol).node().hold_requests().count(), 0);
+}
+
+/// 🔒 A go-between passes on only to its own contacts, and only so much for
+/// one friend.
+#[test]
+fn a_go_between_takes_little_and_only_for_people_it_met() {
+    let (sim, _) = bob_has_a_mailbox();
+    let pass = |holder: usize, len: usize| Packet::MailboxPass {
+        holder: sim.id(holder),
+        deposit: vec![1; len],
+    };
+    let (alice, bob, carol, dan) = (0, 1, 2, 3);
+    assert!(refused(sim.hand_over(alice, dan, pass(bob, 2000))));
+    assert!(refused(sim.hand_over(alice, dan, pass(carol, 1 << 20))));
+    let taken = (0..20)
+        .filter(|_| acked(sim.hand_over(alice, dan, pass(carol, 2000))))
+        .count();
+    assert_eq!(taken, 8);
+    // They go out with the next step, which is due at once.
+    assert_eq!(sim.d(dan).step_due(), Some(sim.now()));
+    block_on(sim.d(dan).step());
+    assert!(acked(sim.hand_over(alice, dan, pass(carol, 2000))));
+}
+
+#[test]
+fn a_friend_holds_mail_for_another_friend_until_they_pick_it_up() {
+    let sim = Sim::new(3);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol) = (0, 1, 2);
+    agree(&sim, bob, carol);
+    let blob = vec![5u8; 1024];
+    let kept = sim.hand_over(alice, carol, deposit_for(&sim, carol, bob, &blob.clone()));
+    // The receipt is made with the key inside the deposit.
+    let Some(Packet::MailboxKept { held_until, proof }) = kept else {
+        panic!("a kept deposit should be answered with a receipt");
+    };
+    let expected = firl_node::mailbox::receipt(&[5; 32], &blob, held_until);
+    assert_eq!(proof, expected);
+
+    // Bob picks it up from Carol, and nobody else can.
+    let Some(Packet::MailboxBlobs(blobs)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("Bob's pick-up should be answered with the mail");
+    };
+    assert_eq!(blobs.len(), 1);
+    assert_eq!(blobs[0].sealed, blob);
+    assert!(matches!(
+        sim.hand_over(alice, carol, Packet::MailboxFetch { slot: sim.id(bob) }),
+        Some(Packet::Refused)
+    ));
+
+    // Until Bob acknowledges it, it stays; after that, it's gone.
+    let ids = vec![blobs[0].id];
+    assert!(matches!(
+        sim.hand_over(
+            bob,
+            carol,
+            Packet::MailboxAck {
+                slot: sim.id(bob),
+                ids
+            }
+        ),
+        Some(Packet::Ack)
+    ));
+    let Some(Packet::MailboxBlobs(left)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("pick-up should be answered");
+    };
+    assert!(left.is_empty());
+}
+
+#[test]
+fn a_holder_refuses_strangers_unknown_slots_and_unpadded_mail() {
+    let sim = Sim::new(4);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol, dan) = (0, 1, 2, 3);
+    agree(&sim, bob, carol);
+    // Dan never met Carol: nothing from him is kept.
+    let from_dan = sim.hand_over(dan, carol, deposit_for(&sim, carol, bob, &vec![1; 1024]));
+    // Carol answers strangers with nothing, or a refusal.
+    assert!(matches!(from_dan, None | Some(Packet::Refused)));
+    let kept_for_bob = sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) });
+    assert!(matches!(kept_for_bob, Some(Packet::MailboxBlobs(b)) if b.is_empty()));
+    // Alice's mail for Dan, who isn't Carol's friend, is refused.
+    let for_dan = sim.hand_over(alice, carol, deposit_for(&sim, carol, dan, &vec![1; 1024]));
+    assert!(matches!(for_dan, Some(Packet::Refused)));
+    // A blob that isn't a padded size is refused.
+    let unpadded = sim.hand_over(alice, carol, deposit_for(&sim, carol, bob, &vec![1; 1500]));
+    assert!(matches!(unpadded, Some(Packet::Refused)));
+    // Photo-sized mail is refused too (text only, 16 KiB by default).
+    let photo = sim.hand_over(
+        alice,
+        carol,
+        deposit_for(&sim, carol, bob, &vec![1; 64 << 10]),
+    );
+    assert!(matches!(photo, Some(Packet::Refused)));
+}
+
+#[test]
+fn unfriending_drops_the_mail_held_for_them() {
+    let sim = Sim::new(3);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol) = (0, 1, 2);
+    agree(&sim, bob, carol);
+    let kept = sim.hand_over(alice, carol, deposit_for(&sim, carol, bob, &vec![4; 1024]));
+    assert!(matches!(kept, Some(Packet::MailboxKept { .. })));
+    // Carol unfriends Bob, then they meet again: the old mail is gone.
+    sim.d(carol).unfriend(sim.id(bob)).unwrap();
+    sim.later(10);
+    sim.meet(1, 2);
+    sim.later(10);
+    let Some(Packet::MailboxBlobs(blobs)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("a friend again should get an answer");
+    };
+    assert!(blobs.is_empty());
+}
+
+#[test]
+fn held_mail_survives_a_restart() {
+    let mut sim = Sim::new(3);
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    sim.later(10);
+    let (alice, bob, carol) = (0, 1, 2);
+    agree(&sim, bob, carol);
+    let blob = vec![6u8; 4096];
+    assert!(matches!(
+        sim.hand_over(alice, carol, deposit_for(&sim, carol, bob, &blob.clone()),),
+        Some(Packet::MailboxKept { .. })
+    ));
+    sim.restart(carol);
+    let Some(Packet::MailboxBlobs(blobs)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("pick-up should be answered after a restart");
+    };
+    assert_eq!(blobs.len(), 1);
+    assert_eq!(blobs[0].sealed, blob);
+    // Acknowledged mail is gone for good, even after another restart.
+    assert!(matches!(
+        sim.hand_over(
+            bob,
+            carol,
+            Packet::MailboxAck {
+                slot: sim.id(bob),
+                ids: vec![blobs[0].id],
+            },
+        ),
+        Some(Packet::Ack)
+    ));
+    sim.restart(carol);
+    let Some(Packet::MailboxBlobs(left)) =
+        sim.hand_over(bob, carol, Packet::MailboxFetch { slot: sim.id(bob) })
+    else {
+        panic!("pick-up should be answered");
+    };
+    assert!(left.is_empty());
 }

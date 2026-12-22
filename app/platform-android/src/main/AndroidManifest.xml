@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Meeting by touch (ADR 0037); the dev build also runs without it. -->
-    <uses-permission android:name="android.permission.NFC" />
     <!-- New messages (Android 13 and later ask the person). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The unlock prompt for the identity key's reuse window (ADR 0060). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Meeting by Bluetooth where there is no NFC (ADR 0068). Scanning needs location before Android 12. -->
+    <!-- Meeting over Bluetooth (ADR 0068; NFC is in src/dev). Scanning needs location before Android 12. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
@@ -14,20 +12,4 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    <uses-feature android:name="android.hardware.nfc" android:required="false" />
-    <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
-    <application>
-        <!-- Only Android's NFC service can reach it. -->
-        <service
-            android:name=".TouchCardService"
-            android:exported="true"
-            android:permission="android.permission.BIND_NFC_SERVICE">
-            <intent-filter>
-                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.nfc.cardemulation.host_apdu_service"
-                android:resource="@xml/touch_card" />
-        </service>
-    </application>
 </manifest>

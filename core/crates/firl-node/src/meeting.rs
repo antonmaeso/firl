@@ -617,7 +617,7 @@ impl Node {
             // Already done: only an Olm message may be new.
             let olm = s.olm.take();
             if let Some(d) = olm {
-                self.take_direct(peer, &d, &mut c, out);
+                self.take_direct(peer, &d, now, &mut c, out);
                 c.sessions = true;
                 self.commit(c)?;
             }
@@ -672,10 +672,16 @@ impl Node {
             p => self.photos.insert(peer, p),
         };
         c.photos.insert(peer);
+        // The touch card doesn't carry how to find this phone's owner if
+        // they lose it (ADR 0047): handed over next, until it arrives.
+        if self.my_recovery.is_some() {
+            self.cert_owed.insert(peer);
+            c.cert_owed = true;
+        }
         c.sessions = true;
         let hello = self.pair(peer, &mut c, out);
         if let Some(d) = olm {
-            self.take_direct(peer, &d, &mut c, out);
+            self.take_direct(peer, &d, now, &mut c, out);
         }
         self.commit(c)?;
         if let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() {

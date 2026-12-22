@@ -140,6 +140,30 @@ fn packets_round_trip_as_frames() {
             recovery_key: a.pk,
             cert: None,
         },
+        Packet::MailboxDeposit {
+            deposit: vec![7; 1024],
+        },
+        Packet::MailboxPass {
+            holder: a.pk,
+            deposit: vec![7; 1024],
+        },
+        Packet::MailboxPassed {
+            deposit: [4; 32],
+            receipt: Some((1_000, [6; 32])),
+        },
+        Packet::MailboxFetch { slot: a.pk },
+        Packet::MailboxBlobs(vec![MailboxBlob {
+            id: 3,
+            sealed: vec![8; 4096],
+        }]),
+        Packet::MailboxAck {
+            slot: a.pk,
+            ids: vec![3],
+        },
+        Packet::MailboxKept {
+            held_until: 1_000,
+            proof: [6; 32],
+        },
     ];
     for p in packets {
         let frame = to_frame(&PacketFrame::new(p.clone()));
@@ -169,4 +193,14 @@ fn a_packet_frame_is_not_another_record() {
     ));
     assert_eq!(PacketFrame::KIND as u8, 16);
     assert_eq!(EndpointCert::KIND as u8, 15);
+}
+
+#[test]
+fn mailbox_blobs_debug_never_shows_the_sealed_bytes() {
+    let blob = MailboxBlob {
+        id: 9,
+        sealed: vec![0xAB; 1024],
+    };
+    let shown = format!("{blob:?} {:?}", Packet::MailboxBlobs(vec![blob.clone()]));
+    assert_eq!(shown, "MailboxBlob(9, 1024 bytes) MailboxBlobs(1 blobs)");
 }
