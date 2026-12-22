@@ -510,7 +510,7 @@ fn test_rsa_n() -> Vec<u8> {
 fn friend_makes_key(sim: &mut Sim, i: usize) {
     // Collect first: the node guard is held while the loop body runs.
     let makes = sim.d(i).node().words_key_makes();
-    for (id, _) in makes {
+    for (id, _, _) in makes {
         sim.d(i)
             .node()
             .words_key_made(&id, test_rsa_n(), vec![5; 40])
@@ -980,4 +980,111 @@ fn a_friend_makes_a_new_key_for_each_setup_and_refuses_a_bad_one() {
         .words_key_made("no such request", test_rsa_n(), vec![5; 40])
         .is_err());
     sim.d(1).node().words_key_make_failed("no such request");
+}
+
+/// The friend (phone `f`) answers an enrolment key ask from `from` with `salt`.
+fn enrol_key_ask(
+    sim: &mut Sim,
+    f: usize,
+    from: usize,
+    salt: [u8; 16],
+) -> firl_protocol::records::Packet {
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let now = sim.now();
+    let owner = sim.id(from);
+    let ask = Packet::WordsKeyAsk {
+        purpose: WordsPurpose::Enrol,
+        owner,
+        salt: salt.to_vec(),
+    };
+    sim.d(f)
+        .node()
+        .handle(owner, ask, now, &mut Vec::new())
+        .unwrap()
+        .0
+}
+
+/// Makes the friend's key for each enrolment asked of it (dev: a test key).
+fn friend_makes_for_asks(sim: &mut Sim, f: usize) {
+    let makes = sim.d(f).node().words_key_makes();
+    for (id, _, _) in makes {
+        sim.d(f)
+            .node()
+            .words_key_made(&id, test_rsa_n(), vec![5; 40])
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_friend_keeps_a_separate_key_for_each_owner() {
+    use firl_protocol::records::Packet;
+    let mut sim = Sim::new();
+    for _ in 0..3 {
+        sim.phone(false);
+    }
+    sim.meet(0, 2);
+    sim.meet(1, 2);
+    let (a, b) = (sim.id(0), sim.id(1));
+    assert!(matches!(
+        enrol_key_ask(&mut sim, 2, 0, [1; 16]),
+        Packet::WordsPending
+    ));
+    friend_makes_for_asks(&mut sim, 2);
+    assert!(matches!(
+        enrol_key_ask(&mut sim, 2, 1, [2; 16]),
+        Packet::WordsPending
+    ));
+    friend_makes_for_asks(&mut sim, 2);
+    let ka = sim.d(2).node().words_owner_key_id(a).unwrap();
+    let kb = sim.d(2).node().words_owner_key_id(b).unwrap();
+    assert_eq!(ka.len(), 32);
+    assert_ne!(ka, kb, "each owner's key has its own id");
+    // Each owner gets its own key back.
+    assert!(matches!(
+        enrol_key_ask(&mut sim, 2, 0, [1; 16]),
+        Packet::WordsKey { .. }
+    ));
+    assert!(sim.d(2).node().words_keys_to_delete().is_empty());
+}
+
+#[test]
+fn an_owners_old_key_is_deleted_only_once_the_new_share_is_stored() {
+    use firl_protocol::records::{ExchangeKind, Packet, WordsShareCopy};
+    let mut sim = Sim::new();
+    for _ in 0..2 {
+        sim.phone(false);
+    }
+    sim.meet(0, 1);
+    let owner = sim.id(0);
+    assert!(matches!(
+        enrol_key_ask(&mut sim, 1, 0, [1; 16]),
+        Packet::WordsPending
+    ));
+    friend_makes_for_asks(&mut sim, 1);
+    let old = sim.d(1).node().words_owner_key_id(owner).unwrap();
+    // The second setup asks for a new key: the old one is kept, not deleted.
+    assert!(matches!(
+        enrol_key_ask(&mut sim, 1, 0, [2; 16]),
+        Packet::WordsPending
+    ));
+    friend_makes_for_asks(&mut sim, 1);
+    let new = sim.d(1).node().words_owner_key_id(owner).unwrap();
+    assert_ne!(old, new, "the new setup has a new key id");
+    assert!(sim.d(1).node().words_keys_to_delete().is_empty());
+    // The new setup's share arrives: the old key is queued for deletion.
+    let copy = WordsShareCopy {
+        salt: [2; 16],
+        index: 1,
+        masked: [3; 32],
+        needed: 3,
+        kind: ExchangeKind::Rsa,
+        recovery_key: owner,
+        cert: None,
+    };
+    sim.d(1).node().words_on_store(owner, copy).unwrap();
+    assert_eq!(sim.d(1).node().words_keys_to_delete(), vec![old.clone()]);
+    // The app reports it deleted: nothing is left to delete.
+    sim.d(1).node().words_key_deleted(&old).unwrap();
+    assert!(sim.d(1).node().words_keys_to_delete().is_empty());
+    assert_eq!(sim.d(1).node().words_owner_key_id(owner), Some(new));
 }

@@ -437,6 +437,10 @@ pub(crate) struct WordsState {
     /// setup's share is stored here (the coordinator's rule, ADR 0069).
     #[serde(default)]
     pub retired_keys: BTreeMap<PublicKey, FriendRsaKey>,
+    /// Friend side: ids of keys the app must delete (retired keys, once the
+    /// new setup's share is stored), until the app reports them deleted.
+    #[serde(default)]
+    pub to_delete: Vec<Vec<u8>>,
 }
 
 /// A friend's RSA public key for one owner, with the attestation chain made
@@ -450,6 +454,9 @@ pub(crate) struct FriendRsaKey {
     /// The setup's salt the key was made for (empty if it wasn't made for one).
     #[serde(default)]
     pub salt: Vec<u8>,
+    /// The key's opaque id (`rsa_exchange::key_id`); empty if not made for a setup.
+    #[serde(default)]
+    pub key_id: Vec<u8>,
 }
 
 /// A key the app must make for an enrolment (ADR 0069): the challenge it is
@@ -493,6 +500,7 @@ impl crate::node::Node {
                 n,
                 attestation,
                 salt: Vec::new(),
+                key_id: Vec::new(),
             },
         );
         self.commit(Changes {
@@ -717,15 +725,43 @@ impl Node {
 
     /// Friend side: the keys the app must make now, for enrolments asked of
     /// this phone (ADR 0069). Each comes with the challenge to make it with.
-    pub fn words_key_makes(&self) -> Vec<(String, [u8; 32])> {
+    pub fn words_key_makes(&self) -> Vec<(String, [u8; 32], [u8; 32])> {
         self.words_rt
             .makes
             .iter()
             .map(|(id, m)| {
                 let challenge = key_challenge_for(self.id(), m.owner, &m.salt);
-                (id.clone(), challenge)
+                let key_id = firl_crypto::rsa_exchange::key_id(&challenge);
+                (id.clone(), challenge, key_id)
             })
             .collect()
+    }
+
+    /// Queues a key id for deletion (empty ids are not keys made for a setup).
+    fn queue_delete(&mut self, key_id: Vec<u8>) {
+        if !key_id.is_empty() && !self.words.to_delete.contains(&key_id) {
+            self.words.to_delete.push(key_id);
+        }
+    }
+
+    /// The opaque id of the friend key this phone holds for `owner` (ADR 0069).
+    pub fn words_owner_key_id(&self, owner: PublicKey) -> Option<Vec<u8>> {
+        self.words.friend_keys.get(&owner).map(|k| k.key_id.clone())
+    }
+
+    /// Friend side: ids of keys the app must delete now (ADR 0069). Each is
+    /// deleted with `DeleteRsa` and reported with [`Node::words_key_deleted`].
+    pub fn words_keys_to_delete(&self) -> Vec<Vec<u8>> {
+        self.words.to_delete.clone()
+    }
+
+    /// Friend side: the app deleted the key with this id.
+    pub fn words_key_deleted(&mut self, key_id: &[u8]) -> Result<(), NodeError> {
+        self.words.to_delete.retain(|k| k != key_id);
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })
     }
 
     /// Friend side: the app made the key for request `id`, with its attestation.
@@ -742,9 +778,14 @@ impl Node {
         };
         firl_crypto::rsa_exchange::friend_key(&n, firl_crypto::rsa_exchange::RSA_E)
             .map_err(|_| NodeError::Recovery(REFUSED_POINT))?;
+        let challenge = key_challenge_for(self.id(), make.owner, &make.salt);
+        let key_id = firl_crypto::rsa_exchange::key_id(&challenge).to_vec();
         self.words_rt.makes.remove(id);
         if let Some(old) = self.words.friend_keys.remove(&make.owner) {
-            self.words.retired_keys.insert(make.owner, old);
+            // An older retired key is superseded: the app deletes it now.
+            if let Some(stale) = self.words.retired_keys.insert(make.owner, old) {
+                self.queue_delete(stale.key_id);
+            }
         }
         self.words.friend_keys.insert(
             make.owner,
@@ -752,6 +793,7 @@ impl Node {
                 n,
                 attestation,
                 salt: make.salt,
+                key_id,
             },
         );
         self.commit(Changes {
@@ -1265,13 +1307,13 @@ impl Node {
 
     /// For a waiting RSA request: the message `m` and this friend's modulus
     /// for the owner, which the chip decrypts with.
-    pub fn words_rsa_request(&self, id: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    pub fn words_rsa_request(&self, id: &str) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
         let op = self.words_rt.friend_ops.get(id)?;
         if op.kind != ExchangeKind::Rsa {
             return None;
         }
         let key = self.words.friend_keys.get(&op.owner)?;
-        Some((op.point.clone(), key.n.clone()))
+        Some((op.point.clone(), key.n.clone(), key.key_id.clone()))
     }
 
     /// The RSA chip's answer `y = m^d mod n` for a waiting RSA request. The
@@ -1335,7 +1377,9 @@ impl Node {
         // The new setup's share is stored: the key of the previous setup goes.
         let current = self.words.friend_keys.get(&from).map(|k| k.salt.clone());
         if current.as_deref() == Some(&copy.salt[..]) {
-            self.words.retired_keys.remove(&from);
+            if let Some(retired) = self.words.retired_keys.remove(&from) {
+                self.queue_delete(retired.key_id);
+            }
         }
         self.words.hold(from, copy);
         self.commit(Changes {
@@ -1985,7 +2029,7 @@ impl<T: firl_ports::Transport> Driver<T> {
         let requests = self.node().words_friend_requests();
         let mut done = 0;
         for (id, _, _) in requests {
-            let Some((m, n)) = self.node().words_rsa_request(&id) else {
+            let Some((m, n, _)) = self.node().words_rsa_request(&id) else {
                 continue;
             };
             let y = chip(&m, &n)?;

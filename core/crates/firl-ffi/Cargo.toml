@@ -55,3 +55,7 @@ missing_docs = "warn"
 [[test]]
 name = "enrolment"
 required-features = ["dev"]
+
+[[test]]
+name = "recovery_words"
+required-features = ["dev"]

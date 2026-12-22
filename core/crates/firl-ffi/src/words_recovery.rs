@@ -34,6 +34,21 @@ const ENROL_WAIT: Duration = Duration::from_secs(120);
 const CHIP_POLL: Duration = Duration::from_millis(100);
 const ASK_POLL: Duration = Duration::from_millis(500);
 
+/// The request id a key deletion is started with.
+fn delete_op_id(key_id: &[u8]) -> String {
+    let hex: String = key_id.iter().map(|b| format!("{b:02x}")).collect();
+    format!("delete-{hex}")
+}
+
+/// The key id of a deletion request's id, if `id` is one.
+fn delete_key_id(id: &str) -> Option<Vec<u8>> {
+    let hex = id.strip_prefix("delete-")?;
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
 fn lock_shape(
     slot: &std::sync::Mutex<Option<WordsShape>>,
 ) -> std::sync::MutexGuard<'_, Option<WordsShape>> {
@@ -90,6 +105,8 @@ pub enum KeyOp {
     RsaDecrypt {
         /// The blinded message, 256 bytes.
         message: Vec<u8>,
+        /// The key to use: the friend's key for this owner's setup (opaque).
+        key_id: Vec<u8>,
     },
     /// Makes this phone's RSA key for an enrolment (ADR 0069), with the
     /// attestation challenge set when the key is made. The output is the
@@ -99,6 +116,16 @@ pub enum KeyOp {
     MakeRsa {
         /// The attestation challenge (32 bytes), from [`FirlNode::words_key_challenge`].
         challenge: Vec<u8>,
+        /// The opaque id the key is named with (32 bytes); the app stores it
+        /// with the key, and it is how the key is found again.
+        key_id: Vec<u8>,
+    },
+    /// Deletes the key with this id (ADR 0069): an owner's key from a setup
+    /// that was replaced. Output is empty. Used on a friend's phone; the app
+    /// starts it with [`FirlNode::start_friend_key_deletes`].
+    DeleteRsa {
+        /// The opaque key id (32 bytes).
+        key_id: Vec<u8>,
     },
 }
 
@@ -269,12 +296,15 @@ impl FirlNode {
             return;
         }
         let output = result.output;
-        if node.words_rsa_request(&id).is_some() {
+        if let Some(key_id) = delete_key_id(&id) {
+            // A key the app deleted (`DeleteRsa`).
+            let _ = node.words_key_deleted(&key_id);
+        } else if node.words_rsa_request(&id).is_some() {
             // A friend's RSA answer: y, 256 bytes.
             if let Ok(y) = <[u8; 256]>::try_from(output.as_slice()) {
                 let _ = node.words_rsa_done(&id, y);
             }
-        } else if node.words_key_makes().iter().any(|(m, _)| *m == id) {
+        } else if node.words_key_makes().iter().any(|(m, _, _)| *m == id) {
             // A made key: the modulus, then the attestation.
             if output.len() > 256 {
                 let (n, attestation) = output.split_at(256);
@@ -304,13 +334,33 @@ impl FirlNode {
                 reason: "no friend key attached".into(),
             })?;
         let makes = self.phone.node().words_key_makes();
-        for (id, challenge) in makes {
+        for (id, challenge, key_id) in makes {
             key.start_op(
                 id,
                 KeyOp::MakeRsa {
                     challenge: challenge.to_vec(),
+                    key_id: key_id.to_vec(),
                 },
             );
+        }
+        Ok(())
+    }
+
+    /// Friend side: starts the deletion of each key this phone no longer uses
+    /// (an owner's old key, once the new setup's share is stored). The app
+    /// deletes it under its unlock and reports with [`FirlNode::finish_key_op`].
+    /// Local command; returns at once.
+    ///
+    /// Errors: `Failed` (no friend key attached).
+    pub fn start_friend_key_deletes(&self) -> Result<(), FirlError> {
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        let keys = self.phone.node().words_keys_to_delete();
+        for key_id in keys {
+            key.start_op(delete_op_id(&key_id), KeyOp::DeleteRsa { key_id });
         }
         Ok(())
     }
@@ -330,20 +380,6 @@ impl FirlNode {
             reason: "the salt is 16 bytes".into(),
         })?;
         Ok(self.phone.node().words_key_challenge(owner, &salt).to_vec())
-    }
-
-    /// Starts the chip operations the node is waiting for: the owner's HMAC
-    /// (sealing or opening the recovery), with the friend key's prompt.
-    fn start_owner_ops(&self) -> Result<(), FirlError> {
-        let key = lock_key(&self.friend_key)
-            .clone()
-            .ok_or(FirlError::Failed {
-                reason: "no friend key attached".into(),
-            })?;
-        for (id, input) in self.phone.node().words_key_waits() {
-            key.start_op(id, KeyOp::Hmac { input });
-        }
-        Ok(())
     }
 
     /// Chooses how many friends hold a share and how many words the account
@@ -554,8 +590,8 @@ impl FirlNode {
             let node = self.phone.node();
             if let Some(point) = node.words_agree_point(&id) {
                 KeyOp::Agree { point }
-            } else if let Some((message, _n)) = node.words_rsa_request(&id) {
-                KeyOp::RsaDecrypt { message }
+            } else if let Some((message, _n, key_id)) = node.words_rsa_request(&id) {
+                KeyOp::RsaDecrypt { message, key_id }
             } else {
                 return Err(FirlError::NotFound);
             }
@@ -664,13 +700,19 @@ impl FirlNode {
     /// friend holds no share for this account), `RecoveryFailed` (no recovery
     /// under way, or the friend refused), `Failed`.
     ///
-    /// Stub: returns `Failed`.
     pub async fn ask_friend_for_recovery(
         &self,
         contact_id: String,
     ) -> Result<RecoveryAnswer, FirlError> {
-        let _ = contact_id;
-        Err(not_built_yet())
+        let friend = self.contact(&contact_id)?;
+        // The ask is only made to the friend this phone is confirmed with, in
+        // person, now (the hold step and its meeting, ADR 0069).
+        if self.phone.node().words_meeting_peer(now()) != Some(friend) {
+            return Err(FirlError::NotAllowed {
+                reason: "meet this friend in person first".into(),
+            });
+        }
+        self.recovery_ask_in_meeting().await
     }
 
     /// Finishes the words recovery once enough friends answered: rebuilds the
@@ -734,6 +776,24 @@ impl FirlNode {
     }
 }
 
+/// Not exported to the app: internal helpers of the setup calls.
+impl FirlNode {
+    /// Starts the chip operations the node is waiting for: the owner's HMAC
+    /// (sealing or opening the recovery), with the friend key's prompt.
+    fn start_owner_ops(&self) -> Result<(), FirlError> {
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        for (id, input) in self.phone.node().words_key_waits() {
+            key.start_op(id, KeyOp::Hmac { input });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "dev")]
 fn not_built_yet() -> FirlError {
     FirlError::Failed {
         reason: "not built yet (ADR 0069)".into(),
