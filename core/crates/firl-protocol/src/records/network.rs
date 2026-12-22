@@ -198,6 +198,25 @@ pub enum Packet {
     /// this friend's index and `share XOR mask` (ADR 0069 step 3). The friend
     /// keeps these and nothing else; it answers [`Packet::Ack`].
     WordsStore(WordsShareCopy),
+    /// The new phone, after it is met, asks a friend what it holds for the
+    /// owner the friend picked on its help screen (ADR 0069, recovery). Only
+    /// answered on a meeting with a contact, while the help screen is open.
+    WordsHoldAsk,
+    /// The friend's answer to [`Packet::WordsHoldAsk`]: what a new phone needs
+    /// before its first ask (the owner, the salt, K and R). Nothing secret.
+    /// Unproven: the phone compares it with every other friend's answer.
+    WordsHoldAnswer {
+        /// The owner the friend holds for (the old key).
+        owner: PublicKey,
+        /// The setup's public salt.
+        salt: [u8; 16],
+        /// Friends needed (K).
+        needed: u8,
+        /// R = s·G.
+        recovery_key: PublicKey,
+        /// The owner's signed words cert (see [`WordsShareCopy::cert`]).
+        cert: Option<RecoveryCert>,
+    },
 }
 
 /// What a words request is for (ADR 0069).
@@ -219,6 +238,13 @@ pub struct WordsShareCopy {
     pub index: u8,
     /// `share XOR mask`, 32 bytes. Uniform without the words and the answer.
     pub masked: [u8; 32],
+    /// Friends needed to recover (K), as the owner's setup says.
+    pub needed: u8,
+    /// R = s·G: the key the rebuilt secret must match (the recovery cert names it).
+    pub recovery_key: PublicKey,
+    /// The owner's signed words cert (made during setup, device key and s):
+    /// the new phone verifies it before it relies on R.
+    pub cert: Option<RecoveryCert>,
 }
 
 impl std::fmt::Debug for WordsShareCopy {
@@ -245,6 +271,8 @@ impl std::fmt::Debug for Packet {
             Packet::WordsPending => f.write_str("WordsPending"),
             Packet::WordsAnswer { .. } => f.write_str("WordsAnswer(..)"),
             Packet::WordsStore(_) => f.write_str("WordsStore(..)"),
+            Packet::WordsHoldAsk => f.write_str("WordsHoldAsk"),
+            Packet::WordsHoldAnswer { .. } => f.write_str("WordsHoldAnswer(..)"),
             Packet::Vouch { .. } => f.write_str("Vouch(..)"),
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),

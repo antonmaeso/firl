@@ -21,7 +21,7 @@
 //! Sans-IO rule: none of the words, salts, blinded points or shares cross
 //! into this layer except as the arguments named above. Nothing here logs.
 
-use crate::{FirlError, FirlNode, KeyError};
+use crate::{run, FirlError, FirlNode, KeyError};
 use std::sync::Arc;
 
 /// The phone's second hardware key, for recovery (ADR 0069). P-256 keys in
@@ -167,6 +167,9 @@ pub struct ShareRequest {
     pub kind: ShareKind,
 }
 
+/// How long the friend's help screen stays open (ADR 0069), in seconds.
+const HELP_SECS: u64 = 10 * 60;
+
 /// Why a friend's phone was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ShareKind {
@@ -217,7 +220,7 @@ impl FirlNode {
     ///
     /// Stub: does nothing yet.
     pub fn attach_friend_key(&self, key: Arc<dyn FriendKey>) {
-        let _ = key;
+        *lock_key(&self.friend_key) = Some(key);
     }
 
     /// The app's answer to a [`FriendKey::start_op`]. Local command; the
@@ -226,7 +229,33 @@ impl FirlNode {
     ///
     /// Stub: does nothing.
     pub fn finish_key_op(&self, result: KeyOpResult) {
-        let _ = result;
+        let mut node = self.phone.node();
+        // An answer for a friend's request (ECDH), or for the owner's chip
+        // (HMAC). A failed operation keeps its wait: the app may ask again.
+        let Some(output) = result.error.is_none().then_some(result.output) else {
+            return;
+        };
+        if node.words_agree_point(&result.request_id).is_some() {
+            if let Ok(x) = <[u8; 32]>::try_from(output.as_slice()) {
+                let _ = node.words_agree_done(&result.request_id, x);
+            }
+        } else {
+            let _ = node.words_key_done(&result.request_id, &output);
+        }
+    }
+
+    /// Starts the chip operations the node is waiting for: the owner's HMAC
+    /// (sealing or opening the recovery), with the friend key's prompt.
+    fn start_owner_ops(&self) -> Result<(), FirlError> {
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        for (id, input) in self.phone.node().words_key_waits() {
+            key.start_op(id, KeyOp::Hmac { input });
+        }
+        Ok(())
     }
 
     /// Chooses how many friends hold a share and how many words the account
@@ -307,12 +336,39 @@ impl FirlNode {
         Err(not_built_yet())
     }
 
-    /// Requests this phone's friends are answering or waiting on (friend
-    /// side). Query, in memory; nothing is answered yet.
+    /// Opens this phone's help screen for the owner the person picked, for
+    /// ten minutes (friend side, ADR 0069). A recovery is answered only for
+    /// that owner, and only while the screen is open. Local command.
     ///
-    /// Stub: always empty.
+    /// Errors: `NotFound` (the owner isn't a contact of this phone).
+    pub fn open_help_for(&self, owner_id: String) -> Result<(), FirlError> {
+        let owner = self.contact(&owner_id)?;
+        let now = (firl_node::driver::system_clock())();
+        self.phone.node().words_open_help(owner, now + HELP_SECS);
+        Ok(())
+    }
+
+    /// Closes the help screen: nothing is answered until it is opened again.
+    /// Local command.
+    pub fn close_help(&self) {
+        self.phone.node().words_close_help();
+    }
+
+    /// Requests this phone's friends are answering or waiting on (friend
+    /// side), queued until the person unlocks. Query, in memory.
     pub fn share_requests(&self) -> Vec<ShareRequest> {
-        Vec::new()
+        let node = self.phone.node();
+        node.words_friend_requests()
+            .into_iter()
+            .map(|(id, from, purpose)| ShareRequest {
+                id,
+                asker_name: node.name_of(from).unwrap_or_default().to_string(),
+                kind: match purpose {
+                    firl_node::words::WordsPurpose::Enrol => ShareKind::Enrol,
+                    firl_node::words::WordsPurpose::Recover => ShareKind::Recover,
+                },
+            })
+            .collect()
     }
 
     /// Answers a request after the person asked for help: starts the ECDH
@@ -325,8 +381,18 @@ impl FirlNode {
     ///
     /// Stub: returns `Failed`.
     pub fn answer_share_request(&self, id: String) -> Result<(), FirlError> {
-        let _ = id;
-        Err(not_built_yet())
+        let point = self
+            .phone
+            .node()
+            .words_agree_point(&id)
+            .ok_or(FirlError::NotFound)?;
+        let key = lock_key(&self.friend_key)
+            .clone()
+            .ok_or(FirlError::Failed {
+                reason: "no friend key attached".into(),
+            })?;
+        key.start_op(id, KeyOp::Agree { point });
+        Ok(())
     }
 
     /// Drops a request without answering. Local command.
@@ -346,8 +412,8 @@ impl FirlNode {
     ///
     /// Stub: returns `Failed`.
     pub fn start_words_recovery(&self, words: Vec<String>) -> Result<(), FirlError> {
-        let _ = words;
-        Err(not_built_yet())
+        self.phone.node().words_recovery_begin(&words)?;
+        Ok(())
     }
 
     /// Where the words recovery is, for the screens: how many friends have
@@ -356,11 +422,63 @@ impl FirlNode {
     ///
     /// Stub: always `NotStarted`.
     pub fn words_recovery_status(&self) -> WordsRecoveryStatus {
-        WordsRecoveryStatus {
-            state: WordsRecoveryState::NotStarted,
-            found: 0,
-            needed: 3,
+        match self.phone.node().words_recovery_progress() {
+            None => WordsRecoveryStatus {
+                state: WordsRecoveryState::NotStarted,
+                found: 0,
+                needed: 0,
+            },
+            Some(p) => WordsRecoveryStatus {
+                state: if p.needed > 0 && p.found >= usize::from(p.needed) {
+                    WordsRecoveryState::Ready
+                } else {
+                    WordsRecoveryState::Collecting
+                },
+                found: p.found as u32,
+                needed: u32::from(p.needed),
+            },
         }
+    }
+
+    /// Recovery, inside the confirmed meeting with a friend: asks what the
+    /// friend holds (the hold step). Run it after both have confirmed, within
+    /// five minutes. Network command.
+    ///
+    /// Errors: `MeetingFailed` (no confirmed meeting, or time ran out),
+    /// `RecoveryFailed` (the facts don't agree with the friends so far),
+    /// `Failed`.
+    pub async fn recovery_hold_in_meeting(&self) -> Result<(), FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            phone.words_meeting_hold().await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Recovery, inside the confirmed meeting with a friend: asks for its
+    /// share, after its person unlocks. Returns `Waiting` while the friend
+    /// hasn't answered (ask again in the same meeting), and `Found` once the
+    /// share is in. Network command.
+    ///
+    /// Errors: as [`FirlNode::recovery_hold_in_meeting`].
+    pub async fn recovery_ask_in_meeting(&self) -> Result<RecoveryAnswer, FirlError> {
+        let phone = self.phone.clone();
+        run(async move {
+            let before = phone
+                .node()
+                .words_recovery_progress()
+                .map_or(0, |p| p.found);
+            let p = phone.words_meeting_ask().await?;
+            Ok(if p.found > before {
+                RecoveryAnswer::Found {
+                    found: p.found as u32,
+                }
+            } else {
+                RecoveryAnswer::Waiting
+            })
+        })
+        .await
     }
 
     /// Asks one friend (met in person) for its copy and its share, after its
@@ -392,14 +510,40 @@ impl FirlNode {
     ///
     /// Stub: returns `Failed`.
     pub async fn finish_words_recovery(&self) -> Result<(), FirlError> {
-        Err(not_built_yet())
+        let phone = self.phone.clone();
+        run(async move {
+            let now = (firl_node::driver::system_clock())();
+            phone.node().words_recovery_move(now)?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Saves the recovery under way, sealed under the owner's chip key (the
+    /// person unlocks). Call it after each answer. Local command after the
+    /// friend key.
+    ///
+    /// Errors: `RecoveryFailed` (no recovery under way), `Failed`, `UnlockNeeded`
+    /// (surfaced when the chip answers; see `finish_key_op`).
+    pub fn save_words_recovery(&self) -> Result<(), FirlError> {
+        self.phone.node().words_recovery_save_wait()?;
+        self.start_owner_ops()
+    }
+
+    /// Resumes a saved recovery after a restart, with the person's unlock:
+    /// the words are not typed again. Local command after the friend key.
+    ///
+    /// Errors: `RecoveryFailed` (nothing saved), `Failed`.
+    pub fn resume_words_recovery(&self) -> Result<(), FirlError> {
+        self.phone.node().words_recovery_resume_wait()?;
+        self.start_owner_ops()
     }
 
     /// Cancels the words recovery: erases the sealed words and the saved
     /// answers. Local command.
-    ///
-    /// Stub: does nothing.
-    pub fn cancel_words_recovery(&self) {}
+    pub fn cancel_words_recovery(&self) {
+        self.phone.node().words_recovery_cancel();
+    }
 }
 
 #[cfg(feature = "dev")]
@@ -420,4 +564,12 @@ fn not_built_yet() -> FirlError {
     FirlError::Failed {
         reason: "not built yet (ADR 0069)".into(),
     }
+}
+
+/// The friend key slot, whatever state a panicked holder left it in.
+fn lock_key(
+    slot: &std::sync::Mutex<Option<Arc<dyn FriendKey>>>,
+) -> std::sync::MutexGuard<'_, Option<Arc<dyn FriendKey>>> {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

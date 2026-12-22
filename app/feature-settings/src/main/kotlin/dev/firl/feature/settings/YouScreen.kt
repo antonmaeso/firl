@@ -35,6 +35,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.Avatar
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.ProblemText
+import dev.firl.designsystem.WideButton
+import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.designsystem.dayOf
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
@@ -69,6 +71,7 @@ fun YouScreen(
         FirlTopBar("You", large = true)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             ProblemText(ui.problem, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+            ui.move?.let { MoveCard(it, onKeep = model::keepMove, onCancel = model::cancelMove) }
             Surface(
                 onClick = model::editName,
                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp),
@@ -173,6 +176,28 @@ fun YouScreen(
     }
     ui.editing?.let { RelayDialog(it, ui.relayProblem, model, onRestart) }
     ui.editingName?.let { NameDialog(it, model) }
+}
+
+/**
+ * A move from this phone's key that its friends signed, which the owner
+ * didn't ask for (K153, ADR 0063 part 7): cancel it, or say it's them.
+ */
+@Composable
+private fun MoveCard(move: MoveAsk, onKeep: () -> Unit, onCancel: () -> Unit) = Surface(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.errorContainer,
+) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Your friends are moving this account to a new phone", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "${move.friends.joinToString(", ")} signed it. It takes effect in 48 hours unless you cancel it. " +
+                "Cancel it if you didn't ask for it.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        WideButton("Cancel the move", onCancel)
+        WideOutlinedButton("It's me", onKeep)
+    }
 }
 
 /** Recovery on this phone (roadmap 3.2, screen 8): the words, and "Lost phone? Recover". */

@@ -210,3 +210,14 @@ pub fn rebuild_secret(shares: &[(u8, Scalar)], k: usize, r: &PublicKey) -> Optio
         }
     }
 }
+
+/// Signs `msg` with the words secret `s`, whose public key is R = s·G (the
+/// recovery cert's recovery signature). Deterministic ECDSA, as every firl
+/// signature. `None` if `s` is zero.
+pub fn sign_with_secret(s: &Scalar, msg: &[u8]) -> Option<firl_types::Signature> {
+    use p256::ecdsa::signature::Signer;
+    let nz = p256::NonZeroScalar::new(*s).into_option()?;
+    let key = p256::ecdsa::SigningKey::from(nz);
+    let sig: p256::ecdsa::Signature = key.sign(msg);
+    crate::signature_from_raw(&sig.to_bytes()).ok()
+}

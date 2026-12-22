@@ -68,3 +68,76 @@ Points for the reviewer:
 - Proposed RSA version: each friend's chip holds an RSA-2048 key for raw private-key operations only, with an unlock per use. The phone computes h = a full-domain hash of (words, salt, friend's public key), sends h·r^e mod N, and divides the answer by r to get h^d mod N. mask_i = KDF(words, h^d, i). The phone checks each answer against the friend's public key, so it can tell which friend answered wrongly; the check is local and nothing from it is stored or sent.
 - Conditions before any RSA code: the friend's public key bound to that friend and shown to come from a real chip; e fixed at 65537; the key used for nothing else; the friend's phone refuses values outside the range. The full-domain hash stops multiplicative combinations of answers from forging an answer for a guess. Without attestation of the key, a specially made modulus could leak information about h, so that binding is required.
 - Status: proposed. The phone check decides between the two.
+
+## Hold step: what a new phone learns before its first ask (2026-12-22)
+
+A new phone needs the owner key, the salt, K and R before it can blind the
+words (the point depends on the salt). It learns them from friends, with
+`Packet::WordsHoldAsk` / `Packet::WordsHoldAnswer`:
+
+1. **One owner only.** The friend picks, on its help screen, whom it is
+   helping. The answer covers that owner alone. If nothing is picked, or
+   nothing is held for that owner, the friend refuses and names no other owner.
+2. **No share in the hold answer.** It carries the owner key, salt, K and R.
+   The masked share goes out only with the answer to a blinded ask, after the
+   friend's unlock.
+3. **Only in a meeting with a contact, while the help screen is open.** The
+   node refuses otherwise. The transport must only deliver it on the
+   authenticated in-person session.
+4. **Unproven.** One friend could lie. Each answer is kept per friend. Answers
+   for the same owner must agree on salt, K and R; a disagreeing answer is not
+   kept and the disagreement is reported. The person carries on with friends
+   whose answers agree; a friend whose copy differs must be met again.
+   Blinded asks go only to friends whose facts agree with the recovery.
+   K must be 3 or more in release builds (dev builds allow 1 or more) and at
+   most 5.
+
+The friend's copy (`WordsShareCopy`) now carries K and R, so the hold answer
+is read from what the friend stored at enrolment. The signed RecoveryCert
+itself is not copied yet (the copy carries R, K and the salt, which is what
+the new phone needs). Tests: `a_friend_holding_for_two_owners_names_only_the_one_picked`,
+`a_closed_help_screen_gives_no_hold_and_no_share`,
+`a_lying_friend_is_not_combined_and_the_disagreement_is_reported`,
+`k_below_the_minimum_or_above_five_is_refused` (crates/firl-node/tests/words.rs).
+
+Still open: sealed progress, the signed move after the check, the FFI wiring.
+
+## The recovery steps run inside a confirmed meeting (2026-12-22)
+
+The hold step (`Packet::WordsHoldAsk`) and the blinded ask
+(`Packet::WordsAsk` with `Recover`) are no longer packets a remote contact
+can send. They travel inside a meeting, as one more step after both people
+have confirmed.
+
+What was added to firl-meet (the accepted ADR 0045 handshake is unchanged:
+same messages, emoji comparison, confirm and MetCert; a normal meeting closes
+as before):
+
+- `Inner::Words(Vec<u8>)`: one more variant on the confirm channel, sealed
+  like the others. It carries an encoded words request or its answer; the
+  node decodes it. Nothing else in `Inner` or `Msg` changed.
+- The channel is used only after both have confirmed. The window for the
+  words step starts at that confirmation and lasts `WORDS_WINDOW_SECS`
+  (5 minutes). The friend has that time to pick whom it helps and to unlock.
+
+Node rules (firl-node, `meeting.rs`):
+
+- A words request is answered only on a confirmed meeting, from the other
+  phone of that meeting, within the window. Only the hold step and the
+  recovery ask are answered; anything else is refused.
+- When the window passes, the meeting's keys are dropped. `words_meeting_end`
+  drops them when a step ends. A failed or cancelled step leaves no state
+  behind except the facts already kept, which are unproven and per friend.
+- `handle()` refuses `WordsHoldAsk` and recovery `WordsAsk` from any ordinary
+  session. The enrolment ask (`WordsAsk` with `Enrol`) still goes through
+  `handle()`, as the owner's setup did before; it is only reachable from a
+  contact and only for that contact's own share.
+
+Tests (crates/firl-node/tests/words.rs): three of five through meetings;
+a closed help screen refused; a remote contact refused outside a meeting;
+the window closes five minutes after confirmation; the keys are dropped
+when the step ends; a lying friend and K out of range are still refused.
+
+Open for the joint review: the Bluetooth meeting is a meeting too, and uses
+the same channel, so the same rules apply to it; the dev paste path has no
+channel and can't carry these steps.

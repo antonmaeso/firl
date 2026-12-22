@@ -152,6 +152,9 @@ pub enum FirlError {
     /// This phone must first get back its own earlier messages. It's
     /// catching up: try again soon.
     CatchingUp,
+    /// The device key needs the person to unlock first. Show the unlock
+    /// prompt, then try the same command again (ADR 0069).
+    UnlockNeeded,
     /// Recovery couldn't be set up or begun: the words aren't valid (a
     /// typo), this phone isn't new and empty any more, recovery is already
     /// set up, or there is no directory ([`FirlNode::use_directory`]).
@@ -175,6 +178,7 @@ impl std::fmt::Display for FirlError {
             FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
             FirlError::OutOfReach { who } => write!(f, "{who}'s phone can't be reached"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
+            FirlError::UnlockNeeded => f.write_str("unlock needed"),
             FirlError::RecoveryFailed { reason } => write!(f, "recovery failed: {reason}"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
@@ -192,6 +196,7 @@ impl From<NodeError> for FirlError {
             NodeError::Meet(why) => FirlError::MeetingFailed { reason: why.into() },
             NodeError::Behind => FirlError::CatchingUp,
             NodeError::Recovery(why) => FirlError::RecoveryFailed { reason: why.into() },
+            NodeError::Sign(SignError::NeedsAuth) => FirlError::UnlockNeeded,
             _ => FirlError::Failed { reason },
         }
     }
@@ -494,6 +499,18 @@ pub enum RecoveryState {
         /// the words again ([`FirlNode::recover`]) so they can be answered.
         needs_words: bool,
     },
+}
+
+/// A move from this phone's key that its friends signed, which the owner
+/// hasn't decided on yet (K153, ADR 0063 part 7): [`FirlNode::pending_move`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PendingMove {
+    /// The phone the move takes this key to.
+    pub new_phone: Person,
+    /// The friends who signed it.
+    pub friends: Vec<Person>,
+    /// When it takes effect if nothing is cancelled (unix seconds).
+    pub takes_effect_at: u64,
 }
 
 /// Three Amigos recovery on a new phone (ADR 0063): [`FirlNode::lost_phone`].
@@ -799,6 +816,9 @@ pub struct FirlNode {
     runtime: &'static Runtime,
     watcher: Arc<Mutex<Watcher>>,
     background: Mutex<Vec<JoinHandle<()>>>,
+    /// The friend key (ADR 0069), attached once after opening. Runs the
+    /// recovery's chip operations (the owner's HMAC, a friend's ECDH).
+    friend_key: Mutex<Option<Arc<dyn words_recovery::FriendKey>>>,
     /// How the identity key fared under the release check (ADR 0060);
     /// none for dev phones with software keys.
     key_check: Option<KeyCheck>,
@@ -1003,6 +1023,7 @@ impl FirlNode {
                 runtime: runtime()?,
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
+                friend_key: Mutex::default(),
                 key_check: Some(check),
             }))
         })
@@ -1441,6 +1462,41 @@ impl FirlNode {
         run(async move { Ok(phone.vouch_for(new, lost).await?) }).await
     }
 
+    /// On the old phone (K153): a move from this phone's key that its
+    /// friends signed and that is still waiting, if the owner hasn't
+    /// decided on it. `None` otherwise.
+    ///
+    /// Query, in memory, on the caller's thread. Can't fail.
+    pub fn pending_move(&self) -> Option<PendingMove> {
+        let node = self.phone.node();
+        let m = node.pending_move_view()?;
+        Some(PendingMove {
+            new_phone: person(&node, &m.new),
+            friends: m.friends.iter().map(|k| person(&node, k)).collect(),
+            takes_effect_at: m.takes_effect_at,
+        })
+    }
+
+    /// On the old phone (K153): the owner says the move is theirs (or
+    /// doesn't mind). Nothing is cancelled; the question goes away.
+    ///
+    /// Local command, saved at once. Errors: `Failed` (the store).
+    pub fn keep_move(&self) -> Result<(), FirlError> {
+        self.phone.node().keep_move().map_err(Into::into)
+    }
+
+    /// On the old phone (K153): the owner cancels the move. Signs the
+    /// cancel with this phone's key, posts it into every group this phone
+    /// shares, and publishes it next to the friends' cards, so contacts
+    /// refuse the move. Returns how many groups got it.
+    ///
+    /// Network command (`suspend`). Errors: `RecoveryFailed` (no move to
+    /// cancel, or it already took effect), `Failed`.
+    pub async fn cancel_move(&self) -> Result<u32, FirlError> {
+        let phone = self.phone.clone();
+        run(async move { Ok(phone.cancel_move().await? as u32) }).await
+    }
+
     /// On a new phone: the Three Amigos recovery under way, once a friend
     /// of the lost phone met it and said whose it is. `None` before.
     ///
@@ -1766,6 +1822,7 @@ impl FirlNode {
                 runtime: runtime()?,
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
+                friend_key: Mutex::default(),
                 key_check: None,
             }))
         })

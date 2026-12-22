@@ -13,7 +13,10 @@
 //! the state and says which step is next. Nothing here touches the network.
 //! Serialised state is saved by `persist` (the `me` table, key `words`).
 
-use firl_protocol::records::{Packet, WordsPurpose, WordsShareCopy};
+pub use firl_protocol::records::WordsPurpose;
+use firl_protocol::records::{
+    Authority, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody, WordsShareCopy,
+};
 
 /// The enrolment backstop: 30 days (ADR 0069, proposed default).
 pub const ENROLMENT_BACKSTOP_SECS: u64 = 30 * 24 * 60 * 60;
@@ -51,6 +54,10 @@ pub(crate) struct OwnerSetup {
     pub recovery_key: PublicKey,
     /// Enrolment is over: the secret was erased (ADR 0069 step 5).
     pub finished: bool,
+    /// The owner's words cert, signed during setup by the device key and by
+    /// s (R's signature). Copied to each friend at enrolment; never published
+    /// to ordinary contacts before K friends are in (ADR 0069).
+    pub cert: Option<RecoveryCert>,
 }
 
 impl OwnerSetup {
@@ -111,12 +118,16 @@ pub(crate) enum KeyWait {
     /// Sealing a new setup: the chip HMAC over the slow hash of the words.
     Seal {
         /// The setup being made, without its sealed secret yet.
-        setup: OwnerSetup,
+        setup: Box<OwnerSetup>,
         /// The secret set's bytes, to seal.
         secret: Vec<u8>,
         /// The Argon2id output the chip HMACs.
         hmac_input: Vec<u8>,
     },
+    /// Saving the recovery under way: the chip HMAC seals its progress.
+    Save,
+    /// Resuming a recovery: the chip HMAC opens its saved progress.
+    Open,
     /// Adding a friend: the chip HMAC, to open the sealed secret.
     Enrol {
         /// The friend being added.
@@ -177,6 +188,75 @@ pub(crate) struct WordsRuntime {
     /// Until when the friend's help screen is open (a recovery is only
     /// answered then). Unix seconds; 0 when closed.
     pub help_until: u64,
+    /// The one owner the help screen is for (the friend picks it). Nothing
+    /// is answered for any other owner.
+    pub help_owner: Option<PublicKey>,
+    /// What the friends said about the recovery (new phone), by friend. Each
+    /// is unproven: they must all agree before a recovery starts.
+    pub hold_facts: BTreeMap<PublicKey, HoldFacts>,
+    /// The recovery under way on this (new) phone, if any.
+    pub recover: Option<RecoverRun>,
+}
+
+/// What a friend said it holds for an owner (ADR 0069, recovery). Unproven
+/// until the cert checks and the other friends agree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldFacts {
+    /// The old key whose account is recovered.
+    pub owner: PublicKey,
+    /// The setup's public salt.
+    pub salt: [u8; 16],
+    /// Friends needed (K).
+    pub needed: u8,
+    /// R = s·G.
+    pub recovery_key: PublicKey,
+    /// The owner's signed words cert, verified before the facts are kept.
+    pub cert: RecoveryCert,
+}
+
+/// A recovery under way on a new phone (ADR 0069, recovery mode). In memory
+/// only for now: sealing its progress under the chip is not built yet.
+pub(crate) struct RecoverRun {
+    /// The canonical words typed in (kept only while the recovery runs).
+    pub words: Vec<u8>,
+    /// The facts the friends agreed on, from the first passing hold answer.
+    pub agreed: Option<HoldFacts>,
+    /// The blinding of each ask not yet answered, by friend.
+    pub blindings: BTreeMap<PublicKey, firl_crypto::words_protocol::Blinding>,
+    /// The shares found so far, by friend: (Shamir index, share bytes).
+    pub found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+}
+
+/// A recovery's progress, sealed under the chip key (ADR 0069): it survives
+/// a restart, and needs the words and the chip to open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecoverSealed {
+    /// `nonce ‖ ciphertext ‖ tag` of the saved progress, which holds the
+    /// words. The chip key is unlocked by the person (not by the words), so
+    /// a restart resumes with an unlock, not by retyping (ADR 0069).
+    pub sealed: Vec<u8>,
+}
+
+/// The chip input that keys the saved recovery: the chip's HMAC over this
+/// label, which needs the person's unlock.
+pub(crate) const RECOVER_KEY_INPUT: &[u8] = b"firl/recovery-progress/v1";
+
+/// What a sealed recovery holds, before it is sealed.
+#[derive(Serialize, Deserialize)]
+struct RecoverSaved {
+    words: Vec<u8>,
+    agreed: Option<HoldFacts>,
+    found: BTreeMap<PublicKey, (u8, [u8; 32])>,
+    holds: BTreeMap<PublicKey, HoldFacts>,
+}
+
+/// How far a recovery has got. Holds no secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WordsRecoveryProgress {
+    /// Friends whose share has been unmasked so far ("N of K found").
+    pub found: usize,
+    /// Friends needed (K).
+    pub needed: u8,
 }
 
 /// Where the owner's words-and-friends setup is (a query, holds no secret).
@@ -203,6 +283,8 @@ pub(crate) struct WordsState {
     pub setup: Option<OwnerSetup>,
     /// Friend side: the share this phone holds for each owner.
     pub holds: BTreeMap<PublicKey, WordsShareCopy>,
+    /// The new phone's recovery under way, sealed (none if not saved).
+    pub recover: Option<RecoverSealed>,
 }
 
 impl WordsState {
@@ -299,6 +381,24 @@ impl Node {
         let set = SecretSet::from_random(&draws, k)
             .ok_or(NodeError::Recovery("could not make the secret"))?;
         let recovery_key = recovery_public_key(&set.s);
+        // The owner's words cert: the device key and s sign it now, while s
+        // is in memory. If either signing fails nothing is kept.
+        let body = RecoveryBody {
+            version: firl_protocol::ProtocolVersion::CURRENT,
+            key: self.id(),
+            recovery: Some(recovery_key),
+            friends: Vec::new(),
+            created_at: now,
+        };
+        let identity = self.identity.clone();
+        let cert = RecoveryCert::sign(
+            body,
+            |b| identity.sign(b).map_err(NodeError::Sign),
+            |b| {
+                firl_crypto::words_protocol::sign_with_secret(&set.s, b)
+                    .ok_or(NodeError::Recovery("could not sign the cert"))
+            },
+        )?;
         let hmac_input = slow_hash(&word_bytes, &salt)
             .map_err(|_| NodeError::Recovery("the slow hash failed"))?
             .to_vec();
@@ -312,12 +412,13 @@ impl Node {
             ends_at: now + ENROLMENT_BACKSTOP_SECS,
             recovery_key,
             finished: false,
+            cert: Some(cert),
         };
         let id = op_id();
         self.words_rt.waits.insert(
             id,
             KeyWait::Seal {
-                setup,
+                setup: Box::new(setup),
                 secret: set.encode().to_vec(),
                 hmac_input,
             },
@@ -336,6 +437,7 @@ impl Node {
                 KeyWait::Seal { hmac_input, .. } | KeyWait::Enrol { hmac_input, .. } => {
                     (id.clone(), hmac_input.clone())
                 }
+                KeyWait::Save | KeyWait::Open => (id.clone(), RECOVER_KEY_INPUT.to_vec()),
             })
             .collect()
     }
@@ -353,13 +455,54 @@ impl Node {
         };
         let key = secret_key(&hmac);
         match wait {
+            KeyWait::Save => {
+                let run = self
+                    .words_rt
+                    .recover
+                    .as_ref()
+                    .ok_or(NodeError::Recovery("no recovery under way"))?;
+                let saved = RecoverSaved {
+                    words: run.words.clone(),
+                    agreed: run.agreed.clone(),
+                    found: run.found.clone(),
+                    holds: self.words_rt.hold_facts.clone(),
+                };
+                let plain = firl_protocol::encode(&saved);
+                let nonce: [u8; 12] = random_bytes();
+                let sealed = seal_secret(&key, &nonce, &plain)
+                    .map_err(|_| NodeError::Recovery("could not seal the recovery"))?;
+                self.words.recover = Some(RecoverSealed { sealed });
+                self.commit(Changes {
+                    words: true,
+                    ..Changes::default()
+                })
+            }
+            KeyWait::Open => {
+                let sealed = self
+                    .words
+                    .recover
+                    .clone()
+                    .ok_or(NodeError::Recovery("no saved recovery"))?;
+                let plain = open_secret(&key, &sealed.sealed)
+                    .ok_or(NodeError::Recovery("the words don't open this recovery"))?;
+                let saved: RecoverSaved = firl_protocol::decode_canonical(&plain)
+                    .map_err(|_| NodeError::Recovery("the saved recovery is damaged"))?;
+                self.words_rt.hold_facts = saved.holds;
+                self.words_rt.recover = Some(RecoverRun {
+                    words: saved.words,
+                    agreed: saved.agreed,
+                    blindings: BTreeMap::new(),
+                    found: saved.found,
+                });
+                Ok(())
+            }
             KeyWait::Seal {
                 mut setup, secret, ..
             } => {
                 let nonce: [u8; 12] = random_bytes();
                 setup.sealed = seal_secret(&key, &nonce, &secret)
                     .map_err(|_| NodeError::Recovery("could not seal the secret"))?;
-                self.words.setup = Some(setup);
+                self.words.setup = Some(*setup);
                 self.commit(Changes {
                     words: true,
                     ..Changes::default()
@@ -455,6 +598,29 @@ impl Node {
         Ok(id)
     }
 
+    /// Recovery: asks the chip to seal the recovery under way (its progress,
+    /// the words included). Returns the chip operation to run.
+    pub fn words_recovery_save_wait(&mut self) -> Result<String, NodeError> {
+        if self.words_rt.recover.is_none() {
+            return Err(NodeError::Recovery("no recovery under way"));
+        }
+        let id = op_id();
+        self.words_rt.waits.insert(id.clone(), KeyWait::Save);
+        Ok(id)
+    }
+
+    /// Recovery: asks the chip to open the saved recovery (after a restart).
+    /// The person unlocks; the words are not typed again. Returns the chip
+    /// operation to run.
+    pub fn words_recovery_resume_wait(&mut self) -> Result<String, NodeError> {
+        if self.words.recover.is_none() {
+            return Err(NodeError::Recovery("no saved recovery"));
+        }
+        let id = op_id();
+        self.words_rt.waits.insert(id.clone(), KeyWait::Open);
+        Ok(id)
+    }
+
     /// The asks to send now: the enrolment's blinded point to its friend.
     pub fn words_asks(&self) -> Vec<(PublicKey, Packet)> {
         let Some(run) = &self.words_rt.enrol else {
@@ -480,6 +646,14 @@ impl Node {
         from: PublicKey,
         answer: Packet,
     ) -> Result<Option<(PublicKey, Packet)>, NodeError> {
+        let Some((needed, recovery_key, cert)) = self
+            .words
+            .setup
+            .as_ref()
+            .map(|s| (s.friends_needed, s.recovery_key, s.cert.clone()))
+        else {
+            return Ok(None);
+        };
         let Some(run) = self.words_rt.enrol.as_mut() else {
             return Ok(None);
         };
@@ -506,6 +680,9 @@ impl Node {
                         salt: run.salt,
                         index: run.index,
                         masked,
+                        needed,
+                        recovery_key,
+                        cert,
                     }),
                 )))
             }
@@ -562,7 +739,10 @@ impl Node {
             WordsPurpose::Recover => {
                 // Only while the person has the help screen open (ADR 0069),
                 // and only for a share this phone holds.
-                if self.words_rt.help_until < now || self.words.held_for(&owner).is_none() {
+                if self.words_rt.help_until < now
+                    || self.words_rt.help_owner != Some(owner)
+                    || self.words.held_for(&owner).is_none()
+                {
                     return Ok(Packet::Refused);
                 }
             }
@@ -642,10 +822,395 @@ impl Node {
         Ok(Packet::Ack)
     }
 
-    /// Opens the help screen until `until` (unix seconds): a recovery is only
-    /// answered while it is open.
-    pub fn words_open_help(&mut self, until: u64) {
+    /// Opens the help screen for `owner` until `until` (unix seconds): a
+    /// recovery is only answered for that owner, and only while it is open.
+    pub fn words_open_help(&mut self, owner: PublicKey, until: u64) {
+        self.words_rt.help_owner = Some(owner);
         self.words_rt.help_until = until;
+    }
+
+    /// Closes the help screen.
+    pub fn words_close_help(&mut self) {
+        self.words_rt.help_owner = None;
+        self.words_rt.help_until = 0;
+    }
+
+    /// Friend side: a new phone asks what this phone holds for the owner the
+    /// help screen picked. Refused (and no other owner named) unless the help
+    /// screen is open and something is held for that owner.
+    pub fn words_on_hold_ask(&self, from: PublicKey, now: u64) -> Packet {
+        if !self.contacts.contains_key(&from) || self.words_rt.help_until < now {
+            return Packet::Refused;
+        }
+        let Some(owner) = self.words_rt.help_owner else {
+            return Packet::Refused;
+        };
+        match self.words.held_for(&owner) {
+            Some(copy) => Packet::WordsHoldAnswer {
+                owner,
+                salt: copy.salt,
+                needed: copy.needed,
+                recovery_key: copy.recovery_key,
+                cert: copy.cert.clone(),
+            },
+            None => Packet::Refused,
+        }
+    }
+}
+
+impl Node {
+    /// The new phone: what a friend said it holds (the hold step, ADR 0069).
+    /// Each answer is kept as an unproven fact, per friend. The first one
+    /// that passes becomes the recovery's agreed facts; a later one that
+    /// disagrees is refused and not kept (a friend with a different copy
+    /// must be met again).
+    pub fn words_on_hold_answer(
+        &mut self,
+        from: PublicKey,
+        answer: Packet,
+    ) -> Result<HoldFacts, NodeError> {
+        let Packet::WordsHoldAnswer {
+            owner,
+            salt,
+            needed,
+            recovery_key,
+            cert,
+        } = answer
+        else {
+            return Err(NodeError::Recovery(
+                "the friend holds nothing for that owner",
+            ));
+        };
+        // The cert must check, name this owner and R, and have no friends list.
+        let cert = cert.ok_or(NodeError::Recovery("the friend sent no cert"))?;
+        cert.verify()
+            .map_err(|_| NodeError::Recovery("the friend's cert doesn't check"))?;
+        if cert.body.key != owner
+            || cert.body.recovery != Some(recovery_key)
+            || !cert.body.friends.is_empty()
+        {
+            return Err(NodeError::Recovery(
+                "the friend's cert names something else",
+            ));
+        }
+        // K is 3 or more in release builds (ADR 0069); dev builds allow less.
+        let floor = if cfg!(feature = "dev") { 1 } else { 3 };
+        if !(floor..=5).contains(&needed) {
+            return Err(NodeError::Recovery("the friend's K is out of range"));
+        }
+        let facts = HoldFacts {
+            owner,
+            salt,
+            needed,
+            recovery_key,
+            cert,
+        };
+        // Refuse a disagreement before anything is kept.
+        let disagrees = |f: &HoldFacts| f.owner == owner && *f != facts;
+        if self.words_rt.hold_facts.values().any(disagrees)
+            || self
+                .words_rt
+                .recover
+                .as_ref()
+                .and_then(|r| r.agreed.as_ref())
+                .is_some_and(disagrees)
+        {
+            return Err(NodeError::Recovery(
+                "the friends' copies disagree: meet the friend with a different copy again",
+            ));
+        }
+        if let Some(run) = self.words_rt.recover.as_mut() {
+            if run.agreed.is_none() {
+                run.agreed = Some(facts.clone());
+            }
+        }
+        self.words_rt.hold_facts.insert(from, facts.clone());
+        Ok(facts)
+    }
+
+    /// Recovery mode (ADR 0069): starts recovering with the words typed in.
+    /// The words come first; the facts (owner, salt, K, R) arrive at each
+    /// meeting, and asks go only to friends whose facts agree. One recovery at
+    /// a time.
+    pub fn words_recovery_begin(&mut self, words_list: &[String]) -> Result<(), NodeError> {
+        if self.words_rt.recover.is_some() {
+            return Err(NodeError::Recovery("a recovery is already under way"));
+        }
+        if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&words_list.len()) {
+            return Err(NodeError::Recovery("words must be 3 to 10"));
+        }
+        let words = canonical_words(words_list)
+            .map_err(|_| NodeError::Recovery("could not read the words"))?;
+        // Facts that arrived before the words (a friend met earlier) agree by
+        // construction, so the first of them is the agreed set.
+        let agreed = self.words_rt.hold_facts.values().next().cloned();
+        self.words_rt.recover = Some(RecoverRun {
+            words: words.to_vec(),
+            agreed,
+            blindings: BTreeMap::new(),
+            found: BTreeMap::new(),
+        });
+        Ok(())
+    }
+
+    /// How far the recovery is ("N of K found"), or `None` if none runs. `K`
+    /// is 0 until a friend's facts are in.
+    pub fn words_recovery_progress(&self) -> Option<WordsRecoveryProgress> {
+        self.words_rt
+            .recover
+            .as_ref()
+            .map(|run| WordsRecoveryProgress {
+                found: run.found.len(),
+                needed: run.agreed.as_ref().map_or(0, |a| a.needed),
+            })
+    }
+
+    /// The ask to send `friend` for its share: a fresh blinding per ask, kept
+    /// while the friend is pending. Only for a friend whose facts agree.
+    pub fn words_recovery_ask(&mut self, friend: PublicKey) -> Result<Packet, NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        if run.found.contains_key(&friend) {
+            return Err(NodeError::Recovery("this friend's share is already in"));
+        }
+        let agreed = run
+            .agreed
+            .clone()
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        match self.words_rt.hold_facts.get(&friend) {
+            Some(f) if *f == agreed => {}
+            _ => return Err(NodeError::Recovery("this friend has not agreed the facts")),
+        }
+        // Keep the blinding while the friend is pending, so a repeat ask asks
+        // for the same point and gets the same answer.
+        if !run.blindings.contains_key(&friend) {
+            let blinding = loop {
+                let r: [u8; 32] = random_bytes();
+                if let Some(b) =
+                    firl_crypto::words_protocol::owner_blind(&run.words, &agreed.salt, &r)
+                {
+                    break b;
+                }
+            };
+            run.blindings.insert(friend, blinding);
+        }
+        let point = run.blindings[&friend].point.to_vec();
+        Ok(Packet::WordsAsk {
+            purpose: WordsPurpose::Recover,
+            owner: agreed.owner,
+            point,
+        })
+    }
+
+    /// A friend's answer to a recovery ask. `WordsPending` keeps the ask open;
+    /// an answer with the friend's copy adds its share once unmasked. A copy
+    /// that doesn't fit the agreed facts, or repeats an index, is refused.
+    pub fn words_recovery_on_answer(
+        &mut self,
+        from: PublicKey,
+        answer: Packet,
+    ) -> Result<WordsRecoveryProgress, NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .as_mut()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        let Some(agreed) = run.agreed.clone() else {
+            return Err(NodeError::Recovery("no friend has said what it holds yet"));
+        };
+        let progress = |run: &RecoverRun| WordsRecoveryProgress {
+            found: run.found.len(),
+            needed: agreed.needed,
+        };
+        let Some(blinding) = run.blindings.remove(&from) else {
+            return Ok(progress(run));
+        };
+        match answer {
+            Packet::WordsPending => {
+                run.blindings.insert(from, blinding);
+            }
+            Packet::WordsAnswer { x, stored } => {
+                let Some(copy) = stored else {
+                    return Err(NodeError::Recovery("the friend holds no share"));
+                };
+                let fits = copy.salt == agreed.salt
+                    && copy.recovery_key == agreed.recovery_key
+                    && copy.needed == agreed.needed
+                    && (1..=5).contains(&copy.index)
+                    && !run.found.values().any(|(i, _)| *i == copy.index);
+                if !fits {
+                    return Err(NodeError::Recovery("the friend's copy doesn't fit"));
+                }
+                let share = firl_crypto::words_protocol::owner_unmask(
+                    &run.words,
+                    &blinding,
+                    &x,
+                    copy.index,
+                    &copy.masked,
+                )
+                .map_err(|_| NodeError::Recovery(REFUSED_POINT))?
+                .ok_or(NodeError::Recovery(REFUSED_POINT))?;
+                run.found
+                    .insert(from, (copy.index, words::share_bytes(&share)));
+            }
+            _ => return Err(NodeError::Recovery("the friend refused")),
+        }
+        Ok(progress(run))
+    }
+
+    /// Finishes the recovery once K shares are in: rebuilds the secret and
+    /// checks it against R. The recovery is erased either way (a wrong try
+    /// needs new meetings, ADR 0069). Returns the secret's 32 bytes and the
+    /// owner's words cert, for the signed move (not built yet).
+    pub(crate) fn words_recovery_finish(&mut self) -> Result<([u8; 32], RecoveryCert), NodeError> {
+        let run = self
+            .words_rt
+            .recover
+            .take()
+            .ok_or(NodeError::Recovery("no recovery under way"))?;
+        self.words_rt.hold_facts.clear();
+        self.words.recover = None;
+        self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        })?;
+        let agreed = run
+            .agreed
+            .clone()
+            .ok_or(NodeError::Recovery("no friend has said what it holds yet"))?;
+        if run.found.len() < usize::from(agreed.needed) {
+            return Err(NodeError::Recovery("not enough friends yet"));
+        }
+        let mut shares = Vec::with_capacity(run.found.len());
+        for (index, bytes) in run.found.values() {
+            let share =
+                words::share_from_bytes(bytes).ok_or(NodeError::Recovery("a share is damaged"))?;
+            shares.push((*index, share));
+        }
+        let s = firl_crypto::words_protocol::rebuild_secret(
+            &shares,
+            usize::from(agreed.needed),
+            &agreed.recovery_key,
+        )
+        .ok_or(NodeError::Recovery(
+            "the words or the friends' shares don't match",
+        ))?;
+        Ok((words::share_bytes(&s), agreed.cert))
+    }
+
+    /// Finishes the recovery and makes the signed move (ADR 0069): the
+    /// words' R signs it (`Authority::Words`), and this phone's new key
+    /// signs too. The move takes effect after 48 hours, and the
+    /// old key's holders can cancel it until then. The move is kept in
+    /// `my_moves` with the owner's words cert, and the secret is erased.
+    pub fn words_recovery_move(&mut self, now: u64) -> Result<KeyRotation, NodeError> {
+        let (s_bytes, cert) = self.words_recovery_finish()?;
+        let s = words::share_from_bytes(&s_bytes)
+            .ok_or(NodeError::Recovery("the secret is damaged"))?;
+        let r = cert
+            .body
+            .recovery
+            .ok_or(NodeError::Recovery("the cert names no recovery key"))?;
+        let body = RotationBody {
+            version: firl_protocol::ProtocolVersion::CURRENT,
+            old: cert.body.key,
+            new: self.id(),
+            created_at: now,
+            authority: Authority::Words(r),
+        };
+        let identity = self.identity.clone();
+        let rotation = KeyRotation::sign(body, |key, bytes| {
+            if key == r {
+                firl_crypto::words_protocol::sign_with_secret(&s, bytes)
+                    .ok_or(NodeError::Recovery("could not sign the move"))
+            } else {
+                // The new key signs as well, as for any move (recovery.rs).
+                identity.sign(bytes).map_err(NodeError::Sign)
+            }
+        })?;
+        rotation
+            .verify()
+            .map_err(|_| NodeError::Recovery("the move doesn't check"))?;
+        self.my_moves.push(firl_protocol::records::CarriedMove {
+            rotation: rotation.clone(),
+            old_cert: Some(cert),
+        });
+        self.commit(Changes {
+            recovery: true,
+            ..Changes::default()
+        })?;
+        Ok(rotation)
+    }
+
+    /// Cancels the recovery and erases what it kept.
+    pub fn words_recovery_cancel(&mut self) {
+        self.words_rt.recover = None;
+        self.words_rt.hold_facts.clear();
+        self.words.recover = None;
+        // The erased state is saved too (a restart must not bring it back).
+        let _ = self.commit(Changes {
+            words: true,
+            ..Changes::default()
+        });
+    }
+
+    /// Checks a finished recovery: the shares must rebuild the secret that R
+    /// names. The recovery is erased either way. The signed move that follows
+    /// is not built yet (it will use the secret from `words_recovery_finish`).
+    pub fn words_recovery_check(&mut self) -> Result<(), NodeError> {
+        self.words_recovery_finish().map(|_| ())
+    }
+
+    /// The public salt and R of this phone's setup, if one exists. Both are
+    /// public: the friends' copies carry the salt, and the cert names R.
+    pub fn words_recovery_facts(&self) -> Option<(PublicKey, [u8; 16])> {
+        self.words.setup.as_ref().map(|s| (s.recovery_key, s.salt))
+    }
+}
+
+impl<T: firl_ports::Transport> Driver<T> {
+    /// Recovery, the hold step, inside the confirmed meeting (ADR 0069): asks
+    /// the other phone what it holds for the owner its help screen picked.
+    /// The answer is an unproven fact.
+    pub async fn words_meeting_hold(&self) -> Result<HoldFacts, NodeError> {
+        let (friend, answer) = self.words_meeting_send(Packet::WordsHoldAsk).await?;
+        self.node().words_on_hold_answer(friend, answer)
+    }
+
+    /// Recovery, the blinded ask, inside the confirmed meeting: asks the
+    /// other phone for its share. Safe to repeat; a friend that hasn't
+    /// unlocked yet leaves the count as it was.
+    pub async fn words_meeting_ask(&self) -> Result<WordsRecoveryProgress, NodeError> {
+        let friend = self
+            .node()
+            .words_meeting_peer(self.now())
+            .ok_or(NodeError::Meet("no confirmed meeting"))?;
+        let ask = self.node().words_recovery_ask(friend)?;
+        let (_, answer) = self.words_meeting_send(ask).await?;
+        self.node().words_recovery_on_answer(friend, answer)
+    }
+
+    /// Recovery: seals the recovery under way with `chip` (the app's unlock).
+    pub fn words_recovery_save(&self, chip: &dyn Fn(&[u8]) -> [u8; 32]) -> Result<(), NodeError> {
+        let _ = self.node().words_recovery_save_wait()?;
+        self.words_run_keys(chip)
+    }
+
+    /// Recovery: resumes a saved recovery with the words and `chip`.
+    pub fn words_recovery_resume(&self, chip: &dyn Fn(&[u8]) -> [u8; 32]) -> Result<(), NodeError> {
+        let _ = self.node().words_recovery_resume_wait()?;
+        self.words_run_keys(chip)
+    }
+
+    /// One words request on the confirmed meeting, and its answer.
+    async fn words_meeting_send(&self, packet: Packet) -> Result<(PublicKey, Packet), NodeError> {
+        let (peer, to, frame) = self.node().words_meeting_frame(&packet, self.now())?;
+        let reply = self.meeting_request(&to, frame).await?;
+        let answer = self.node().words_meeting_reply(&reply, self.now())?;
+        Ok((peer, answer))
     }
 }
 
@@ -760,6 +1325,7 @@ mod tests {
 
     fn setup(n: u8, k: u8) -> OwnerSetup {
         OwnerSetup {
+            cert: None,
             salt: [1; 16],
             word_count: 6,
             friends_chosen: n,
@@ -811,6 +1377,9 @@ mod tests {
             salt: [2; 16],
             index: 1,
             masked: [3; 32],
+            needed: 3,
+            recovery_key: key(9),
+            cert: None,
         };
         st.hold(key(1), copy.clone());
         assert_eq!(st.held_for(&key(1)), Some(&copy));
@@ -818,5 +1387,62 @@ mod tests {
         let bytes = firl_protocol::encode(&st);
         let back: WordsState = firl_protocol::decode_canonical(&bytes).unwrap();
         assert_eq!(back, st);
+    }
+}
+
+#[cfg(test)]
+mod signer_tests {
+    use super::*;
+    use crate::identity::Identity;
+    use firl_ports::{DeviceSigner, MemoryStore, SignError, SoftwareSigner};
+    use std::sync::Arc;
+
+    /// A device key that needs the person to unlock before it signs.
+    struct Refuses {
+        key: PublicKey,
+        answer: SignError,
+    }
+
+    impl DeviceSigner for Refuses {
+        fn public_key(&self) -> PublicKey {
+            self.key
+        }
+        fn sign(&self, _msg: &[u8]) -> Result<firl_types::Signature, SignError> {
+            Err(self.answer)
+        }
+    }
+
+    fn refusing_node(answer: SignError) -> Node {
+        let key = SoftwareSigner::generate().public_key();
+        let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
+        let mut n = Node::create(
+            identity,
+            Box::new(MemoryStore::new()),
+            Node::new_pickle_key(),
+            1_800_000_000,
+        )
+        .unwrap();
+        // The phone works until it needs the person's unlock to sign.
+        n.identity = Identity::new(Arc::new(Refuses { key, answer }));
+        n
+    }
+
+    #[test]
+    fn a_setup_that_needs_an_unlock_fails_and_leaves_nothing_behind() {
+        for answer in [SignError::NeedsAuth, SignError::Cancelled] {
+            let mut n = refusing_node(answer);
+            let err = n.words_begin_setup(3, 6, 1_800_000_000).unwrap_err();
+            assert_eq!(err, NodeError::Sign(answer), "the app gets the reason");
+            assert!(n.words_progress().is_none(), "no setup kept");
+            assert!(n.words_key_waits().is_empty(), "no chip operation kept");
+        }
+    }
+
+    #[test]
+    fn a_failed_setup_keeps_an_earlier_setup() {
+        let mut n = refusing_node(SignError::NeedsAuth);
+        let before = n.words_progress();
+        let _ = n.words_begin_setup(3, 6, 1_800_000_000);
+        assert_eq!(n.words_progress(), before);
     }
 }

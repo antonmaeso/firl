@@ -285,3 +285,14 @@ data class LostPhone(
     /** All vouched: contacts follow this phone after 48 hours. */
     val done: Boolean,
 )
+
+/**
+ * A move from this phone's key that its friends signed, waiting, which the
+ * owner hasn't decided on (K153, ADR 0063 part 7). [takesEffectAt] is unix
+ * seconds.
+ */
+data class MovePending(
+    val newPhone: Person,
+    val friends: List<Person>,
+    val takesEffectAt: Long,
+)

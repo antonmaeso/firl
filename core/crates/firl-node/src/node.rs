@@ -19,7 +19,7 @@ use firl_engine::sync::{
 use firl_ports::Store;
 use firl_protocol::records::{
     Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet,
-    ProofSet, RecoveryCert,
+    ProofSet, RecoveryCert, WordsPurpose,
 };
 use firl_protocol::{decode_canonical, encode};
 use firl_rules::Group;
@@ -88,6 +88,9 @@ pub enum NodeError {
     BadToken,
     /// A recovery step failed (see the message; ADR 0047).
     Recovery(&'static str),
+    /// The device key needs the person (an unlock, or they cancelled). The
+    /// app turns this into an unlock prompt and asks again.
+    Sign(firl_ports::SignError),
     /// The message has more than [`MAX_MESSAGE_WORDS`] words or
     /// [`MAX_MESSAGE_CHARS`] characters (K63).
     TooLong,
@@ -132,6 +135,7 @@ impl std::fmt::Display for NodeError {
             NodeError::Store(e) => write!(f, "storage failed: {e}"),
             NodeError::Compose(ComposeError::Rules(r)) => write!(f, "the rules refuse it: {r:?}"),
             NodeError::Compose(ComposeError::Signing) => f.write_str("the device key didn't sign"),
+            NodeError::Sign(e) => write!(f, "the device key needs you: {e}"),
             NodeError::UnknownGroup => f.write_str("no such group"),
             NodeError::OutOfReach(_) => f.write_str("their phone can't be reached"),
             NodeError::NotAContact => f.write_str("not a contact"),
@@ -340,6 +344,12 @@ pub struct Node {
     pub(crate) words: crate::words::WordsState,
     /// Words-and-friends operations in progress (not saved).
     pub(crate) words_rt: crate::words::WordsRuntime,
+    /// A friends-signed move away from this key, kept for the person to
+    /// decide (K153, `own_move`); saved in the `me` table.
+    pub(crate) own_move: Option<firl_protocol::records::KeyRotation>,
+    /// The cancel this phone posted for its move, to publish in the vouched
+    /// slots (K153); saved in the `me` table.
+    pub(crate) own_cancel: Option<firl_protocol::records::KeyChangeCancel>,
     /// As a friend: new phones met whose owner said whose they are (new →
     /// lost key). In memory: a restart needs another word from the owner.
     pub(crate) vouch_open: BTreeMap<PublicKey, PublicKey>,
@@ -420,6 +430,8 @@ impl Node {
             amigos: crate::vouch::Amigos::default(),
             words: crate::words::WordsState::default(),
             words_rt: crate::words::WordsRuntime::default(),
+            own_move: None,
+            own_cancel: None,
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),
             contact_moves: BTreeMap::new(),
@@ -726,6 +738,16 @@ impl Node {
         }
         // Words-and-friends recovery (ADR 0069): a recovering phone is not a
         // contact, so these asks are judged inside (contact, help screen).
+        // Recovery asks are only answered inside a confirmed meeting (ADR 0069):
+        // handle() refuses them, and the hold step, always.
+        if let Packet::WordsAsk {
+            purpose: WordsPurpose::Recover,
+            ..
+        }
+        | Packet::WordsHoldAsk = packet
+        {
+            return Ok((Packet::Refused, out));
+        }
         if let Packet::WordsAsk {
             purpose,
             owner,
