@@ -18,8 +18,8 @@ pub use firl_crypto::words::is_word;
 pub use firl_protocol::records::WordsPurpose;
 
 use firl_protocol::records::{
-    Authority, ExchangeKind, KeyRotation, Packet, RecoveryBody, RecoveryCert, RotationBody,
-    WordsShareCopy,
+    Authority, ExchangeKind, KeyRotation, OlderSetup, Packet, RecoveryBody, RecoveryCert,
+    RotationBody, WordsShareCopy,
 };
 
 /// The enrolment backstop: 30 days (ADR 0069, proposed default).
@@ -336,6 +336,8 @@ pub(crate) struct FriendOp {
     pub point: Vec<u8>,
     /// The exchange asked for.
     pub kind: ExchangeKind,
+    /// The setup the ask is for (K222): which copy and key answer it.
+    pub salt: [u8; 16],
     /// When the request arrived.
     pub since: u64,
 }
@@ -372,6 +374,9 @@ pub(crate) struct WordsRuntime {
     /// What the friends said about the recovery (new phone), by friend. Each
     /// is unproven: they must all agree before a recovery starts.
     pub hold_facts: BTreeMap<PublicKey, HoldFacts>,
+    /// The previous setup each friend still keeps for the overlap (K222), as
+    /// the friend named it in its hold answer. Unproven, like `hold_facts`.
+    pub hold_older: BTreeMap<PublicKey, HoldFacts>,
     /// The recovery under way on this (new) phone, if any.
     pub recover: Option<RecoverRun>,
 }
@@ -616,6 +621,36 @@ impl WordsState {
     pub fn held_for(&self, owner: &PublicKey) -> Option<&WordsShareCopy> {
         self.holds.get(owner)
     }
+
+    /// The copy this phone holds for `owner` and setup `salt` (K222): the
+    /// newest one, or the previous one while its overlap lasts (`now` before
+    /// its erase time). Anything else is `None`.
+    pub fn copy_for(
+        &self,
+        owner: &PublicKey,
+        salt: &[u8; 16],
+        now: u64,
+    ) -> Option<&WordsShareCopy> {
+        if let Some(c) = self.holds.get(owner).filter(|c| &c.salt == salt) {
+            return Some(c);
+        }
+        self.overlap
+            .get(owner)
+            .filter(|p| now < p.until && &p.copy.salt == salt)
+            .map(|p| &p.copy)
+    }
+
+    /// The RSA key made for setup `salt` of `owner` (K222), with the same
+    /// rules as [`WordsState::copy_for`]. `None` if the setup has no key.
+    pub fn key_for(&self, owner: &PublicKey, salt: &[u8; 16], now: u64) -> Option<&FriendRsaKey> {
+        if self.holds.get(owner).is_some_and(|c| &c.salt == salt) {
+            return self.friend_keys.get(owner);
+        }
+        self.overlap
+            .get(owner)
+            .filter(|p| now < p.until && &p.copy.salt == salt)
+            .and_then(|p| p.key.as_ref())
+    }
 }
 
 impl crate::node::Node {
@@ -682,15 +717,23 @@ impl crate::node::Node {
             );
             return Packet::WordsPending;
         }
-        let allowed = match purpose {
-            WordsPurpose::Enrol => false,
+        // Recovery: the key of the named setup (K222), only while the help
+        // screen is open and a copy of that setup is held (newest or kept).
+        let (allowed, key) = match purpose {
+            WordsPurpose::Enrol => (false, self.words.friend_keys.get(&owner)),
             WordsPurpose::Recover => {
-                self.words_rt.help_until >= now
-                    && self.words_rt.help_owner == Some(owner)
-                    && self.words.held_for(&owner).is_some()
+                let setup = <[u8; 16]>::try_from(salt).ok();
+                let open =
+                    self.words_rt.help_until >= now && self.words_rt.help_owner == Some(owner);
+                match setup {
+                    Some(s) if open && self.words.copy_for(&owner, &s, now).is_some() => {
+                        (true, self.words.key_for(&owner, &s, now))
+                    }
+                    _ => (false, None),
+                }
             }
         };
-        match self.words.friend_keys.get(&owner) {
+        match key {
             Some(key) if allowed => Packet::WordsKey {
                 n: key.n.clone(),
                 attestation: key.attestation.clone(),
@@ -1375,6 +1418,7 @@ impl Node {
                 owner: self.id(),
                 kind: ExchangeKind::Ecdh,
                 point: blinding.point.to_vec(),
+                salt: run.salt,
             },
             (ExchangeKind::Rsa, _, None) => Packet::WordsKeyAsk {
                 purpose: WordsPurpose::Enrol,
@@ -1386,6 +1430,7 @@ impl Node {
                 owner: self.id(),
                 kind: ExchangeKind::Rsa,
                 point: rsa.m.to_vec(),
+                salt: run.salt,
             },
             _ => return Vec::new(),
         };
@@ -1510,6 +1555,8 @@ impl Node {
     }
 
     /// Friend side: an ask arrived. Returns the packet to send back.
+    // The ask's fields come off the wire one by one (ADR 0069, K222 salt).
+    #[allow(clippy::too_many_arguments)]
     pub fn words_on_ask(
         &mut self,
         from: PublicKey,
@@ -1517,14 +1564,19 @@ impl Node {
         owner: PublicKey,
         kind: ExchangeKind,
         point: Vec<u8>,
+        salt: [u8; 16],
         now: u64,
     ) -> Result<Packet, NodeError> {
         // A point is checked for its exchange: ECDH a curve point; RSA a
-        // message below this friend's modulus, which the friend holds for
-        // this owner (ADR 0069).
+        // message below the modulus of the setup it is asked for (ADR 0069,
+        // K222): this friend's key for that setup, if it holds one.
+        let rsa_key = match purpose {
+            WordsPurpose::Enrol => self.words.friend_keys.get(&owner),
+            WordsPurpose::Recover => self.words.key_for(&owner, &salt, now),
+        };
         let point_ok = match kind {
             ExchangeKind::Ecdh => check_point(&point).is_ok(),
-            ExchangeKind::Rsa => self.words.friend_keys.get(&owner).is_some_and(|k| {
+            ExchangeKind::Rsa => rsa_key.is_some_and(|k| {
                 firl_crypto::rsa_exchange::friend_key(&k.n, firl_crypto::rsa_exchange::RSA_E)
                     .is_ok_and(|key| firl_crypto::rsa_exchange::check_message(&key, &point).is_ok())
             }),
@@ -1541,10 +1593,11 @@ impl Node {
             }
             WordsPurpose::Recover => {
                 // Only while the person has the help screen open (ADR 0069),
-                // and only for a share this phone holds.
+                // and only for a copy this phone holds for that setup (K222):
+                // the newest, or the previous one within its 48 hours.
                 if self.words_rt.help_until < now
                     || self.words_rt.help_owner != Some(owner)
-                    || self.words.held_for(&owner).is_none()
+                    || self.words.copy_for(&owner, &salt, now).is_none()
                 {
                     return Ok(Packet::Refused);
                 }
@@ -1572,6 +1625,7 @@ impl Node {
                 purpose,
                 point,
                 kind,
+                salt,
                 since: now,
             },
         );
@@ -1603,7 +1657,10 @@ impl Node {
         if op.kind != ExchangeKind::Rsa {
             return None;
         }
-        let key = self.words.friend_keys.get(&op.owner)?;
+        let key = match op.purpose {
+            WordsPurpose::Enrol => self.words.friend_keys.get(&op.owner)?,
+            WordsPurpose::Recover => self.words.key_for(&op.owner, &op.salt, op.since)?,
+        };
         Some((op.point.clone(), key.n.clone(), key.key_id.clone()))
     }
 
@@ -1617,7 +1674,7 @@ impl Node {
             return Err(NodeError::Recovery("the request isn't an RSA one"));
         }
         let stored = match op.purpose {
-            WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
+            WordsPurpose::Recover => self.words.copy_for(&op.owner, &op.salt, op.since).cloned(),
             WordsPurpose::Enrol => None,
         };
         self.words_rt.answers.insert(
@@ -1655,7 +1712,7 @@ impl Node {
             return Err(NodeError::Recovery("the request isn't an ECDH one"));
         }
         let stored = match op.purpose {
-            WordsPurpose::Recover => self.words.held_for(&op.owner).cloned(),
+            WordsPurpose::Recover => self.words.copy_for(&op.owner, &op.salt, op.since).cloned(),
             WordsPurpose::Enrol => None,
         };
         self.words_rt.answers.insert(
@@ -1727,23 +1784,52 @@ impl Node {
     /// Friend side: a new phone asks what this phone holds for the owner the
     /// help screen picked. Refused (and no other owner named) unless the help
     /// screen is open and something is held for that owner.
-    pub fn words_on_hold_ask(&self, from: PublicKey, now: u64) -> Packet {
+    ///
+    /// `salt` names the setup asked about (K222). `None` is the newest copy,
+    /// and the answer also names the previous setup if its copy is still kept.
+    /// `Some(s)` is the copy for setup `s`, while that copy is the newest or
+    /// kept and its 48 hours have not passed. Anything else is refused.
+    pub fn words_on_hold_ask(&self, from: PublicKey, salt: Option<[u8; 16]>, now: u64) -> Packet {
         if !self.contacts.contains_key(&from) || self.words_rt.help_until < now {
             return Packet::Refused;
         }
         let Some(owner) = self.words_rt.help_owner else {
             return Packet::Refused;
         };
-        match self.words.held_for(&owner) {
-            Some(copy) => Packet::WordsHoldAnswer {
-                owner,
-                kind: copy.kind,
-                salt: copy.salt,
-                needed: copy.needed,
-                recovery_key: copy.recovery_key,
-                cert: copy.cert.clone(),
+        let newest = self.words.held_for(&owner);
+        let kept = self
+            .words
+            .overlap
+            .get(&owner)
+            .filter(|p| now < p.until)
+            .map(|p| &p.copy);
+        let answer = |copy: &WordsShareCopy, older: Option<OlderSetup>| Packet::WordsHoldAnswer {
+            owner,
+            kind: copy.kind,
+            salt: copy.salt,
+            needed: copy.needed,
+            recovery_key: copy.recovery_key,
+            cert: copy.cert.clone(),
+            older,
+        };
+        match salt {
+            None => match newest {
+                Some(copy) => {
+                    let older = kept.map(|k| OlderSetup {
+                        salt: k.salt,
+                        needed: k.needed,
+                        kind: k.kind,
+                        recovery_key: k.recovery_key,
+                        cert: k.cert.clone(),
+                    });
+                    answer(copy, older)
+                }
+                None => Packet::Refused,
             },
-            None => Packet::Refused,
+            Some(s) => match (newest.filter(|c| c.salt == s), kept.filter(|c| c.salt == s)) {
+                (Some(copy), _) | (None, Some(copy)) => answer(copy, None),
+                (None, None) => Packet::Refused,
+            },
         }
     }
 }
@@ -1766,6 +1852,7 @@ impl Node {
             needed,
             recovery_key,
             cert,
+            older,
         } = answer
         else {
             return Err(NodeError::Recovery(
@@ -1820,7 +1907,22 @@ impl Node {
         }
         self.words_rt.hold_facts.insert(from, facts.clone());
         self.words_rt.hold_kind.insert(from, kind);
+        // The previous setup the friend keeps (K222). It is checked the same
+        // way as the newest; one that doesn't check is not kept, and the
+        // newest answer still stands.
+        self.words_rt.hold_older.remove(&from);
+        if let Some(older) = older {
+            if let Ok(old) = check_older(&older, owner, salt) {
+                self.words_rt.hold_older.insert(from, old);
+            }
+        }
         Ok(facts)
+    }
+
+    /// The previous setup a friend keeps for the overlap, as it named it in
+    /// its hold answer (K222). Unproven, like the newest facts.
+    pub fn words_hold_older(&self, friend: &PublicKey) -> Option<&HoldFacts> {
+        self.words_rt.hold_older.get(friend)
     }
 
     /// Recovery mode (ADR 0069): starts recovering with the words typed in.
@@ -1889,11 +1991,12 @@ impl Node {
                     owner: agreed.owner,
                     kind: ExchangeKind::Rsa,
                     point: ask.m.to_vec(),
+                    salt: agreed.salt,
                 },
                 None => Packet::WordsKeyAsk {
                     purpose: WordsPurpose::Recover,
                     owner: agreed.owner,
-                    salt: Vec::new(),
+                    salt: agreed.salt.to_vec(),
                 },
             });
         }
@@ -1916,6 +2019,7 @@ impl Node {
             owner: agreed.owner,
             kind: ExchangeKind::Ecdh,
             point,
+            salt: agreed.salt,
         })
     }
 
@@ -2254,7 +2358,8 @@ impl<T: firl_ports::Transport> Driver<T> {
     /// the other phone what it holds for the owner its help screen picked.
     /// The answer is an unproven fact.
     pub async fn words_meeting_hold(&self) -> Result<HoldFacts, NodeError> {
-        let (friend, answer) = self.words_meeting_send(Packet::WordsHoldAsk).await?;
+        let ask = Packet::WordsHoldAsk { salt: None };
+        let (friend, answer) = self.words_meeting_send(ask).await?;
         self.node().words_on_hold_answer(friend, answer)
     }
 
@@ -2303,6 +2408,42 @@ impl<T: firl_ports::Transport> Driver<T> {
         let answer = self.node().words_meeting_reply(&reply, self.now())?;
         Ok((peer, answer))
     }
+}
+
+/// Checks the previous setup a friend names in its hold answer (K222): the
+/// cert must check, name the owner and the setup's R, and have no friends
+/// list; K must be in range; the salt must differ from the newest one's.
+fn check_older(
+    older: &OlderSetup,
+    owner: PublicKey,
+    newest_salt: [u8; 16],
+) -> Result<HoldFacts, NodeError> {
+    let cert = older
+        .cert
+        .clone()
+        .ok_or(NodeError::Recovery("the older setup has no cert"))?;
+    cert.verify()
+        .map_err(|_| NodeError::Recovery("the older cert doesn't check"))?;
+    if cert.body.key != owner
+        || cert.body.recovery != Some(older.recovery_key)
+        || !cert.body.friends.is_empty()
+        || older.salt == newest_salt
+    {
+        return Err(NodeError::Recovery("the older cert names something else"));
+    }
+    let floor = if cfg!(feature = "dev") { 1 } else { 3 };
+    if !(floor..=5).contains(&older.needed) || !kind_allowed(older.kind) {
+        return Err(NodeError::Recovery(
+            "the older setup's K or exchange is refused",
+        ));
+    }
+    Ok(HoldFacts {
+        owner,
+        salt: older.salt,
+        needed: older.needed,
+        recovery_key: older.recovery_key,
+        cert,
+    })
 }
 
 /// A friend's chip: the ECDH answer for a point, after the person's unlock.

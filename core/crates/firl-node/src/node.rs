@@ -829,7 +829,7 @@ impl Node {
             purpose: WordsPurpose::Recover,
             ..
         }
-        | Packet::WordsHoldAsk = packet
+        | Packet::WordsHoldAsk { .. } = packet
         {
             return Ok((Packet::Refused, out));
         }
@@ -846,9 +846,10 @@ impl Node {
             owner,
             kind,
             point,
+            salt,
         } = packet
         {
-            let answer = self.words_on_ask(from, purpose, owner, kind, point, now)?;
+            let answer = self.words_on_ask(from, purpose, owner, kind, point, salt, now)?;
             return Ok((answer, out));
         }
         // A removed contact gets what's needed to hear that this phone left

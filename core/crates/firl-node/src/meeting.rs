@@ -574,18 +574,19 @@ impl Node {
         let packet: Packet = firl_protocol::decode_canonical(&bytes)
             .map_err(|_| NodeError::Meet("the words request is malformed"))?;
         let answer = match packet {
-            Packet::WordsHoldAsk => self.words_on_hold_ask(peer, now),
+            Packet::WordsHoldAsk { salt } => self.words_on_hold_ask(peer, salt, now),
             Packet::WordsAsk {
                 purpose: WordsPurpose::Recover,
                 owner,
                 kind,
                 point,
-            } => self.words_on_ask(peer, WordsPurpose::Recover, owner, kind, point, now)?,
+                salt,
+            } => self.words_on_ask(peer, WordsPurpose::Recover, owner, kind, point, salt, now)?,
             Packet::WordsKeyAsk {
                 purpose: WordsPurpose::Recover,
                 owner,
-                ..
-            } => self.words_on_key_ask(peer, WordsPurpose::Recover, owner, &[], now),
+                salt,
+            } => self.words_on_key_ask(peer, WordsPurpose::Recover, owner, &salt, now),
             _ => Packet::Refused,
         };
         let reply = firl_protocol::encode(&answer);
