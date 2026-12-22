@@ -64,18 +64,8 @@ private class FakeNode : FirlNodeInterface {
     override fun setWordsShape(shape: uniffi.firl_ffi.WordsShape) = Unit
     override fun shareRequests(): List<uniffi.firl_ffi.ShareRequest> = emptyList()
     override fun startWordsRecovery(words: List<String>) = Unit
-    override fun wordsRecoveryStatus() = uniffi.firl_ffi.WordsRecoveryStatus(
-        state = uniffi.firl_ffi.WordsRecoveryState.NotStarted,
-        found = 0u,
-        needed = 3u,
-    )
-    override fun wordsStatus() = uniffi.firl_ffi.WordsStatus(
-        state = uniffi.firl_ffi.WordsState.NotSetUp,
-        shape = uniffi.firl_ffi.WordsShape(friendsChosen = 5u, wordCount = 6u),
-        friendsEnrolled = 0u,
-        friendsNeeded = 3u,
-        enrolmentEndsAt = null,
-    )
+    override fun wordsRecoveryStatus(): uniffi.firl_ffi.WordsRecoveryStatus = throw NotImplementedError("not used here")
+    override fun wordsStatus(): uniffi.firl_ffi.WordsStatus = throw NotImplementedError("not used here")
 
     val calls = mutableListOf<String>()
     override suspend fun addMember(chatId: String, contactId: String) {
