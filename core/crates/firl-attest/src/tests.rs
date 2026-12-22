@@ -101,7 +101,13 @@ fn key_spki(sk: &SigningKey) -> Vec<u8> {
     ec_spki(point.as_bytes(), cert::oid::P256)
 }
 
-/// A certificate for `spki`, signed by `by`.
+/// The time of every check in these tests: 2026-12-20 00:00 UTC.
+const NOW: u64 = 1_797_724_800;
+/// When the test keys are made (before every test certificate's dates
+/// begin and while the default intermediates are valid): 2025-06-01.
+const CREATED: u64 = 1_748_736_000;
+
+/// A certificate for `spki`, signed by `by`, valid 2025 to 2035.
 fn cert(
     serial: u64,
     issuer: &str,
@@ -110,11 +116,34 @@ fn cert(
     ext: Option<&[u8]>,
     by: &SigningKey,
 ) -> Vec<u8> {
+    cert_valid(
+        serial,
+        issuer,
+        subject,
+        spki,
+        ext,
+        by,
+        ("250101000000Z", "350101000000Z"),
+    )
+}
+
+/// A certificate with the given validity: UTCTime or GeneralizedTime
+/// strings, as the DER writes them.
+fn cert_valid(
+    serial: u64,
+    issuer: &str,
+    subject: &str,
+    spki: &[u8],
+    ext: Option<&[u8]>,
+    by: &SigningKey,
+    (not_before, not_after): (&str, &str),
+) -> Vec<u8> {
     let alg = seq(&[oid(cert::oid::ECDSA_SHA256)]);
-    let validity = seq(&[
-        tlv(&[0x17], b"250101000000Z"),
-        tlv(&[0x17], b"350101000000Z"),
-    ]);
+    let time = |s: &str| {
+        let tag = if s.len() == 13 { 0x17 } else { 0x18 };
+        tlv(&[tag], s.as_bytes())
+    };
+    let validity = seq(&[time(not_before), time(not_after)]);
     let mut tbs = vec![
         explicit(0, int(2)),
         int(serial),
@@ -151,6 +180,9 @@ struct Kd {
     user_auth: bool,
     root_of_trust: Option<(Vec<u8>, bool, u8)>,
     app: (Vec<&'static [u8]>, Vec<&'static [u8]>),
+    /// Creation time in milliseconds, as the Keystore writes it; `None`
+    /// leaves it out.
+    creation: Option<u64>,
 }
 
 const OUR_APP: &[u8] = b"dev.firl";
@@ -171,6 +203,7 @@ impl Default for Kd {
             user_auth: true,
             root_of_trust: Some((vec![0x11; 32], true, 0)),
             app: (vec![OUR_APP], vec![OUR_SIGNER]),
+            creation: Some(CREATED * 1000),
         }
     }
 }
@@ -186,7 +219,11 @@ impl Kd {
                 .collect::<Vec<_>>()),
             set(&self.app.1.iter().map(|d| oct(d)).collect::<Vec<_>>()),
         ]);
-        let software = seq(&[explicit(709, oct(&app))]);
+        let mut sw = vec![explicit(709, oct(&app))];
+        if let Some(ms) = self.creation {
+            sw.push(explicit(701, int(ms)));
+        }
+        let software = seq(&sw);
         let mut hw = vec![
             explicit(
                 1,
@@ -284,7 +321,7 @@ impl Setup {
 
     fn check(&self, kd: &Kd) -> Result<Verified, Refusal> {
         let proof = encode_android(&self.chain(kd)).unwrap();
-        verify(&self.policy(), &self.identity, &proof)
+        verify(&self.policy(), &self.identity, &proof, NOW)
     }
 }
 
@@ -322,6 +359,11 @@ fn googles_roots_are_built_in_and_their_signatures_check_out() {
         );
     }
     assert_eq!(Anchors::google().keys.len(), 2);
+    // Both roots are valid today (their own dates, read from the bytes).
+    for der in [GOOGLE_RSA_ROOT, GOOGLE_EC_ROOT] {
+        let (not_before, not_after) = Cert::parse(der).unwrap().validity.unwrap();
+        assert!(not_before <= NOW as i64 && NOW as i64 <= not_after);
+    }
 }
 
 #[test]
@@ -329,7 +371,7 @@ fn a_chain_from_an_unknown_root_is_refused() {
     let s = setup();
     let proof = encode_android(&s.chain(&Kd::default())).unwrap();
     assert_eq!(
-        verify(&Policy::google(), &s.identity, &proof),
+        verify(&Policy::google(), &s.identity, &proof, NOW),
         Err(Refusal::UnknownRoot)
     );
 }
@@ -344,7 +386,7 @@ fn a_broken_chain_is_refused() {
     chain[0][at] ^= 1;
     let proof = encode_android(&chain).unwrap();
     assert_eq!(
-        verify(&s.policy(), &s.identity, &proof),
+        verify(&s.policy(), &s.identity, &proof, NOW),
         Err(Refusal::BrokenChain)
     );
 
@@ -352,7 +394,7 @@ fn a_broken_chain_is_refused() {
     chain[1] = cert(2, "root", "other", &key_spki(&s.batch), None, &s.root);
     let proof = encode_android(&chain).unwrap();
     assert_eq!(
-        verify(&s.policy(), &s.identity, &proof),
+        verify(&s.policy(), &s.identity, &proof, NOW),
         Err(Refusal::BrokenChain)
     );
 }
@@ -384,7 +426,7 @@ fn a_fake_leaf_signed_by_a_genuine_hardware_key_is_refused() {
     chain.extend(s.chain(&Kd::default()).into_iter().skip(1));
     let proof = encode_android(&chain).unwrap();
     assert_eq!(
-        verify(&s.policy(), &s.identity, &proof),
+        verify(&s.policy(), &s.identity, &proof, NOW),
         Err(Refusal::NoAttestation)
     );
 }
@@ -395,7 +437,183 @@ fn a_proof_for_another_key_is_refused() {
     let s = setup();
     let proof = encode_android(&s.chain(&Kd::default())).unwrap();
     let other = SoftwareSigner::generate().public_key();
-    assert_eq!(verify(&s.policy(), &other, &proof), Err(Refusal::OtherKey));
+    assert_eq!(
+        verify(&s.policy(), &other, &proof, NOW),
+        Err(Refusal::OtherKey)
+    );
+}
+
+/// 🔒 A CA certificate outside its dates (expired, or not yet valid) is
+/// refused: an expired intermediate or root must not vouch for a key.
+#[test]
+fn an_expired_or_not_yet_valid_ca_is_refused() {
+    let s = setup();
+    let chain = s.chain(&Kd::default());
+    let spki_batch = key_spki(&s.batch);
+    let spki_root = key_spki(&s.root);
+    let cases = [
+        // The batch certificate expired in 2021 / is not valid until 2040.
+        ("batch", ("200101000000Z", "210101000000Z"), 1),
+        ("batch", ("400101000000Z", "500101000000Z"), 1),
+        // The root certificate expired.
+        ("root", ("200101000000Z", "210101000000Z"), 2),
+    ];
+    for (name, dates, at) in cases {
+        let mut chain = chain.clone();
+        chain[at] = if name == "batch" {
+            cert_valid(2, "root", "batch", &spki_batch, None, &s.root, dates)
+        } else {
+            cert_valid(1, "root", "root", &spki_root, None, &s.root, dates)
+        };
+        let proof = encode_android(&chain).unwrap();
+        assert_eq!(
+            verify(&s.policy(), &s.identity, &proof, NOW),
+            Err(Refusal::Expired),
+            "{name} {dates:?}"
+        );
+    }
+}
+
+/// 🔒 A phone may send an old copy of a root whose dates have run out. A
+/// root we hold a copy of is judged by our copy, so the old one passes
+/// (the root is trusted by its key, not by its phone-sent dates). When our
+/// copy is expired, the chain is refused.
+#[test]
+fn a_root_is_judged_by_our_own_copy_of_its_dates() {
+    let s = setup();
+    let spki_root = key_spki(&s.root);
+    let mut chain = s.chain(&Kd::default());
+    // The phone's copy of the root: expired in 2021.
+    chain[2] = cert_valid(
+        1,
+        "root",
+        "root",
+        &spki_root,
+        None,
+        &s.root,
+        ("200101000000Z", "210101000000Z"),
+    );
+    let proof = encode_android(&chain).unwrap();
+    let ours = |not_before: i64, not_after: i64| Anchors {
+        keys: vec![(
+            "test root".into(),
+            spki_root.clone(),
+            Some((not_before, not_after)),
+        )],
+    };
+    let mut policy = s.policy();
+    policy.anchors = ours(1_700_000_000, 2_000_000_000);
+    assert!(verify(&policy, &s.identity, &proof, NOW).is_ok());
+
+    policy.anchors = ours(1_500_000_000, 1_600_000_000);
+    assert_eq!(
+        verify(&policy, &s.identity, &proof, NOW),
+        Err(Refusal::Expired)
+    );
+}
+
+/// A key made while its chain was valid stays accepted after the chain
+/// expires (remote provisioning gives short-lived intermediates). Without
+/// the creation time, the check is as of now and refuses it.
+#[test]
+fn a_key_made_while_its_chain_was_valid_stays_accepted() {
+    let s = setup();
+    let spki_batch = key_spki(&s.batch);
+    let expired = ("250101000000Z", "260601000000Z");
+    let chain_with = |creation: Option<u64>| {
+        let kd = Kd {
+            creation,
+            ..Kd::default()
+        };
+        let mut chain = s.chain(&kd);
+        chain[1] = cert_valid(2, "root", "batch", &spki_batch, None, &s.root, expired);
+        encode_android(&chain).unwrap()
+    };
+    let p = s.policy();
+    assert!(verify(&p, &s.identity, &chain_with(Some(CREATED * 1000)), NOW).is_ok());
+    assert_eq!(
+        verify(&p, &s.identity, &chain_with(None), NOW),
+        Err(Refusal::Expired)
+    );
+    // A creation time after now is no later than now.
+    assert_eq!(
+        verify(&p, &s.identity, &chain_with(Some((NOW + 10) * 1000)), NOW),
+        Err(Refusal::Expired)
+    );
+}
+
+/// The CA's dates are inclusive: valid at both ends, refused a second
+/// outside them.
+#[test]
+fn a_ca_is_valid_exactly_between_its_dates() {
+    let s = setup();
+    let spki_batch = key_spki(&s.batch);
+    let kd = Kd {
+        creation: Some(NOW * 1000),
+        ..Kd::default()
+    };
+    let mut chain = s.chain(&kd);
+    chain[1] = cert_valid(
+        2,
+        "root",
+        "batch",
+        &spki_batch,
+        None,
+        &s.root,
+        ("261220000000Z", "261220000000Z"),
+    );
+    let proof = encode_android(&chain).unwrap();
+    let p = s.policy();
+    assert!(verify(&p, &s.identity, &proof, NOW).is_ok());
+    // Judged as of the creation time (NOW): one second before it, refused.
+    assert_eq!(
+        verify(&p, &s.identity, &proof, NOW - 1),
+        Err(Refusal::Expired)
+    );
+    // Checked later, the key still counts: it was made while valid.
+    assert!(verify(&p, &s.identity, &proof, NOW + 1).is_ok());
+}
+
+/// A CA whose dates can't be read is refused (it can't be shown valid).
+#[test]
+fn a_ca_with_unreadable_dates_is_refused() {
+    let s = setup();
+    let mut chain = s.chain(&Kd::default());
+    chain[1] = cert_valid(
+        2,
+        "root",
+        "batch",
+        &key_spki(&s.batch),
+        None,
+        &s.root,
+        ("2612200000Z", "350101000000Z"),
+    );
+    let proof = encode_android(&chain).unwrap();
+    assert_eq!(
+        verify(&s.policy(), &s.identity, &proof, NOW),
+        Err(Refusal::Malformed)
+    );
+}
+
+/// The leaf's dates are not checked: Android writes unreliable ones
+/// (ADR 0060). An expired leaf under a valid chain is still accepted;
+/// revocation is the check for it.
+#[test]
+fn an_expired_leaf_is_not_checked_for_dates() {
+    let s = setup();
+    let leaf = cert_valid(
+        10,
+        "batch",
+        "Android Keystore Key",
+        &ec_spki(&s.identity_point, cert::oid::P256),
+        Some(&Kd::default().der()),
+        &s.batch,
+        ("200101000000Z", "210101000000Z"),
+    );
+    let mut chain = s.chain(&Kd::default());
+    chain[0] = leaf;
+    let proof = encode_android(&chain).unwrap();
+    assert!(verify(&s.policy(), &s.identity, &proof, NOW).is_ok());
 }
 
 #[test]
@@ -404,7 +622,10 @@ fn a_revoked_certificate_is_refused() {
     let proof = encode_android(&s.chain(&Kd::default())).unwrap();
     let mut policy = s.policy();
     policy.revoked.insert("2".into());
-    assert_eq!(verify(&policy, &s.identity, &proof), Err(Refusal::Revoked));
+    assert_eq!(
+        verify(&policy, &s.identity, &proof, NOW),
+        Err(Refusal::Revoked)
+    );
 }
 
 /// 🔒 Every way the hardware says "not good enough" is refused.
@@ -540,7 +761,7 @@ fn another_os_is_accepted_only_if_the_policy_lists_its_boot_key() {
     let proof = encode_android(&s.chain(&graphene)).unwrap();
     let mut policy = s.policy();
     policy.os_keys.push(vec![0x33; 32]);
-    let v = verify(&policy, &s.identity, &proof).unwrap();
+    let v = verify(&policy, &s.identity, &proof, NOW).unwrap();
     assert!(!v.stock_os);
 }
 
@@ -554,10 +775,10 @@ fn the_own_check_skips_the_app_and_reports_it() {
     let proof = encode_android(&s.chain(&kd)).unwrap();
     let mut policy = s.policy();
     policy.app = None;
-    let v = verify(&policy, &s.identity, &proof).unwrap();
+    let v = verify(&policy, &s.identity, &proof, NOW).unwrap();
     assert!(v.app.packages.contains(b"other.app".as_slice()));
     // The same app is then asked of others.
-    let ours = verify(&policy.clone().for_app(v.app), &s.identity, &proof);
+    let ours = verify(&policy.clone().for_app(v.app), &s.identity, &proof, NOW);
     assert!(ours.is_ok());
 }
 
@@ -566,7 +787,7 @@ fn proofs_that_cannot_be_read_are_refused() {
     let s = setup();
     let id = &s.identity;
     let p = s.policy();
-    assert_eq!(verify(&p, id, &[]), Err(Refusal::Missing));
+    assert_eq!(verify(&p, id, &[], NOW), Err(Refusal::Missing));
     let good = encode_android(&s.chain(&Kd::default())).unwrap();
     for bad in [
         vec![2, 1, 0, 0],                   // another kind
@@ -576,10 +797,14 @@ fn proofs_that_cannot_be_read_are_refused() {
         [good.clone(), vec![0]].concat(),   // trailing byte
         vec![1, 1, 0, 3, 0x30, 0x01, 0x00], // not a certificate
     ] {
-        assert_eq!(verify(&p, id, &bad), Err(Refusal::Malformed), "{bad:?}");
+        assert_eq!(
+            verify(&p, id, &bad, NOW),
+            Err(Refusal::Malformed),
+            "{bad:?}"
+        );
     }
     let big = vec![0u8; MAX_PROOF + 1];
-    assert_eq!(verify(&p, id, &big), Err(Refusal::Malformed));
+    assert_eq!(verify(&p, id, &big, NOW), Err(Refusal::Malformed));
     assert!(encode_android(&[]).is_none());
     assert!(encode_android(&vec![vec![0]; MAX_CHAIN + 1]).is_none());
     assert!(encode_android(&[vec![0; 70_000]]).is_none());
@@ -594,7 +819,7 @@ fn every_single_byte_change_is_read_without_panicking() {
     for i in 0..good.len() {
         let mut b = good.clone();
         b[i] ^= 0x41;
-        let _ = verify(&p, &s.identity, &b);
+        let _ = verify(&p, &s.identity, &b, NOW);
     }
 }
 
@@ -603,7 +828,7 @@ fn the_verifier_interface_runs_the_same_check() {
     let s = setup();
     let proof = encode_android(&s.chain(&Kd::default())).unwrap();
     let v: Box<dyn Verifier> = Box::new(AndroidKeyAttestation(s.policy()));
-    assert!(v.verify(&s.identity, &proof).is_ok());
+    assert!(v.verify(&s.identity, &proof, NOW).is_ok());
     assert_eq!(
         Refusal::Software.to_string(),
         "the key isn't in secure hardware"

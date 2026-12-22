@@ -26,6 +26,8 @@ impl Tag {
     pub const NULL: Tag = Tag::universal(5, false);
     pub const OID: Tag = Tag::universal(6, false);
     pub const ENUMERATED: Tag = Tag::universal(10, false);
+    pub const UTC_TIME: Tag = Tag::universal(23, false);
+    pub const GENERALIZED_TIME: Tag = Tag::universal(24, false);
     pub const SEQUENCE: Tag = Tag::universal(16, true);
     pub const SET: Tag = Tag::universal(17, true);
 
