@@ -128,6 +128,18 @@ pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response 
                 }
             }
         }
+        // PROBE G (not for main): plus everything sent before the requester's exit.
+        let cut = replica
+            .exit_proof(requester)
+            .into_iter()
+            .filter_map(|(a, n)| all.get(&(a, n)).map(|e| e.sent_at))
+            .max()
+            .unwrap_or(0);
+        for (k, e) in all.iter() {
+            if e.sent_at <= cut && !set.contains_key(k) {
+                set.insert(*k, e.clone());
+            }
+        }
         let proof: Vec<Envelope> = set.into_values().collect();
         return Response::Denied { proof };
     }
