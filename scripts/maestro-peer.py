@@ -138,10 +138,10 @@ class People:
             raise two_computers.Failed(f"{name}: {said[0]}")
         return said
 
-    def app(self, *command, **more):
+    def app(self, *command):
         """Runs a command as firl dev, in its folder."""
-        return subprocess.run([self.adb, "-s", self.device, "exec-out", "run-as", APP, *command],
-                              timeout=60, capture_output=True, text=True, **more).stdout
+        return subprocess.run([self.adb, "-s", self.device, "shell", "run-as", APP, *command],
+                              timeout=60, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
 
     def touch(self, name):
         ours = self.ask(name, "touch", r"^Touch ([0-9a-f]+)$")[1]
@@ -150,7 +150,10 @@ class People:
         end = time.time() + 30
         while not re.fullmatch(r"[0-9a-f]+", theirs := self.app("cat", f"{TOUCH}/out").strip()):
             if time.time() > end:
-                raise two_computers.Failed("the phone didn't take the touch: is Meet someone open?")
+                # `in` still there: the app didn't look, or takes no touch now.
+                there = " ".join(self.app("ls", TOUCH).split())
+                raise two_computers.Failed(f"the phone didn't take the touch (in the folder: {there or 'nothing'}); "
+                                           f"reading its answer gave {theirs[:60]!r}")
             time.sleep(0.3)
         self.ask(name, f"touched {theirs}", r"^Touched")
         while (said := self.ask(name, "emoji", r"^(No meeting yet\.|.*\? (.+))$"))[2] is None:
@@ -260,6 +263,7 @@ def serve(people, port):
                 body, status = getattr(people, action)(**q), 200
             except (two_computers.Failed, TypeError, subprocess.SubprocessError) as e:
                 body, status = {"error": str(e)}, 500
+                print(f"/{action}: {e}", file=sys.stderr, flush=True)  # maestro-tests.sh shows these
             data = json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

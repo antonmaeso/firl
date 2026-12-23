@@ -42,9 +42,9 @@ echo "On $("$adb" -s "$device" shell getprop ro.product.model | tr -d '\r') ($de
 command -v maestro >/dev/null || { echo "✗ no maestro: see docs/running.md" >&2; exit 1; }
 
 port=${MAESTRO_PEER_PORT:-7357}
-peer=""
+peer="" peer_said=$(mktemp)
 if [ -x core/target/release/firl ]; then
-  python3 scripts/maestro-peer.py --device "$device" --adb "$adb" --port "$port" >/dev/null 2>&1 &
+  python3 scripts/maestro-peer.py --device "$device" --adb "$adb" --port "$port" >/dev/null 2>"$peer_said" &
   peer=$!
   for _ in $(seq 50); do curl -fs "http://127.0.0.1:$port/stop" >/dev/null 2>&1 && break; sleep 0.2; done
 fi
@@ -56,6 +56,7 @@ bluetooth_was=$("$adb" -s "$device" shell settings get global bluetooth_on | tr 
 bluetooth() { "$adb" -s "$device" shell cmd bluetooth_manager "$1" >/dev/null 2>&1 || "$adb" -s "$device" shell svc bluetooth "$1" >/dev/null 2>&1 || true; }
 put_back() {
   [ -z "$peer" ] || kill "$peer" 2>/dev/null || true
+  rm -f "$peer_said"
   if [ "$bluetooth_was" = 0 ]; then bluetooth disable; elif [ "$bluetooth_was" = 1 ]; then bluetooth enable; fi
 }
 trap put_back EXIT
@@ -90,8 +91,10 @@ for flow in "${flows[@]}"; do
     done
   fi
   echo "── $(basename "$flow" .yaml)"
+  : >"$peer_said"
   if ! maestro --device "$device" test -e "PEER=http://127.0.0.1:$port" "$flow"; then
     failed+=("$(basename "$flow" .yaml)")
+    [ ! -s "$peer_said" ] || { echo "What maestro-peer.py says went wrong:"; tail -n 5 "$peer_said"; }
     echo "What the screen says (no words or codes):"
     "$adb" -s "$device" exec-out uiautomator dump /dev/tty 2>/dev/null | python3 scripts/screen-texts.py || true
   fi
