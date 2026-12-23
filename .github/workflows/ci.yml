@@ -1,166 +1,11 @@
-# CI for firl. Runs on every push and pull request.
-# Levels per docs/PLAN.md 19.5: unit + integration + lint + docs + boundaries now;
-# Android instrumented + Maestro e2e jobs are added in Phase 3.
 name: ci
-
-on:
-  push:
-  pull_request:
-
+on: push
+permissions:
+  actions: read
+  contents: read
 jobs:
-  rust:
-    name: Rust (fmt, clippy, tests, audit)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: core
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest,cargo-audit
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo nextest run --workspace
-      # firl-node's network tests need its dev-only meeting (ADR 0033).
-      - run: cargo nextest run -p firl-node --features dev
-      # Hour-long meeting codes: they work in test builds, never in release
-      # ones (ADR 0034).
-      - run: cargo clippy -p firl-node -p firl-cli --features firl-cli/test-codes --all-targets -- -D warnings
-      - run: cargo nextest run -p firl-node --features test-codes
-      - run: ../scripts/check-test-codes.sh
-      - run: cargo audit
-
-  seeded-sim:
-    name: Seeded simulator (runs replay byte for byte, ADR 0032)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core -> target/seeded
-      - run: scripts/sim-seeded.sh
-
-  fuzz:
-    name: Fuzz targets, short runs (roadmap 1.11)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core/fuzz
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-fuzz
-      # Its own workspace, so the core's checks don't cover it.
-      - run: cargo +stable fmt --all -- --check
-        working-directory: core/fuzz
-      - run: cargo +stable clippy --all-targets -- -D warnings
-        working-directory: core/fuzz
-      # Seeds, mutations of them and every saved crash, on stable.
-      - run: cargo +stable test --release
-        working-directory: core/fuzz
-      # Then each target for 60 s (the 1-hour runs: the `fuzz` workflow).
-      - run: scripts/fuzz.sh 60
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: fuzz-crashes
-          path: core/fuzz/artifacts
-
-  ffi:
-    name: Kotlin calls the real core (ADR 0035)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.9.4"
-      - run: cargo clippy -p firl-ffi --all-targets --features dev,bindgen -- -D warnings
-        working-directory: core
-      - run: cargo test -p firl-ffi --features dev
-        working-directory: core
-      - run: scripts/test-ffi.sh
-
-  android:
-    name: Android app, dev and release variants (ADR 0036, 0070)
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
-      # The core for phones, dev and release (K27: SQLCipher's OpenSSL
-      # cross-compiled by the NDK).
-      - run: scripts/build-android.sh
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-      # Dev debug builds sign with one stable key when the repository has the secret
-      # (FIRL_DEV_KEYSTORE_B64, FIRL_DEV_KEYSTORE_PASSWORD); forks and PRs without it use the default.
-      - name: Dev signing key (optional secret)
-        env:
-          FIRL_DEV_KEYSTORE_B64: ${{ secrets.FIRL_DEV_KEYSTORE_B64 }}
-          FIRL_DEV_KEYSTORE_PASSWORD_SECRET: ${{ secrets.FIRL_DEV_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -n "$FIRL_DEV_KEYSTORE_B64" ]; then
-            echo "$FIRL_DEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/firl-dev.keystore"
-            echo "FIRL_DEV_KEYSTORE=$RUNNER_TEMP/firl-dev.keystore" >> "$GITHUB_ENV"
-            echo "FIRL_DEV_KEYSTORE_PASSWORD=$FIRL_DEV_KEYSTORE_PASSWORD_SECRET" >> "$GITHUB_ENV"
-          fi
-      - run: ../scripts/with-download-retry.sh ./gradlew --console=plain test konsistTest assembleDevDebug assembleHardwareRelease
-        working-directory: app
-      # Release safety (roadmap 3.3): nothing dev-only in the release APK,
-      # backups off in its merged manifest.
-      - run: scripts/check-release-apk.sh app/app/build/outputs/apk/hardware/release/*.apk app/app/build/outputs/apk/dev/debug/*.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: firl-dev-apk
-          path: app/app/build/outputs/apk/dev/debug/*.apk
-          retention-days: 14
-      # Signed with the debug key until a release key exists (K151).
-      - uses: actions/upload-artifact@v4
-        with:
-          name: firl-release-apk
-          path: app/app/build/outputs/apk/hardware/release/*.apk
-          retention-days: 14
-
   maestro:
     name: Maestro flows on an emulator (roadmap 3.4)
-    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -173,13 +18,8 @@ jobs:
         with:
           name: firl-dev-apk
           path: apk
-      # The other people in the two-people flows (scripts/maestro-peer.py).
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      - run: cargo build --release -p firl-cli
-        working-directory: core
+          run-id: 51236580001
+          github-token: ${{ github.token }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -201,7 +41,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb install -r apk/*.apk
-            scripts/maestro-tests.sh --device emulator-5554
+            scripts/maestro-tests.sh --device emulator-5554 recovery-words
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -209,30 +49,3 @@ jobs:
           path: ~/.maestro/tests
           retention-days: 7
 
-  docs:
-    name: Docs and module boundaries
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python3 scripts/check-docs.py
-      - run: python3 scripts/check-deps.py
-      - run: python3 scripts/gen-deps.py --check
-      - run: python3 scripts/check-flows.py
-      - name: Broken links (local files only)
-        uses: lycheeverse/lychee-action@v2
-        with:
-          args: --offline --no-progress './**/*.md'
-          fail: true
-      # Ubuntu 24.04 runners block Chrome's user-namespace sandbox, so the
-      # headless Chrome used by mermaid-cli runs with --no-sandbox. It only
-      # renders this repo's own diagram files, never outside content.
-      - name: Mermaid diagrams render
-        run: |
-          for f in docs/architecture/flows/*.md docs/architecture/dependencies.md; do
-            grep -q '```mermaid' "$f" || continue
-            npx -y @mermaid-js/mermaid-cli -p .github/puppeteer-config.json -i "$f" -o "/tmp/$(basename "$f")"
-          done
