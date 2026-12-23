@@ -1723,7 +1723,30 @@ impl<'a> Replay<'a> {
                 sighted.insert(s.0);
             }
         }
-        let others = st.members.keys().filter(|m| **m != b.old).count();
+        // K220 leavers: a member who had left or been removed before the move
+        // was posted (their exit is in the move's causal past) does not count.
+        // Replay just the move's causal past to see who had gone by then.
+        let mut past = Group::new(self.group);
+        if let Some(mc) = self.clocks.get(&of_key(of)).cloned() {
+            for (a, n) in &mc {
+                if let Some(m) = self.log.get(a) {
+                    for (_, env) in m.range(1..=*n) {
+                        let _ = past.insert(env.clone());
+                    }
+                }
+            }
+        }
+        let gone_before_move: BTreeSet<PublicKey> = st
+            .members
+            .keys()
+            .filter(|m| matches!(past.status(**m), Some(Status::Left) | Some(Status::Removed)))
+            .copied()
+            .collect();
+        let others = st
+            .members
+            .keys()
+            .filter(|m| **m != b.old && !gone_before_move.contains(*m))
+            .count();
         if sighted.len() * 2 <= others {
             return Err(Reject::NoWitness);
         }

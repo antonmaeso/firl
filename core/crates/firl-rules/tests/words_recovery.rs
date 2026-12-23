@@ -730,3 +730,148 @@ fn k220_known_hole_an_apply_that_does_not_cite_a_later_member_needs_one_sighting
     assert_eq!(r_apply, Ok(()));
     assert!(group.is_active(a2.pk));
 }
+
+/// K220 leavers: a member who left before the move was posted does not count
+/// toward the majority, because their leave is in the move's causal past.
+#[test]
+fn k220_a_member_who_left_before_the_move_does_not_count() {
+    let w = world(5);
+    let (a, b, c, g, r) = (w.a.clone(), w.b.clone(), w.c.clone(), w.g, w.r.clone());
+    let mut group = w.group;
+    let a2 = Key::new(20);
+    group
+        .insert(msg(&c, g, 1, &[(&a, 1)], 50, Body::Leave))
+        .unwrap();
+    let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    let _ = group.insert(msg(&b, g, 1, &[(&a, 1), (&c, 1)], 100, Body::KeyChange(mv)));
+    group
+        .insert(msg(
+            &b,
+            g,
+            2,
+            &[(&a, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ))
+        .unwrap();
+    group
+        .insert(msg(
+            &b,
+            g,
+            3,
+            &[],
+            200 + DAY2,
+            Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+        ))
+        .unwrap();
+    assert!(group.is_active(a2.pk));
+}
+
+/// K220 leavers: c leaves during the first move's wait. b posts a new move
+/// that cites the leave, and it finishes 48 hours after b's sighting, with
+/// only the members who remain counting.
+#[test]
+fn k220_a_new_move_after_a_leave_during_the_wait_finishes_with_those_who_remain() {
+    let w = world(5);
+    let (a, b, c, g, r) = (w.a.clone(), w.b.clone(), w.c.clone(), w.g, w.r.clone());
+    let mut group = w.group;
+    let (a2, a3) = (Key::new(20), Key::new(21));
+    let mv1 = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    let _ = group.insert(msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv1)));
+    group
+        .insert(msg(&c, g, 1, &[(&a, 1)], 150, Body::Leave))
+        .unwrap();
+    let mv2 = rotation(&a, &a3, 160, Authority::Words(r.pk), &[&r], None);
+    let _ = group.insert(msg(&b, g, 2, &[(&c, 1)], 160, Body::KeyChange(mv2)));
+    group
+        .insert(msg(
+            &b,
+            g,
+            3,
+            &[],
+            260,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 2))),
+        ))
+        .unwrap();
+    group
+        .insert(msg(
+            &b,
+            g,
+            4,
+            &[],
+            260 + DAY2,
+            Body::KeyChange(KeyChange::WordsApply(of(&b, 2))),
+        ))
+        .unwrap();
+    assert!(group.is_active(a3.pk));
+}
+
+/// K220 agreement: the same records of a finished words move, a leave and a
+/// sighting, in 30 different arrival orders, give the same state on every phone.
+#[test]
+fn k220_the_same_records_in_30_orders_give_the_same_state() {
+    let (a, b, c, r, a2) = (
+        Key::new(1),
+        Key::new(2),
+        Key::new(3),
+        Key::new(10),
+        Key::new(20),
+    );
+    let cert = recovery_cert(&a, Some(&r), &[]);
+    let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
+    let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    let records = vec![
+        create,
+        msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv)),
+        msg(
+            &c,
+            g,
+            1,
+            &[(&b, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ),
+        msg(
+            &b,
+            g,
+            2,
+            &[(&a, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ),
+        msg(
+            &b,
+            g,
+            3,
+            &[(&c, 1)],
+            200 + DAY2,
+            Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+        ),
+    ];
+    let mut reference: Option<Vec<bool>> = None;
+    for seed in 0..30u64 {
+        // A fixed pseudo-random order for each seed.
+        let mut order: Vec<usize> = (0..records.len()).collect();
+        let mut x = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        for i in (1..order.len()).rev() {
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            order.swap(i, (x >> 33) as usize % (i + 1));
+        }
+        let mut group = Group::new(g);
+        for i in order {
+            let _ = group.insert(records[i].clone());
+        }
+        let state: Vec<bool> = [a.pk, b.pk, c.pk, a2.pk]
+            .iter()
+            .map(|k| group.is_active(*k))
+            .collect();
+        match &reference {
+            None => reference = Some(state),
+            Some(first) => assert!(&state == first, "order {seed} disagrees"),
+        }
+    }
+}
