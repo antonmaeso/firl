@@ -48,8 +48,6 @@ import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.AfterSetup
 import dev.firl.feature.onboarding.SetupScreen
 import dev.firl.feature.onboarding.WelcomeScreen
-import dev.firl.feature.recovery.FriendsScreen
-import dev.firl.feature.recovery.LostPhoneScreen
 import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
@@ -142,8 +140,6 @@ object Routes {
     const val WELCOME = "welcome"
     const val WORDS = "recovery/words"
     const val RECOVER = "recovery/recover"
-    const val FRIENDS = "recovery/friends"
-    const val LOST = "recovery/lost"
     const val DEMO_RECOVERY = "demo/recovery"
     const val REAL_RECOVERY = "recovery/real"
 
@@ -152,7 +148,7 @@ object Routes {
      * account back: no screenshots, not in the recent apps' pictures
      * (FLAG_SECURE).
      */
-    val secure = setOf(WORDS, RECOVER, FRIENDS, REAL_RECOVERY)
+    val secure = setOf(WORDS, RECOVER, REAL_RECOVERY)
 
     /** Where a phone opened on the set-up screen goes. */
     fun after(next: AfterSetup) = when (next) {
@@ -248,12 +244,8 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 koinInject<PhotoPicker>(),
                 onWords = { nav.navigate(Routes.WORDS) },
                 onRecover = { nav.navigate(Routes.RECOVER) },
-                onLost = { nav.navigate(Routes.LOST) },
                 onDone = { nav.finished(settings) },
             )
-        }
-        composable(Routes.FRIENDS) {
-            FriendsScreen(koinViewModel(), onBack = { nav.popBackStack() }, onDone = { nav.popBackStack() })
         }
         composable(Routes.REAL_RECOVERY) {
             // The phone's recovery port, set when the phone opened (ADR 0069).
@@ -265,9 +257,6 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         }
         composable(Routes.DEMO_RECOVERY) {
             RecoveryDemo(onBack = { nav.popBackStack() })
-        }
-        composable(Routes.LOST) {
-            LostPhoneScreen(koinViewModel(), onBack = { nav.backOrChats() }, onMeet = { nav.navigate(Routes.MEET) })
         }
         composable(Routes.WORDS) {
             val settings = koinInject<Settings>()
@@ -319,8 +308,6 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 onMeet = { nav.navigate(Routes.MEET) },
                 onPeople = { nav.openTab(Routes.PEOPLE) },
                 onRestart = context::restartApp,
-                onFriends = { nav.navigate(Routes.FRIENDS) },
-                onLost = { nav.navigate(Routes.LOST) },
                 onKeyCheck = { done -> (context as? Activity)?.let { KeyCheck.run(it, done) } },
                 onRecoveryDemo = { nav.navigate(Routes.DEMO_RECOVERY) },
                 onWordsRecovery = { nav.navigate(Routes.REAL_RECOVERY) },

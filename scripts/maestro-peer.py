@@ -18,13 +18,6 @@ logs nothing they say.
     GET /wait?name=Carol&group=g&text=…   until Carol has that message (60 s)
     GET /type_code?name=Carol             types Carol's code into the phone's focused field
                                           (adb: Maestro types 800 letters slower than a code lasts)
-    GET /vouch?name=Carol&lost=1          Carol vouches: her newest contact is the new phone of her
-                                          contact number `lost` (Three Amigos, ADR 0063)
-    GET /later?hours=96                   every terminal phone's clock moves on (dev only)
-    GET /needed?n=1                       every terminal phone: n friends must vouch (dev only, ADR 0066)
-    GET /find?name=Carol                  Carol looks in the directory now
-    GET /lose                             the phone "is lost": firl dev's data is cleared (software
-                                          keys again, as scripts/maestro-tests.sh does before a flow)
     GET /stop                             stops every terminal phone
 """
 import argparse
@@ -37,7 +30,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.parse
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -88,39 +80,6 @@ class People:
             raise two_computers.Failed(f"{name}: {said}")
         return {"said": said}
 
-    def vouch(self, name, lost="1"):
-        said = self.phone(name).ask(f"vouch last {int(lost)}", r"^(Vouching.*|!.*)", 60)[1]
-        if said.startswith("!"):
-            raise two_computers.Failed(f"{name}: {said}")
-        return {"said": said}
-
-    def later(self, hours):
-        for phone, _ in self.phones.values():
-            phone.ask(f"later {int(hours)}", r"^Clock moved on")
-        return {"hours": int(hours)}
-
-    def needed(self, n):
-        for phone, _ in self.phones.values():
-            phone.ask(f"needed {int(n)}", r"friends must vouch\.$")
-        return {"n": int(n)}
-
-    def find(self, name):
-        self.phone(name).ask("find", r"^Looked\.", 120)
-        return {"looked": True}
-
-    def lose(self):
-        app = "dev.firl.dev"
-        run = lambda *a: subprocess.run([self.adb, "-s", self.device, "shell", *a], check=False, timeout=60,
-                                        capture_output=True)
-        run("pm", "clear", app)
-        run("pm", "grant", app, "android.permission.POST_NOTIFICATIONS")
-        run("run-as", app, "sh", "-c", "'mkdir -p files/phone && touch files/phone/e2e-software-keys'")
-        # A second after the clear, Android kills whatever still runs for the
-        # app's removed task: also an app started again meanwhile, which then
-        # never shows a screen. Let that pass first.
-        time.sleep(3)
-        return {"lost": True}
-
     def meet_each_other(self, a, b):
         # As two-computers.py: both codes first, then each meets.
         pa, pb = self.phone(a), self.phone(b)
@@ -165,7 +124,7 @@ def serve(people, port):
                 q["with_"] = q.pop("with")
             try:
                 if action not in ("start", "code", "type_code", "meet", "meet_each_other", "create", "say", "wait",
-                                  "stop", "vouch", "later", "needed", "find", "lose"):
+                                  "stop"):
                     raise two_computers.Failed(f"no such thing: {action}")
                 body, status = getattr(people, action)(**q), 200
             except (two_computers.Failed, TypeError, subprocess.SubprocessError) as e:

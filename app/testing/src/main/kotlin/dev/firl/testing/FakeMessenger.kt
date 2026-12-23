@@ -8,7 +8,6 @@ import dev.firl.domain.DevMail
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.KeyPlace
 import dev.firl.domain.KeyProtection
-import dev.firl.domain.LostPhone
 import dev.firl.domain.MailHelp
 import dev.firl.domain.MailReport
 import dev.firl.domain.MailSettings
@@ -270,37 +269,6 @@ class FakeMessenger : Messenger, CodeMeeting {
         if (!settings.on) mail.replaceAll { _, m -> m.copy(asksMe = false, iHold = false) }
     }
 
-    // ---------- Three Amigos (ADR 0063) ----------
-
-    /** The chosen recovery friends. */
-    val friends = mutableListOf<Person>()
-
-    /** Vouches given: (new phone, lost phone). */
-    val vouched = mutableListOf<Pair<String, String>>()
-
-    /** The recovery under way on this phone, as the core says it. */
-    var lost: LostPhone? = null
-
-    /** Times [askVouches] was called. */
-    var asked = 0
-
-    override fun recoveryFriends(): List<Person> = friends.toList()
-
-    override suspend fun chooseRecoveryFriends(contactIds: List<String>) {
-        refuse?.let { throw it }
-        val fewest = if (hasDevClock) vouchesNeeded else 3
-        if (contactIds.size < fewest) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose at least $fewest friends")
-        friends.clear()
-        friends += contactIds.map { id -> contacts.first { it.id == id } }
-    }
-
-    override suspend fun vouchFor(newId: String, lostId: String) {
-        refuse?.let { throw it }
-        vouched += newId to lostId
-    }
-
-    override fun lostPhone(): LostPhone? = lost
-
     /** The move the old phone was asked about (K153), or null. */
     var pending: MovePending? = null
 
@@ -325,22 +293,8 @@ class FakeMessenger : Messenger, CodeMeeting {
         return 1
     }
 
-    override suspend fun chooseVouchers(friendIds: List<String>) {
-        refuse?.let { throw it }
-        val l = lost ?: throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "meet one of their friends first")
-        if (friendIds.size < l.needed) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose more of their friends")
-        lost = l.copy(vouchers = friendIds)
-    }
-
-    override suspend fun askVouches() {
-        asked++
-    }
-
     /** The dev clock: hours moved on. */
     var aheadHours = 0
-
-    /** The dev setting: how many friends must vouch. */
-    var vouchesNeeded = 3
 
     /** Whether this phone has the dev clock, as dev builds do. */
     var hasDevClock = false
@@ -355,12 +309,6 @@ class FakeMessenger : Messenger, CodeMeeting {
                 }
 
                 override fun aheadHours() = aheadHours
-
-                override fun vouchesNeeded() = vouchesNeeded
-
-                override fun setVouchesNeeded(n: Int) {
-                    vouchesNeeded = if (n in 1..3) n else 3
-                }
             }
         }
 }

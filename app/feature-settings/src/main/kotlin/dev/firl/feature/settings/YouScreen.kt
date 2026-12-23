@@ -63,8 +63,6 @@ fun YouScreen(
     onPeople: () -> Unit,
     onRestart: () -> Unit,
     onWordsRecovery: () -> Unit = {},
-    onFriends: () -> Unit = {},
-    onLost: () -> Unit = {},
     onKeyCheck: ((String) -> Unit) -> Unit = {},
     onRecoveryDemo: (() -> Unit)? = null,
 ) {
@@ -125,20 +123,12 @@ fun YouScreen(
                 ui.clockAheadHours?.let { h ->
                     Entry(
                         "Move the clock on",
-                        "A day per tap, to try recovery friends without waiting. Now ${h}h ahead. " +
+                        "A day per tap, to try recovery without waiting. Now ${h}h ahead. " +
                             "Move every phone in the test on together; restarting puts it back",
                         model::moveClockOn,
                     )
                 }
-                ui.vouchesNeeded?.let { n ->
-                    Entry(
-                        "Friends needed to vouch: $n",
-                        "Tap to change (3, 2, 1). Fewer than 3 is for trying recovery with one or two " +
-                            "phones only; every phone in the test must use the same number",
-                        model::nextVouchesNeeded,
-                    )
-                }
-                if (ui.vouchesNeeded != null) {
+                if (ui.clockAheadHours != null) {
                     var keyCheck by rememberSaveable { mutableStateOf("Not run yet") }
                     onRecoveryDemo?.let { demo ->
                         Entry("Recovery screens (demo)", "A fake phone to click through. Nothing is recovered", demo)
@@ -153,21 +143,7 @@ fun YouScreen(
             // Last, so the entries above stay where scripts/phone-tests.py finds them.
             Group("Recovery") {
                 Entry("Recovery with words and friends", "Set it up, recover on a new phone, or help a friend", onWordsRecovery)
-                Entry(
-                    "Recovery friends",
-                    if (ui.friends.isEmpty()) {
-                        "None yet: choose at least 3 friends who'd vouch for you in person if you lose this phone"
-                    } else {
-                        ui.friends.joinToString(", ") + ": they vouch for you if you lose this phone"
-                    },
-                    onFriends,
-                )
                 ui.recovery?.let { RecoveryNotes(it, ui.met) }
-                if (ui.lostPhone) {
-                    Entry("Your friends are vouching", "See who vouched for you so far", onLost)
-                } else if (ui.recovery?.canRecover == true) {
-                    Entry("Lost phone? Your friends vouch", "Meet your recovery friends with this phone", onLost)
-                }
             }
             ui.mail?.let { MailSettingsGroup(it, ui.holdsFor, ui.mailAsks, model, onPeople) }
             if (ui.hasMailMonitor) {
