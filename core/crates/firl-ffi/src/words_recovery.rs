@@ -178,6 +178,10 @@ pub struct WordsStatus {
     /// Unix seconds when enrolment ends on its own (the 30-day backstop,
     /// proposed in ADR 0069), if it is open. `None` otherwise.
     pub enrolment_ends_at: Option<u64>,
+    /// Contacts that don't have this phone's recovery cert yet (ADR 0069).
+    /// They can't follow a words move until they have it. The phone keeps
+    /// handing it over while it is online; `0` when nothing is owed.
+    pub contacts_without_cert: u32,
 }
 
 /// Where a words recovery on a new phone is.
@@ -454,6 +458,7 @@ impl FirlNode {
                 friends_enrolled: 0,
                 friends_needed: 3,
                 enrolment_ends_at: None,
+                contacts_without_cert: 0,
             },
             Some(p) => WordsStatus {
                 state: if p.finished {
@@ -468,6 +473,7 @@ impl FirlNode {
                 friends_enrolled: p.enrolled as u32,
                 friends_needed: u32::from(p.needed),
                 enrolment_ends_at: None,
+                contacts_without_cert: self.phone.node().recovery_cert_owed().len() as u32,
             },
         }
     }
