@@ -221,3 +221,42 @@ fn k220_h_probe_two_person_chat() {
     let apply = put(&mut group, g, &b, 3, &[], SIGHT_B + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
     eprintln!("K220 h (two-person chat, one member): apply {apply:?}, active = {}", group.is_active(a2.pk));
 }
+
+#[test]
+fn k220_i_backdated_cancel_after_an_honest_recovery() {
+    // Honest recovery: two sightings (b, c), apply by b at SIGHT+DAY2.
+    for inside_wait in [true, false] {
+        let (a, b, c, r, g, mut group) = setup();
+        let a2 = move_by_b(&a, &b, g, &mut group, &r);
+        let _ = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+        let _ = put(&mut group, g, &c, 1, &[(&b, 1)], SIGHT_B + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+        let apply = put(&mut group, g, &b, 3, &[(&c, 1)], SIGHT_B + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+        assert!(group.is_active(a2.pk), "honest recovery applied");
+        // Thief with the old phone signs a cancel later, dated inside or after the wait.
+        let date = if inside_wait { 110 } else { SIGHT_B + 2 + DAY2 };
+        let cancel = KeyChangeCancel::sign(a.pk, date, a.signer()).unwrap();
+        let res = put(&mut group, g, &a, 2, &[], date, Body::KeyChange(KeyChange::Cancel(cancel)));
+        eprintln!("K220 i (cancel dated {date}, inside wait={inside_wait}): apply {apply:?}, forged cancel {res:?}, new key active = {}", group.is_active(a2.pk));
+    }
+}
+
+#[test]
+fn k220_j_five_members_two_and_three_dishonest() {
+    let (a, b, c, d, e, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(4), Key::new(5), Key::new(10));
+    let f: Vec<Key> = (11..16).map(Key::new).collect();
+    let fr: Vec<&Key> = f.iter().collect();
+    let cert = recovery_cert(&a, Some(&r), &fr);
+    let (g, create) = create_with_recovery(&a, &[&a, &b, &c, &d, &e], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let a2 = move_by_b(&a, &b, g, &mut group, &r);
+    // Two dishonest sightings (b, c) and an apply by d: refused (2 of 4 others is not more than half).
+    let _ = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let _ = put(&mut group, g, &c, 1, &[(&b, 1)], SIGHT_B + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let two = put(&mut group, g, &d, 1, &[(&c, 1)], SIGHT_B + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 j (5 members, 2 sightings): apply {two:?}, active = {}", group.is_active(a2.pk));
+    // A third sighting (d) by an honest member, then apply by e.
+    let _ = put(&mut group, g, &d, 2, &[(&c, 1)], SIGHT_B + 2, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let three = put(&mut group, g, &e, 1, &[(&d, 2)], SIGHT_B + 2 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 j (5 members, 3 sightings): apply {three:?}, active = {}", group.is_active(a2.pk));
+}
