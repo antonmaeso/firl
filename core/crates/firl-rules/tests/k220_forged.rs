@@ -1,0 +1,142 @@
+//! K220 probe (not for merge): three forged entries, dated by the colluder,
+//! fed to an honest member's group state. Prints what the rules accept.
+
+mod common;
+
+use common::{create_with_recovery, msg, recovery_cert, rotation, Key};
+use firl_protocol::records::{
+    Authority, Body, EntryRef, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
+};
+use firl_rules::{Group, Reject};
+
+const DAY2: u64 = SOCIAL_RECOVERY_DELAY_SECS;
+const WEEK: u64 = 7 * 24 * 3600;
+
+fn setup() -> (Key, Key, Key, Key, GroupId, Group) {
+    let (a, b, c, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(10));
+    let f: Vec<Key> = (11..16).map(Key::new).collect();
+    let fr: Vec<&Key> = f.iter().collect();
+    let cert = recovery_cert(&a, Some(&r), &fr);
+    let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    (a, b, c, r, g, group)
+}
+
+fn put(
+    group: &mut Group,
+    g: GroupId,
+    by: &Key,
+    seq: u64,
+    deps: &[(&Key, u64)],
+    at: u64,
+    body: Body,
+) -> Result<(), Reject> {
+    let r = group.insert(msg(by, g, seq, deps, at, body));
+    assert!(group.matches_full_replay(), "incremental != replay");
+    r
+}
+
+fn of(k: &Key, seq: u64) -> EntryRef {
+    EntryRef { author: k.pk, seq }
+}
+
+/// Move b:1 dated `t`, sighting by c:1 at `t+1`, apply by b:2 at `t+1+48h`
+/// citing only c:1. `now` is when the honest phone looks: a week later.
+fn forged(extra_before: bool) -> (bool, Vec<Result<(), Reject>>) {
+    let (a, b, c, r, g, mut group) = setup();
+    let a2 = Key::new(20);
+    let t = 100u64;
+    if extra_before {
+        // A busy group: c posts a chat a day before the move, so the
+        // group's latest entry is recent; the colluder builds on the old one.
+        let chat = common::chat("recent");
+        put(&mut group, g, &a, 2, &[], t + DAY2 / 2, chat).unwrap();
+    }
+    let mv = rotation(&a, &a2, t, Authority::Words(r.pk), &[&r], None);
+    let mut out = Vec::new();
+    out.push(put(
+        &mut group,
+        g,
+        &b,
+        1,
+        &[(&a, 1)],
+        t,
+        Body::KeyChange(mv),
+    ));
+    out.push(put(
+        &mut group,
+        g,
+        &c,
+        1,
+        &[(&b, 1)],
+        t + 1,
+        Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+    ));
+    out.push(put(
+        &mut group,
+        g,
+        &b,
+        2,
+        &[(&c, 1)],
+        t + 1 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    ));
+    let _ = WEEK;
+    (group.is_active(a2.pk), out)
+}
+
+#[test]
+fn k220_a_quiet_week_three_forged_entries() {
+    let (active, out) = forged(false);
+    eprintln!("K220 forged quiet: results {out:?}, new key active = {active}");
+}
+
+#[test]
+fn k220_b_busy_group_old_floor() {
+    let (active, out) = forged(true);
+    eprintln!("K220 forged busy: results {out:?}, new key active = {active}");
+}
+
+#[test]
+fn k220_c_old_phone_cancel_sent_at_once() {
+    let (a, b, c, r, g, mut group) = setup();
+    let a2 = Key::new(20);
+    let t = 100u64;
+    let mv = rotation(&a, &a2, t, Authority::Words(r.pk), &[&r], None);
+    let _ = put(&mut group, g, &b, 1, &[(&a, 1)], t, Body::KeyChange(mv));
+    let _ = put(
+        &mut group,
+        g,
+        &c,
+        1,
+        &[(&b, 1)],
+        t + 1,
+        Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+    );
+    // The old phone sees the move at once and cancels, dated just after.
+    let cancel = KeyChangeCancel::sign(a.pk, t + 2, a.signer()).unwrap();
+    let c1 = put(
+        &mut group,
+        g,
+        &a,
+        2,
+        &[(&b, 1)],
+        t + 2,
+        Body::KeyChange(KeyChange::Cancel(cancel)),
+    );
+    // The colluder applies without citing the cancel.
+    let apply = put(
+        &mut group,
+        g,
+        &b,
+        2,
+        &[(&c, 1)],
+        t + 1 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    );
+    eprintln!(
+        "K220 cancel: cancel {c1:?}, apply not citing it {apply:?}, new key active = {}",
+        group.is_active(a2.pk)
+    );
+}
