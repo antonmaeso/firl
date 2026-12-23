@@ -76,7 +76,7 @@ internal open class FakeNode : FirlNodeInterface {
     override fun shareRequests(): List<uniffi.firl_ffi.ShareRequest> = emptyList()
     override fun startWordsRecovery(words: List<String>) = Unit
     override suspend fun recoveryHoldInMeeting() = Unit
-    override suspend fun recoveryAskInMeeting() = uniffi.firl_ffi.RecoveryAnswer.Waiting
+    override suspend fun recoveryAskInMeeting(): uniffi.firl_ffi.RecoveryAnswer = uniffi.firl_ffi.RecoveryAnswer.Waiting
     override fun openHelpFor(ownerId: String) = Unit
     override fun wordsMeetingEnd() = Unit
     override fun closeHelp() = Unit

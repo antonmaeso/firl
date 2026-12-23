@@ -540,7 +540,7 @@ pub fn group_log(data: &[u8]) {
     let mut group = Group::new(g);
     let _ = group.insert(create);
     let mut seqs = [1u64; 3];
-    for chunk in data.chunks_exact(8).take(64) {
+    for chunk in data.as_chunks::<8>().0.iter().take(64) {
         let who = (chunk[1] % 3) as usize;
         let other = (chunk[2] % 3) as usize;
         let seq_of = (chunk[3] % 4) as u64 + 1;
