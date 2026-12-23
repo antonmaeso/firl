@@ -17,6 +17,10 @@ fn owner_chip(input: &[u8]) -> [u8; 32] {
     firl_crypto::hash(&[b"test owner chip", input])
 }
 
+/// The phone that recovers in the tests: a new phone, with no contacts, that
+/// meets the friends by touch (phone 0 is the owner, 1..=5 are friends).
+const RECOVERING: usize = 6;
+
 /// Friend `i`'s chip: its agreement key, a fixed scalar per friend in tests.
 fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], NodeError> {
     move |point: &[u8]| {
@@ -142,7 +146,7 @@ fn enrol_five(sim: &mut Sim) -> Vec<String> {
 /// Sets up 5 friends and enrols the first `n` of them; enrolment stays open
 /// when `n` is less than 5.
 fn enrol_n(sim: &mut Sim, n: usize) -> Vec<String> {
-    for _ in 0..6 {
+    for _ in 0..7 {
         sim.phone();
     }
     for i in 1..=5 {
@@ -194,19 +198,24 @@ fn meet_now(sim: &Sim, i: usize, j: usize) {
 /// friend's person unlocks on every round, inside the meeting.
 fn ask_friends(sim: &mut Sim, from: usize, to: usize) -> Result<(), NodeError> {
     for i in from..=to {
-        meet_now(sim, 0, i);
+        meet_now(sim, RECOVERING, i);
         let mut tries = 0;
         loop {
             tries += 1;
             assert!(tries < 10, "recovery from friend {i} stalls");
             sim.d(i).words_serve(&friend_chip(i)).unwrap();
-            let before = sim.d(0).node().words_recovery_progress().unwrap().found;
-            let p = block_on(sim.d(0).words_meeting_ask())?;
+            let before = sim
+                .d(RECOVERING)
+                .node()
+                .words_recovery_progress()
+                .unwrap()
+                .found;
+            let p = block_on(sim.d(RECOVERING).words_meeting_ask())?;
             if p.found > before {
                 break;
             }
         }
-        sim.d(0).node().words_meeting_end();
+        sim.d(RECOVERING).node().words_meeting_end();
     }
     Ok(())
 }
@@ -223,9 +232,9 @@ fn real_hold(sim: &mut Sim, friend: usize) -> firl_protocol::records::Packet {
 /// The hold step with friends `from..=to`, each in its own meeting.
 fn hold(sim: &mut Sim, from: usize, to: usize) {
     for i in from..=to {
-        meet_now(sim, 0, i);
-        block_on(sim.d(0).words_meeting_hold()).unwrap();
-        sim.d(0).node().words_meeting_end();
+        meet_now(sim, RECOVERING, i);
+        block_on(sim.d(RECOVERING).words_meeting_hold()).unwrap();
+        sim.d(RECOVERING).node().words_meeting_end();
     }
 }
 
@@ -243,17 +252,24 @@ fn three_of_five_friends_rebuild_the_secret_and_the_check_passes() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     hold(&mut sim, 1, 3);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends(&mut sim, 1, 3).unwrap();
     assert_eq!(
-        sim.d(0).node().words_recovery_progress().unwrap().found,
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
         3,
         "three of five found"
     );
-    sim.d(0).node().words_recovery_check().unwrap();
+    sim.d(RECOVERING).node().words_recovery_check().unwrap();
     assert!(
-        sim.d(0).node().words_recovery_progress().is_none(),
+        sim.d(RECOVERING).node().words_recovery_progress().is_none(),
         "the recovery is erased once it is checked"
     );
 }
@@ -263,13 +279,16 @@ fn wrong_words_fail_the_check_and_erase_the_recovery() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
-    hold(&mut sim, 1, 3);
     let mut wrong = words.clone();
     wrong[5] = "abstract".into();
-    sim.d(0).node().words_recovery_begin(&wrong).unwrap();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&wrong)
+        .unwrap();
+    hold(&mut sim, 1, 3);
     ask_friends(&mut sim, 1, 3).unwrap();
-    assert!(sim.d(0).node().words_recovery_check().is_err());
-    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    assert!(sim.d(RECOVERING).node().words_recovery_check().is_err());
+    assert!(sim.d(RECOVERING).node().words_recovery_progress().is_none());
 }
 
 #[test]
@@ -277,17 +296,27 @@ fn a_closed_help_screen_gives_no_hold_and_no_share() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     // No help screen open on the friend's phone: the meeting's ask is refused.
-    meet_now(&sim, 0, 1);
-    assert!(block_on(sim.d(0).words_meeting_hold()).is_err());
-    sim.d(0).node().words_meeting_end();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
+    meet_now(&sim, RECOVERING, 1);
+    assert!(block_on(sim.d(RECOVERING).words_meeting_hold()).is_err());
+    sim.d(RECOVERING).node().words_meeting_end();
     open_help(&mut sim, 1, 1);
     hold(&mut sim, 1, 1);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
     sim.d(1).node().words_close_help();
-    meet_now(&sim, 0, 1);
-    assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
-    sim.d(0).node().words_meeting_end();
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    meet_now(&sim, RECOVERING, 1);
+    assert!(block_on(sim.d(RECOVERING).words_meeting_ask()).is_err());
+    sim.d(RECOVERING).node().words_meeting_end();
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
+        0
+    );
 }
 
 #[test]
@@ -355,6 +384,10 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     hold(&mut sim, 1, 2);
     // Friend 3 says a different salt for the same owner.
     let Packet::WordsHoldAnswer {
@@ -379,14 +412,20 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
     };
     // K222 (approved 2026-12-22): a disagreeing copy is kept apart as its own
     // setup. It is not refused, and it is never combined with the others.
-    sim.d(0)
+    sim.d(RECOVERING)
         .node()
         .words_on_hold_answer(sim.id(3), lie)
         .expect("a disagreeing copy is kept apart, not refused");
     // The friends who agree still carry on, and the count is theirs alone.
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends(&mut sim, 1, 2).unwrap();
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 2);
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
+        2
+    );
 }
 
 #[test]
@@ -428,12 +467,22 @@ fn a_recovery_starts_with_the_words_and_asks_need_a_held_friend() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     // The words come first: the recovery starts with no facts yet.
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().needed, 0);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .needed,
+        0
+    );
     // An ask before any friend's facts is refused (inside a meeting).
-    meet_now(&sim, 0, 1);
-    assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
-    sim.d(0).node().words_meeting_end();
+    meet_now(&sim, RECOVERING, 1);
+    assert!(block_on(sim.d(RECOVERING).words_meeting_ask()).is_err());
+    sim.d(RECOVERING).node().words_meeting_end();
 }
 
 #[test]
@@ -454,21 +503,33 @@ fn a_recovery_survives_a_restart_and_resumes_with_the_words() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     hold(&mut sim, 1, 1);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends(&mut sim, 1, 1).unwrap();
-    sim.d(0).words_recovery_save(&owner_chip).unwrap();
+    sim.d(RECOVERING).words_recovery_save(&owner_chip).unwrap();
     // The phone restarts: nothing in memory, only the sealed progress.
-    sim.restart(0);
-    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    sim.restart(RECOVERING);
+    assert!(sim.d(RECOVERING).node().words_recovery_progress().is_none());
     // The words are not typed again: an unlock (the chip) resumes it.
-    sim.d(0).words_recovery_resume(&owner_chip).unwrap();
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
+    sim.d(RECOVERING)
+        .words_recovery_resume(&owner_chip)
+        .unwrap();
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
+        1
+    );
     // And it goes on: two more friends (their facts first), then the check passes.
     hold(&mut sim, 2, 3);
     ask_friends(&mut sim, 2, 3).unwrap();
-    sim.d(0).node().words_recovery_check().unwrap();
-    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    sim.d(RECOVERING).node().words_recovery_check().unwrap();
+    assert!(sim.d(RECOVERING).node().words_recovery_progress().is_none());
 }
 
 #[test]
@@ -476,12 +537,18 @@ fn a_cancelled_recovery_is_gone_after_a_restart() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     hold(&mut sim, 1, 1);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
-    sim.d(0).words_recovery_save(&owner_chip).unwrap();
-    sim.d(0).node().words_recovery_cancel();
-    sim.restart(0);
-    assert!(sim.d(0).words_recovery_resume(&owner_chip).is_err());
+    sim.d(RECOVERING).words_recovery_save(&owner_chip).unwrap();
+    sim.d(RECOVERING).node().words_recovery_cancel();
+    sim.restart(RECOVERING);
+    assert!(sim
+        .d(RECOVERING)
+        .words_recovery_resume(&owner_chip)
+        .is_err());
 }
 
 #[test]
@@ -803,7 +870,7 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
 
 /// Enrols five friends under RSA (the Android exchange), with their keys stored.
 fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
-    for _ in 0..6 {
+    for _ in 0..7 {
         sim.phone();
     }
     for i in 1..=5 {
@@ -838,19 +905,24 @@ fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
 /// As [`ask_friends`], for RSA: each friend's chip answers the RSA asks.
 fn ask_friends_rsa(sim: &mut Sim, from: usize, to: usize) -> Result<(), NodeError> {
     for i in from..=to {
-        meet_now(sim, 0, i);
+        meet_now(sim, RECOVERING, i);
         let mut tries = 0;
         loop {
             tries += 1;
             assert!(tries < 10, "RSA recovery from friend {i} stalls");
             sim.d(i).words_serve_rsa(&rsa_chip).unwrap();
-            let before = sim.d(0).node().words_recovery_progress().unwrap().found;
-            let p = block_on(sim.d(0).words_meeting_ask())?;
+            let before = sim
+                .d(RECOVERING)
+                .node()
+                .words_recovery_progress()
+                .unwrap()
+                .found;
+            let p = block_on(sim.d(RECOVERING).words_meeting_ask())?;
             if p.found > before {
                 break;
             }
         }
-        sim.d(0).node().words_meeting_end();
+        sim.d(RECOVERING).node().words_meeting_end();
     }
     Ok(())
 }
@@ -860,23 +932,30 @@ fn three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes() {
     let mut sim = Sim::new();
     let words = enrol_five_rsa(&mut sim);
     open_help(&mut sim, 1, 5);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     hold(&mut sim, 1, 3);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends_rsa(&mut sim, 1, 3).unwrap();
     assert_eq!(
-        sim.d(0).node().words_recovery_progress().unwrap().found,
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
         3,
         "three of five found"
     );
-    sim.d(0).node().words_recovery_check().unwrap();
-    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    sim.d(RECOVERING).node().words_recovery_check().unwrap();
+    assert!(sim.d(RECOVERING).node().words_recovery_progress().is_none());
 }
 
 /// Enrols five friends with a mix of exchanges (ADR 0069): friend 1 answers
 /// with ECDH, friends 2 to 5 with RSA. Each friend's kind is kept per friend.
 fn enrol_five_mixed(sim: &mut Sim) -> Vec<String> {
     use firl_protocol::records::ExchangeKind;
-    for _ in 0..6 {
+    for _ in 0..7 {
         sim.phone();
     }
     for i in 1..=5 {
@@ -917,18 +996,25 @@ fn a_setup_with_mixed_exchanges_rebuilds_the_secret_and_the_check_passes() {
     let mut sim = Sim::new();
     let words = enrol_five_mixed(&mut sim);
     open_help(&mut sim, 1, 5);
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     hold(&mut sim, 1, 3);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
     // Friend 1 answers with ECDH, friends 2 and 3 with RSA.
     ask_friends(&mut sim, 1, 1).unwrap();
     ask_friends_rsa(&mut sim, 2, 3).unwrap();
     assert_eq!(
-        sim.d(0).node().words_recovery_progress().unwrap().found,
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
         3,
         "three of five found"
     );
-    sim.d(0).node().words_recovery_check().unwrap();
-    assert!(sim.d(0).node().words_recovery_progress().is_none());
+    sim.d(RECOVERING).node().words_recovery_check().unwrap();
+    assert!(sim.d(RECOVERING).node().words_recovery_progress().is_none());
 }
 
 #[test]
@@ -1637,25 +1723,37 @@ fn a_friend_is_told_once_when_an_enrolment_asks_for_its_key() {
 fn a_friend_is_held_and_asked_in_one_meeting() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     open_help(&mut sim, 1, 1);
-    meet_now(&sim, 0, 1);
-    let held = block_on(sim.d(0).words_meeting_hold()).unwrap();
+    meet_now(&sim, RECOVERING, 1);
+    let held = block_on(sim.d(RECOVERING).words_meeting_hold()).unwrap();
     let _ = held;
-    let before = sim.d(0).node().words_recovery_progress().unwrap().found;
+    let before = sim
+        .d(RECOVERING)
+        .node()
+        .words_recovery_progress()
+        .unwrap()
+        .found;
     let mut tries = 0;
     loop {
         tries += 1;
         assert!(tries < 10, "the ask in the same meeting stalls");
         sim.d(1).words_serve(&friend_chip(1)).unwrap();
-        let p = block_on(sim.d(0).words_meeting_ask()).unwrap();
+        let p = block_on(sim.d(RECOVERING).words_meeting_ask()).unwrap();
         if p.found > before {
             break;
         }
     }
-    sim.d(0).node().words_meeting_end();
+    sim.d(RECOVERING).node().words_meeting_end();
     assert_eq!(
-        sim.d(0).node().words_recovery_progress().unwrap().found,
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
         before + 1
     );
 }
@@ -1666,12 +1764,15 @@ fn a_friend_is_held_and_asked_in_one_meeting() {
 fn a_declined_request_is_dropped_and_the_owner_is_refused() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     open_help(&mut sim, 1, 1);
-    meet_now(&sim, 0, 1);
-    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    meet_now(&sim, RECOVERING, 1);
+    block_on(sim.d(RECOVERING).words_meeting_hold()).unwrap();
     // The friend has not unlocked: the request waits on its phone.
-    block_on(sim.d(0).words_meeting_ask()).unwrap();
+    block_on(sim.d(RECOVERING).words_meeting_ask()).unwrap();
     let waiting = sim.d(1).node().words_friend_requests();
     assert_eq!(waiting.len(), 1);
     sim.d(1)
@@ -1686,9 +1787,9 @@ fn a_declined_request_is_dropped_and_the_owner_is_refused() {
         .words_decline_request(&waiting[0].0)
         .is_err());
     // The owner's next ask is refused, which it sees as an error.
-    let refused = block_on(sim.d(0).words_meeting_ask());
+    let refused = block_on(sim.d(RECOVERING).words_meeting_ask());
     assert!(refused.is_err(), "the owner must learn of the refusal");
-    sim.d(0).node().words_meeting_end();
+    sim.d(RECOVERING).node().words_meeting_end();
 }
 
 /// A friend who never answers the ask in the meeting: the ask fails with an
@@ -1700,21 +1801,28 @@ fn a_declined_request_is_dropped_and_the_owner_is_refused() {
 fn a_friend_that_never_answers_leaves_no_half_made_state() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     open_help(&mut sim, 1, 1);
-    meet_now(&sim, 0, 1);
-    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    meet_now(&sim, RECOVERING, 1);
+    block_on(sim.d(RECOVERING).words_meeting_hold()).unwrap();
     // The friend drops off the network before the ask.
     sim.lose(1);
-    let asked = block_on(sim.d(0).words_meeting_ask());
+    let asked = block_on(sim.d(RECOVERING).words_meeting_ask());
     assert!(asked.is_err(), "an unanswered ask is an error, not a hang");
-    let p = sim.d(0).node().words_recovery_progress().unwrap();
+    let p = sim.d(RECOVERING).node().words_recovery_progress().unwrap();
     assert_eq!(
         p.found, 0,
         "nothing counted for a friend that never answered"
     );
-    sim.d(0).node().words_meeting_end();
-    assert!(sim.d(0).node().words_meeting_peer(sim.now()).is_none());
+    sim.d(RECOVERING).node().words_meeting_end();
+    assert!(sim
+        .d(RECOVERING)
+        .node()
+        .words_meeting_peer(sim.now())
+        .is_none());
 }
 
 /// A slow friend: its phone is asked before it has unlocked. The ask gives
@@ -1724,32 +1832,63 @@ fn a_friend_that_never_answers_leaves_no_half_made_state() {
 fn a_slow_friend_counts_once_when_it_answers_late() {
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     open_help(&mut sim, 1, 1);
-    meet_now(&sim, 0, 1);
-    block_on(sim.d(0).words_meeting_hold()).unwrap();
+    meet_now(&sim, RECOVERING, 1);
+    block_on(sim.d(RECOVERING).words_meeting_hold()).unwrap();
     // First ask: the friend hasn't unlocked, so nothing counts.
-    block_on(sim.d(0).words_meeting_ask()).unwrap();
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    block_on(sim.d(RECOVERING).words_meeting_ask()).unwrap();
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
+        0
+    );
     // Asking again before it answers changes nothing either.
-    block_on(sim.d(0).words_meeting_ask()).unwrap();
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 0);
+    block_on(sim.d(RECOVERING).words_meeting_ask()).unwrap();
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
+        0
+    );
     // The friend unlocks and answers; the ask after that counts it once.
     let mut tries = 0;
     loop {
         tries += 1;
         assert!(tries < 10, "the slow friend never answers");
         sim.d(1).words_serve(&friend_chip(1)).unwrap();
-        block_on(sim.d(0).words_meeting_ask()).unwrap();
-        if sim.d(0).node().words_recovery_progress().unwrap().found == 1 {
+        block_on(sim.d(RECOVERING).words_meeting_ask()).unwrap();
+        if sim
+            .d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found
+            == 1
+        {
             break;
         }
     }
     // Asking again does not count it twice: the share is already in, so the
     // ask is refused and the count stays at one.
-    assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
-    assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
-    sim.d(0).node().words_meeting_end();
+    assert!(block_on(sim.d(RECOVERING).words_meeting_ask()).is_err());
+    assert_eq!(
+        sim.d(RECOVERING)
+            .node()
+            .words_recovery_progress()
+            .unwrap()
+            .found,
+        1
+    );
+    sim.d(RECOVERING).node().words_meeting_end();
 }
 
 /// K222 (step 1): when a friend stores the new setup's copy, it keeps the old
@@ -2027,7 +2166,10 @@ fn a_liar_with_a_made_up_salt_does_not_block_the_honest_friends() {
     use firl_protocol::records::Packet;
     let mut sim = Sim::new();
     let words = enrol_five(&mut sim);
-    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    sim.d(RECOVERING)
+        .node()
+        .words_recovery_begin(&words)
+        .unwrap();
     open_help(&mut sim, 1, 5);
     // Friend 3 answers first with a made-up salt for the same setup.
     let Packet::WordsHoldAnswer {
@@ -2050,7 +2192,7 @@ fn a_liar_with_a_made_up_salt_does_not_block_the_honest_friends() {
         cert,
         older: None,
     };
-    sim.d(0)
+    sim.d(RECOVERING)
         .node()
         .words_on_hold_answer(sim.id(3), lie)
         .expect("a disagreeing copy is kept apart, not refused");
@@ -2059,9 +2201,9 @@ fn a_liar_with_a_made_up_salt_does_not_block_the_honest_friends() {
     hold(&mut sim, 4, 4);
     ask_friends(&mut sim, 1, 2).unwrap();
     ask_friends(&mut sim, 4, 4).unwrap();
-    let progress = sim.d(0).node().words_recovery_progress().unwrap();
+    let progress = sim.d(RECOVERING).node().words_recovery_progress().unwrap();
     assert_eq!(progress.found, 3);
-    assert!(sim.d(0).node().words_recovery_check().is_ok());
+    assert!(sim.d(RECOVERING).node().words_recovery_check().is_ok());
 }
 
 /// K222 (step 3): the blinded point depends on the setup's salt, so asking
