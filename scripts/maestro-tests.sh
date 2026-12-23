@@ -94,7 +94,7 @@ for flow in "${flows[@]}"; do
   : >"$peer_said"
   if ! maestro --device "$device" test -e "PEER=http://127.0.0.1:$port" "$flow"; then
     failed+=("$(basename "$flow" .yaml)")
-    [ ! -s "$peer_said" ] || { echo "What maestro-peer.py says went wrong:"; tail -n 5 "$peer_said"; }
+    [ ! -s "$peer_said" ] || { echo "What maestro-peer.py said:"; tail -n 20 "$peer_said"; }
     echo "What the screen says (no words or codes):"
     "$adb" -s "$device" exec-out uiautomator dump /dev/tty 2>/dev/null | python3 scripts/screen-texts.py || true
   fi

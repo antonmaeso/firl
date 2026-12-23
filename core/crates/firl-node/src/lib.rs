@@ -66,7 +66,6 @@ pub use node::{
     MAX_MESSAGE_CHARS, MAX_MESSAGE_WORDS,
 };
 pub use persist::LoadError;
-pub use recovery::{check_recovery_words, WordsCheck};
 pub use relay::Helper;
 pub use unread::Summary;
 pub use unsent::Unsent;

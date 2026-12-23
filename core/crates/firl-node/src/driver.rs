@@ -386,17 +386,6 @@ impl<T: Transport> Driver<T> {
         lock(&self.directory).clone()
     }
 
-    /// Starts recovering this new phone from the 24 words
-    /// ([`Node::begin_recovery`]) and publishes its moved card, so contacts
-    /// of the old key can find it. A failed publish is tried again by
-    /// [`Driver::directory_round`].
-    pub async fn recover(&self, words: &str) -> Result<(), NodeError> {
-        let now = self.now();
-        self.node().begin_recovery(words, now)?;
-        self.publish_moved(true).await;
-        Ok(())
-    }
-
     async fn publish_moved(&self, force: bool) {
         let now = self.now();
         let due = force || lock(&self.published).is_none_or(|t| now >= t + REPUBLISH_SECS);
@@ -449,6 +438,13 @@ impl<T: Transport> Driver<T> {
                 self.publish_vouched(true).await;
             }
         }
+    }
+
+    /// Publishes this phone's own move now, not at the next round (ADR 0069):
+    /// a contact who looks before it is there looks again only a day later.
+    /// Without a directory, or if it doesn't answer, the next round tries.
+    pub async fn publish_own_move(&self) {
+        self.publish_vouched(true).await;
     }
 
     async fn publish_vouched(&self, force: bool) {

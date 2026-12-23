@@ -189,6 +189,7 @@ class People:
         phone.ask("contacts", r"^1\. ")
         phone.ask("id", r"^listening on")  # whatever `contacts` said came before this
         names = [m[1] for line in phone.lines[since:] if (m := re.match(r"\d+\. (.+)$", line))]
+        print(f"{name} has {len(names)} contacts", file=sys.stderr, flush=True)
         return {"count": len(names), "names": names}
 
     def later(self, hours):
@@ -263,7 +264,7 @@ def serve(people, port):
                 body, status = getattr(people, action)(**q), 200
             except (two_computers.Failed, TypeError, subprocess.SubprocessError) as e:
                 body, status = {"error": str(e)}, 500
-                print(f"/{action}: {e}", file=sys.stderr, flush=True)  # maestro-tests.sh shows these
+                print(f"/{action}: {e}", file=sys.stderr, flush=True)
             data = json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

@@ -170,6 +170,12 @@ tags: [two-people, by-touch]
 - scrollUntilVisible:
     element: "Move the clock on"
     direction: DOWN
+# The new phone tells the public directory by itself: a moment for that, as a
+# friend who looks too early looks again only a day later.
+- extendedWaitUntil:
+    visible: "never shown, so this only waits"
+    timeout: 20000
+    optional: true
 # Friends look for someone after three silent days, and their 48 hours start
 # when they first see the move. So: four days on, on every phone together.
 - runFlow: common/four-days-later.yaml
@@ -177,10 +183,10 @@ tags: [two-people, by-touch]
 - assertTrue: ${output.c.count == 2 && output.d.count == 2}
 - assertTrue: ${output.c.names.indexOf(output.old) >= 0 && output.d.names.indexOf(output.old) >= 0}
 # Four more days, and the wait is over. The lookup goes over the public
-# directory, which doesn't answer every time (K224): so up to four times.
+# directory, which doesn't answer every time (K224): so up to five times.
 - evalScript: ${output.jumps = 1; output.followed = false}
 - repeat:
-    times: 4
+    times: 5
     while:
       true: ${!output.followed}
     commands:

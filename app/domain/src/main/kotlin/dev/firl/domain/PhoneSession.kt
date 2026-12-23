@@ -82,6 +82,8 @@ fun relayProblem(url: String): String? =
 
 /** What a person reads when recovery failed for [reason] (the core's, in English). */
 private fun recoveryProblem(reason: String): String = when {
+    "already has contacts" in reason ->
+        "This phone already has people or chats. Recover on a new phone, or clear firl's data in the phone's settings first"
     "new, empty phone" in reason -> "This phone already has its own friends or chats: recover on a new phone"
     "already set up" in reason -> "Recovery is already set up on this phone"
     "directory" in reason -> "Recovery can't start: no connection to the directory. Try again later"
