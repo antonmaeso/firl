@@ -192,7 +192,7 @@ entry, because only a member's key can author one, so the thief alone can't
 use it. The `colluding_member_can_date_its_sighting_back_to_the_floor` test
 pins this limit. Recorded as K220 in known-issues.md.
 
-### Open: an old-key cancel after a finished recovery (K225)
+### Open: an old-key cancel after a finished recovery (K227)
 
 A forged cancel from the old key, dated after the move has already applied,
 is accepted and removes the new key. This is true for the words path and for
