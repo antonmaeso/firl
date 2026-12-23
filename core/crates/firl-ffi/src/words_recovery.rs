@@ -182,6 +182,9 @@ pub struct WordsStatus {
     /// They can't follow a words move until they have it. The phone keeps
     /// handing it over while it is online; `0` when nothing is owed.
     pub contacts_without_cert: u32,
+    /// This setup replaces an earlier one, which still works until enough
+    /// new friends are enrolled: [`FirlNode::cancel_words_setup`] goes back.
+    pub replacing: bool,
 }
 
 /// The words-move wait in a chat, as this phone can tell it (ADR 0069, K220).
@@ -421,25 +424,13 @@ impl FirlNode {
     }
 
     /// Chooses how many friends hold a share and how many words the account
-    /// uses (Settings). Only before a setup begins; a setup in progress keeps
-    /// the shape it began with. Local command.
+    /// uses, for the next [`FirlNode::begin_words_setup`]. A setup in progress
+    /// keeps the shape it began with. Local command.
     ///
     /// Errors: `NotAllowed` (outside the range for this build: friends 3 to
-    /// 5 and words 3 to 10 in release; dev builds also 2 friends, both needed),
-    /// `Failed` (a setup is in progress).
-    ///
+    /// 5 and words 3 to 10 in release; dev builds also 2 friends, both needed).
     pub fn set_words_shape(&self, shape: WordsShape) -> Result<(), FirlError> {
         shape_allowed(shape)?;
-        if self
-            .phone
-            .node()
-            .words_progress()
-            .is_some_and(|p| !p.finished)
-        {
-            return Err(FirlError::Failed {
-                reason: "a setup is in progress".into(),
-            });
-        }
         *lock_shape(&self.words_shape) = Some(shape);
         Ok(())
     }
@@ -447,7 +438,9 @@ impl FirlNode {
     /// Makes the secret words for a new setup and returns them once (ADR 0069
     /// step 1). The phone keeps no copy of the words. Until the first friend
     /// is enrolled, calling it again makes new words and drops the old
-    /// setup. The person must confirm the words before the first enrolment.
+    /// setup. With a setup that works, the new one replaces it (changing
+    /// friends): the old one works until enough new friends are enrolled, see
+    /// [`FirlNode::cancel_words_setup`]. The person must confirm the words before the first enrolment.
     ///
     /// Local command. Errors: `RecoveryFailed` (the setup can't be begun now,
     /// e.g. a recovery is under way), `Failed`.
@@ -467,6 +460,16 @@ impl FirlNode {
         // The secret is sealed under the owner's chip key once it answers.
         self.start_owner_ops()?;
         Ok(words)
+    }
+
+    /// Drops a replacement setup (changing friends, ADR 0069) that doesn't
+    /// have enough friends yet, and goes back to the earlier one as it was.
+    ///
+    /// Local command. Errors: `RecoveryFailed` (no earlier setup to go back
+    /// to, or the new one has taken over), `Failed`.
+    pub fn cancel_words_setup(&self) -> Result<(), FirlError> {
+        self.phone.node().words_cancel_setup()?;
+        Ok(())
     }
 
     /// The shape in force, or the default (5 friends, 6 words) before one is
@@ -498,11 +501,12 @@ impl FirlNode {
     ///
     pub fn words_status(&self) -> WordsStatus {
         // One guard for both reads: the node's lock isn't re-entrant.
-        let (progress, owed) = {
+        let (progress, owed, replacing) = {
             let node = self.phone.node();
             (
                 node.words_progress(),
                 node.recovery_cert_owed().len() as u32,
+                node.words_replacing(),
             )
         };
         match progress {
@@ -513,6 +517,7 @@ impl FirlNode {
                 friends_needed: 3,
                 enrolment_ends_at: None,
                 contacts_without_cert: 0,
+                replacing,
             },
             Some(p) => WordsStatus {
                 state: if p.finished {
@@ -528,6 +533,7 @@ impl FirlNode {
                 friends_needed: u32::from(p.needed),
                 enrolment_ends_at: None,
                 contacts_without_cert: owed,
+                replacing,
             },
         }
     }

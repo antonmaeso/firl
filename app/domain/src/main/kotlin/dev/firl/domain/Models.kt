@@ -330,24 +330,6 @@ data class KeyProtection(val place: KeyPlace, val attested: Boolean, val problem
 }
 
 /**
- * Three Amigos recovery on a new phone (ADR 0063): a friend of the lost
- * phone met this one and said whose it is. [friends] not met yet have no
- * name here; [vouchers] and [signed] are ids.
- */
-data class LostPhone(
-    val lost: Person,
-    val friends: List<Person>,
-    /** How many of [friends] must vouch. */
-    val needed: Int,
-    /** Those chosen to vouch. */
-    val vouchers: List<String>,
-    /** Those who vouched. */
-    val signed: List<String>,
-    /** All vouched: contacts follow this phone after 48 hours. */
-    val done: Boolean,
-)
-
-/**
  * A move from this phone's key that its friends signed, waiting, which the
  * owner hasn't decided on (K153, ADR 0063 part 7). [takesEffectAt] is unix
  * seconds.

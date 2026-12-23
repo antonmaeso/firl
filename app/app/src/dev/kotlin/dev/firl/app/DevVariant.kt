@@ -67,11 +67,9 @@ class DevPhoneOpener(
                 openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
             }
         }
-        val clock = NodeClock(node, context)
-        clock.restore()
         // The real recovery port (ADR 0069) for the dev route; the screens reach it through DI.
         recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() }, ownerFits = { !FriendRsaKey.ownerTooOld() })
-        return FirlMessenger(node, NodeCodes(node), devClock = clock, devMail = NodeMail(node))
+        return FirlMessenger(node, NodeCodes(node), devClock = NodeClock(node), devMail = NodeMail(node))
     }
 }
 
@@ -91,30 +89,11 @@ private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
     override suspend fun meet(code: String): Person? = node.meet(code)
 }
 
-/**
- * The dev library's clock moved on (ADR 0063 part 8), and how many friends
- * must vouch (ADR 0066), which is kept in the app's preferences and set
- * again at each start.
- */
-private class NodeClock(private val node: FirlNode, context: Context) : DevClock {
-    private val prefs = context.getSharedPreferences("dev-recovery", Context.MODE_PRIVATE)
-
-    fun restore() = node.setVouchesNeeded(prefs.getInt(VOUCHES, 3).toUInt())
-
+/** The dev library's clock moved on (ADR 0063 part 8). */
+private class NodeClock(private val node: FirlNode) : DevClock {
     override fun moveOn(hours: Int) = node.moveClockOn(hours.toUInt())
 
     override fun aheadHours(): Int = node.clockAheadHours().toInt()
-
-    override fun vouchesNeeded(): Int = node.vouchesNeeded().toInt()
-
-    override fun setVouchesNeeded(n: Int) {
-        node.setVouchesNeeded(n.toUInt())
-        prefs.edit().putInt(VOUCHES, vouchesNeeded()).apply()
-    }
-
-    private companion object {
-        const val VOUCHES = "vouches-needed"
-    }
 }
 
 /** The dev library's mailbox monitor (ADR 0043), which the release library doesn't have. */

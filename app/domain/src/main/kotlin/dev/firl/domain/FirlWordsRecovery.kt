@@ -52,6 +52,11 @@ class FirlWordsRecovery(
 
     override suspend fun beginSetup(): List<String> = translate { node.beginWordsSetup() }.also { changedNow() }
 
+    override fun keepEarlierSetup() {
+        recovery(RecoveryProblem.CANNOT_RECOVER) { node.cancelWordsSetup() }
+        changedNow()
+    }
+
     override suspend fun enrolFriend(contactId: String, words: List<String>) {
         try {
             node.enrolFriend(contactId, words)
@@ -278,6 +283,7 @@ private fun CoreStatus.toDomain() = WordsProgress(
     friendsNeeded = friendsNeeded.toInt(),
     enrolmentEndsAt = enrolmentEndsAt?.toLong(),
     contactsWaiting = contactsWithoutCert.toInt(),
+    replacing = replacing,
 )
 
 private fun CoreShareRequest.toDomain() = ShareRequest(

@@ -5,7 +5,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.CoroutineStart
@@ -66,6 +65,7 @@ internal open class FakeNode : FirlNodeInterface by notUsedHere() {
     override fun attachFriendKey(key: uniffi.firl_ffi.FriendKey) = Unit
     override fun beginWordsSetup(): List<String> = emptyList()
     override fun cancelWordsRecovery() = Unit
+    override fun cancelWordsSetup() = Unit
     override fun declineShareRequest(id: String) = Unit
     override suspend fun enrolFriend(contactId: String, words: List<String>) = Unit
     override suspend fun finishEnrolment() = Unit
@@ -222,7 +222,7 @@ internal open class FakeNode : FirlNodeInterface by notUsedHere() {
         keptMail = settings
     }
 
-    // Three Amigos (ADR 0063)
+    // Three Amigos (ADR 0063): in the core for old logs; the app doesn't call it.
     override fun recoveryFriends() = listOf(ANA)
     override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
         refuse?.let { throw it }
@@ -244,28 +244,10 @@ internal open class FakeNode : FirlNodeInterface by notUsedHere() {
 }
 
 class FirlMessengerTest {
-    /** Three Amigos (ADR 0063): commands reach the core, refusals come back as problems. */
+    /** 🔒 A release build passes in no dev clock. */
     @Test
-    fun recoveryFriendsAndVouchingReachTheCore() = runTest {
-        val node = FakeNode()
-        val phone = FirlMessenger(node)
-        assertEquals(listOf(ANA.id), phone.recoveryFriends().map { it.id })
-        phone.chooseRecoveryFriends(listOf("a", "b", "c"))
-        phone.vouchFor("n", "k")
-        phone.chooseVouchers(listOf("a", "b", "c"))
-        phone.askVouches()
-        assertEquals(
-            listOf("friends a, b, c words=false", "vouch n for k", "vouchers a, b, c", "ask vouches"),
-            node.calls,
-        )
-        assertNull(phone.lostPhone())
-        node.lost = CoreLostPhone(ME, listOf(ANA), 3u, listOf(ANA.id), emptyList(), false)
-        assertEquals(3, phone.lostPhone()?.needed)
-        assertEquals(listOf(ANA.id), phone.lostPhone()?.vouchers)
-        node.refuse = FirlException.RecoveryFailed("they didn't choose you as a recovery friend")
-        val e = assertFailsWith<FirlProblem> { phone.vouchFor("n", "k") }
-        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, e.kind)
-        assertNull(phone.devClock, "🔒 no dev clock unless the dev build passes one in")
+    fun noDevClockUnlessTheDevBuildPassesOneIn() {
+        assertNull(FirlMessenger(FakeNode()).devClock)
     }
 
     @Test

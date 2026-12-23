@@ -150,6 +150,10 @@ fun FriendsEnrolmentScreen(
     enrolled: List<String>,
     onAddFriend: () -> Unit,
     onFinish: () -> Unit,
+    /** New words and friends from the start: the paper is lost, or the friends change. */
+    onStartOver: (() -> Unit)? = null,
+    /** Back to the setup this one replaces; shown only while it still works. */
+    onKeepEarlier: (() -> Unit)? = null,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -158,6 +162,10 @@ fun FriendsEnrolmentScreen(
         Heading("STEP 2 OF 2 · FRIENDS", "Add your friends")
         if (progress.recoveryPossible) {
             Panel { Body("Recovery works. You can add more friends, or finish now.") }
+        } else if (progress.replacing) {
+            Panel {
+                Body("Your earlier words and friends still work. The new ones take over once you add ${progress.friendsNeeded} friends.")
+            }
         } else {
             Panel {
                 Text("No recovery yet.", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -183,12 +191,46 @@ fun FriendsEnrolmentScreen(
             onClick = { if (progress.canFinish) onFinish() },
             modifier = Modifier.fillMaxWidth(),
         )
+        if (progress.replacing && onKeepEarlier != null) {
+            WideOutlinedButton("Keep my earlier setup", onClick = onKeepEarlier, modifier = Modifier.fillMaxWidth())
+        }
+        if (onStartOver != null) {
+            WideOutlinedButton("Start over with new words", onClick = onStartOver, modifier = Modifier.fillMaxWidth())
+        }
         Text(
             "Friends can be met on different days, and progress is saved on this phone. Choose friends who don’t know each other.",
             color = RecoveryPalette.Muted,
             fontSize = 12.sp,
             lineHeight = 18.sp,
         )
+    }
+}
+
+/**
+ * Before new words are made for someone who has a setup (ADR 0069: changing friends is a new setup). Says what
+ * happens to the words and friends of today. [others] is for the dev build's test shapes.
+ */
+@Composable
+fun ChangeFriendsScreen(progress: WordsProgress, onNewWords: () -> Unit, others: @Composable () -> Unit = {}) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Heading("NEW SETUP", "Change friends or words")
+        Body("firl makes six new words, and you add 3 to 5 friends in person again. Friends you want to keep are added again too.")
+        Panel {
+            if (progress.somethingWorks) {
+                Body(
+                    "The words and friends that work now keep working until you have added enough new friends, and for two days after that. " +
+                        "Keep the old paper until then.",
+                )
+            } else {
+                Body("The words you wrote down stop counting, and so do the friends added so far.")
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        WideButton("Make new words", onClick = onNewWords, modifier = Modifier.fillMaxWidth())
+        others()
     }
 }
 

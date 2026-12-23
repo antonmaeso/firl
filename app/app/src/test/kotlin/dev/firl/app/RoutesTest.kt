@@ -30,7 +30,7 @@ class RoutesTest {
     /** 🔒 Recovery words are never on a screen a screenshot can take (nor is who can bring the account back). */
     @Test
     fun screensWithRecoveryWordsAreSecure() {
-        assertEquals(setOf(Routes.WORDS, Routes.RECOVER, Routes.FRIENDS, Routes.REAL_RECOVERY), Routes.secure)
+        assertEquals(setOf(Routes.WORDS, Routes.RECOVER, Routes.REAL_RECOVERY), Routes.secure)
         assertEquals(emptySet(), Routes.secure intersect Routes.tabs.values.toSet())
     }
 }

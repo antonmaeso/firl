@@ -13,9 +13,8 @@ View-model tests need a phone that answers at once and a main dispatcher.
 
 **Not responsible for:**
 - Production code: only ever a test dependency (`:architecture-tests`).
-- `FakeMessenger` also keeps recovery friends, vouches, a recovery under way (`lost`) and an opt-in dev clock (`hasDevClock`).
+- `FakeMessenger` also has an opt-in dev clock (`hasDevClock`).
 - `FakeMessenger.mail`, `keptMail` (the mail settings) and `mailReport` (the dev monitor; null as in a release build), ADR 0043; like the core, a yes counts only for someone who asked.
-- `FakeMessenger.vouchesNeeded`: the dev setting of ADR 0066.
 
 ## Public API
 `FakeMessenger`, `MainDispatcher`.

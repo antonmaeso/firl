@@ -89,6 +89,10 @@ grep -qa 'dev/firl/domain/FirlMessenger' "$release_dex" || bad "release: can't r
 # The release opener, with hardware keys (ADR 0060).
 grep -qaF 'Make the words' "$release_dex" || bad "release code lacks the recovery setup (ADR 0069)"
 grep -qaF 'dev/firl/app/HardwarePhoneOpener' "$release_dex" || bad "release code lacks its opener (HardwarePhoneOpener)"
+# 🔒 Words and friends is the only recovery (ADR 0069, point 8): no build offers friends vouching without words.
+for dex in "$release_dex" "$dev_dex"; do
+  if grep -qaF 'this is the new phone of' "$dex"; then bad "the app offers recovery without the words ($dex)"; fi
+done
 for marker in "${dex_dev[@]}"; do
   if grep -qaF "$marker" "$release_dex"; then bad "release code holds '$marker'"; fi
   grep -qaF "$marker" "$dev_dex" || bad "dev code lacks '$marker': update this check"

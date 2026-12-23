@@ -113,28 +113,6 @@ class FirlMessenger(
 
     override fun recovery(): RecoveryStatus = node.recovery().toDomain()
 
-    override fun recoveryFriends(): List<Person> = node.recoveryFriends().map { it.toDomain() }
-
-    override suspend fun chooseRecoveryFriends(contactIds: List<String>) =
-        translate { node.chooseRecoveryFriends(contactIds, null) }
-
-    override suspend fun vouchFor(newId: String, lostId: String) = translate { node.vouchFor(newId, lostId) }
-
-    override fun lostPhone(): LostPhone? = node.lostPhone()?.let { l ->
-        LostPhone(
-            lost = l.lost.toDomain(),
-            friends = l.friends.map { it.toDomain() },
-            needed = l.needed.toInt(),
-            vouchers = l.vouchers,
-            signed = l.signed,
-            done = l.done,
-        )
-    }
-
-    override suspend fun chooseVouchers(friendIds: List<String>) = translate { node.chooseVouchers(friendIds) }
-
-    override suspend fun askVouches() = node.askVouches()
-
     override fun mailWith(contactId: String): MailWith = translate { node.mailWith(contactId).toDomain() }
 
     override fun mailRequests(): List<Person> = node.mailRequests().map { it.toDomain() }

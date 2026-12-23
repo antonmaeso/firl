@@ -876,6 +876,16 @@ impl Node {
         })
     }
 
+    /// Is an earlier setup being replaced that recovery still works with?
+    /// [`Node::words_cancel_setup`] goes back to it. Also true before the new
+    /// setup is sealed, when [`Node::words_progress`] has nothing to show yet.
+    pub fn words_replacing(&self) -> bool {
+        self.words
+            .previous
+            .as_ref()
+            .is_some_and(OwnerSetup::recoverable)
+    }
+
     /// Whether this phone holds a friend's share for `owner`.
     pub fn words_holds(&self, owner: &PublicKey) -> bool {
         self.words.held_for(owner).is_some()

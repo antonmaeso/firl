@@ -338,6 +338,7 @@ private class DemoRecovery : WordsRecovery {
         progressNow = progressNow.copy(phase = WordsPhase.ENROLLING, friendsEnrolled = 0)
         return ownerWords
     }
+    override fun keepEarlierSetup() = Unit
     override suspend fun enrolFriend(contactId: String, words: List<String>) {
         check(words == ownerWords) { "the words don't match" }
         progressNow = progressNow.copy(friendsEnrolled = progressNow.friendsEnrolled + 1)

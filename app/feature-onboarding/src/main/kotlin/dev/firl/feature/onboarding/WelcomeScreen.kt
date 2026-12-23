@@ -42,7 +42,6 @@ fun WelcomeScreen(
     onWords: () -> Unit,
     onRecover: () -> Unit,
     onDone: () -> Unit,
-    onLost: () -> Unit = {},
 ) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
@@ -57,7 +56,7 @@ fun WelcomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (ui.step) {
-                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover, onLost)
+                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover)
                 WelcomeStep.WORDS -> WordsStep(onWords, model::later)
             }
         }
@@ -70,7 +69,6 @@ private fun NameStep(
     model: WelcomeViewModel,
     photos: PhotoPicker,
     onRecover: () -> Unit,
-    onLost: () -> Unit,
 ) {
     val pick = photos.rememberPick(model::photoPicked, model::photoFailed)
     Text(
@@ -100,7 +98,6 @@ private fun NameStep(
     )
     WideButton("Next", model::next)
     WideOutlinedButton("Skip", model::skipName)
-    TextButton(onClick = onLost) { Text("Lost your phone? Your recovery friends bring you back") }
     TextButton(onClick = onRecover) { Text("Recover with your words and friends") }
 }
 
