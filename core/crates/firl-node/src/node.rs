@@ -1049,6 +1049,18 @@ impl Node {
         self.post_with(group, body, now, Changes::default())
     }
 
+    /// Dev-only test hook (K220): posts a key change into `group` dated `now`,
+    /// as any member could, so a test can play a colluding member's entries.
+    #[cfg(feature = "dev")]
+    pub fn dev_post_key_change(
+        &mut self,
+        group: GroupId,
+        change: firl_protocol::records::KeyChange,
+        now: u64,
+    ) -> Result<(), NodeError> {
+        self.post(group, Body::KeyChange(change), now).map(|_| ())
+    }
+
     /// [`Node::post`], writing `c` in the same batch as the message.
     pub(crate) fn post_with(
         &mut self,

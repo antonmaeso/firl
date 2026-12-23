@@ -1734,3 +1734,119 @@ fn a_slow_friend_counts_once_when_it_answers_late() {
     assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
     sim.d(0).node().words_meeting_end();
 }
+
+/// K220, measured (one colluding member, everyone else honest). Phone 1 is an
+/// honest member, phone 4 the colluder, phone 0 the old owner's phone (off).
+/// The move enters the group when phone 1 posts it at `t_move`. Phone 4 never
+/// sights it at its real time: it posts a sighting dated at the move's own
+/// entry (the floor), and an apply dated 48 hours after that sighting. No
+/// honest member sights or applies. The test measures when phone 1 applies.
+#[cfg(feature = "dev")]
+#[test]
+fn k220_one_colluder_applies_from_the_move_entry_alone() {
+    use firl_protocol::records::KeyChange;
+    const MIN: u64 = 60;
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, _r) = setup_move_with_chat();
+    let g = *sim.d(1).node().groups().next().unwrap().0;
+    let t_move = sim.now();
+    sim.d(1)
+        .node()
+        .dev_post_key_change(
+            g,
+            KeyChange::Rotation {
+                rotation: rot.clone(),
+                recovery: None,
+            },
+            t_move,
+        )
+        .unwrap();
+    sim.settle();
+    let of = sim.d(1).node().group(g).unwrap().words_awaiting()[0].of;
+    // The colluder's sighting, dated at the move's entry (its floor), and the
+    // apply dated 48 hours after that sighting.
+    sim.d(4)
+        .node()
+        .dev_post_key_change(g, KeyChange::WordsSeen(of), t_move)
+        .unwrap();
+    let seen_now = sim
+        .d(4)
+        .node()
+        .group(g)
+        .unwrap()
+        .words_seen_by(sim.id(4), of);
+    // Applier is phone 4 itself: a single colluder, its own dated witness.
+    sim.settle();
+    let applied = sim.d(4).node().dev_post_key_change(
+        g,
+        KeyChange::WordsApply(of),
+        seen_now.unwrap() + 48 * HOUR,
+    );
+    applied.unwrap();
+    let status = |i: usize| sim.d(i).node().group(g).and_then(|x| x.status(owner));
+    // Just before the window closes (48 hours minus 5 minutes) the apply is held.
+    sim.later(48 * HOUR - 6 * MIN - sim.now().saturating_sub(t_move));
+    sim.settle();
+    let held_until = sim.now();
+    eprintln!(
+        "K220 at {} s after the move entered: honest sees {:?}",
+        held_until - t_move,
+        status(1)
+    );
+    // A little later it is accepted and the key moves on the honest phone.
+    sim.later(2 * MIN);
+    sim.settle();
+    eprintln!(
+        "K220 at {} s after the move entered: honest sees {:?}, colluder sees {:?}",
+        sim.now() - t_move,
+        status(1),
+        status(4)
+    );
+    assert_eq!(
+        status(1),
+        Some(firl_rules::Status::Moved),
+        "measured: honest phone applies"
+    );
+}
+
+/// K220, case A: a quiet group. The colluder dates the move, its sighting and
+/// its apply from the group's last old entry, a week before the honest phones
+/// look. Measures how long an honest phone waits.
+#[cfg(feature = "dev")]
+#[test]
+fn k220_old_floor_quiet_group() {
+    use firl_protocol::records::KeyChange;
+    const HOUR: u64 = 3600;
+    let (sim, rot, owner, _r) = setup_move_with_chat();
+    let g = *sim.d(1).node().groups().next().unwrap().0;
+    let t_old = sim.now();
+    sim.later(7 * 24 * HOUR);
+    sim.settle();
+    let posted = sim.d(1).node().dev_post_key_change(
+        g,
+        KeyChange::Rotation {
+            rotation: rot.clone(),
+            recovery: None,
+        },
+        t_old,
+    );
+    eprintln!("K220 A: move dated at the old floor = {posted:?}");
+    sim.settle();
+    let of = sim.d(1).node().group(g).unwrap().words_awaiting()[0].of;
+    let seen_at = t_old + 60;
+    let _ = sim
+        .d(4)
+        .node()
+        .dev_post_key_change(g, KeyChange::WordsSeen(of), seen_at);
+    let applied =
+        sim.d(4)
+            .node()
+            .dev_post_key_change(g, KeyChange::WordsApply(of), seen_at + 48 * HOUR);
+    eprintln!("K220 A: apply dated old + 48 h = {applied:?} (NOT measured: refused, cause open)");
+    sim.settle();
+    let status = sim.d(1).node().group(g).and_then(|x| x.status(owner));
+    eprintln!(
+        "K220 A: honest sees {status:?} at {} s after the old floor (now)",
+        sim.now() - t_old
+    );
+}
