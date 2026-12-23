@@ -38,7 +38,7 @@ A reader checks, in this order: header readable → **version supported** → ki
 Example (from `frame_layout_is_pinned`): `01 04 01 ac02 02 6869 …` = version 1, kind 4, record version 1, then the fields.
 
 ## Versions
-- Every record has a signed `version: ProtocolVersion` field. **Current: 1.** A build reads `OLDEST_SUPPORTED..=CURRENT`: its own version and the previous one, so a breaking change takes two releases.
+- Every record has a signed `version: ProtocolVersion` field. **Current: 4** (3: words moves, ADR 0069; 4: the K220 majority rule for words moves in group chats, which changes what a words apply needs). A build reads `OLDEST_SUPPORTED..=CURRENT`: its own version and the previous one, so a breaking change takes two releases.
 - Too new → `VersionError::TooNew` (the app can say "update to talk to Sam"); too old → `TooOld`. The rules also refuse a record of an unsupported version handed to them directly (`Reject::UnsupportedVersion`).
 - Consensus-critical behaviour changes need a new version and only activate when all members of a group support it.
 - The QR payload and the meeting handshake get version fields with roadmap 2.3.
