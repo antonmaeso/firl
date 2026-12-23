@@ -77,11 +77,9 @@ impl SecretSet {
         if bytes.len() != 32 * k {
             return None;
         }
-        let mut parts = bytes.chunks_exact(32).map(|c| {
-            let mut a = [0u8; 32];
-            a.copy_from_slice(c);
-            share_from_bytes(&a)
-        });
+        // `bytes.len() == 32 * k` was checked above, so there is no remainder.
+        let (chunks, _) = bytes.as_chunks::<32>();
+        let mut parts = chunks.iter().map(share_from_bytes);
         let s = parts.next()??;
         let coeffs = parts.collect::<Option<Vec<_>>>()?;
         Some(SecretSet { s, coeffs })
