@@ -361,7 +361,7 @@ the internet (UDP); write down which network each case ran on.
 |---|---|---|
 | O1 | Fresh A: open firl. Type `Sam`, **Next**, then **Later**. Look at **You**; close firl from recents and open it again | Welcome, then "Recovery" with **Set up recovery** and **Later**; then the chats. **You** shows "Sam", and under **Recovery** "Recovery with words and friends". Reopening goes straight to the chats |
 | O2 🔒 | Release build. Fresh A: **Skip**, **Set up recovery**, **Make the words**. Try a screenshot (power + volume down), a screen recording, and look at A in the recent apps | 6 numbered words, and no **Test with 2 friends**. The screenshot is refused or black, the recording black, and the recent apps show a blank card |
-| O4 | Fresh A: **Skip**, **Set up recovery**, **Make the words**, tick that they are written down, **Back** | The chats, not the welcome: recovery goes on from **You** |
+| O4 | Fresh A: **Skip**, **Set up recovery**, **Make the words**, tick that they are written down, **Continue**, **Back** | The chats, not the welcome: recovery goes on from **You** |
 | O11 🔒 | On a computer, `adb logcat` during FD8; afterwards search it for two of the words | Neither word appears anywhere |
 | O12 🔒 | On the screens that take the words (**Add a friend in person**, **Recover my account**), look at the keyboard while typing; then in a notes app type the first letters of one of the words | No suggestions on firl's word fields; the notes app doesn't suggest the word (the keyboard didn't learn it) |
 | O13 | **You**: tap the name card, change the name, **Save**; then empty it and **Save** | The new name at once and after a restart; empty shows "contact-…" and "What others see until people have names" again |

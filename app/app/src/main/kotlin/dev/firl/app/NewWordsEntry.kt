@@ -50,6 +50,7 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by vm.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     var typing by remember { mutableStateOf(false) }
+    var written by remember { mutableStateOf(false) }
     val messenger = koinInject<Messenger>()
     val fits by produceState<Boolean?>(null, recovery) { value = withContext(Dispatchers.IO) { recovery.ownerPhoneFits() } }
     // The contacts get this phone's recovery cert in the background, with no event.
@@ -60,9 +61,10 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
             when {
                 ui.words.isNotEmpty() -> SetUpWordsScreen(
                     ui.words,
-                    confirmed = false,
-                    onConfirmedChange = { if (it) vm.wordsConfirmed() },
-                    onContinue = {},
+                    confirmed = written,
+                    onConfirmedChange = { written = it },
+                    // Not on the tick alone: the words are gone for good after this.
+                    onContinue = { if (written) { written = false; vm.wordsConfirmed() } },
                 )
                 fits == false -> TooOldForOwner()
                 ui.progress.phase == WordsPhase.NOT_SET_UP -> Column(Modifier.fillMaxSize().padding(24.dp)) {

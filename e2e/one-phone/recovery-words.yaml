@@ -34,6 +34,10 @@ name: recovery-words
     direction: DOWN
 - tapOn:
     id: "words-written"
+- scrollUntilVisible:
+    element: "Continue"
+    direction: DOWN
+- tapOn: "Continue"
 - extendedWaitUntil:
     visible: "Add your friends"
     timeout: 30000
