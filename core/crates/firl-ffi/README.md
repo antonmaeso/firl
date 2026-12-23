@@ -180,4 +180,4 @@ behind `dev`; typed errors, no panics across the FFI).
   put in it (seen in `aThrowingListenerKeepsGettingEvents`).
 
 ## Words and friends recovery (ADR 0069, stubs)
-`src/words_recovery.rs`: `FriendKey` (second hardware port, non-blocking: `start_op`, answered by `finish_key_op`), `KeyOp`, `KeyOpResult`, `WordsShape`, `WordsStatus`, `ShareRequest`, `check_secret_words`, and the commands `set_words_shape`, `begin_words_setup`, `enrol_friend`, `finish_enrolment`, `recover_with_words`, `attach_friend_key`, `finish_key_op`, `answer_share_request`, `decline_share_request` (drops the request; the owner's next ask gets a refusal), plus dev-only `set_dev_friends_needed`. 
+`src/words_recovery.rs`: `FriendKey` (second hardware port, non-blocking: `start_op`, answered by `finish_key_op`), `KeyOp`, `KeyOpResult`, `WordsShape`, `WordsStatus`, `ShareRequest`, `check_secret_words`, and the commands `set_words_shape`, `begin_words_setup`, `enrol_friend`, `finish_enrolment`, `recover_with_words`, `attach_friend_key`, `finish_key_op`, `answer_share_request`, `decline_share_request` (drops the request; the owner's next ask gets a refusal). 

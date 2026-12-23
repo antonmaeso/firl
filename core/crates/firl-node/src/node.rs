@@ -829,7 +829,7 @@ impl Node {
             purpose: WordsPurpose::Recover,
             ..
         }
-        | Packet::WordsHoldAsk = packet
+        | Packet::WordsHoldAsk { .. } = packet
         {
             return Ok((Packet::Refused, out));
         }
@@ -846,9 +846,10 @@ impl Node {
             owner,
             kind,
             point,
+            salt,
         } = packet
         {
-            let answer = self.words_on_ask(from, purpose, owner, kind, point, now)?;
+            let answer = self.words_on_ask(from, purpose, owner, kind, point, salt, now)?;
             return Ok((answer, out));
         }
         // A removed contact gets what's needed to hear that this phone left
@@ -915,7 +916,7 @@ impl Node {
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
             Packet::MoveHint { old } => self.on_move_hint(from, old),
-            Packet::WordsStore(copy) if contact => self.words_on_store(from, copy)?,
+            Packet::WordsStore(copy) if contact => self.words_on_store(from, copy, now)?,
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             // Friend mailboxes (ADR 0043 §8), between people who met.
             p @ (Packet::MailboxDeposit { .. }

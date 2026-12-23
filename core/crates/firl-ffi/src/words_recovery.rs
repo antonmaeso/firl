@@ -779,20 +779,6 @@ impl FirlNode {
     }
 }
 
-#[cfg(feature = "dev")]
-#[uniffi::export]
-impl FirlNode {
-    /// **Dev only** (ADR 0066): from now on `n` friends (1 or 2) are enough to
-    /// recover with words, for test phones only. Compiled out of release
-    /// builds (`scripts/check-release-apk.sh` checks it). Local command.
-    ///
-    /// Stub: returns `Failed`.
-    pub fn set_dev_friends_needed(&self, n: u32) -> Result<(), FirlError> {
-        let _ = n;
-        Err(not_built_yet())
-    }
-}
-
 /// Not exported to the app: internal helpers of the setup calls.
 impl FirlNode {
     /// Starts the chip operations the node is waiting for: the owner's HMAC
@@ -848,13 +834,6 @@ mod shape_tests {
         for n in 3..=5 {
             assert!(shape_allowed(shape(n)).is_ok());
         }
-    }
-}
-
-#[cfg(feature = "dev")]
-fn not_built_yet() -> FirlError {
-    FirlError::Failed {
-        reason: "not built yet (ADR 0069)".into(),
     }
 }
 

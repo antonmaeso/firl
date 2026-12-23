@@ -33,8 +33,8 @@ pub use message::{
 };
 pub use metcert::{CertBody, MetCert};
 pub use network::{
-    EndpointCert, ExchangeKind, MailboxBlob, Packet, PacketFrame, ProofSet, WordsPurpose,
-    WordsShareCopy, MAX_RELAY_URL,
+    EndpointCert, ExchangeKind, MailboxBlob, OlderSetup, Packet, PacketFrame, ProofSet,
+    WordsPurpose, WordsShareCopy, MAX_RELAY_URL,
 };
 pub use recovery::{KeyChangeCancel, RecoveryBody, RecoveryCert};
 pub use revocations::{

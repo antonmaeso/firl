@@ -91,6 +91,7 @@ fn packets_round_trip_as_frames() {
         Packet::Ack,
         Packet::Refused,
         Packet::WordsAsk {
+            salt: [8; 16],
             purpose: WordsPurpose::Enrol,
             owner: a.pk,
             kind: ExchangeKind::Ecdh,
@@ -133,7 +134,7 @@ fn packets_round_trip_as_frames() {
             recovery_key: a.pk,
             cert: None,
         }),
-        Packet::WordsHoldAsk,
+        Packet::WordsHoldAsk { salt: None },
         Packet::WordsHoldAnswer {
             owner: a.pk,
             kind: ExchangeKind::Ecdh,
@@ -141,6 +142,13 @@ fn packets_round_trip_as_frames() {
             needed: 3,
             recovery_key: a.pk,
             cert: None,
+            older: Some(firl_protocol::records::OlderSetup {
+                salt: [6; 16],
+                needed: 3,
+                kind: ExchangeKind::Rsa,
+                recovery_key: a.pk,
+                cert: None,
+            }),
         },
         Packet::MailboxDeposit {
             deposit: vec![7; 1024],
