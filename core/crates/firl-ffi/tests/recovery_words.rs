@@ -163,7 +163,11 @@ async fn two_friends_recover_a_phone_that_was_closed_in_between() {
     assert_eq!(owner.words_status().state, WordsState::Ready);
     // The friends get the owner's recovery cert in the background: without it
     // they could never follow the move. Then the owner's phone is gone.
-    tokio::time::sleep(Duration::from_secs(15)).await;
+    let end = Instant::now() + Duration::from_secs(90);
+    while owner.words_status().contacts_without_cert > 0 {
+        assert!(Instant::now() < end, "a friend never got the cert");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     owner.stop().await;
 
     let (newphone, app) = open_app(&dirs[3]).await;
