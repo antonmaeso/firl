@@ -28,10 +28,10 @@ class RoutesTest {
         assertEquals(Routes.RECOVER, Routes.after(AfterSetup.RECOVER))
     }
 
-    /** 🔒 Recovery words are never on a screen a screenshot can take (the friends screen may ask for them). */
+    /** 🔒 Recovery words are never on a screen a screenshot can take (the friends screen may ask for them; the words-and-friends one shows and takes them). */
     @Test
     fun screensWithRecoveryWordsAreSecure() {
-        assertEquals(setOf(Routes.WORDS, Routes.RECOVER, Routes.FRIENDS), Routes.secure)
+        assertEquals(setOf(Routes.WORDS, Routes.RECOVER, Routes.FRIENDS, Routes.REAL_RECOVERY), Routes.secure)
         assertEquals(emptySet(), Routes.secure intersect Routes.tabs.values.toSet())
     }
 }
