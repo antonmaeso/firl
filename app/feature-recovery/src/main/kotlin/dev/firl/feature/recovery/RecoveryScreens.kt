@@ -205,17 +205,23 @@ fun WordsEntryScreen(
     ) {
         Heading("FRIEND · WORDS", "Type your words")
         Body("Type the words you wrote down, before your friend is with you. They stay on this phone only until this friend is added.")
-        words.forEachIndexed { i, word ->
-            OutlinedTextField(
-                value = word,
-                onValueChange = { v -> onChange(words.toMutableList().also { it[i] = v }) },
-                label = { Text("Word ${i + 1}") },
-                singleLine = true,
-                isError = (i + 1) in unknownAt,
-                // 🔒 No suggestions, and nothing learned by the keyboard (K146).
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth().testTag("type-${i + 1}"),
-            )
+        // Two to a row, as on the new phone: with the keyboard up, a small screen has room for little more.
+        words.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEachIndexed { col, word ->
+                    val i = row * 2 + col
+                    OutlinedTextField(
+                        value = word,
+                        onValueChange = { v -> onChange(words.toMutableList().also { it[i] = v }) },
+                        label = { Text("Word ${i + 1}") },
+                        singleLine = true,
+                        isError = (i + 1) in unknownAt,
+                        // 🔒 No suggestions, and nothing learned by the keyboard (K146).
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.weight(1f).testTag("type-${i + 1}"),
+                    )
+                }
+            }
         }
         when (problem) {
             WordsEntryProblem.NOT_IN_LIST -> Panel {

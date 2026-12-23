@@ -110,7 +110,7 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                             onMeet()
                         }
                     },
-                    onBack = { vm.clearTyped(); typing = false },
+                    onBack = { MeetingHandoff.cancelExpected(); vm.clearTyped(); typing = false },
                 )
                 else -> FriendsEnrolmentScreen(
                     progress = ui.progress,
@@ -121,7 +121,9 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
             }
         }
         ui.problem?.let { Text(it, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(horizontal = 24.dp)) }
-        WideOutlinedButton(
+        // The words' screen has its own Back, and needs the room.
+        val entering = typing && ui.words.isEmpty() && ui.progress.phase == WordsPhase.ENROLLING
+        if (!entering) WideOutlinedButton(
             "Back",
             onClick = {
                 MeetingHandoff.cancelExpected()
