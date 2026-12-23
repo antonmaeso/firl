@@ -261,3 +261,38 @@ fn k220_j_five_members_two_and_three_dishonest() {
     let three = put(&mut group, g, &e, 1, &[(&d, 2)], SIGHT_B + 2 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
     eprintln!("K220 j (5 members, 3 sightings): apply {three:?}, active = {}", group.is_active(a2.pk));
 }
+
+#[test]
+fn k220_l_missing_dependency_is_buffered() {
+    let (a, b, c, d, e, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(4), Key::new(5), Key::new(10));
+    let f: Vec<Key> = (11..16).map(Key::new).collect();
+    let fr: Vec<&Key> = f.iter().collect();
+    let cert = recovery_cert(&a, Some(&r), &fr);
+    let (g, create) = create_with_recovery(&a, &[&a, &b, &c, &d, &e], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let a2 = move_by_b(&a, &b, g, &mut group, &r);
+    let _ = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let _ = put(&mut group, g, &c, 1, &[(&b, 1)], SIGHT_B + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let _ = put(&mut group, g, &d, 1, &[(&c, 1)], SIGHT_B + 2, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let r2 = put(&mut group, g, &e, 1, &[(&d, 1), (&b, 9)], SIGHT_B + 2 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 l: apply with a missing dependency {r2:?}, active = {}", group.is_active(a2.pk));
+}
+
+#[test]
+fn k220_k_five_members_clean_three_sightings() {
+    let (a, b, c, d, e, r) = (Key::new(1), Key::new(2), Key::new(3), Key::new(4), Key::new(5), Key::new(10));
+    let f: Vec<Key> = (11..16).map(Key::new).collect();
+    let fr: Vec<&Key> = f.iter().collect();
+    let cert = recovery_cert(&a, Some(&r), &fr);
+    let (g, create) = create_with_recovery(&a, &[&a, &b, &c, &d, &e], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let a2 = move_by_b(&a, &b, g, &mut group, &r);
+    let s_b = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let s_c = put(&mut group, g, &c, 1, &[(&b, 1)], SIGHT_B + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let s_d = put(&mut group, g, &d, 1, &[(&c, 1)], SIGHT_B + 2, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    eprintln!("K220 k sightings: b {s_b:?} c {s_c:?} d {s_d:?}");
+    let apply = put(&mut group, g, &e, 1, &[(&d, 1), (&b, 2)], SIGHT_B + 2 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 k: apply {apply:?}, active = {}, awaiting = {}", group.is_active(a2.pk), group.words_awaiting().len());
+}
