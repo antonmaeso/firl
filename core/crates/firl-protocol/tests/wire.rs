@@ -84,7 +84,7 @@ fn version_2_frame_layout_is_pinned() {
     let expected = [2, 4, 2, 0xac, 0x02, 2, b'h', b'i', 2, 1, 1, 2, 0, 0];
     assert_eq!(to_frame(&n), expected);
     assert_eq!(from_frame::<Note>(&expected), Ok(n));
-    assert_eq!(ProtocolVersion::CURRENT, ProtocolVersion(3));
+    assert_eq!(ProtocolVersion::CURRENT, ProtocolVersion(4));
 }
 
 #[test]

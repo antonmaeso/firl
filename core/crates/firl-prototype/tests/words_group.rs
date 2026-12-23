@@ -111,11 +111,15 @@ fn a_quiet_group_waits_until_a_member_is_online() {
     }
     // Nobody online: nobody sights the move, so nothing is applied.
     sim.set_online("Carol", true);
-    for _ in 0..(SOCIAL_RECOVERY_DELAY_SECS / HOUR - 2) {
+    for _ in 0..(SOCIAL_RECOVERY_DELAY_SECS / HOUR + 4) {
         hour(&mut sim, &names, g);
     }
+    // K220: one sighting is not more than half of the two other members, so
+    // Carol alone can't move the key, however long she waits.
     assert!(active(&mut sim, "Carol", g, "Alice"));
-    for _ in 0..4 {
+    // Bob comes back and sights the move; 48 hours after his sighting it applies.
+    sim.set_online("Bob", true);
+    for _ in 0..(SOCIAL_RECOVERY_DELAY_SECS / HOUR + 4) {
         hour(&mut sim, &names, g);
     }
     assert!(!active(&mut sim, "Carol", g, "Alice"));
