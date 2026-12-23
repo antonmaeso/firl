@@ -730,3 +730,101 @@ fn k220_known_hole_an_apply_that_does_not_cite_a_later_member_needs_one_sighting
     assert_eq!(r_apply, Ok(()));
     assert!(group.is_active(a2.pk));
 }
+
+fn add_entry(
+    by: &Key,
+    g: GroupId,
+    seq: u64,
+    member: &Key,
+    at: u64,
+    deps: &[(&Key, u64)],
+    others: &[&Key],
+) -> firl_protocol::records::Envelope {
+    let certs = others.iter().map(|o| met(member, o, 1)).collect();
+    msg(
+        by,
+        g,
+        seq,
+        deps,
+        at,
+        Body::Add {
+            member: member.pk,
+            certs,
+            guardians: vec![],
+            approvals: vec![],
+            recovery: vec![],
+            moves: Vec::new(),
+        },
+    )
+}
+
+/// PROBE: thief with c joining later (day or month). The concurrent Add counts.
+fn thief_with_late_join(join_at: u64) -> bool {
+    let (a, b, c, r, a2) = (
+        Key::new(1),
+        Key::new(2),
+        Key::new(3),
+        Key::new(10),
+        Key::new(20),
+    );
+    let cert = recovery_cert(&a, Some(&r), &[]);
+    let (g, create) = create_with_recovery(&a, &[&a, &b], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    let _ = group.insert(msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv)));
+    group
+        .insert(add_entry(&a, g, 2, &c, join_at, &[], &[&a, &b]))
+        .unwrap();
+    group
+        .insert(msg(
+            &b,
+            g,
+            2,
+            &[(&a, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ))
+        .unwrap();
+    let r_apply = group.insert(msg(
+        &b,
+        g,
+        3,
+        &[],
+        200 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    ));
+    r_apply.is_ok() && group.is_active(a2.pk)
+}
+
+#[test]
+fn probe_thief_with_c_joining_a_day_or_a_month_later_is_refused() {
+    assert!(!thief_with_late_join(100 + 86_400));
+    assert!(!thief_with_late_join(100 + 30 * 86_400));
+}
+
+/// PROBE: a finished recovery (b and c sighted, b applied), then two Adds by
+/// a that do not cite the apply, backdated. Does the finished recovery survive?
+#[test]
+fn probe_late_concurrent_adds_do_not_void_a_finished_recovery() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let (a, b, g) = (w.a.clone(), w.b.clone(), w.g);
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    post_b_sighting(&mut w, 200).unwrap();
+    post_apply_b(&mut w, 200 + DAY2).unwrap();
+    assert!(w.group.is_active(a2.pk));
+    let d = Key::new(31);
+    let e = Key::new(32);
+    let _ = w
+        .group
+        .insert(add_entry(&a, g, 2, &d, 100, &[], &[&a, &b, &w.c]));
+    let _ = w
+        .group
+        .insert(add_entry(&a, g, 3, &e, 100, &[], &[&a, &b, &w.c]));
+    assert!(
+        w.group.is_active(a2.pk),
+        "late Adds voided a finished recovery"
+    );
+}

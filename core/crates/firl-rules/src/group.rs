@@ -1723,7 +1723,29 @@ impl<'a> Replay<'a> {
                 sighted.insert(s.0);
             }
         }
-        let others = st.members.keys().filter(|m| **m != b.old).count();
+        // PROBE: also count members whose Add is concurrent with this apply
+        // (neither cites the other), whatever their date.
+        let mut others_set: BTreeSet<PublicKey> = st
+            .members
+            .keys()
+            .filter(|m| **m != b.old)
+            .copied()
+            .collect();
+        for x in self.order.iter() {
+            if let Body::KeyChange(_) = &self.entry(*x).body {
+                continue;
+            }
+            if let Body::Add { member, .. } = &self.entry(*x).body {
+                if *x != k
+                    && *member != b.old
+                    && !saw(self.clocks, *x, k)
+                    && !saw(self.clocks, k, *x)
+                {
+                    others_set.insert(*member);
+                }
+            }
+        }
+        let others = others_set.len();
         if sighted.len() * 2 <= others {
             return Err(Reject::NoWitness);
         }
