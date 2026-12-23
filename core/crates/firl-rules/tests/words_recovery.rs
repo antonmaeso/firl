@@ -118,6 +118,28 @@ fn post_apply_as(w: &mut World, seq: u64, extra: &[(&Key, u64)], at: u64) -> Res
     )
 }
 
+/// K220: `b` sights the move itself (seq 2) at `at`. With `c`'s sighting this
+/// makes two of the two other members.
+fn post_b_sighting(w: &mut World, at: u64) -> Result<(), Reject> {
+    let (b, g) = (w.b.clone(), w.g);
+    post(
+        &mut w.group,
+        g,
+        &b,
+        2,
+        &[],
+        at,
+        KeyChange::WordsSeen(of(&b, 1)),
+    )
+}
+
+/// K220: `b` applies the move as seq 3, citing its own sighting (seq 2).
+fn post_apply_b(w: &mut World, at: u64) -> Result<(), Reject> {
+    // An entry may not cite its own author, so b's own sighting (seq 2) is in
+    // the apply's past through b's own sequence.
+    post_apply_as(w, 3, &[], at)
+}
+
 fn post_apply(w: &mut World, at: u64) -> Result<(), Reject> {
     post_apply_as(w, 2, &[], at)
 }
@@ -132,15 +154,18 @@ fn a_move_alone_has_no_effect() {
 }
 
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn a_move_takes_effect_48_hours_after_another_members_sighting() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
     let _ = post_move(&mut w, mv, 100);
     post_seen(&mut w, 200).unwrap();
-    assert_eq!(post_apply(&mut w, 200 + DAY2 - 1), Err(Reject::NoWitness));
+    post_b_sighting(&mut w, 200).unwrap();
+    assert_eq!(
+        post_apply_as(&mut w, 3, &[], 200 + DAY2 - 1),
+        Err(Reject::NoWitness)
+    );
     // The first attempt is stored (void), so the retry takes a new number.
-    post_apply_as(&mut w, 3, &[], 200 + DAY2).unwrap();
+    post_apply_as(&mut w, 4, &[], 200 + DAY2).unwrap();
     assert!(w.group.is_active(a2.pk));
     assert!(!w.group.is_active(w.a.pk));
 }
@@ -202,13 +227,13 @@ fn a_two_person_chat_waits_for_the_other_member_to_sight_the_move() {
 }
 
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn the_old_phone_cancels_a_move_ordered_before_the_apply() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
     let a1 = w.a.clone();
     let _ = post_move(&mut w, mv, 100);
     post_seen(&mut w, 200).unwrap();
+    post_b_sighting(&mut w, 200).unwrap();
     let cancel = KeyChangeCancel::sign(w.a.pk, 250, w.a.signer()).unwrap();
     post(
         &mut w.group,
@@ -222,7 +247,7 @@ fn the_old_phone_cancels_a_move_ordered_before_the_apply() {
     .unwrap();
     // The apply has the cancel in its causal past, so the order is fixed.
     assert_eq!(
-        post_apply_as(&mut w, 2, &[(&a1, 2)], 200 + DAY2),
+        post_apply_as(&mut w, 3, &[(&a1, 2)], 200 + DAY2),
         Err(Reject::Cancelled)
     );
     assert!(w.group.is_active(w.a.pk));
@@ -230,14 +255,14 @@ fn the_old_phone_cancels_a_move_ordered_before_the_apply() {
 }
 
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn a_cancel_after_the_apply_is_too_late() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
     let a1 = w.a.clone();
     let _ = post_move(&mut w, mv, 100);
     post_seen(&mut w, 200).unwrap();
-    post_apply(&mut w, 200 + DAY2).unwrap();
+    post_b_sighting(&mut w, 200).unwrap();
+    post_apply_b(&mut w, 200 + DAY2).unwrap();
     let cancel = KeyChangeCancel::sign(w.a.pk, 200 + DAY2 + 1, w.a.signer()).unwrap();
     let b2 = w.b.clone();
     let _ = post(
@@ -312,7 +337,6 @@ fn a_move_by_a_key_other_than_the_recovery_key_is_refused() {
 }
 
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn a_words_cert_without_a_friends_list_still_moves_by_words() {
     // ADR 0069 privacy: the cert names only R.
     let (a, b, c, r, a2) = (
@@ -338,11 +362,22 @@ fn a_words_cert_without_a_friends_list_still_moves_by_words() {
             Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
         ))
         .unwrap();
+    // K220: b sights the move too (needs more than half of the other members).
     group
         .insert(msg(
             &b,
             g,
             2,
+            &[(&a, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ))
+        .unwrap();
+    group
+        .insert(msg(
+            &b,
+            g,
+            3,
             &[(&c, 1)],
             200 + DAY2,
             Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
@@ -352,13 +387,13 @@ fn a_words_cert_without_a_friends_list_still_moves_by_words() {
 }
 
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn a_device_rotation_cannot_overrule_an_applied_words_move() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
     let _ = post_move(&mut w, mv, 100);
     post_seen(&mut w, 200).unwrap();
-    post_apply(&mut w, 200 + DAY2).unwrap();
+    post_b_sighting(&mut w, 200).unwrap();
+    post_apply_b(&mut w, 200 + DAY2).unwrap();
     assert!(w.group.is_active(a2.pk));
     let thief = Key::new(41);
     let steal = rotation(&w.a, &thief, 200 + DAY2 + 1, Authority::Device, &[], None);
@@ -376,7 +411,6 @@ fn a_device_rotation_cannot_overrule_an_applied_words_move() {
 }
 
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn entries_arriving_in_reverse_order_give_the_same_state() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 100);
@@ -390,16 +424,25 @@ fn entries_arriving_in_reverse_order_give_the_same_state() {
         200,
         Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
     );
-    let apply = msg(
+    let b_seen = msg(
         &b,
         g,
         2,
+        &[(&a, 1)],
+        200,
+        Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+    );
+    let apply = msg(
+        &b,
+        g,
+        3,
         &[(&c, 1)],
         200 + DAY2,
         Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
     );
-    // Reverse order: the apply first, then the seen, then the move.
+    // Reverse order: the apply first, then the sightings, then the move.
     let _ = w.group.insert(apply);
+    let _ = w.group.insert(b_seen);
     let _ = w.group.insert(seen);
     let _ = w.group.insert(move_e);
     assert!(w.group.matches_full_replay());
@@ -412,7 +455,6 @@ proptest! {
     /// before it. A cancel, when there is one, is in the apply's causal past,
     /// so the order is fixed.
     #[test]
-    #[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
     fn the_sighting_and_the_cancel_decide_a_words_move(
         created in 1u64..1_000_000,
         seen_off in 0u64..DAY2,
@@ -425,7 +467,9 @@ proptest! {
         let apply_now = seen_at + apply_off;
         let _ = post_move(&mut w, mv, created);
         post_seen(&mut w, seen_at).unwrap();
-        let a1 = w.a.clone();
+        // K220: b sights the move too, at the same time.
+        let (a1, b1) = (w.a.clone(), w.b.clone());
+        post(&mut w.group, w.g, &b1, 2, &[(&a1, 1)], seen_at, KeyChange::WordsSeen(of(&b1, 1))).unwrap();
         let mut cancelled = false;
         let mut extra: Vec<(Key, u64)> = Vec::new();
         if let Some(off) = cancel_off {
@@ -438,7 +482,7 @@ proptest! {
             cancelled = true;
         }
         let deps: Vec<(&Key, u64)> = extra.iter().map(|(k, n)| (k, *n)).collect();
-        let r = post_apply_as(&mut w, 2, &deps, apply_now);
+        let r = post_apply_as(&mut w, 3, &deps, apply_now);
         if apply_now < seen_at + DAY2 {
             prop_assert_eq!(r, Err(Reject::NoWitness));
             prop_assert!(!w.group.is_active(a2.pk));
@@ -458,7 +502,6 @@ proptest! {
 /// can tell this from an honest sighting. Only the members' honest phones
 /// stop it, by sighting when they first see the move.
 #[test]
-#[ignore = "K220 majority rule: expects one witness; needs ant approval of the rule change"]
 fn a_colluding_member_can_date_its_sighting_back_to_the_floor() {
     let mut w = world(5);
     let (mv, a2) = words_move(&w, 1);
@@ -475,9 +518,20 @@ fn a_colluding_member_can_date_its_sighting_back_to_the_floor() {
         KeyChange::WordsSeen(of(&b, 1)),
     )
     .unwrap();
+    // b sights its own move at the same floor (K220: two sightings needed).
+    post(
+        &mut w.group,
+        g,
+        &b,
+        2,
+        &[],
+        100,
+        KeyChange::WordsSeen(of(&b, 1)),
+    )
+    .unwrap();
     // The apply is 48 hours after that, although only the sighting's sent_at
     // (not the real time) is compared.
-    post_apply_as(&mut w, 2, &[], 100 + DAY2).unwrap();
+    post_apply_b(&mut w, 100 + DAY2).unwrap();
     assert!(w.group.is_active(a2.pk));
 }
 
