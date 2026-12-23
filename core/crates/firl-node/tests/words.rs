@@ -1838,15 +1838,33 @@ fn k220_old_floor_quiet_group() {
         .d(4)
         .node()
         .dev_post_key_change(g, KeyChange::WordsSeen(of), seen_at);
+    let sighted = sim
+        .d(4)
+        .node()
+        .group(g)
+        .unwrap()
+        .words_seen_by(sim.id(4), of)
+        .unwrap();
+    eprintln!(
+        "K220 A: sighting really dated {} s after the old floor",
+        sighted - t_old
+    );
     let applied =
         sim.d(4)
             .node()
-            .dev_post_key_change(g, KeyChange::WordsApply(of), seen_at + 48 * HOUR);
-    eprintln!("K220 A: apply dated old + 48 h = {applied:?} (NOT measured: refused, cause open)");
+            .dev_post_key_change(g, KeyChange::WordsApply(of), sighted + 48 * HOUR);
+    eprintln!("K220 A: apply dated sighted + 48 h = {applied:?}");
     sim.settle();
     let status = sim.d(1).node().group(g).and_then(|x| x.status(owner));
     eprintln!(
         "K220 A: honest sees {status:?} at {} s after the old floor (now)",
+        sim.now() - t_old
+    );
+    sim.later(48 * HOUR);
+    sim.settle();
+    eprintln!(
+        "K220 A: honest sees {:?} at {} s after the old floor",
+        sim.d(1).node().group(g).and_then(|x| x.status(owner)),
         sim.now() - t_old
     );
 }
