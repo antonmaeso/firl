@@ -95,29 +95,35 @@ pub enum Response {
 /// (A real transport such as iroh authenticates `requester` by its key.)
 pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response {
     if !replica.is_active(requester) {
-        // PROBE E (not for main): membership entries plus their full causal past (chats included).
-        use firl_protocol::records::Body;
+        // PROBE F (not for main): the exit entries and their causal past, reading
+        // pending records too, and nothing newer.
+        let all: BTreeMap<(PublicId, u64), Envelope> = replica
+            .envelopes()
+            .map(|e| ((e.author, e.seq), e.clone()))
+            .collect();
         let mut set: BTreeMap<(PublicId, u64), Envelope> = BTreeMap::new();
         let mut queue: Vec<Envelope> = Vec::new();
-        for e in replica.envelopes() {
-            if !matches!(e.body, Body::Chat(_) | Body::Seen) {
-                set.insert((e.author, e.seq), e.clone());
-                queue.push(e.clone());
-            }
-        }
-        for (a, n) in replica.exit_proof(requester) {
-            for e in replica.range(a, 1, n) {
-                if set.insert((e.author, e.seq), e.clone()).is_none() {
-                    queue.push(e);
+        let mut want: Vec<((PublicId, u64), u64)> = replica
+            .exit_proof(requester)
+            .into_iter()
+            .map(|(a, n)| ((a, n), n))
+            .collect();
+        while let Some(((a, n), _)) = want.pop() {
+            for s in 1..=n {
+                if let Some(e) = all.get(&(a, s)) {
+                    if set.insert((a, s), e.clone()).is_none() {
+                        queue.push(e.clone());
+                    }
                 }
             }
         }
         while let Some(e) = queue.pop() {
             for (da, dn) in e.deps.iter() {
-                for d in replica.range(*da, 1, *dn) {
-                    if !set.contains_key(&(d.author, d.seq)) {
-                        set.insert((d.author, d.seq), d.clone());
-                        queue.push(d);
+                for s in 1..=*dn {
+                    if let Some(d) = all.get(&(*da, s)) {
+                        if set.insert((*da, s), d.clone()).is_none() {
+                            queue.push(d.clone());
+                        }
                     }
                 }
             }
