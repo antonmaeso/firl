@@ -77,7 +77,7 @@ internal fun Codes(
             onValueChange = model::theirCodeChanged,
             label = { Text("…or paste their code") },
             enabled = !ui.busy,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("their-code"),
         )
         Button(onClick = model::take, enabled = !ui.busy && ui.theirCode.isNotBlank()) { Text("Use code") }
     }

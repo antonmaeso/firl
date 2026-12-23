@@ -80,7 +80,7 @@ class People:
         for at in range(0, len(code), 100):
             subprocess.run([self.adb, "-s", self.device, "shell", "input", "text", code[at:at + 100]],
                            check=True, timeout=60)
-        return {"typed": len(code)}
+        return {"typed": len(code), "code": code}
 
     def meet(self, name, code):
         said = self.phone(name).ask(f"meet {code}", r"^(Waiting|Met|!.*)", 60)[1]
