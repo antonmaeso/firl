@@ -8,7 +8,7 @@
 Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives them plain data classes, one interface for an opened phone, and readable problems.
 
 ## Responsibilities
-- `Meeting` (who, the four `Emoji`, `MeetingState`; `toString()` leaves out the emoji), `Person`, `Chat`, `Message` (with `Delivery`: who has it, who not yet; and `Unsent`: queued or refused; `toString()` leaves out the text), `Change`, `FirlProblem`; recovery: `RecoveryStatus` (`RecoveryState`: `NotSetUp`, `SetUp`, `Recovering(needsWords)`; `canRecover`, `hasDirectory`), `RecoveryWords` (`toString()` leaves the words out), `WordsCheck`.
+- `Meeting` (who, the four `Emoji`, `MeetingState`; `toString()` leaves out the emoji), `Person`, `Chat`, `Message` (with `Delivery`: who has it, who not yet; and `Unsent`: queued or refused; `toString()` leaves out the text), `Change`, `FirlProblem`; recovery: `RecoveryStatus` (`RecoveryState`: `NotSetUp`, `SetUp`, `Recovering(needsWords)`; `canRecover`, `hasDirectory`).
 - `Messenger`: queries and commands of one phone; `FirlMessenger` implements it over the core.
 - `CodeMeeting` (meeting by code, dev only), reached as `Messenger.byCode`: `FirlMessenger` has it only when the dev flavour passes in `DevCodeCalls`, the dev library's three calls (ADR 0070).
 - `PhoneSession`: opens the phone once per run through a `PhoneOpener` the app provides.
@@ -34,7 +34,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - `Announcer`: `tell(show)` (messages to notify about: each chat's latest, at most once a second, never the chat on the screen: `AnnouncerTest`), `opened`, `closed`; `News` (`toString()` leaves out who and what).
 
 ## Commands / events
-Commands: create chat, send, meet by touch (confirm, cancel), meet by code (dev), set up recovery words, recover. Events: `Change` (from the core's events, `MeetingChanged` included).
+Commands: create chat, send, meet by touch (confirm, cancel), meet by code (dev), choose recovery friends; words and friends: `WordsRecovery`. Events: `Change` (from the core's events, `MeetingChanged` included).
 
 ## Ports
 - **Uses:** the core through `:core-bridge`.
@@ -56,7 +56,7 @@ Commands: create chat, send, meet by touch (confirm, cancel), meet by code (dev)
 `FirlProblem.Kind`: `CANNOT_START`, `NOT_FOUND`, `NOT_ALLOWED` (group rules), `MEETING_FAILED`, `CATCHING_UP` (try again soon), `RECOVERY_FAILED` (a typo in the words, not a new phone, set up already, no directory; `forPeople()` says which), `FAILED`. `reason` is for developers; show `forPeople()`.
 
 ## Testing
-- `src/test`: `FirlMessengerTest` (mapping incl. delivery by name and unsent states, meetings by touch and by code, the key report `theKeyReportBecomesWhereItLives`, recovery and the directory, errors, events, against a fake core with the release bindings; 🔒 `RecoveryWords.toString()` hides the words), `PhoneSessionTest`, `AnnouncerTest`, `NothingSecretInLogsTest`.
+- `src/test`: `FirlMessengerTest` (mapping incl. delivery by name and unsent states, meetings by touch and by code, the key report `theKeyReportBecomesWhereItLives`, recovery and the directory, errors, events, against a fake core with the release bindings), `PhoneSessionTest`, `AnnouncerTest`, `NothingSecretInLogsTest`.
 - Run: `cd app && ./gradlew :domain:test`.
 - `FirlMessengerTest.recoveryFriendsAndVouchingReachTheCore`, `friendsMailReachesTheCore` (🔒 no monitor without the dev variant).
 
