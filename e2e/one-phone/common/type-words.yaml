@@ -19,7 +19,8 @@ appId: dev.firl.dev
           id: "type-${output.at}"
       - eraseText: 12
       - inputText: ${output.type[output.at - 1]}
-- hideKeyboard
+      # Else the next tap can land on the keyboard, not on the field behind it.
+      - hideKeyboard
 - scrollUntilVisible:
     element: ${NEXT}
     direction: DOWN
