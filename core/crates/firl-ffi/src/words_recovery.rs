@@ -178,6 +178,26 @@ pub struct WordsStatus {
     /// Unix seconds when enrolment ends on its own (the 30-day backstop,
     /// proposed in ADR 0069), if it is open. `None` otherwise.
     pub enrolment_ends_at: Option<u64>,
+    /// Contacts that don't have this phone's recovery cert yet (ADR 0069).
+    /// They can't follow a words move until they have it. The phone keeps
+    /// handing it over while it is online; `0` when nothing is owed.
+    pub contacts_without_cert: u32,
+}
+
+/// The words-move wait in a chat, as this phone can tell it (ADR 0069, K220).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WordsChatWait {
+    /// This phone isn't back in the chat yet, so it doesn't know the wait.
+    NotInChat,
+    /// No words move is waiting in the chat.
+    None,
+    /// A move waits, and nobody in the chat has been seen to sight it yet.
+    AwaitingSighting,
+    /// A move waits and can apply at `at` (unix seconds) on this phone.
+    Until {
+        /// Unix seconds.
+        at: u64,
+    },
 }
 
 /// Where a words recovery on a new phone is.
@@ -444,6 +464,22 @@ impl FirlNode {
         })
     }
 
+    /// The words-move wait in a chat, as this phone can tell it (ADR 0069,
+    /// K220). Query, in memory, read only. A phone that isn't back in the
+    /// chat yet gets `NotInChat`, and doesn't know the wait. `AwaitingSighting`
+    /// means nobody in the chat has been seen to sight the move yet: the chat
+    /// waits for someone to come online. `Until` is when this phone can apply
+    /// it, in unix seconds; it can be later on another phone that saw it later.
+    pub fn words_chat_wait(&self, chat_id: String) -> Result<WordsChatWait, FirlError> {
+        let group = self.group(&chat_id)?;
+        Ok(match self.phone.node().group_words_wait(group) {
+            firl_node::WordsWait::NotInGroup => WordsChatWait::NotInChat,
+            firl_node::WordsWait::None => WordsChatWait::None,
+            firl_node::WordsWait::AwaitingSighting => WordsChatWait::AwaitingSighting,
+            firl_node::WordsWait::Until(at) => WordsChatWait::Until { at },
+        })
+    }
+
     /// The state of words-and-friends recovery on this phone. Query, in memory.
     ///
     pub fn words_status(&self) -> WordsStatus {
@@ -454,6 +490,7 @@ impl FirlNode {
                 friends_enrolled: 0,
                 friends_needed: 3,
                 enrolment_ends_at: None,
+                contacts_without_cert: 0,
             },
             Some(p) => WordsStatus {
                 state: if p.finished {
@@ -468,6 +505,7 @@ impl FirlNode {
                 friends_enrolled: p.enrolled as u32,
                 friends_needed: u32::from(p.needed),
                 enrolment_ends_at: None,
+                contacts_without_cert: self.phone.node().recovery_cert_owed().len() as u32,
             },
         }
     }

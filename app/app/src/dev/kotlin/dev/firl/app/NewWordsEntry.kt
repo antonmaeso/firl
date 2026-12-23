@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +54,8 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
     var typing by remember { mutableStateOf(false) }
     val messenger = koinInject<Messenger>()
     val fits by produceState<Boolean?>(null, recovery) { value = withContext(Dispatchers.IO) { recovery.ownerPhoneFits() } }
-    LaunchedEffect(vm) { vm.refresh() }
+    // The contacts get this phone's recovery cert in the background, with no event.
+    WhileShown(vm) { vm.refresh() }
     OnLeavingTheApp { if (typing) vm.clearTyped() }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
@@ -79,10 +79,15 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                     )
                 }
                 ui.progress.phase == WordsPhase.READY -> Column(Modifier.fillMaxSize().padding(24.dp)) {
-                    Text("Recovery works", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+                    val waiting = ui.progress.contactsWaiting
+                    Text(if (waiting == 0) "Recovery works" else "Almost ready", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
                     Text(
-                        "${ui.progress.friendsEnrolled} friends added. Keep firl open for two minutes on this phone and on your friends' phones: " +
-                            "their phones get what they need to follow you to a new phone.",
+                        if (waiting == 0) {
+                            "${ui.progress.friendsEnrolled} friends added, and all your contacts can follow you to a new phone."
+                        } else {
+                            "${if (waiting == 1) "1 contact doesn't" else "$waiting contacts don't"} know about your recovery yet. " +
+                                "Keep firl open for a few minutes, here and on their phones."
+                        },
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.padding(top = 12.dp),
                     )

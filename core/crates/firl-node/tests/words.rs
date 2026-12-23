@@ -2072,3 +2072,19 @@ fn the_same_words_blind_to_different_points_under_two_setups() {
     let b = firl_crypto::words_protocol::owner_blind(&words, &[2; 16], &r).unwrap();
     assert_ne!(a.point, b.point);
 }
+
+/// The group-wait read (ADR 0069, K220): with no words move in a group, it
+/// shows none. The waiting cases are covered on the K220 probe branch, which
+/// posts the move straight into the group. Reads state only.
+#[test]
+fn a_group_with_no_words_move_shows_no_wait() {
+    use firl_node::WordsWait;
+    let (sim, _rot, _owner, _r) = setup_move_with_chat();
+    let g = *sim.d(1).node().groups().next().unwrap().0;
+    assert_eq!(sim.d(1).node().group_words_wait(g), WordsWait::None);
+    assert_eq!(
+        sim.d(2).node().group_words_wait(g),
+        WordsWait::NotInGroup,
+        "a phone that isn't in the group knows nothing"
+    );
+}

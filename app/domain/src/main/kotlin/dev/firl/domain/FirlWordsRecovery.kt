@@ -271,6 +271,7 @@ private fun CoreStatus.toDomain() = WordsProgress(
     friendsEnrolled = friendsEnrolled.toInt(),
     friendsNeeded = friendsNeeded.toInt(),
     enrolmentEndsAt = enrolmentEndsAt?.toLong(),
+    contactsWaiting = contactsWithoutCert.toInt(),
 )
 
 private fun CoreShareRequest.toDomain() = ShareRequest(

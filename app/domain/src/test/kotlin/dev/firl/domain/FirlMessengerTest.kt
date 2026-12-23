@@ -79,6 +79,7 @@ internal open class FakeNode : FirlNodeInterface {
     override suspend fun recoveryAskInMeeting(): uniffi.firl_ffi.RecoveryAnswer = uniffi.firl_ffi.RecoveryAnswer.Waiting
     override fun openHelpFor(ownerId: String) = Unit
     override fun wordsMeetingEnd() = Unit
+    override fun wordsChatWait(chatId: String): uniffi.firl_ffi.WordsChatWait = uniffi.firl_ffi.WordsChatWait.None
     override fun closeHelp() = Unit
     override fun saveWordsRecovery() = Unit
     override fun resumeWordsRecovery() = Unit

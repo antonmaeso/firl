@@ -3602,3 +3602,29 @@ fn held_mail_survives_a_restart() {
     };
     assert!(left.is_empty());
 }
+
+/// The owner goes offline straight after choosing friends, while a contact is
+/// still out of reach. The cert stays owed and reaches that contact once the
+/// owner is back and catches up.
+#[test]
+fn a_cert_owed_survives_the_owner_going_offline() {
+    let (sim, _) = five_who_met();
+    sim.set_online(4, false);
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    sim.set_online(0, false);
+    sim.set_online(4, true);
+    sim.later(60);
+    sim.set_online(0, true);
+    assert_eq!(sim.d(0).node().recovery_cert_owed(), vec![sim.id(4)]);
+    block_on(sim.d(0).catch_up());
+    assert!(sim.d(0).node().recovery_cert_owed().is_empty());
+    assert!(sim
+        .d(4)
+        .node()
+        .contact_recovery_at(sim.id(0), sim.now())
+        .is_some());
+}

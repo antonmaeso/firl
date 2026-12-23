@@ -15,7 +15,7 @@ use firl_protocol::{encode, to_frame, ProtocolVersion};
 pub type Target = (&'static str, fn(&[u8]));
 
 /// Every target, by name (the names of the `fuzz_targets/` binaries).
-pub const TARGETS: [Target; 12] = [
+pub const TARGETS: [Target; 13] = [
     ("frame", targets::frame),
     ("packet", targets::packet),
     ("sync", targets::sync),
@@ -28,6 +28,7 @@ pub const TARGETS: [Target; 12] = [
     ("meeting", targets::meeting),
     ("attestation", targets::attestation),
     ("group_log", targets::group_log),
+    ("words", targets::words),
 ];
 
 fn with(prefix: &[u8], bytes: &[u8]) -> Vec<u8> {
@@ -67,6 +68,10 @@ pub fn seeds(name: &str) -> Vec<Vec<u8>> {
         "store_load" => store_load(w),
         "meeting" => meeting(),
         "attestation" => attestation(),
+        "words" => vec![
+            b"abandon ability able about above absent".to_vec(),
+            firl_protocol::encode(&firl_protocol::records::Packet::WordsHoldAsk { salt: None }),
+        ],
         _ => Vec::new(),
     }
 }

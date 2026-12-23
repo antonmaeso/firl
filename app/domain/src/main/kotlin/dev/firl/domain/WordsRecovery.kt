@@ -176,6 +176,8 @@ data class WordsProgress(
     val friendsNeeded: Int,
     /** Unix seconds when enrolment ends on its own (the 30-day backstop, proposed), or null. */
     val enrolmentEndsAt: Long?,
+    /** Contacts whose phones can't follow this account to a new phone yet: they haven't got its recovery cert. */
+    val contactsWaiting: Int = 0,
 ) {
     /** "No recovery yet" until enough friends are enrolled (ADR 0069). */
     val recoveryPossible: Boolean get() = phase == WordsPhase.READY
