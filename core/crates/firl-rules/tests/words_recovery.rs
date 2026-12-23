@@ -820,7 +820,7 @@ fn k220_the_same_records_in_30_orders_give_the_same_state() {
     let cert = recovery_cert(&a, Some(&r), &[]);
     let (g, create) = create_with_recovery(&a, &[&a, &b, &c], vec![cert]);
     let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
-    let records = vec![
+    let records = [
         create,
         msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv)),
         msg(
