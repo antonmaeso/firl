@@ -1,0 +1,12 @@
+# Leaves a finished meeting by touch. Its ticks are called "Done" too, for
+# screen readers: the button is the one below the last step.
+appId: dev.firl.dev
+---
+- scrollUntilVisible:
+    element:
+      text: "Done"
+      below: "Finished over the internet.*"
+    direction: DOWN
+- tapOn:
+    text: "Done"
+    below: "Finished over the internet.*"

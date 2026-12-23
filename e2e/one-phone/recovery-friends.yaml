@@ -48,10 +48,7 @@ tags: [two-people, by-touch]
       THEY_FIRST: "no"
 - evalScript: "${output.r = http.get(PEER + '/piece?name=Carol'); console.log('Carol answers, ' + output.r.status + ' ' + output.r.body)}"
 - assertTrue: ${output.r.status == 200}
-- scrollUntilVisible:
-    element: "Done"
-    direction: DOWN
-- tapOn: "Done"
+- runFlow: common/done.yaml
 - extendedWaitUntil:
     visible: "1 of 2 added.*"
     timeout: 60000
@@ -77,10 +74,7 @@ tags: [two-people, by-touch]
       THEY_FIRST: "yes"
 - evalScript: "${output.r = http.get(PEER + '/piece?name=Dave'); console.log('Dave answers, ' + output.r.status + ' ' + output.r.body)}"
 - assertTrue: ${output.r.status == 200}
-- scrollUntilVisible:
-    element: "Done"
-    direction: DOWN
-- tapOn: "Done"
+- runFlow: common/done.yaml
 # Both friends must have its recovery cert, or they couldn't follow it.
 - extendedWaitUntil:
     visible: "Recovery works"
@@ -125,10 +119,7 @@ tags: [two-people, by-touch]
       THEY_FIRST: "yes"
 - evalScript: "${output.r = http.get(PEER + '/piece?name=Carol'); console.log('Carol answers, ' + output.r.status + ' ' + output.r.body)}"
 - assertTrue: ${output.r.status == 200}
-- scrollUntilVisible:
-    element: "Done"
-    direction: DOWN
-- tapOn: "Done"
+- runFlow: common/done.yaml
 - scrollUntilVisible:
     element: "✓ Friend 1"
     direction: DOWN
@@ -170,10 +161,7 @@ tags: [two-people, by-touch]
       THEY_FIRST: "no"
 - evalScript: "${output.r = http.get(PEER + '/piece?name=Dave'); console.log('Dave answers, ' + output.r.status + ' ' + output.r.body)}"
 - assertTrue: ${output.r.status == 200}
-- scrollUntilVisible:
-    element: "Done"
-    direction: DOWN
-- tapOn: "Done"
+- runFlow: common/done.yaml
 - extendedWaitUntil:
     visible: "Takes effect in 48 hours"
     timeout: 60000
