@@ -44,11 +44,17 @@ impl Node {
             return Vec::new();
         };
         let me = self.id();
-        cert.body
+        let mut slots: Vec<Slot> = cert
+            .body
             .friends
             .iter()
             .map(|f| directory::vouched_slot(&me, f))
-            .collect()
+            .collect();
+        // A words move from this key goes to its words-move slot (ADR 0069).
+        if let Some(r) = cert.body.recovery {
+            slots.push(directory::words_move_slot(&me, &r));
+        }
+        slots
     }
 
     /// What was found in this phone's own vouched slots. Keeps the newest
@@ -67,16 +73,26 @@ impl Node {
         };
         let friends = cert.body.friends.clone();
         let needed = recovery_friends_needed(friends.len());
+        let words = cert.body.recovery;
+        self.note_words_seen(me, words, found, now);
         let best = found
             .iter()
-            .flat_map(|(slot, values)| directory::open_vouched(&me, slot, values))
+            .flat_map(|(slot, values)| {
+                let mut moves = directory::open_vouched(&me, slot, values);
+                if let Some(r) = words {
+                    moves.extend(directory::open_words_moves(&me, &r, slot, values));
+                }
+                moves
+            })
             .filter(|r| self.own_move_counts(&friends, needed, r, now))
+            // The person kept this very move: it isn't asked about again.
+            .filter(|r| self.own_move_kept.as_ref() != Some(r))
             .filter(|r| {
                 // Already cancelled by this phone: nothing to ask about.
                 !self
                     .own_cancel
                     .as_ref()
-                    .is_some_and(|c| c.cancels(me, r.body.created_at, r.effective_at()))
+                    .is_some_and(|c| c.cancels(me, r.body.created_at, self.words_effective_at(r)))
             })
             .max_by_key(|r| r.body.created_at);
         if let Some(best) = best {
@@ -98,16 +114,22 @@ impl Node {
         now: u64,
     ) -> bool {
         let b = &rotation.body;
-        let Authority::Friends(ks) = &b.authority else {
-            return false;
-        };
-        rotation.verify().is_ok()
+        let common = rotation.verify().is_ok()
             && b.old == self.id()
             && b.new != self.id()
-            && ks.iter().all(|f| friends.contains(f))
-            && ks.len() >= needed
             && b.created_at <= now.saturating_add(FUTURE_SLACK_SECS)
-            && now < rotation.effective_at()
+            && now < self.words_effective_at(rotation);
+        common
+            && match &b.authority {
+                Authority::Friends(ks) => {
+                    ks.iter().all(|f| friends.contains(f)) && ks.len() >= needed
+                }
+                // A words move this phone's own cert names (ADR 0069).
+                Authority::Words(r) => {
+                    self.my_recovery.as_ref().and_then(|c| c.body.recovery) == Some(*r)
+                }
+                _ => false,
+            }
     }
 
     /// The move this phone is asked about, if one is kept.
@@ -126,14 +148,14 @@ impl Node {
         Some(MoveView {
             new: m.body.new,
             friends,
-            takes_effect_at: m.effective_at(),
+            takes_effect_at: self.words_effective_at(m),
         })
     }
 
     /// The person says the move is theirs (or doesn't mind): nothing is
     /// cancelled, and the kept move is dropped.
     pub fn keep_move(&mut self) -> Result<(), NodeError> {
-        self.own_move = None;
+        self.own_move_kept = self.own_move.take();
         self.commit(Changes {
             own_move: true,
             ..Changes::default()
@@ -147,7 +169,8 @@ impl Node {
         let Some(rotation) = self.own_move.clone() else {
             return Err(NodeError::Recovery("no move to cancel"));
         };
-        if now >= rotation.effective_at() {
+        // A words move's wait counts from when this phone first saw it (ADR 0069).
+        if now >= self.words_effective_at(&rotation) {
             return Err(NodeError::Recovery("the move already took effect"));
         }
         let me = self.id();
@@ -190,10 +213,17 @@ impl Node {
         else {
             return Vec::new();
         };
-        cert.body
+        let me = self.id();
+        let mut values: Vec<(Slot, Vec<u8>)> = cert
+            .body
             .friends
             .iter()
-            .filter_map(|f| directory::seal_vouched_cancel(f, &self.id(), cancel))
-            .collect()
+            .filter_map(|f| directory::seal_vouched_cancel(f, &me, cancel))
+            .collect();
+        // The words move's slot too (ADR 0069): contacts look there as well.
+        if let Some(r) = cert.body.recovery {
+            values.extend(directory::seal_words_cancel(&me, &r, cancel));
+        }
+        values
     }
 }

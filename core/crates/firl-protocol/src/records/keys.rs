@@ -76,6 +76,21 @@ pub mod dev_vouches {
     }
 }
 
+/// Version 3 ends the 24-word `Authority::RecoveryKey` path (ADR 0069, part 7):
+/// its variant number stays reserved so that version 1 and 2 logs still
+/// replay exactly, but a version 3 record that uses it is refused.
+fn check_recovery_key_ended(
+    version: ProtocolVersion,
+    authority: &Authority,
+) -> Result<(), RecordError> {
+    if version >= ProtocolVersion(3) && matches!(authority, Authority::RecoveryKey(_)) {
+        return Err(RecordError::Malformed(
+            "the 24-word recovery path ended in version 3 (ADR 0069)",
+        ));
+    }
+    Ok(())
+}
+
 /// Who vouches for a key change. The record proves these keys signed; the
 /// rules check they have that power for this key (the recovery key is the
 /// one registered for it, the friends are enough of its chosen friends, the
@@ -93,6 +108,11 @@ pub enum Authority {
     Friends(Vec<PublicKey>),
     /// A parent of a supervised child.
     Parent(PublicKey),
+    /// The recovery key `R` of the key's cert, signing a move made with the
+    /// words and K friends' phones (ADR 0069). Takes effect after
+    /// [`SOCIAL_RECOVERY_DELAY_SECS`], like `Friends`, and the old key can
+    /// cancel it. Protocol version 3.
+    Words(PublicKey),
 }
 
 impl Authority {
@@ -101,7 +121,7 @@ impl Authority {
     fn signers(&self, subject: PublicKey) -> Vec<PublicKey> {
         match self {
             Authority::Device => vec![subject],
-            Authority::RecoveryKey(k) | Authority::Parent(k) => vec![*k],
+            Authority::RecoveryKey(k) | Authority::Parent(k) | Authority::Words(k) => vec![*k],
             Authority::Friends(ks) => ks.clone(),
         }
     }
@@ -109,7 +129,7 @@ impl Authority {
     /// How long after signing the change takes effect.
     pub fn delay_secs(&self) -> u64 {
         match self {
-            Authority::Friends(_) => SOCIAL_RECOVERY_DELAY_SECS,
+            Authority::Friends(_) | Authority::Words(_) => SOCIAL_RECOVERY_DELAY_SECS,
             _ => 0,
         }
     }
@@ -119,7 +139,9 @@ impl Authority {
     fn check_shape(&self, involved: &[PublicKey]) -> Result<(), RecordError> {
         let outsiders = match self {
             Authority::Device => return Ok(()),
-            Authority::RecoveryKey(k) | Authority::Parent(k) => std::slice::from_ref(k),
+            Authority::RecoveryKey(k) | Authority::Parent(k) | Authority::Words(k) => {
+                std::slice::from_ref(k)
+            }
             Authority::Friends(ks) => {
                 if ks.len() < min_recovery_friends() {
                     return Err(RecordError::Malformed("too few recovery friends"));
@@ -217,6 +239,7 @@ impl KeyRotation {
     pub fn verify(&self) -> Result<(), RecordError> {
         let b = &self.body;
         b.version.check().map_err(RecordError::Version)?;
+        check_recovery_key_ended(b.version, &b.authority)?;
         if b.old == b.new {
             return Err(RecordError::Malformed("old and new key are the same"));
         }
@@ -296,6 +319,7 @@ impl KeyRevocation {
     pub fn verify(&self) -> Result<(), RecordError> {
         let b = &self.body;
         b.version.check().map_err(RecordError::Version)?;
+        check_recovery_key_ended(b.version, &b.authority)?;
         b.authority.check_shape(&[b.key])?;
         check_sigs(&b.authority.signers(b.key), &self.sigs, &b.signing_bytes())
     }

@@ -38,7 +38,7 @@ A reader checks, in this order: header readable → **version supported** → ki
 Example (from `frame_layout_is_pinned`): `01 04 01 ac02 02 6869 …` = version 1, kind 4, record version 1, then the fields.
 
 ## Versions
-- Every record has a signed `version: ProtocolVersion` field. **Current: 1.** A build reads `OLDEST_SUPPORTED..=CURRENT`: its own version and the previous one, so a breaking change takes two releases.
+- Every record has a signed `version: ProtocolVersion` field. **Current: 4** (3: words moves, ADR 0069; 4: the K220 majority rule for words moves in group chats, which changes what a words apply needs). A build reads `OLDEST_SUPPORTED..=CURRENT`: its own version and the previous one, so a breaking change takes two releases.
 - Too new → `VersionError::TooNew` (the app can say "update to talk to Sam"); too old → `TooOld`. The rules also refuse a record of an unsupported version handed to them directly (`Reject::UnsupportedVersion`).
 - Consensus-critical behaviour changes need a new version and only activate when all members of a group support it.
 - The QR payload and the meeting handshake get version fields with roadmap 2.3.
@@ -91,6 +91,7 @@ the QUIC-authenticated remote endpoint id.
 | `VouchAsk(RotationBody)` | `Ack` / `Refused` | v2: the new phone asks a chosen friend to sign; answered later with `Vouch` once the friend's owner confirmed |
 | `Vouch { body, sig }` | `Ack` / `Refused` | v2: a friend's signature over the rotation body |
 | `Vouched(KeyRotation)` | `Ack` / `Refused` | v2: the complete rotation, for the friend to publish |
+| `MoveHint { old }` | `Ack` / `Refused` | v3 (ADR 0069, item 4): a contact that has seen a words move from `old` tells a chat-mate to look at `old`'s slots now. Only the key; accepted from contacts only; the receiver's lookup verifies everything |
 | `MailboxDeposit { deposit }` | `MailboxKept { held_until, proof }` / `Refused` | friend mailboxes (ADR 0043 §8): a deposit sealed to the answerer (below), naming whose mail it is; kept only if the answerer's owner agreed to hold that friend's mail |
 | `MailboxPass { holder, deposit }` | `Ack` / `Refused` | "pass this deposit to `holder`", so the holder doesn't see who it is from; `Ack`: the answerer knows the holder and will try |
 | `MailboxPassed { deposit, receipt }` | `Ack` | the go-between says what became of it: `deposit` is `BLAKE3("firl/mailbox-deposit-id/1" ‖ deposit)`, `receipt` the holder's `(held_until, proof)`, or none |

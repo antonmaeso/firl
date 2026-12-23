@@ -2,6 +2,8 @@ package dev.firl.app
 
 import dev.firl.domain.DebugLog
 import dev.firl.domain.FirlProblem
+import dev.firl.domain.LookStep
+import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
 import dev.firl.testing.FakeMessenger
 import kotlin.test.assertEquals
@@ -24,6 +26,23 @@ class NotedOpenerTest {
         opener.open("https://firl.example.org")
         assertTrue(" PHONE_OPENED" in log.export())
         assertFalse("example.org" in log.export())
+    }
+
+    /** Looking for a contact who moved: the step's fixed name and its number (ADR 0069). */
+    @Test
+    fun eachLookIsNoted() = runBlocking {
+        val log = DebugLog(null)
+        val phone = object : Messenger by FakeMessenger() {
+            override fun noteLooks(note: (LookStep, Long?) -> Unit) {
+                note(LookStep.WAITING, 48)
+                note(LookStep.FOLLOWED, null)
+            }
+        }
+        NotedOpener(object : PhoneOpener {
+            override suspend fun open(relayUrl: String?): Messenger = phone
+        }, log).open(null)
+        val out = log.export()
+        assertTrue(" LOOK 48 WAITING\n" in out && " LOOK FOLLOWED\n" in out, out)
     }
 
     /** 🔒 The kind is kept, the reason (which can name a person or an address) isn't. */

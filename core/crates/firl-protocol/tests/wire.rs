@@ -37,6 +37,7 @@ impl Record for Other {
 
 /// A version-1 note: the byte layouts below are pinned at version 1, which
 /// is still read (`OLDEST_SUPPORTED`); version 2 is pinned on its own.
+/// Version 3 (ADR 0069) only changes the number in the header.
 fn note() -> Note {
     Note {
         version: ProtocolVersion(1),
@@ -83,7 +84,7 @@ fn version_2_frame_layout_is_pinned() {
     let expected = [2, 4, 2, 0xac, 0x02, 2, b'h', b'i', 2, 1, 1, 2, 0, 0];
     assert_eq!(to_frame(&n), expected);
     assert_eq!(from_frame::<Note>(&expected), Ok(n));
-    assert_eq!(ProtocolVersion::CURRENT, ProtocolVersion(2));
+    assert_eq!(ProtocolVersion::CURRENT, ProtocolVersion(4));
 }
 
 #[test]

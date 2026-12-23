@@ -6,7 +6,9 @@
 #    no test relay address, no software signer; but the hardware-key
 #    constructor (`open`, ADR 0060), its only way to open a phone;
 #  - its code (classes*.dex): not the dev opener, not the dev bindings, not the
-#    test relay, not the screen for meeting by code, not NFC; but the release opener;
+#    test relay, not the screen for meeting by code, not NFC, not the recovery
+#    test with two friends, its demo or its software key (ADR 0069); but the
+#    release opener and the recovery setup;
 #  - its merged manifest: backups off, data-extraction rules set, not debuggable,
 #    no camera and no NFC (QR scanning and NFC are dev only, ADR 0068 points 12, 13).
 # Each dev marker must be found in the dev APK, so the check can't go blind
@@ -49,6 +51,9 @@ dex_dev=(
   'uniffi_firl_ffi_fn_func_public_test_relay'
   'paste their code'
   'Copy my code'
+  'Test with 2 friends'
+  'a fake phone. Nothing is recovered'
+  'e2e-owner-key'
   'com/journeyapps/barcodescanner'
   'dev/firl/platform/android/TouchCardService'
 )
@@ -82,7 +87,12 @@ dex "$release" >"$release_dex"
 dex "$dev" >"$dev_dex"
 grep -qa 'dev/firl/domain/FirlMessenger' "$release_dex" || bad "release: can't read its code, so this check is blind"
 # The release opener, with hardware keys (ADR 0060).
+grep -qaF 'Make the words' "$release_dex" || bad "release code lacks the recovery setup (ADR 0069)"
 grep -qaF 'dev/firl/app/HardwarePhoneOpener' "$release_dex" || bad "release code lacks its opener (HardwarePhoneOpener)"
+# 🔒 Words and friends is the only recovery (ADR 0069, point 8): no build offers friends vouching without words.
+for dex in "$release_dex" "$dev_dex"; do
+  if grep -qaF 'this is the new phone of' "$dex"; then bad "the app offers recovery without the words ($dex)"; fi
+done
 for marker in "${dex_dev[@]}"; do
   if grep -qaF "$marker" "$release_dex"; then bad "release code holds '$marker'"; fi
   grep -qaF "$marker" "$dev_dex" || bad "dev code lacks '$marker': update this check"

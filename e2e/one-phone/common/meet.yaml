@@ -28,8 +28,14 @@ appId: dev.firl.dev
 - tapOn: "…or paste their code"
 # The helper types it (adb): Maestro types 800 letters about as slowly as a
 # code lasts (2 minutes).
-- evalScript: ${output.typed = http.get(PEER + '/type_code?name=' + NAME).status}
-- assertTrue: ${output.typed == 200}
+- evalScript: ${output.typed = http.get(PEER + '/type_code?name=' + NAME)}
+- assertTrue: ${output.typed.status == 200}
+# On a slow emulator the end of a long text can get lost: said here, and not a
+# minute later as a meeting that didn't happen (K223).
+- copyTextFrom:
+    id: "their-code"
+- evalScript: ${output.arrived = maestro.copiedText.length; console.log('their code, ' + output.arrived + ' of ' + json(output.typed.body).typed + ' letters arrived')}
+- assertTrue: ${maestro.copiedText == json(output.typed.body).code}
 - evalScript: "${output.meet = http.get(PEER + '/meet?name=' + NAME + '&code=' + output.mine); console.log('peer meet, ' + output.meet.status + ' ' + output.meet.body)}"
 - assertTrue: ${output.meet.status == 200}
 - hideKeyboard

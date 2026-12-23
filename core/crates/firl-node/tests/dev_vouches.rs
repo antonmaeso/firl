@@ -14,7 +14,7 @@ fn with_fewer_vouches_set_one_friend_brings_a_phone_back() {
     assert_eq!(dev_vouches::needed(), None);
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     sim.meet(0, 2);
@@ -30,7 +30,7 @@ fn with_fewer_vouches_set_one_friend_brings_a_phone_back() {
     sim.lose(0);
 
     // A new phone meets the one friend, who vouches: that's enough.
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.meet(n, 1);
     block_on(sim.d(1).vouch_for(sim.id(n), sim.id(0))).unwrap();
     let lost = sim.d(n).node().lost_key().unwrap();

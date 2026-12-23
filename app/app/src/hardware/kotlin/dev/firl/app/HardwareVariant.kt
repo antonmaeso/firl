@@ -1,6 +1,8 @@
 package dev.firl.app
 
+import dev.firl.app.WordsRecoveryPort
 import dev.firl.domain.FirlMessenger
+import dev.firl.domain.FirlWordsRecovery
 import dev.firl.domain.Messenger
 import dev.firl.domain.PhoneOpener
 import androidx.compose.runtime.Composable
@@ -8,6 +10,7 @@ import dev.firl.platform.AppFolder
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.QrScanner
 import dev.firl.platform.android.BleTouch
+import dev.firl.platform.android.FriendRsaKey
 import dev.firl.platform.android.KeyPolicy
 import dev.firl.platform.android.UnlockState
 import org.koin.android.ext.koin.androidContext
@@ -37,10 +40,13 @@ internal const val TEST_TAGS_AS_IDS = false
 class HardwarePhoneOpener(
     private val folder: AppFolder,
     override val defaultRelay: String? = null,
+    private val recovery: WordsRecoveryPort,
     private val openPhone: suspend (folder: String, policy: KeyPolicy, relayUrl: String?) -> FirlNode,
 ) : PhoneOpener {
     override suspend fun open(relayUrl: String?): Messenger {
         val node = cannotStart { openPhone(folder.path(), KeyPolicy.RELEASE, relayUrl) }
+        // The old phone's warning and a friend's request run over this port in every build (ADR 0069).
+        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() }, ownerFits = { !FriendRsaKey.ownerTooOld() })
         return FirlMessenger(node)
     }
 }
@@ -59,7 +65,7 @@ val variantModule = module {
     single<PhoneOpener> {
         val context = androidContext()
         val unlock = get<UnlockState>()
-        HardwarePhoneOpener(get(), BuildConfig.DEFAULT_RELAY) { folder, policy, relay -> openHardwarePhone(context, folder, policy, unlock, relay) }
+        HardwarePhoneOpener(get(), BuildConfig.DEFAULT_RELAY, get()) { folder, policy, relay -> openHardwarePhone(context, folder, policy, unlock, relay) }
     }
     single<QrScanner> { NoQrScanner }
     // Bluetooth on every phone; NFC is dev only (ADR 0068 point 13).

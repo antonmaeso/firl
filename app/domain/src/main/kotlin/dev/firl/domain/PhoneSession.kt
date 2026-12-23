@@ -70,6 +70,7 @@ fun Throwable.forPeople(): String = when (this) {
         FirlProblem.Kind.MEETING_FAILED -> "Meeting failed: $reason"
         FirlProblem.Kind.CATCHING_UP -> "Catching up, try again in a moment"
         FirlProblem.Kind.RECOVERY_FAILED -> recoveryProblem(reason)
+        FirlProblem.Kind.UNLOCK_NEEDED -> "Unlock the phone, then try again"
         FirlProblem.Kind.FAILED -> "Something went wrong: $reason"
     }
     else -> "Something went wrong: ${message ?: javaClass.simpleName}"
@@ -81,7 +82,8 @@ fun relayProblem(url: String): String? =
 
 /** What a person reads when recovery failed for [reason] (the core's, in English). */
 private fun recoveryProblem(reason: String): String = when {
-    "valid recovery words" in reason -> "Those words don't add up. Check each one for a typo"
+    "already has contacts" in reason ->
+        "This phone already has people or chats. Recover on a new phone, or clear firl's data in the phone's settings first"
     "new, empty phone" in reason -> "This phone already has its own friends or chats: recover on a new phone"
     "already set up" in reason -> "Recovery is already set up on this phone"
     "directory" in reason -> "Recovery can't start: no connection to the directory. Try again later"

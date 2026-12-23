@@ -18,7 +18,8 @@
 //! | `me` | `recovery` / `moves` / `recovering` | own recovery cert (frame), own moves, when a recovery began (ADR 0047) |
 //! | `contact_recovery` | identity key | a contact's recovery cert (frame) |
 //! | `contact_recovery_next` | identity key | a contact's newer recovery cert (frame) and when it arrived: counts 48 h later (ADR 0063) |
-//! | `me` | `own_move`, `own_cancel` | The old phone's kept move and its cancel (K153) |
+//! | `me` | `words` | Words-and-friends recovery (ADR 0069): the owner's sealed setup and the share this phone holds for others |
+//! | `me` | `own_move`, `own_move_kept`, `own_cancel` | The old phone's kept move, the move kept last, and its cancel (K153) |
 //! | `me` | `amigos` | Three Amigos recovery: rotations signed and to publish, a recovery under way, when contacts were last heard from and looked up (ADR 0063) |
 //! | `me` | `cert_owed` | contacts not yet handed this phone's latest recovery cert (ADR 0063) |
 //! | `contact_moves` | identity key | a contact's moves from old keys |
@@ -90,6 +91,8 @@ pub(crate) struct Changes {
     pub cert_owed: bool,
     /// Three Amigos recovery state changed (ADR 0063).
     pub amigos: bool,
+    /// Words-and-friends recovery state (ADR 0069).
+    pub words: bool,
     /// The old phone's kept move or its cancel changed (K153).
     pub own_move: bool,
     /// Hand-overs added or completed.
@@ -383,8 +386,12 @@ pub(crate) fn batch(node: &Node, changes: &Changes) -> Batch {
     if changes.amigos {
         b = b.put("me", *b"amigos", encode(&node.amigos));
     }
+    if changes.words {
+        b = b.put("me", *b"words", encode(&node.words));
+    }
     if changes.own_move {
         b = b.put("me", *b"own_move", encode(&node.own_move));
+        b = b.put("me", *b"own_move_kept", encode(&node.own_move_kept));
         b = b.put("me", *b"own_cancel", encode(&node.own_cancel));
     }
     if changes.cert_owed {
@@ -577,6 +584,10 @@ pub(crate) fn load(
         Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("cert owed"))?,
         None => BTreeSet::new(),
     };
+    let words: crate::words::WordsState = match store.get("me", b"words")? {
+        Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("words"))?,
+        None => crate::words::WordsState::default(),
+    };
     let amigos: crate::vouch::Amigos = match store.get("me", b"amigos")? {
         Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("three amigos"))?,
         None => crate::vouch::Amigos::default(),
@@ -584,6 +595,11 @@ pub(crate) fn load(
     let own_move: Option<firl_protocol::records::KeyRotation> =
         match store.get("me", b"own_move")? {
             Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("own move"))?,
+            None => None,
+        };
+    let own_move_kept: Option<firl_protocol::records::KeyRotation> =
+        match store.get("me", b"own_move_kept")? {
+            Some(v) => decode_canonical(&v).map_err(|_| LoadError::Damaged("kept move"))?,
             None => None,
         };
     let own_cancel: Option<firl_protocol::records::KeyChangeCancel> =
@@ -683,7 +699,10 @@ pub(crate) fn load(
         contact_recovery_next,
         cert_owed,
         amigos,
+        words,
+        words_rt: crate::words::WordsRuntime::default(),
         own_move,
+        own_move_kept,
         own_cancel,
         vouch_open: BTreeMap::new(),
         vouch_found: BTreeMap::new(),

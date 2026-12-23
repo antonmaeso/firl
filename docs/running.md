@@ -202,12 +202,12 @@ been out of reach, at most every 6 hours). `--dht host:port,...` joins the
 DHT through other nodes; `--no-directory` turns discovery off. The DHT needs
 UDP to the internet.
 
-In the app (roadmap 3.2, ADR 0062): the welcome screen offers **Show my words**
-(shown once, then three are asked back), **You → Recovery** sets them up later,
-and **Lost phone? Recover** on a new phone takes the 24 words. The app joins the
-public Mainline DHT itself (plain UDP, covered by the `INTERNET` permission;
-no setting yet, K142) and looks for moved contacts in the background. Cases
-O1–O14 in `docs/manual-testing.md`; `python3 scripts/phone-tests.py --only recovery`.
+In the app, recovery is with words and friends (ADR 0069): the welcome's **Set up
+recovery**, or **You → Recovery with words and friends**, which also recovers on
+a new phone and helps a friend. A dev build can set up with 2 friends, for a
+test with three phones. The app joins the public Mainline DHT itself (plain UDP,
+covered by the `INTERNET` permission; no setting yet, K142) and looks for moved
+contacts in the background. Cases FD1 to FD12 in `docs/manual-testing.md`.
 
 ### See it in the browser
 Two throwaway phones on this computer, chatting only through the relay:
@@ -602,14 +602,9 @@ debug log**: friends can send it to you that way when something goes wrong.
 
 ```bash
 scripts/three-amigos.sh            # no phone: in-memory phones, then six phones over real connections and a local DHT
-scripts/three-amigos.sh --phone    # the main test phone, with terminal phones as the three friends (DELETES firl dev's data on it)
 ```
 
-```bash
-scripts/three-amigos.sh --phone --one   # the same with ONE friend: "Friends needed to vouch" set to 1
-```
-
-Days pass in seconds: every phone's clock moves on together (dev builds: **You** > **Move the clock on**; the CLI's `later <hours>`); a move still counts only 48 hours after it is made. Dev builds can lower how many friends must vouch to 1 or 2 (**You** > **Friends needed to vouch**; the CLI's `needed <n>`; ADR 0066), every phone in a test the same; release builds always need a majority of the chosen friends, at least 3. Other friends can be terminal phones (`firl`: `friends`, `vouch`, `lost`, `vouchers`, `ask`, `later`, `needed`).
+The core keeps this recovery so old group logs still read; the app offers only words and friends (ADR 0069). Terminal phones (`firl`) can still run it by hand: `friends`, `vouch`, `lost`, `vouchers`, `ask`, `later <hours>`, `needed <n>`.
 
 ## Troubleshooting
 

@@ -1,10 +1,10 @@
 package dev.firl.domain
 
+import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.CoroutineStart
@@ -13,6 +13,7 @@ import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.LookListener
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.ChatWaiting as CoreChatWaiting
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
@@ -26,11 +27,11 @@ import uniffi.firl_ffi.MailHelp as CoreMailHelp
 import uniffi.firl_ffi.MailSettings as CoreMailSettings
 import uniffi.firl_ffi.MailWith as CoreMailWith
 import uniffi.firl_ffi.Note as CoreNote
+import uniffi.firl_ffi.LookStep as CoreLookStep
 import uniffi.firl_ffi.LostPhone as CoreLostPhone
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
-import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
 import uniffi.firl_ffi.PendingMove as CorePendingMove
@@ -46,13 +47,52 @@ private class FakeCodes : DevCodeCalls {
         if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
 }
 
+/** The core's calls no test here makes: each fails with its name. So a call the app doesn't use can leave the core. */
+private fun notUsedHere() = Proxy.newProxyInstance(
+    FirlNodeInterface::class.java.classLoader,
+    arrayOf(FirlNodeInterface::class.java),
+) { _, call, _ -> throw NotImplementedError("${call.name} is not used here") } as FirlNodeInterface
+
 /** A core that answers from fixed data and records what it was asked. */
-private class FakeNode : FirlNodeInterface {
+internal open class FakeNode : FirlNodeInterface by notUsedHere() {
     var listener: EventListener? = null
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
     var refuse: FirlException? = null
     val chat = CoreChat("c1", "pals", listOf(ME, ANA), true, CoreMessage("m1", ANA, 1_800_000_000uL, "hi", null, null), 1u, 1_800_000_000uL, null)
+
+    // Words and friends recovery (ADR 0069): not used by these tests; the core is not built yet.
+    override fun answerShareRequest(id: String) = Unit
+    override suspend fun askFriendForRecovery(contactId: String) = uniffi.firl_ffi.RecoveryAnswer.Waiting
+    override fun attachFriendKey(key: uniffi.firl_ffi.FriendKey) = Unit
+    override fun beginWordsSetup(): List<String> = emptyList()
+    override fun cancelWordsRecovery() = Unit
+    override fun cancelWordsSetup() = Unit
+    override fun declineShareRequest(id: String) = Unit
+    override suspend fun enrolFriend(contactId: String, words: List<String>) = Unit
+    override suspend fun finishEnrolment() = Unit
+    override fun finishKeyOp(result: uniffi.firl_ffi.KeyOpResult) = Unit
+    override suspend fun finishWordsRecovery() = Unit
+    override fun setWordsShape(shape: uniffi.firl_ffi.WordsShape) = Unit
+    override fun startFriendKeyMakes() = Unit
+    override fun startFriendKeyDeletes() = Unit
+    override fun wordsKeyChallenge(ownerId: String, salt: ByteArray): ByteArray = ByteArray(32)
+    override suspend fun checkSetupWords(words: List<String>): uniffi.firl_ffi.SetupWordsFit =
+        uniffi.firl_ffi.SetupWordsFit.DOES_NOT_FIT
+    override fun wordsShapeOrDefault(): uniffi.firl_ffi.WordsShape =
+        uniffi.firl_ffi.WordsShape(friendsChosen = 5u, wordCount = 6u)
+    override fun shareRequests(): List<uniffi.firl_ffi.ShareRequest> = emptyList()
+    override fun startWordsRecovery(words: List<String>) = Unit
+    override suspend fun recoveryHoldInMeeting() = Unit
+    override suspend fun recoveryAskInMeeting(): uniffi.firl_ffi.RecoveryAnswer = uniffi.firl_ffi.RecoveryAnswer.Waiting
+    override fun openHelpFor(ownerId: String) = Unit
+    override fun wordsMeetingEnd() = Unit
+    override fun wordsChatWait(chatId: String): uniffi.firl_ffi.WordsChatWait = uniffi.firl_ffi.WordsChatWait.None
+    override fun closeHelp() = Unit
+    override fun saveWordsRecovery() = Unit
+    override fun resumeWordsRecovery() = Unit
+    override fun wordsRecoveryStatus(): uniffi.firl_ffi.WordsRecoveryStatus = throw NotImplementedError("not used here")
+    override fun wordsStatus(): uniffi.firl_ffi.WordsStatus = throw NotImplementedError("not used here")
 
     val calls = mutableListOf<String>()
     override fun pendingMove(): CorePendingMove? = null
@@ -144,6 +184,10 @@ private class FakeNode : FirlNodeInterface {
     override fun start(listener: EventListener) {
         this.listener = listener
     }
+    var looks: LookListener? = null
+    override fun logLooks(listener: LookListener) {
+        looks = listener
+    }
     override suspend fun stop() = Unit
     override suspend fun catchUp() {
         calls += "catch up"
@@ -184,7 +228,7 @@ private class FakeNode : FirlNodeInterface {
         keptMail = settings
     }
 
-    // Three Amigos (ADR 0063)
+    // Three Amigos (ADR 0063): in the core for old logs; the app doesn't call it.
     override fun recoveryFriends() = listOf(ANA)
     override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
         refuse?.let { throw it }
@@ -203,41 +247,13 @@ private class FakeNode : FirlNodeInterface {
     override suspend fun askVouches() {
         calls += "ask vouches"
     }
-    override fun setUpRecovery(): List<String> {
-        if (recovery.state != CoreRecoveryState.NotSetUp) throw FirlException.RecoveryFailed("recovery is already set up")
-        recovery = recovery.copy(state = CoreRecoveryState.SetUp(5uL))
-        return List(24) { "word$it" }
-    }
-    override suspend fun recover(words: String) {
-        refuse?.let { throw it }
-        calls += "recover ${words.split(" ").size} words"
-        recovery = recovery.copy(state = CoreRecoveryState.Recovering(6uL, false))
-    }
 }
 
 class FirlMessengerTest {
-    /** Three Amigos (ADR 0063): commands reach the core, refusals come back as problems. */
+    /** 🔒 A release build passes in no dev clock. */
     @Test
-    fun recoveryFriendsAndVouchingReachTheCore() = runTest {
-        val node = FakeNode()
-        val phone = FirlMessenger(node)
-        assertEquals(listOf(ANA.id), phone.recoveryFriends().map { it.id })
-        phone.chooseRecoveryFriends(listOf("a", "b", "c"), null)
-        phone.vouchFor("n", "k")
-        phone.chooseVouchers(listOf("a", "b", "c"))
-        phone.askVouches()
-        assertEquals(
-            listOf("friends a, b, c words=false", "vouch n for k", "vouchers a, b, c", "ask vouches"),
-            node.calls,
-        )
-        assertNull(phone.lostPhone())
-        node.lost = CoreLostPhone(ME, listOf(ANA), 3u, listOf(ANA.id), emptyList(), false)
-        assertEquals(3, phone.lostPhone()?.needed)
-        assertEquals(listOf(ANA.id), phone.lostPhone()?.vouchers)
-        node.refuse = FirlException.RecoveryFailed("they didn't choose you as a recovery friend")
-        val e = assertFailsWith<FirlProblem> { phone.vouchFor("n", "k") }
-        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, e.kind)
-        assertNull(phone.devClock, "🔒 no dev clock unless the dev build passes one in")
+    fun noDevClockUnlessTheDevBuildPassesOneIn() {
+        assertNull(FirlMessenger(FakeNode()).devClock)
     }
 
     @Test
@@ -453,22 +469,6 @@ class FirlMessengerTest {
         val m = FirlMessenger(node, directory = listOf("192.168.1.50:6881"))
         assertEquals(listOf("192.168.1.50:6881"), node.directory, "the directory is set up when opened")
         assertEquals(RecoveryStatus(RecoveryState.NotSetUp, canRecover = true, hasDirectory = true), m.recovery())
-        val words = m.setUpRecovery()
-        assertEquals(24, words.words.size)
-        // 🔒 The words stay out of logs.
-        assertEquals("RecoveryWords(24 words)", words.toString())
-        assertEquals(RecoveryState.SetUp(5), m.recovery().state)
-        val again = assertFailsWith<FirlProblem> { m.setUpRecovery() }
-        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, again.kind)
-        assertEquals("Recovery is already set up on this phone", again.forPeople())
-        m.recover(words.words.joinToString(" "))
-        assertEquals("recover 24 words", node.calls.last())
-        assertEquals(RecoveryState.Recovering(6, needsWords = false), m.recovery().state)
-        node.refuse = FirlException.RecoveryFailed("those aren't valid recovery words")
-        val typo = assertFailsWith<FirlProblem> { m.recover("abandon") }
-        assertEquals("Those words don't add up. Check each one for a typo", typo.forPeople())
-        node.refuse = FirlException.RecoveryFailed("recover on a new, empty phone")
-        assertTrue("new phone" in assertFailsWith<FirlProblem> { m.recover("abandon") }.forPeople())
     }
 
     @Test
@@ -477,12 +477,6 @@ class FirlMessengerTest {
         val m = FirlMessenger(node)
         assertEquals(false, m.recovery().hasDirectory)
         assertEquals(null, FakeNode().also { FirlMessenger(it, directory = null) }.directory, "none asked for")
-    }
-
-    @Test
-    fun typedWordsAreCheckedByTheCore() {
-        val m = FirlMessenger(FakeNode(), checkWords = { CoreWordsCheck(it.split(" ").size.toUInt(), listOf(2u), false) })
-        assertEquals(WordsCheck(3, listOf(2), false), m.checkRecoveryWords("a b c"))
     }
 
     @Test
@@ -498,5 +492,17 @@ class FirlMessengerTest {
         val first = async(start = CoroutineStart.UNDISPATCHED) { m.changes.first() }
         node.listener!!.onEvent(Event.ChatChanged("c1"))
         assertEquals(Change.ChatChanged("c1"), first.await())
+    }
+
+    /** Each step of the core has its own name here (ADR 0081), and keeps its number. */
+    @Test
+    fun theStepsOfALookArePassedOn() {
+        val node = FakeNode()
+        val seen = mutableListOf<Pair<LookStep, Long?>>()
+        FirlMessenger(node).noteLooks { step, number -> seen += step to number }
+        CoreLookStep.entries.forEach { node.looks!!.onLook(it, 7uL) }
+        node.looks!!.onLook(CoreLookStep.FOLLOWED, null)
+        assertEquals(CoreLookStep.entries.map { it.name to 7L } + ("FOLLOWED" to null), seen.map { it.first.name to it.second })
+        assertEquals(LookStep.entries.size, CoreLookStep.entries.size)
     }
 }

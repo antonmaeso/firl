@@ -233,20 +233,6 @@ sealed interface RecoveryState {
  */
 data class RecoveryStatus(val state: RecoveryState, val canRecover: Boolean, val hasDirectory: Boolean = true)
 
-/**
- * The 24 recovery words, made once. A secret: show them only on a screen
- * no screenshot can take, never log or save them. [toString] leaves them out.
- */
-class RecoveryWords(val words: List<String>) {
-    override fun toString() = "RecoveryWords(${words.size} words)"
-}
-
-/**
- * How far typed recovery words are: [count] words, [unknown] the ones (from
- * 1) that aren't recovery words, [valid] when all 24 add up. Holds no word.
- */
-data class WordsCheck(val count: Int, val unknown: List<Int>, val valid: Boolean)
-
 /** Something changed in the core. */
 sealed interface Change {
     /** Met someone (also when they completed the meeting). */
@@ -272,6 +258,9 @@ sealed interface Change {
 
     /** The meeting by touch changed (emoji to show, or they confirmed or cancelled): read it again. */
     data object MeetingChanged : Change
+
+    /** An enrolment asks this phone for its friend key: the key making starts (ADR 0069). */
+    data object KeyNeeded : Change
 
     /** Someone asked, answered or stopped holding mail (ADR 0043), here or there. */
     data class MailChanged(val contact: Person) : Change
@@ -301,6 +290,9 @@ class FirlProblem(val kind: Kind, val reason: String) : Exception("$kind: $reaso
 
         /** Recovery couldn't be set up or begun (e.g. a typo in the words, or this phone isn't new). */
         RECOVERY_FAILED,
+
+        /** The person must unlock the phone first, then try again (ADR 0069). */
+        UNLOCK_NEEDED,
 
         /** Anything else. */
         FAILED,
@@ -336,24 +328,6 @@ data class KeyProtection(val place: KeyPlace, val attested: Boolean, val problem
         else -> "Not checked: ${problem ?: "unknown"}"
     }
 }
-
-/**
- * Three Amigos recovery on a new phone (ADR 0063): a friend of the lost
- * phone met this one and said whose it is. [friends] not met yet have no
- * name here; [vouchers] and [signed] are ids.
- */
-data class LostPhone(
-    val lost: Person,
-    val friends: List<Person>,
-    /** How many of [friends] must vouch. */
-    val needed: Int,
-    /** Those chosen to vouch. */
-    val vouchers: List<String>,
-    /** Those who vouched. */
-    val signed: List<String>,
-    /** All vouched: contacts follow this phone after 48 hours. */
-    val done: Boolean,
-)
 
 /**
  * A move from this phone's key that its friends signed, waiting, which the

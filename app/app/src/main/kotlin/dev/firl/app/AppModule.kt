@@ -15,10 +15,6 @@ import dev.firl.feature.groups.NewGroupViewModel
 import dev.firl.feature.meet.MeetViewModel
 import dev.firl.feature.onboarding.SetupViewModel
 import dev.firl.feature.onboarding.WelcomeViewModel
-import dev.firl.feature.recovery.FriendsViewModel
-import dev.firl.feature.recovery.LostPhoneViewModel
-import dev.firl.feature.recovery.RecoverViewModel
-import dev.firl.feature.recovery.WordsViewModel
 import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
 import dev.firl.platform.KeyUnlock
@@ -50,6 +46,7 @@ val appModule = module {
     single<Notifier> { AndroidNotifier(androidContext()) }
     // The identity key's unlock window (ADR 0060): MainActivity shows the prompt.
     single { UnlockState() }
+    single { WordsRecoveryPort() }
     single<KeyUnlock> { get<UnlockState>() }
     // What happened, for the person to share (ADR 0081: no content).
     single { debugLogFor(androidContext()) }
@@ -64,10 +61,6 @@ val appModule = module {
     factory<Messenger> { UnlockingMessenger(get<PhoneSession>().require(), get()) }
     viewModel { SetupViewModel(get(), get()) }
     viewModel { WelcomeViewModel(get(), get<PhoneSession>()::profileChanged) }
-    viewModel { WordsViewModel(get()) }
-    viewModel { RecoverViewModel(get()) }
-    viewModel { FriendsViewModel(get()) }
-    viewModel { LostPhoneViewModel(get()) }
     viewModel { ChatsViewModel(get(), { get<Settings>().ownName }) }
     viewModel { PeopleViewModel(get()) }
     viewModel { (id: String) -> PersonViewModel(get(), id) }

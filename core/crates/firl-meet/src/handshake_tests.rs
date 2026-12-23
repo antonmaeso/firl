@@ -112,6 +112,16 @@ fn two_phones_see_the_same_emoji_and_each_other() {
     // Its own message doesn't open on the sender's side.
     let own = ma.channel.seal(&Inner::Ack);
     assert!(ma.channel.open(&own).is_err());
+    // A words step rides the same channel, both ways, and carries its bytes.
+    let step = ma.channel.seal(&Inner::Words(vec![1, 2, 3]));
+    match mb.channel.open(&step) {
+        Ok(Inner::Words(bytes)) => assert_eq!(bytes, vec![1, 2, 3]),
+        other => panic!("expected the words step, got {other:?}"),
+    }
+    let answer = mb.channel.seal(&Inner::Words(vec![9]));
+    assert!(matches!(ma.channel.open(&answer), Ok(Inner::Words(b)) if b == vec![9]));
+    // A words step can't be read twice either.
+    assert!(mb.channel.open(&step).is_err());
 }
 
 #[test]

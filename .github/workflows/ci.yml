@@ -129,6 +129,18 @@ jobs:
       - run: scripts/build-android.sh
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      # Dev debug builds sign with one stable key when the repository has the secret
+      # (FIRL_DEV_KEYSTORE_B64, FIRL_DEV_KEYSTORE_PASSWORD); forks and PRs without it use the default.
+      - name: Dev signing key (optional secret)
+        env:
+          FIRL_DEV_KEYSTORE_B64: ${{ secrets.FIRL_DEV_KEYSTORE_B64 }}
+          FIRL_DEV_KEYSTORE_PASSWORD_SECRET: ${{ secrets.FIRL_DEV_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$FIRL_DEV_KEYSTORE_B64" ]; then
+            echo "$FIRL_DEV_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/firl-dev.keystore"
+            echo "FIRL_DEV_KEYSTORE=$RUNNER_TEMP/firl-dev.keystore" >> "$GITHUB_ENV"
+            echo "FIRL_DEV_KEYSTORE_PASSWORD=$FIRL_DEV_KEYSTORE_PASSWORD_SECRET" >> "$GITHUB_ENV"
+          fi
       - run: ../scripts/with-download-retry.sh ./gradlew --console=plain test konsistTest assembleDevDebug assembleHardwareRelease
         working-directory: app
       # Release safety (roadmap 3.3): nothing dev-only in the release APK,

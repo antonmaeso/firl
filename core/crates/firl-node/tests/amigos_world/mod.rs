@@ -89,8 +89,8 @@ impl Sim {
         }
     }
 
-    /// A new phone; with recovery set up, its 24 words.
-    pub fn phone(&mut self, recovery: bool) -> (usize, Option<String>) {
+    /// A new phone, with no recovery set up.
+    pub fn phone(&mut self) -> usize {
         let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
         let store = MemoryStore::new();
         let pickle = Node::new_pickle_key();
@@ -100,7 +100,6 @@ impl Sim {
         let endpoint = [self.phones.len() as u8 + 1; 32];
         node.set_endpoint(endpoint, Some("http://relay.test".into()), now)
             .unwrap();
-        let words = recovery.then(|| node.set_up_recovery(now).unwrap().to_string());
         let driver = self.attach(node, endpoint);
         self.phones.push(Phone {
             driver,
@@ -109,7 +108,7 @@ impl Sim {
             pickle,
             endpoint,
         });
-        (self.phones.len() - 1, words)
+        self.phones.len() - 1
     }
 
     pub fn attach(&self, node: Node, endpoint: [u8; 32]) -> Arc<Driver<Net>> {
@@ -202,7 +201,7 @@ impl Sim {
 pub fn before_the_loss() -> (Sim, GroupId) {
     let mut sim = Sim::new();
     for _ in 0..5 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..5 {
         sim.meet(0, i);
@@ -221,7 +220,7 @@ pub fn before_the_loss() -> (Sim, GroupId) {
 
 /// A new phone (5) meets each friend; F1 says whose it is; all three vouch.
 pub fn vouched(sim: &mut Sim) -> usize {
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.meet(n, 1);
     block_on(sim.d(1).vouch_for(sim.id(n), sim.id(0))).unwrap();
     let lost = sim.d(n).node().lost_key().unwrap();

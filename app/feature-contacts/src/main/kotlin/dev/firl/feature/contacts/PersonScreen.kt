@@ -56,13 +56,6 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
                 )
                 TextButton(model::editName) { Text(if (key == name) "Give them a name" else "Change name") }
                 SharedChats(ui.shared, onOpenChat)
-                ui.vouchedFor?.let { lost ->
-                    Text(
-                        "You vouched: this is $lost's new phone. Their contacts follow in two days.",
-                        Modifier.padding(horizontal = 20.dp),
-                        textAlign = TextAlign.Center,
-                    )
-                } ?: TextButton(model::askVouch) { Text("Vouch: this is the new phone of…") }
                 Mail(name, ui.mail, model)
             }
             ProblemText(ui.problem, Modifier.padding(horizontal = 20.dp))
@@ -92,29 +85,6 @@ fun PersonScreen(model: PersonViewModel, onBack: () -> Unit, onOpenChat: (String
             },
             confirmButton = { TextButton(model::saveName) { Text("Save") } },
             dismissButton = { TextButton(model::keepName) { Text("Cancel") } },
-        )
-    }
-    ui.vouching?.let { others ->
-        AlertDialog(
-            onDismissRequest = model::keepVouch,
-            title = { Text("Whose new phone is this?") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Only if you're with them in person and sure it's them: they lost their phone and chose " +
-                            "you as a recovery friend.",
-                    )
-                    for (p in others) {
-                        Text(
-                            p.name,
-                            Modifier.fillMaxWidth().clickable { model.vouchFor(p) }.padding(vertical = 12.dp),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(model::keepVouch) { Text("Cancel") } },
         )
     }
     if (ui.answeringMail) {

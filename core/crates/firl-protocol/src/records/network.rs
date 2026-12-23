@@ -172,6 +172,93 @@ pub enum Packet {
     Ack,
     /// The other side won't answer this (not a contact, not a member).
     Refused,
+    /// Words-and-friends recovery (ADR 0069), to a friend's phone: the
+    /// blinded point `r * P`, SEC1 compressed (33 bytes). The friend answers
+    /// with [`Packet::WordsAnswer`] once its person has unlocked, and until
+    /// then with [`Packet::WordsPending`]. Safe to repeat.
+    WordsAsk {
+        /// The setup's public salt the point was made with (K222): a friend
+        /// with two copies answers for this setup only.
+        salt: [u8; 16],
+        /// Why: setting up a friend, or recovering a phone.
+        purpose: WordsPurpose,
+        /// The owner's key the share belongs to (the old key, for a recovery).
+        owner: PublicKey,
+        /// The exchange this ask uses (ADR 0069).
+        kind: ExchangeKind,
+        /// The blinded point: `r * P` (ECDH, 33 bytes) or `h * r^e mod n`
+        /// (RSA, 256 bytes), per `kind`.
+        point: Vec<u8>,
+    },
+    /// The friend has the request and is waiting for its person's unlock.
+    WordsPending,
+    /// The friend's answer: `x(k * r * P)`, and for a recovery the copy of
+    /// its masked share (`stored`), if it holds one.
+    WordsAnswer {
+        /// The exchange the answer belongs to; it matches the ask.
+        kind: ExchangeKind,
+        /// ECDH: the x-coordinate of `k * r * P` (32 bytes). RSA: `y = m^d
+        /// mod n` (256 bytes). Length checked per `kind` by the owner.
+        answer: Vec<u8>,
+        /// The friend's stored share, for a recovery.
+        stored: Option<WordsShareCopy>,
+    },
+    /// The owner's phone to a friend, after the blinded exchange: the salt,
+    /// this friend's index and `share XOR mask` (ADR 0069 step 3). The friend
+    /// keeps these and nothing else; it answers [`Packet::Ack`].
+    WordsStore(WordsShareCopy),
+    /// The new phone, after it is met, asks a friend what it holds for the
+    /// owner the friend picked on its help screen (ADR 0069, recovery). Only
+    /// answered on a meeting with a contact, while the help screen is open.
+    /// `salt` names the setup asked about: `None` is the friend's newest copy
+    /// (and its answer also names the previous setup, if one is kept); `Some`
+    /// is that setup's copy, while it is the newest or kept (K222, the
+    /// overlap). Anything else is refused.
+    WordsHoldAsk {
+        /// The setup's salt, or `None` for the newest copy.
+        salt: Option<[u8; 16]>,
+    },
+    /// Asks a friend for its RSA public key for `owner` (ADR 0069, RSA). At
+    /// enrolment the friend makes the key; at recovery it returns the same one,
+    /// under the same gate as a recovery ask. Answered with [`Packet::WordsKey`].
+    WordsKeyAsk {
+        /// Why: enrolling this phone, or recovering.
+        purpose: WordsPurpose,
+        /// The owner's key the friend's key belongs to.
+        owner: PublicKey,
+        /// The setup's salt (16 bytes) at enrolment, so the friend's key is
+        /// made for this setup only; empty at recovery (ADR 0069).
+        salt: Vec<u8>,
+    },
+    /// The friend's RSA public modulus for the owner (256 bytes; e is 65537),
+    /// with the attestation chain made with the key. The new phone checks the
+    /// chain before it blinds anything (ADR 0069).
+    WordsKey {
+        /// The modulus, big-endian, 256 bytes.
+        n: Vec<u8>,
+        /// The attestation chain for the key, encoded by the friend's phone.
+        attestation: Vec<u8>,
+    },
+    /// The friend's answer to [`Packet::WordsHoldAsk`]: what a new phone needs
+    /// before its first ask (the owner, the salt, K and R). Nothing secret.
+    /// Unproven: the phone compares it with every other friend's answer.
+    WordsHoldAnswer {
+        /// The owner the friend holds for (the old key).
+        owner: PublicKey,
+        /// The exchange the friend's share was made with (ADR 0069).
+        kind: ExchangeKind,
+        /// The setup's public salt.
+        salt: [u8; 16],
+        /// Friends needed (K).
+        needed: u8,
+        /// R = s·G.
+        recovery_key: PublicKey,
+        /// The owner's signed words cert (see [`WordsShareCopy::cert`]).
+        cert: Option<RecoveryCert>,
+        /// The previous setup, if the friend still keeps its copy for the
+        /// overlap (K222). Only in the answer to a `None` ask; nothing secret.
+        older: Option<OlderSetup>,
+    },
     /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves
     /// mail with a holder. Only the holder can open the deposit, which
     /// names whose mail it is and holds a letter the holder can't read
@@ -228,6 +315,78 @@ pub enum Packet {
         /// holder refused or couldn't be reached.
         receipt: Option<(u64, [u8; 32])>,
     },
+    /// A phone that has just seen a words move from `old` (ADR 0069, item 4)
+    /// tells a contact that shares a chat with `old`: look at its words slot
+    /// now, not after the usual days. Only the key is sent: nothing about
+    /// other contacts. Answered `Ack`, or `Refused` from a non-contact.
+    MoveHint {
+        /// The old key whose move was seen.
+        old: PublicKey,
+    },
+}
+
+/// The blinded exchange a words share uses (ADR 0069). ECDH is for iPhone,
+/// whose chip does P-256; RSA is the Android exchange, since per-use
+/// ECDH isn't reliable on all Android phones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExchangeKind {
+    /// P-256 blinded ECDH: the answer is 32 bytes.
+    Ecdh,
+    /// RSA-2048 blinded decryption: the answer is 256 bytes.
+    Rsa,
+}
+
+/// What a words request is for (ADR 0069).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WordsPurpose {
+    /// The owner is adding this phone as a friend (enrolment).
+    Enrol,
+    /// Someone is recovering the account with the words.
+    Recover,
+}
+
+/// A previous setup a friend still keeps for the overlap (K222), named in a
+/// [`Packet::WordsHoldAnswer`]. The same facts as the newest answer; nothing
+/// secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlderSetup {
+    /// The previous setup's public salt.
+    pub salt: [u8; 16],
+    /// Friends needed for that setup (K).
+    pub needed: u8,
+    /// The exchange the friend's copy of that setup was made with.
+    pub kind: ExchangeKind,
+    /// That setup's R = s·G.
+    pub recovery_key: PublicKey,
+    /// That setup's signed words cert, if the friend kept one.
+    pub cert: Option<RecoveryCert>,
+}
+
+/// A friend's stored share, as the friend keeps it: the salt, its index, and
+/// `share XOR mask`. Public to nobody but the owner's phone; never logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordsShareCopy {
+    /// The public salt of the setup (the words' hash-to-curve input).
+    pub salt: [u8; 16],
+    /// This friend's Shamir index (1 to 5).
+    pub index: u8,
+    /// `share XOR mask`, 32 bytes. Uniform without the words and the answer.
+    pub masked: [u8; 32],
+    /// Friends needed to recover (K), as the owner's setup says.
+    pub needed: u8,
+    /// The exchange this share was made with.
+    pub kind: ExchangeKind,
+    /// R = s·G: the key the rebuilt secret must match (the recovery cert names it).
+    pub recovery_key: PublicKey,
+    /// The owner's signed words cert (made during setup, device key and s):
+    /// the new phone verifies it before it relies on R.
+    pub cert: Option<RecoveryCert>,
+}
+
+impl std::fmt::Debug for WordsShareCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WordsShareCopy(index {})", self.index)
+    }
 }
 
 /// One blob a holder keeps for a friend (see [`Packet::MailboxBlobs`]).
@@ -260,6 +419,14 @@ impl std::fmt::Debug for Packet {
             Packet::Meet { .. } => f.write_str("Meet(..)"),
             Packet::LostCert(_) => f.write_str("LostCert(..)"),
             Packet::VouchAsk(_) => f.write_str("VouchAsk(..)"),
+            Packet::WordsAsk { purpose, .. } => write!(f, "WordsAsk({purpose:?}, ..)"),
+            Packet::WordsPending => f.write_str("WordsPending"),
+            Packet::WordsAnswer { .. } => f.write_str("WordsAnswer(..)"),
+            Packet::WordsKeyAsk { purpose, .. } => write!(f, "WordsKeyAsk({purpose:?}, ..)"),
+            Packet::WordsKey { .. } => f.write_str("WordsKey(..)"),
+            Packet::WordsStore(_) => f.write_str("WordsStore(..)"),
+            Packet::WordsHoldAsk { .. } => f.write_str("WordsHoldAsk"),
+            Packet::WordsHoldAnswer { .. } => f.write_str("WordsHoldAnswer(..)"),
             Packet::Vouch { .. } => f.write_str("Vouch(..)"),
             Packet::Vouched(_) => f.write_str("Vouched(..)"),
             Packet::Ack => f.write_str("Ack"),
@@ -281,6 +448,7 @@ impl std::fmt::Debug for Packet {
             Packet::MailboxKept { held_until, .. } => {
                 write!(f, "MailboxKept(until {held_until})")
             }
+            Packet::MoveHint { old } => write!(f, "MoveHint({old:?})"),
         }
     }
 }

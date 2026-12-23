@@ -215,11 +215,10 @@ class YouViewModelTest {
         val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
         runCurrent()
         assertEquals(RecoveryStatus(RecoveryState.NotSetUp, canRecover = true), model.ui.value.recovery)
-        phone.setUpRecovery()
-        phone.recovery = phone.recovery.copy(canRecover = false)
+        phone.recovery = RecoveryStatus(RecoveryState.Recovering(5, needsWords = false), canRecover = false)
         phone.emit(Change.ContactAdded(Person("bb", "contact-bb", false)))
         runCurrent()
-        assertEquals(RecoveryStatus(RecoveryState.SetUp(1_800_000_000), canRecover = false), model.ui.value.recovery)
+        assertEquals(RecoveryStatus(RecoveryState.Recovering(5, needsWords = false), canRecover = false), model.ui.value.recovery)
     }
 
     /** ADR 0065: a new name or photo goes to the phone at once, for the next meetings. */
@@ -281,32 +280,6 @@ class YouViewModelTest {
         assertEquals(48, phone.aheadHours)
     }
 
-    /** Dev builds only (ADR 0066): how many friends must vouch, 3 → 2 → 1 → 3. */
-    @Test
-    fun theDevVouchCountGoesDownThenBackTo3() = runTest(main.dispatcher) {
-        val phone = FakeMessenger().apply { hasDevClock = true }
-        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
-        runCurrent()
-        assertEquals(3, model.ui.value.vouchesNeeded)
-        model.nextVouchesNeeded()
-        assertEquals(2, model.ui.value.vouchesNeeded)
-        model.nextVouchesNeeded()
-        assertEquals(1, phone.vouchesNeeded)
-        model.nextVouchesNeeded()
-        assertEquals(3, model.ui.value.vouchesNeeded)
-    }
-
-    /** 🔒 A release build has no vouch count to lower. */
-    @Test
-    fun aReleaseBuildCantLowerTheVouchCount() = runTest(main.dispatcher) {
-        val phone = FakeMessenger()
-        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
-        runCurrent()
-        assertNull(model.ui.value.vouchesNeeded)
-        model.nextVouchesNeeded()
-        assertEquals(3, phone.vouchesNeeded)
-    }
-
     /** 🔒 A release build has no clock to move. */
     @Test
     fun aReleaseBuildHasNoClockToMove() = runTest(main.dispatcher) {
@@ -344,15 +317,6 @@ class YouViewModelTest {
         assertNull(model.ui.value.move)
         assertEquals(1, phone.kept)
         assertEquals(0, phone.cancelled)
-    }
-
-    @Test
-    fun showsTheRecoveryFriends() = runTest(main.dispatcher) {
-        val phone = FakeMessenger()
-        phone.friends += listOf(Person("bb", "Ana", false), Person("cc", "Bo", false))
-        val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
-        runCurrent()
-        assertEquals(listOf("Ana", "Bo"), model.ui.value.friends)
     }
 
     /** The debug log goes to the app the person picks, and notes a changed relay without its address (ADR 0081). */

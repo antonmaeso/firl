@@ -149,6 +149,8 @@ pub fn packet(data: &[u8]) {
         | Packet::MailboxKept { .. }
         | Packet::MailboxPass { .. }
         | Packet::MailboxPassed { .. } => {}
+        // The words packets are fuzzed by `words` below.
+        _ => {}
     }
 }
 
@@ -503,5 +505,81 @@ pub fn attestation(data: &[u8]) {
     assert!(
         firl_attest::verify(&policy, &key, data, NOW).is_err(),
         "a made-up key passed attestation"
+    );
+}
+
+/// Words and friends (ADR 0069), from outside: a friend's point is checked
+/// without panicking; a packet that decodes re-encodes to the same bytes (the
+/// encoding is canonical); and any text of words either reads or refuses.
+pub fn words(data: &[u8]) {
+    let _ = firl_crypto::words_protocol::check_point(data);
+    if let Ok(p) = firl_protocol::decode_canonical::<firl_protocol::records::Packet>(data) {
+        assert_eq!(firl_protocol::encode(&p), data, "packets have one encoding");
+    }
+    if let Ok(text) = std::str::from_utf8(data) {
+        let list: Vec<String> = text.split(' ').map(String::from).collect();
+        let _ = firl_crypto::words::canonical_words(&list);
+    }
+}
+
+/// Group logs with the words path (ADR 0069, K220). A group of three people
+/// and a recovery cert, then up to 64 entries chosen by `data` (8 bytes each):
+/// words moves signed by the recovery key, sightings, applies, cancels and
+/// leaves, in any order and with any times. Refused entries are fine; what
+/// must hold: nothing panics, and the incremental state equals a full replay.
+pub fn group_log(data: &[u8]) {
+    use crate::rules_common::{create_with_recovery, msg, recovery_cert, rotation, Key};
+    use firl_protocol::records::{Authority, Body, EntryRef, KeyChange, KeyChangeCancel};
+    let members: Vec<Key> = (1..=3).map(Key::new).collect();
+    let r = Key::new(10);
+    let friends: Vec<Key> = (11..=13).map(Key::new).collect();
+    let fr: Vec<&Key> = friends.iter().collect();
+    let cert = recovery_cert(&members[0], Some(&r), &fr);
+    let refs: Vec<&Key> = members.iter().collect();
+    let (g, create) = create_with_recovery(&members[0], &refs, vec![cert]);
+    let mut group = Group::new(g);
+    let _ = group.insert(create);
+    let mut seqs = [1u64; 3];
+    for chunk in data.as_chunks::<8>().0.iter().take(64) {
+        let who = (chunk[1] % 3) as usize;
+        let other = (chunk[2] % 3) as usize;
+        let seq_of = (chunk[3] % 4) as u64 + 1;
+        let at = 1_000
+            + u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]])) % 400_000;
+        seqs[who] += 1;
+        let body = match chunk[0] % 4 {
+            0 => {
+                // A words move of `other` to a fresh key, dated `at`.
+                let new = Key::new(20 + (chunk[2] >> 2) % 3);
+                let mv = rotation(
+                    &members[other],
+                    &new,
+                    at,
+                    Authority::Words(r.pk),
+                    &[&r],
+                    None,
+                );
+                Body::KeyChange(mv)
+            }
+            1 => Body::KeyChange(KeyChange::WordsSeen(EntryRef {
+                author: members[other].pk,
+                seq: seq_of,
+            })),
+            2 => Body::KeyChange(KeyChange::WordsApply(EntryRef {
+                author: members[other].pk,
+                seq: seq_of,
+            })),
+            _ => {
+                let c = KeyChangeCancel::sign(members[who].pk, at, members[who].signer())
+                    .expect("infallible");
+                Body::KeyChange(KeyChange::Cancel(c))
+            }
+        };
+        let env = msg(&members[who], g, seqs[who], &[], at, body);
+        let _ = group.insert(env);
+    }
+    assert!(
+        group.matches_full_replay(),
+        "incremental state != full replay"
     );
 }

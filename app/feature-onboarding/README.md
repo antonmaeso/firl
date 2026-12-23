@@ -9,12 +9,12 @@ One feature of the prototype app (fast track B.3): its screens and view models.
 
 ## Responsibilities
 - `SetupScreen` + `SetupViewModel`: opens the phone through `PhoneSession` straight away, with the chosen relay or the build's own (ADR 0040), showing only "firl" and a progress circle. If opening fails it says why, with **Try again** and **Use another relay**; the relay field (http/https) shows only then, or when the build has no relay. Then says where to go (`afterSetup`, `AfterSetup`): the welcome on a new phone nobody knows until it was done or skipped, the Recover screen when a recovery needs its words again, else the chats.
-- `WelcomeScreen` + `WelcomeViewModel` (roadmap 3.2, screen 1, ADR 0062): a name and photo (kept in `Settings.ownName` and `Settings.ownPhoto`, picked with `PhotoPicker`; sent only to each person met, ADR 0065; `PhoneSession.profileChanged` is called when they change) or **Skip**; then why the recovery words matter, **Show my words** or **Later**; and "Lost your phone? Your recovery friends bring you back" (ADR 0063) or "Recover with your 24 words". The words and Recover screens are `:feature-recovery`'s; `:app` moves between them.
+- `WelcomeScreen` + `WelcomeViewModel` (roadmap 3.2, screen 1, ADR 0062): a name and photo (kept in `Settings.ownName` and `Settings.ownPhoto`, picked with `PhotoPicker`; sent only to each person met, ADR 0065; `PhoneSession.profileChanged` is called when they change) or **Skip**; then how recovery works, **Set up recovery** or **Later**; and "Recover with your words and friends" (ADR 0069). The words and Recover screens are `:feature-recovery`'s; `:app` moves between them.
 
 **Not responsible for:**
 - Other features (navigation between them is `:app`'s).
 - Any rule: the core decides.
-- The welcome offers "Lost your phone? Your recovery friends bring you back" (ADR 0063) and "Recover with your 24 words".
+- The welcome offers "Recover with your words and friends" (ADR 0069).
 
 ## Public API
 `SetupScreen(model, onReady: (AfterSetup) -> Unit)`, `SetupViewModel(session, settings)`, `afterSetup(recovery, welcomed)`; `WelcomeScreen(model, onWords, onRecover, onDone)`, `WelcomeViewModel(settings)`.

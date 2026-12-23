@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 class HardwareVariantTest {
     private class Opening(val fails: Exception) {
         val asked = mutableListOf<Triple<String, KeyPolicy, String?>>()
-        val opener = HardwarePhoneOpener({ "/data/firl" }) { folder, policy, relay ->
+        val opener = HardwarePhoneOpener({ "/data/firl" }, recovery = WordsRecoveryPort()) { folder, policy, relay ->
             asked += Triple(folder, policy, relay)
             throw fails
         }
@@ -55,7 +55,7 @@ class HardwareVariantTest {
     /** A build for friends starts new phones on its relay (n0's public one); the person can still change it. */
     @Test
     fun aBuildsRelayIsTheDefault() {
-        val session = PhoneSession(HardwarePhoneOpener({ "/data/firl" }, "https://firl.example.org") { _, _, _ -> error("not opened") })
+        val session = PhoneSession(HardwarePhoneOpener({ "/data/firl" }, "https://firl.example.org", WordsRecoveryPort()) { _, _, _ -> error("not opened") })
         assertEquals("https://firl.example.org", session.relayFor(null))
         assertEquals("https://firl.example.org", session.relayFor("  "))
         assertEquals("https://other.example.org", session.relayFor("https://other.example.org"))

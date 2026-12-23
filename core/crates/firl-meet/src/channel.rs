@@ -29,6 +29,10 @@ pub enum Inner {
     Cancel,
     /// Noted.
     Ack,
+    /// A words-and-friends recovery step (ADR 0069), added after both have
+    /// confirmed: the encoded request, or its answer. Opaque here; the node
+    /// decodes it. Only sent by a meeting that is in recovery.
+    Words(Vec<u8>),
 }
 
 impl std::fmt::Debug for Inner {
@@ -38,6 +42,7 @@ impl std::fmt::Debug for Inner {
             Inner::Waiting => "Waiting",
             Inner::Cancel => "Cancel",
             Inner::Ack => "Ack",
+            Inner::Words(_) => "Words(..)",
         })
     }
 }

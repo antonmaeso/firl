@@ -211,8 +211,8 @@ test phrase.
 | Flow | Checks |
 |---|---|
 | `welcome` | a name, words later, the chats ("You are <name>"); the name stays after a restart, the welcome isn't shown again |
-| `recovery-words` | the 24 words shown, a wrong word refused, three asked back |
-| `recover` | an unknown word stays in the field, 24 that don't add up are refused, ones that do start a recovery; the keyboard closes with the 24th word |
+| `recovery-words` | six words shown; an unknown word and wrong words are refused, the right ones open the meeting (ADR 0069) |
+| `recover` | on a new phone an unknown word is refused, six words of the list lead to the first friend, starting over asks for them again (ADR 0069) |
 | `meet-and-chat` | meet Carol by code, a chat, each reads the other's message |
 | `group` | Carol and Dave met each other; a chat with both, both read it, Dave's answer arrives |
 | `strangers` 🔒 | no chat with Carol and Dave, who never met ("Not allowed") |

@@ -31,9 +31,9 @@ import dev.firl.platform.PhotoPicker
 import kotlinx.coroutines.Dispatchers
 
 /**
- * The welcome on a new phone: a name, then recovery words. [onWords] shows
- * the words, [onRecover] recovers an old identity instead, [onDone] goes to
- * the chats (words later).
+ * The welcome on a new phone: a name, then recovery. [onWords] sets it up,
+ * [onRecover] recovers an old account instead, [onDone] goes to the chats
+ * (recovery later).
  */
 @Composable
 fun WelcomeScreen(
@@ -42,7 +42,6 @@ fun WelcomeScreen(
     onWords: () -> Unit,
     onRecover: () -> Unit,
     onDone: () -> Unit,
-    onLost: () -> Unit = {},
 ) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
@@ -50,14 +49,14 @@ fun WelcomeScreen(
     Column(Modifier.fillMaxSize()) {
         when (ui.step) {
             WelcomeStep.NAME -> FirlTopBar("Welcome", large = true)
-            WelcomeStep.WORDS -> FirlTopBar("Recovery words", onBack = model::back)
+            WelcomeStep.WORDS -> FirlTopBar("Recovery", onBack = model::back)
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (ui.step) {
-                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover, onLost)
+                WelcomeStep.NAME -> NameStep(ui, model, photos, onRecover)
                 WelcomeStep.WORDS -> WordsStep(onWords, model::later)
             }
         }
@@ -70,7 +69,6 @@ private fun NameStep(
     model: WelcomeViewModel,
     photos: PhotoPicker,
     onRecover: () -> Unit,
-    onLost: () -> Unit,
 ) {
     val pick = photos.rememberPick(model::photoPicked, model::photoFailed)
     Text(
@@ -100,23 +98,23 @@ private fun NameStep(
     )
     WideButton("Next", model::next)
     WideOutlinedButton("Skip", model::skipName)
-    TextButton(onClick = onLost) { Text("Lost your phone? Your recovery friends bring you back") }
-    TextButton(onClick = onRecover) { Text("Recover with your 24 words") }
+    TextButton(onClick = onRecover) { Text("Recover with your words and friends") }
 }
 
 @Composable
 private fun WordsStep(onWords: () -> Unit, onLater: () -> Unit) {
     Text(
-        "If you lose this phone, 24 recovery words bring your friends and chats back on a new one. " +
-            "Old messages don't come back.",
+        "If you lose this phone, six secret words and three of your friends bring your contacts and chats " +
+            "back on a new one. Old messages don't come back.",
         style = MaterialTheme.typography.bodyLarge,
     )
     Text(
-        "They're shown once and firl doesn't keep them, so have paper and a pen ready. " +
-            "Anyone with them can take over your identity: keep them safe, never type them anywhere else.",
+        "The words are shown once and firl doesn't keep them, so have paper and a pen ready. " +
+            "Then you add your friends in person, on any day. Without the words, or without enough friends, " +
+            "the account can't be brought back.",
         style = MaterialTheme.typography.bodyLarge,
     )
-    WideButton("Show my words", onWords)
+    WideButton("Set up recovery", onWords)
     WideOutlinedButton("Later", onLater)
     Text(
         "Later: in You, under Recovery.",

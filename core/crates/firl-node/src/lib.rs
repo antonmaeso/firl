@@ -45,6 +45,7 @@ pub mod vouch;
 pub mod waiting_chat;
 mod wake;
 pub mod watch;
+pub mod words;
 
 pub use directory::MOVED_CARD_SECS;
 /// The relay dev builds use unless told otherwise (ADR 0040).
@@ -59,16 +60,16 @@ pub use firl_types::PublicKey;
 pub use firl_wake::{PushAddress, ServerPublicKey};
 pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
+pub use node::WordsWait;
 pub use node::{
     Asked, ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS,
     MAX_MESSAGE_CHARS, MAX_MESSAGE_WORDS,
 };
 pub use persist::LoadError;
-pub use recovery::{check_recovery_words, WordsCheck};
 pub use relay::Helper;
 pub use unread::Summary;
 pub use unsent::Unsent;
-pub use vouch::LostKey;
+pub use vouch::{LookStep, LostKey};
 /// The transport a host phone uses.
 #[cfg(feature = "host")]
 pub type IrohNetHandle = firl_net_iroh::IrohNet;

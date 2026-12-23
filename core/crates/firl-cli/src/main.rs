@@ -38,8 +38,6 @@ commands:
   say <group#> <text>         send a message
   read <group#>               show a group's messages
   sync                        catch up on every group now
-  recovery <file>             set up recovery: writes your 24 words to a NEW file (keep it safe, off this computer)
-  restore <file>              on a NEW phone (empty --dir): recover from the words in <file>
   find                        look in the directory now for contacts who moved to a new phone
   friends <contact#>...       choose at least 3 recovery friends (Three Amigos, ADR 0063)
   vouch <new#> <lost#>        contact <new#> is the new phone of <lost#>, who lost theirs: vouch (`last`: the newest contact)
@@ -286,35 +284,6 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
                 );
             }
         }
-        "recovery" => {
-            let path = words
-                .next()
-                .ok_or("recovery <file>: where to write your words")?;
-            // Created new and private; never printed, never kept here.
-            let mut file = new_private_file(path)?;
-            let words = phone
-                .node()
-                .set_up_recovery(now())
-                .map_err(|e| e.to_string())?;
-            use std::io::Write;
-            writeln!(file, "{}", *words).map_err(|e| e.to_string())?;
-            println!(
-                "Your 24 recovery words are in {path}. Write them down or print them, keep \
-                 them somewhere safe, and delete the file. Anyone with them can take over \
-                 your identity. Contacts you meet from now on can find your next phone."
-            );
-        }
-        "restore" => {
-            let path = words
-                .next()
-                .ok_or("restore <file>: the file with your 24 words")?;
-            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            phone.recover(&text).await.map_err(|e| e.to_string())?;
-            println!(
-                "Recovering: your contacts' phones will find this one through the directory \
-                 (keep this open; `contacts` shows who is back)."
-            );
-        }
         "find" => {
             phone.directory_round(true).await;
             println!("Looked. `contacts` shows who is reachable now.");
@@ -417,18 +386,6 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
         other => return Err(format!("unknown command {other} (try help)")),
     }
     Ok(true)
-}
-
-/// A new file only this user can read.
-fn new_private_file(path: &str) -> Result<std::fs::File, String> {
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    o.open(path).map_err(|e| format!("{path}: {e}"))
 }
 
 #[tokio::main]

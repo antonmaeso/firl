@@ -21,9 +21,6 @@ enum class AfterSetup {
 
     /** A new phone nobody knows yet: the welcome (name, recovery words). */
     WELCOME,
-
-    /** A recovery the app forgot the words of: type them again. */
-    RECOVER,
 }
 
 /** What the set-up screen shows. */
@@ -44,12 +41,11 @@ data class SetupState(
 /**
  * Where a phone opened just now goes: the welcome until it was done or
  * skipped (and only while nobody knows this phone: an older install with
- * friends skips it), the recover screen if a recovery needs its words again.
+ * friends skips it).
  */
 fun afterSetup(recovery: RecoveryStatus, welcomed: Boolean): AfterSetup {
     val state = recovery.state
     return when {
-        state is RecoveryState.Recovering && state.needsWords -> AfterSetup.RECOVER
         state is RecoveryState.Recovering -> AfterSetup.CHATS
         !welcomed && recovery.canRecover -> AfterSetup.WELCOME
         else -> AfterSetup.CHATS

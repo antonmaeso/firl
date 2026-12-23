@@ -10,7 +10,7 @@ phone to Kotlin as plain objects, `suspend` functions and events (fast track
 B.2, ADR 0035).
 
 ## Responsibilities
-- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events, recovery (set up the words, recover from them, status) and the directory it is found through (ADR 0047, ADR 0062).
+- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events, recovery (the words path, status) and the directory it is found through (ADR 0047, ADR 0062).
 - Runs the background work (catching up, receiving, retrying, the directory
   10 s after starting and then every minute) on its own threads, and
   commands to the end even if the waiting coroutine is cancelled. Nothing
@@ -69,11 +69,9 @@ threads to the end, even if the coroutine is cancelled).
 | `meeting()` → the meeting by touch, if any (`Meeting.photo`: theirs as sent, ADR 0065) | Q | none | all |
 | `confirmMeeting()` → new contact, or none while the other still has to | N | `MeetingFailed`, `Failed` | all |
 | `cancelMeeting()` ("Not them", leaving the screen) | N | none | all |
-| `setUpRecovery()` → the 24 words (once; new ones replace unused ones until the first meeting) | C | `RecoveryFailed`, `Failed` | all |
-| `recover(words)` (a phone nobody knows; publishes its moved card) | N | `RecoveryFailed` (bad words, not a new phone, no directory), `Failed` | all |
 | `recovery()` → `RecoveryStatus` | Q (in memory) | none | all |
 | `useDirectory(bootstrap)` (the Mainline DHT; empty: the usual nodes) | C (returns at once; the client starts on this library's threads) | none (`recovery().hasDirectory` stays false) | all |
-| `checkRecoveryWords(words)` (function) → `WordsCheck` | Q (no I/O) | none | all |
+| `logLooks(listener)` (`LookListener.onLook(step, number)`: each `LookStep` of looking for contacts who moved, for the debug log, ADR 0081; nothing about whom) | C (returns at once; called on this library's threads) | none | all |
 | `mailWith(contactId)` → `MailWith` (`they`: `MailHelp` `NotAsked`/`Asked`/`Yes`/`No`/`Stopped`; `asksMe`, `iHold`; ADR 0043) | Q (in memory) | `NotFound` | all |
 | `mailRequests()` → who asks this phone to hold their mail | Q | none | all |
 | `askToHold(contactId)` | C | `NotFound`, `OutOfReach`, `Failed` | all |
@@ -104,7 +102,7 @@ Feature `bindgen`: the `uniffi-bindgen` tool that writes the Kotlin files
 ## Commands / events
 Commands and queries are the methods above; the app reaches the core in no
 other way (no keys, records or sync). `EventListener::on_event` gets `ContactAdded`, `MetAgain`, `ContactRenamed`, `ContactRemoved`,
-`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MailChanged` (read `mailWith` again), `MessageReceived` (once per message, never for
+`ChatAdded`, `ChatChanged`, `MeetingChanged` (read `meeting()` again), `MailChanged` (read `mailWith` again), `KeyNeeded` (an enrolment asks for this phone's friend key: `startFriendKeyMakes`, then `finishKeyOp` per result; once per request), `MessageReceived` (once per message, never for
 messages already there when the phone was opened). Events say what to read
 again; they are not a log to rebuild state from.
 
@@ -116,8 +114,8 @@ again; they are not a log to rebuild state from.
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
-- 🔒 Recovery words cross this layer only as `setUpRecovery`'s result and as the input of `recover` and `checkRecoveryWords`; they are never kept, and never in an error (`recovery_words_are_made_and_checked`, Kotlin `aNewPhoneRecoversOnlyWithValidWordsAndADirectory`). They are plain strings on both sides (K140).
-- A phone someone knows can't recover, and its words can't be replaced (`aPhoneSomeoneKnowsCantRecover`).
+- 🔒 Recovery words cross this layer only as `beginWordsSetup`'s result and as the input of `enrolFriend`, `checkSetupWords`, `startWordsRecovery` and `checkSecretWords`; they are never in an error (Kotlin `aNewPhoneRecoversAndGoesOnAfterARestart`), and kept only sealed under the owner's chip key while a recovery runs. They are plain strings on both sides (K140).
+- A phone someone knows isn't new any more: `recovery().canRecover` is false (`aPhoneSomeoneKnowsIsNotNewAnyMore`).
 - 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text: the app logs nothing (a Konsist rule) and maps them to `:domain` models whose `toString()` hides it (ADR 0070).
 - Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all of them, and for the call that gives the test relay; `scripts/check-release-apk.sh` checks the release APK's library the same way, ADR 0070).
 - 🔒 Every signature from the app's `HardwareKey` is turned into the core's form and checked against its public key before use; a wrong one is `Unavailable`, a locked key `NeedsAuth` (the core tries again later) (`a_phone_with_the_apps_key_meets_chats_and_reopens`, `aKotlinKeyMeetsAndALockedOneWaits`). A key that isn't P-256, or a storage key that isn't 32 bytes, is `CannotStart` (`a_bad_key_or_storage_key_cannot_start`, `aShortStorageKeyCannotStart`).
@@ -132,6 +130,8 @@ again; they are not a log to rebuild state from.
 
 ## Testing
 - `src/lib.rs`: every note has its own id (`notes_about_one_message_have_their_own_ids`); 🔒 `Debug` leaves out message text (`debug_output_leaves_out_message_text`); what `keyProtection` says, and `KeyError` → `SignError` (`key_protection_says_where_the_key_lives_or_why_not`).
+- Words and friends setup (ADR 0069), in `src/words_recovery.rs`: `set_words_shape(shape)`, `begin_words_setup()` (the words, once; the owner's chip seals them), `cancel_words_setup()` (changing friends: back to the earlier setup, while `words_status().replacing`), `enrol_friend(contact_id, words)` (one friend at a meeting; waits for the owner's chip and the friend's answer, up to 120 s; says "the friend's phone is making its key, or hasn't answered" if the answer doesn't come), `finish_enrolment()` (needs K friends; erases the secret), `words_status()` (includes `contacts_without_cert`: contacts still owed this phone's recovery cert), `words_chat_wait(chat_id)` (read only: `NotInChat` when this phone isn't back in the chat and so doesn't know, `None`, `AwaitingSighting` for "waiting for someone in the chat to come online", or `Until { at }` in unix seconds for a chat's 48-hour wait, read from this phone's view of the sightings), `words_key_challenge(owner_id, salt)` (the attestation challenge of a friend's key for that setup). Friend's phone: `start_friend_key_makes()` (starts the key making, `KeyOp::MakeRsa`), `answer_share_request(id)` (`KeyOp::RsaDecrypt` for RSA asks, `KeyOp::Agree` for ECDH), results through `finish_key_op`. Tested with software keys in `tests/enrolment.rs` (`the_owner_enrols_three_friends_and_finishes`, feature `dev`).
+- New phone's words recovery (ADR 0069): `start_words_recovery`, `recovery_hold_in_meeting`, `ask_friend_for_recovery` (met in person), `words_recovery_status`, `finish_words_recovery`, save, resume, cancel; `start_friend_key_deletes` for retired keys (`KeyOp::DeleteRsa`). Tested in `tests/recovery_words.rs` (feature `dev`).
 - `tests/recovery.rs` (feature `dev`, roadmap 3.2): words made, replaced until the first meeting, checked word by word; a recovery needs valid words, a directory and an empty phone; 🔒 errors never hold the words; a phone restored from the words is found by a friend's background work through a local Mainline DHT (`mainline::Testnet`) and chats in the old chat (`a_recovered_phone_is_found_by_a_friends_background_work`, about 80 s).
 - `tests/two_phones.rs` (feature `dev`): two phones meet (by code, and by touch with emoji: `two_phones_meet_by_touch_and_chat`), chat, restart; 🔒 "Not them" keeps nothing on either phone (`not_them_keeps_nothing`); mistakes are errors (including leaving twice); a phone opened with the app's key (DER signatures, no attestation in dev) meets, chats and reopens (`a_phone_with_the_apps_key_meets_chats_and_reopens`).
 - `tests/two_phones.rs`, friends' mail: three phones over the real network; Carol holds Bob's mail only after her yes, Alice's message shows as with a friend, and Bob gets it while Alice is off (`a_friend_holds_mail`); sizes that aren't offered are refused and the choices survive a restart (`mail_settings_are_checked_and_survive_a_restart`).
@@ -176,3 +176,6 @@ behind `dev`; typed errors, no panics across the FFI).
   throws, Rust's default panic hook prints the Kotlin exception's message and
   stack to stderr before the panic is caught: only what the app's own code
   put in it (seen in `aThrowingListenerKeepsGettingEvents`).
+
+## Words and friends recovery (ADR 0069, stubs)
+`src/words_recovery.rs`: `FriendKey` (second hardware port, non-blocking: `start_op`, answered by `finish_key_op`), `KeyOp`, `KeyOpResult`, `WordsShape`, `WordsStatus`, `ShareRequest`, `check_secret_words`, and the commands `set_words_shape`, `begin_words_setup`, `cancel_words_setup`, `enrol_friend`, `finish_enrolment`, `recover_with_words`, `attach_friend_key`, `finish_key_op`, `answer_share_request`, `decline_share_request` (drops the request; the owner's next ask gets a refusal). 

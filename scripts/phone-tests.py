@@ -484,47 +484,6 @@ class Phone:
             self.tap("Skip")
             self.tap("Later")
 
-    def set_up_words(self):
-        """You > Set up recovery words: reads the 24 words off the screen
-        (FLAG_SECURE stops screenshots, not the accessibility tree this
-        reads), then answers the check. Returns them in order."""
-        self.to_chats()
-        self.tap("You")
-        self.tap("Set up recovery words", scroll=True)
-        self.see("^Write these 24 words", 30)
-        words = {}
-        for _ in range(10):
-            texts = self.texts()
-            for n, w in zip(texts, texts[1:]):
-                if n.isdigit() and re.fullmatch(r"[a-z]+", w):
-                    words[int(n)] = w
-            if len(words) == 24:
-                break
-            self.scroll_down()
-        expect(sorted(words) == list(range(1, 25)), f"{self.name}: read {len(words)} of the 24 words")
-        self.tap("I wrote them down", scroll=True)
-        for i in (1, 2, 3):
-            n = int(self.see(rf"which is word (\d+)\? \({i} of 3\)$")[1])
-            check = self.button("Check")  # first: typing leaves the screen unreadable (see `nodes`)
-            self.type(words[n])
-            self.tap_box(check)
-        self.see("^Recovery is set up$")
-        self.tap("Done")
-        return [words[i] for i in range(1, 25)]
-
-    def recover(self, words):
-        """You > Lost phone? Recover, on a phone nobody knows: types the words."""
-        self.to_chats()
-        self.tap("You")
-        self.tap("Lost phone? Recover", scroll=True)
-        self.see("^Type your 24 recovery words")
-        # All at once, as a script types: each space finishes a word.
-        self.type(" ".join(words) + " ")
-        self.see("^All 24 words add up$", 30)
-        self.tap("Start recovering", scroll=True)
-        self.see("^Recovering$", 120)
-        self.tap("Done", scroll=True)
-
     def to_chats(self):
         """Back to the chats screen."""
         for _ in range(4):
@@ -874,35 +833,6 @@ def remove(r):
     return f"the other phone heard after {heard:.0f} s"
 
 
-def recovery(r):
-    """🔒 a phone restored from its 24 words is found by its friend and chats again (O3, O6)"""
-    words = r.a.set_up_words()
-    # B learns A's recovery key at a meeting: they meet again.
-    meet_over_bluetooth(r)
-    had = r.b.contact_count()
-    # A loses the phone: firl starts again from nothing on it (the tests'
-    # own data; the owner's is set aside).
-    r.a.close()
-    r.a.in_app_folder("rm -rf files shared_prefs")
-    r.a.start(r.relay)
-    r.a.recover(words)
-    begun = time.time()
-    # B's app starts again: A's old phone is out of reach, so B looks in the
-    # directory (the Mainline DHT) about 10 s later.
-    r.b.close()
-    r.b.open()
-    r.a.to_chats()
-    r.a.see(r"^You are me · 1 contacts$", 600)
-    found = time.time() - begun
-    r.b.contacts(had)
-    r.a.new_chat([r.b.contact], "back")
-    r.a.see("^Message$")
-    r.a.say("back again", chat="back")
-    r.b.open_chat("back", 120)
-    r.b.see("^back again$", 120)
-    return f"found through the directory after {found:.0f} s"
-
-
 # ---------- more of the Bluetooth meeting ----------
 
 def bluetooth_off_and_on(r):
@@ -1035,7 +965,7 @@ def contact_info(r):
 
 
 SCENARIOS = [start, meet, chat, order, restart, offline, strangers, remove,
-             bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, recovery, contact_info]
+             bluetooth_off_and_on, bluetooth_left, bluetooth_not_them, contact_info]
 BLUETOOTH_SCENARIOS = [bluetooth_off_and_on, bluetooth_left, bluetooth_not_them]
 NEEDED = [start, meet, chat]  # the quick run; the others build on these
 

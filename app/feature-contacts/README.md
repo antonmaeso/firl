@@ -15,7 +15,6 @@ The People tab, and one contact's screen, where they can be removed.
 **Not responsible for:**
 - Meeting (`:feature-meet`), moving between screens (`:app`).
 - Any rule: the core decides who is a contact.
-- On a contact's screen: "Vouch: this is the new phone of…" (Three Amigos, ADR 0063): choose whose new phone it is; the core refuses unless that contact chose this phone's owner as a recovery friend.
 
 ## Public API
 `PeopleScreen(model, onMeet, onOpen)`, `PeopleViewModel(messenger)`, `PeopleState`, `Friend`, `PersonScreen(model, onBack, onOpenChat)`, `PersonViewModel(messenger, personId)`, `PersonState`.
@@ -43,7 +42,6 @@ Errors are shown with `forPeople()`; what was read before stays.
 ## Testing
 - `src/test`: `PeopleViewModelTest`, `PersonViewModelTest` against `FakeMessenger` (`:testing`).
 - Run: `cd app && ./gradlew :feature-contacts:test`.
-- `PersonViewModelTest`: vouching names whose phone it is; a refusal is shown.
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/friend-mailbox.md`, `meeting.md`, `group-membership-change.md`.

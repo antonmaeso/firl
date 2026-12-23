@@ -11,6 +11,7 @@ use p256::ecdsa::{Signature as EcdsaSignature, SigningKey};
 use std::convert::Infallible;
 
 /// A test person with a P-256 key derived from `seed`.
+#[derive(Clone)]
 pub struct Key {
     sk: SigningKey,
     pub pk: PublicKey,
@@ -149,8 +150,14 @@ pub fn rotation(
     signers: &[&Key],
     new_recovery: Option<RecoveryCert>,
 ) -> KeyChange {
+    // The 24-word path ended in version 3 (ADR 0069): its moves are version 2,
+    // as they were before, so old logs of this shape still replay.
+    let version = match authority {
+        Authority::RecoveryKey(_) => ProtocolVersion(2),
+        _ => ProtocolVersion::CURRENT,
+    };
     let body = RotationBody {
-        version: ProtocolVersion::CURRENT,
+        version,
         old: old.pk,
         new: new.pk,
         created_at: at,

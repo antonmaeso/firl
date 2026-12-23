@@ -6,7 +6,7 @@ use firl_mailbox::{seal_deposit, MailboxPublicKey};
 use firl_node::driver::{Clock, Driver};
 use firl_node::meeting::{MeetingState, MeetingView};
 use firl_node::waiting_chat::WaitProblem;
-use firl_node::{Helper, Identity, Node};
+use firl_node::{Helper, Identity, Node, NodeError};
 use firl_ports::{
     Address, Batch, BoxFuture, Inbound, MemoryStore, SoftwareSigner, Store, Transport,
     TransportError,
@@ -789,13 +789,64 @@ fn a_missed_poke_comes_due_later_k39() {
     assert_eq!(sim.texts(1, g), vec!["later"]);
 }
 
+/// The owner's chip HMAC, a stand-in for the Keystore key in tests.
+fn owner_chip(input: &[u8]) -> [u8; 32] {
+    firl_crypto::hash(&[b"test owner chip", input])
+}
+
+/// Friend `i`'s chip: its agreement key, a fixed scalar per friend in tests.
+fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], NodeError> {
+    move |point: &[u8]| {
+        firl_crypto::words_protocol::friend_answer(&p256::Scalar::from(100 + i as u64), point)
+            .map_err(|_| NodeError::Recovery("bad point"))
+    }
+}
+
+/// Phone `owner` sets up words for `friends` (one or two in dev builds, K =
+/// the same number) and enrols each of them, met by code first. The words
+/// cert is published once they are enrolled (ADR 0069). Returns the words.
+fn words_cert_with(sim: &Sim, owner: usize, friends: &[usize]) -> Vec<String> {
+    for &f in friends {
+        sim.meet(owner, f);
+    }
+    let now = sim.now();
+    let words = sim
+        .d(owner)
+        .words_setup(friends.len() as u8, 6, now, &owner_chip)
+        .unwrap();
+    for &f in friends {
+        sim.d(owner)
+            .words_enrol_start(
+                sim.id(f),
+                &words,
+                firl_protocol::records::ExchangeKind::Ecdh,
+                &owner_chip,
+            )
+            .unwrap();
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "enrolment of friend {f} stalls");
+            sim.d(f).words_serve(&friend_chip(f)).unwrap();
+            if block_on(sim.d(owner).words_enrol_step()).unwrap()
+                == firl_node::words::EnrolStep::Stored
+            {
+                break;
+            }
+        }
+    }
+    words
+}
+
 /// 🔒 K39 with ADR 0047: a recovery cert that didn't reach someone met by
 /// touch comes due again by itself, or they could never find the phone
 /// recovered with the words; once it arrived nothing is due.
 #[test]
 fn a_recovery_cert_that_did_not_arrive_comes_due_k39() {
-    let sim = Sim::new(2);
-    let _ = sim.d(0).node().set_up_recovery(sim.now()).unwrap();
+    // Phones 2 and 3 are the two enrolled friends, so the cert exists before
+    // phone 1 is met by touch.
+    let sim = Sim::new(4);
+    let _ = words_cert_with(&sim, 0, &[2, 3]);
     sim.touch_and_confirm(0, 1);
     for i in 0..2 {
         block_on(sim.d(i).step()); // the meeting's own pairwise messages
@@ -2909,25 +2960,6 @@ fn friends_must_be_three_people_met() {
     assert!(sim.d(0).node().recovery_friends().is_empty());
 }
 
-/// With words set up, choosing friends keeps them working: it needs them.
-#[test]
-fn choosing_friends_keeps_the_words() {
-    let sim = Sim::new(4);
-    let now = sim.now();
-    let words = sim.d(0).node().set_up_recovery(now).unwrap().to_string();
-    for b in 1..4 {
-        sim.meet(0, b);
-    }
-    let friends = [sim.id(1), sim.id(2), sim.id(3)];
-    assert!(block_on(sim.d(0).choose_recovery_friends(&friends, None)).is_err());
-    let other = sim.d(1).node().set_up_recovery(now).unwrap().to_string();
-    assert!(block_on(sim.d(0).choose_recovery_friends(&friends, Some(&other))).is_err());
-    block_on(sim.d(0).choose_recovery_friends(&friends, Some(&words))).unwrap();
-    let cert = sim.d(0).node().recovery_cert().cloned().unwrap();
-    assert!(cert.body.recovery.is_some(), "the words still count");
-    assert_eq!(cert.body.friends.len(), 3);
-}
-
 /// 🔒 A contact that had a cert counts a changed list only 48 hours after
 /// it arrived, also across a restart.
 #[test]
@@ -3601,4 +3633,30 @@ fn held_mail_survives_a_restart() {
         panic!("pick-up should be answered");
     };
     assert!(left.is_empty());
+}
+
+/// The owner goes offline straight after choosing friends, while a contact is
+/// still out of reach. The cert stays owed and reaches that contact once the
+/// owner is back and catches up.
+#[test]
+fn a_cert_owed_survives_the_owner_going_offline() {
+    let (sim, _) = five_who_met();
+    sim.set_online(4, false);
+    block_on(
+        sim.d(0)
+            .choose_recovery_friends(&[sim.id(1), sim.id(2), sim.id(3)], None),
+    )
+    .unwrap();
+    sim.set_online(0, false);
+    sim.set_online(4, true);
+    sim.later(60);
+    sim.set_online(0, true);
+    assert_eq!(sim.d(0).node().recovery_cert_owed(), vec![sim.id(4)]);
+    block_on(sim.d(0).catch_up());
+    assert!(sim.d(0).node().recovery_cert_owed().is_empty());
+    assert!(sim
+        .d(4)
+        .node()
+        .contact_recovery_at(sim.id(0), sim.now())
+        .is_some());
 }

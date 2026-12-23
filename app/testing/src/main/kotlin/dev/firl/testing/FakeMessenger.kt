@@ -8,7 +8,6 @@ import dev.firl.domain.DevMail
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.KeyPlace
 import dev.firl.domain.KeyProtection
-import dev.firl.domain.LostPhone
 import dev.firl.domain.MailHelp
 import dev.firl.domain.MailReport
 import dev.firl.domain.MailSettings
@@ -23,9 +22,7 @@ import dev.firl.domain.Person
 import dev.firl.domain.Photo
 import dev.firl.domain.RecoveryState
 import dev.firl.domain.RecoveryStatus
-import dev.firl.domain.RecoveryWords
 import dev.firl.domain.Unsent
-import dev.firl.domain.WordsCheck
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -212,50 +209,10 @@ class FakeMessenger : Messenger, CodeMeeting {
         shown = shown?.copy(state = MeetingState.CANCELLED)
     }
 
-    /** Recovery on this phone; [setUpRecovery] and [recover] change it. */
+    /** Recovery on this phone. */
     var recovery = RecoveryStatus(RecoveryState.NotSetUp, canRecover = true)
 
-    /** How many times [setUpRecovery] made words. */
-    var made = 0
-
-    /** The words [setUpRecovery] makes: 24 known words. */
-    val recoveryWords = List(24) { "word${it + 1}" }
-
-    /** The words [recover] was given, each time. */
-    val recovered = mutableListOf<String>()
-
-    /** If set, [recover] waits for it, like a slow network. */
-    var recoverWaits: CompletableDeferred<Unit>? = null
-
     override fun recovery() = recovery
-
-    override fun setUpRecovery(): RecoveryWords {
-        refuse?.let { throw it }
-        // Like the core: new words replace old ones only while nobody can have them.
-        val replaceable = recovery.canRecover && recovery.state !is RecoveryState.Recovering
-        if (recovery.state != RecoveryState.NotSetUp && !replaceable) {
-            throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "recovery is already set up")
-        }
-        made++
-        recovery = recovery.copy(state = RecoveryState.SetUp(1_800_000_000))
-        return RecoveryWords(recoveryWords)
-    }
-
-    /** Like the core: words are known if they're in [recoveryWords]; valid if they're exactly those. */
-    override fun checkRecoveryWords(words: String): WordsCheck {
-        val list = words.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.lowercase() }
-        val unknown = list.withIndex().filter { it.value !in recoveryWords }.map { it.index + 1 }
-        return WordsCheck(list.size, unknown, list == recoveryWords)
-    }
-
-    override suspend fun recover(words: String) {
-        refuse?.let { throw it }
-        recoverWaits?.await()
-        if (!checkRecoveryWords(words).valid) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "those aren't valid recovery words")
-        if (!recovery.canRecover) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "recover on a new, empty phone")
-        recovered += words
-        recovery = recovery.copy(state = RecoveryState.Recovering(1_800_000_000, needsWords = false))
-    }
 
     override fun meetCode(): String = codeText(++codes)
 
@@ -312,41 +269,6 @@ class FakeMessenger : Messenger, CodeMeeting {
         if (!settings.on) mail.replaceAll { _, m -> m.copy(asksMe = false, iHold = false) }
     }
 
-    // ---------- Three Amigos (ADR 0063) ----------
-
-    /** The chosen recovery friends. */
-    val friends = mutableListOf<Person>()
-
-    /** The words given with the last choice of friends. */
-    var friendsWords: String? = null
-
-    /** Vouches given: (new phone, lost phone). */
-    val vouched = mutableListOf<Pair<String, String>>()
-
-    /** The recovery under way on this phone, as the core says it. */
-    var lost: LostPhone? = null
-
-    /** Times [askVouches] was called. */
-    var asked = 0
-
-    override fun recoveryFriends(): List<Person> = friends.toList()
-
-    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) {
-        refuse?.let { throw it }
-        val fewest = if (hasDevClock) vouchesNeeded else 3
-        if (contactIds.size < fewest) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose at least $fewest friends")
-        friends.clear()
-        friends += contactIds.map { id -> contacts.first { it.id == id } }
-        friendsWords = words
-    }
-
-    override suspend fun vouchFor(newId: String, lostId: String) {
-        refuse?.let { throw it }
-        vouched += newId to lostId
-    }
-
-    override fun lostPhone(): LostPhone? = lost
-
     /** The move the old phone was asked about (K153), or null. */
     var pending: MovePending? = null
 
@@ -371,22 +293,8 @@ class FakeMessenger : Messenger, CodeMeeting {
         return 1
     }
 
-    override suspend fun chooseVouchers(friendIds: List<String>) {
-        refuse?.let { throw it }
-        val l = lost ?: throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "meet one of their friends first")
-        if (friendIds.size < l.needed) throw FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, "choose more of their friends")
-        lost = l.copy(vouchers = friendIds)
-    }
-
-    override suspend fun askVouches() {
-        asked++
-    }
-
     /** The dev clock: hours moved on. */
     var aheadHours = 0
-
-    /** The dev setting: how many friends must vouch. */
-    var vouchesNeeded = 3
 
     /** Whether this phone has the dev clock, as dev builds do. */
     var hasDevClock = false
@@ -401,12 +309,6 @@ class FakeMessenger : Messenger, CodeMeeting {
                 }
 
                 override fun aheadHours() = aheadHours
-
-                override fun vouchesNeeded() = vouchesNeeded
-
-                override fun setVouchesNeeded(n: Int) {
-                    vouchesNeeded = if (n in 1..3) n else 3
-                }
             }
         }
 }

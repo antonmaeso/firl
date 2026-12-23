@@ -318,8 +318,11 @@ fn an_excused_revocation_is_never_void_by_its_own_effect_k31() {
     // void because its author had already left by that very effect.
     let (a, b, c, d) = keys();
     let mut orders = BTreeSet::new();
-    for at in 100..200 {
-        let (g, create) = create(&a, &[&a, &b, &c], "Pizza");
+    for at in 100..400 {
+        // A different group name per date gives different entry ids, so the
+        // acknowledgements land in both orders (see the comment above).
+        let name = format!("Pizza {at}");
+        let (g, create) = create(&a, &[&a, &b, &c], &name);
         let add = Body::Add {
             member: d.pk,
             certs: vec![met(&d, &a, 1), met(&d, &b, 1), met(&d, &c, 1)],

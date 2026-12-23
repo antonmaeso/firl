@@ -55,9 +55,19 @@ impl People {
         ks
     }
 
+    /// The version a record with this authority is written under: the
+    /// 24-word path ended in version 3 (ADR 0069), so its records here are
+    /// version 2, as they were before.
+    fn version_for(authority: &Authority) -> ProtocolVersion {
+        match authority {
+            Authority::RecoveryKey(_) => ProtocolVersion(2),
+            _ => ProtocolVersion::CURRENT,
+        }
+    }
+
     fn rotation(&self, authority: Authority) -> KeyRotation {
         let body = RotationBody {
-            version: ProtocolVersion::CURRENT,
+            version: Self::version_for(&authority),
             old: self.old.pk,
             new: self.new.pk,
             created_at: 1_000,
@@ -68,7 +78,7 @@ impl People {
 
     fn revocation(&self, authority: Authority) -> KeyRevocation {
         let body = RevocationBody {
-            version: ProtocolVersion::CURRENT,
+            version: Self::version_for(&authority),
             key: self.old.pk,
             created_at: 1_000,
             authority,
@@ -82,6 +92,7 @@ impl People {
             Authority::RecoveryKey(self.recovery.pk),
             Authority::Friends(self.three_friends()),
             Authority::Parent(self.mum.pk),
+            Authority::Words(self.recovery.pk),
         ]
     }
 }
@@ -97,6 +108,34 @@ fn rotation_is_valid_for_every_authority() {
         let back: KeyRotation = from_frame(&to_frame(&r)).unwrap();
         assert_eq!(back, r);
     }
+}
+
+#[test]
+fn words_move_waits_48_hours_and_only_the_recovery_key_signs_it() {
+    // ADR 0069: a words move is signed by R alone and waits as Friends do.
+    let p = people();
+    let r = p.rotation(Authority::Words(p.recovery.pk));
+    assert_eq!(r.effective_at(), 1_000 + SOCIAL_RECOVERY_DELAY_SECS);
+    assert_eq!(r.authority_sigs.len(), 1);
+    // Mallory's signature doesn't stand for R.
+    let mut forged = r.clone();
+    forged.authority_sigs = vec![p.mallory.sign(&forged.body.signing_bytes()).unwrap()];
+    assert_eq!(forged.verify(), Err(RecordError::BadSignature));
+}
+
+#[test]
+fn words_move_by_the_old_key_itself_is_malformed() {
+    // An authority can't be one of the keys the record is about.
+    let p = people();
+    let body = RotationBody {
+        version: ProtocolVersion::CURRENT,
+        old: p.old.pk,
+        new: p.new.pk,
+        created_at: 1_000,
+        authority: Authority::Words(p.old.pk),
+    };
+    let r = KeyRotation::sign(body, |k, b| p.sign_as(k, b));
+    assert!(r.is_err() || r.unwrap().verify().is_err());
 }
 
 #[test]
@@ -306,4 +345,26 @@ proptest::proptest! {
         // Two disjoint groups of friends can never both reach it.
         proptest::prop_assert!(2 * n > chosen);
     }
+}
+
+/// ADR 0069 part 7: version 3 ends the 24-word path. A version 3 rotation or
+/// revocation that uses `RecoveryKey` is refused, while version 2 ones still
+/// verify, so old logs replay as they did.
+#[test]
+fn a_version_3_record_with_the_24_word_path_is_refused() {
+    let p = people();
+    let mut r = p.rotation(Authority::RecoveryKey(p.recovery.pk));
+    r.body.version = ProtocolVersion::CURRENT;
+    r.authority_sigs = vec![p.recovery.sign(&r.body.signing_bytes()).unwrap()];
+    r.new_key_sig = p.new.sign(&r.body.signing_bytes()).unwrap();
+    assert!(matches!(r.verify(), Err(RecordError::Malformed(_))));
+    let mut rv = p.revocation(Authority::RecoveryKey(p.recovery.pk));
+    rv.body.version = ProtocolVersion::CURRENT;
+    rv.sigs = vec![p.recovery.sign(&rv.body.signing_bytes()).unwrap()];
+    assert!(matches!(rv.verify(), Err(RecordError::Malformed(_))));
+    // The same record under version 2 is still valid.
+    assert_eq!(
+        p.rotation(Authority::RecoveryKey(p.recovery.pk)).verify(),
+        Ok(())
+    );
 }

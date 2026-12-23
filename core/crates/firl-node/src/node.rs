@@ -18,8 +18,8 @@ use firl_engine::sync::{
 };
 use firl_ports::Store;
 use firl_protocol::records::{
-    Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, MetCert, Packet,
-    ProofSet, RecoveryCert,
+    Body, CarriedMove, DeviceKeys, Direct, EndpointCert, Envelope, GroupId, KeyChange, MetCert,
+    Packet, ProofSet, RecoveryCert, WordsPurpose, SOCIAL_RECOVERY_DELAY_SECS,
 };
 use firl_protocol::{decode_canonical, encode};
 use firl_rules::Group;
@@ -92,6 +92,9 @@ pub enum NodeError {
     BadToken,
     /// A recovery step failed (see the message; ADR 0047).
     Recovery(&'static str),
+    /// The device key needs the person (an unlock, or they cancelled). The
+    /// app turns this into an unlock prompt and asks again.
+    Sign(firl_ports::SignError),
     /// The message has more than [`MAX_MESSAGE_WORDS`] words or
     /// [`MAX_MESSAGE_CHARS`] characters (K63).
     TooLong,
@@ -136,6 +139,7 @@ impl std::fmt::Display for NodeError {
             NodeError::Store(e) => write!(f, "storage failed: {e}"),
             NodeError::Compose(ComposeError::Rules(r)) => write!(f, "the rules refuse it: {r:?}"),
             NodeError::Compose(ComposeError::Signing) => f.write_str("the device key didn't sign"),
+            NodeError::Sign(e) => write!(f, "the device key needs you: {e}"),
             NodeError::UnknownGroup => f.write_str("no such group"),
             NodeError::OutOfReach(_) => f.write_str("their phone can't be reached"),
             NodeError::NotAContact => f.write_str("not a contact"),
@@ -371,9 +375,17 @@ pub struct Node {
     pub(crate) cert_owed: BTreeSet<PublicKey>,
     /// Three Amigos recovery, saved (ADR 0063).
     pub(crate) amigos: crate::vouch::Amigos,
+    /// Words-and-friends recovery (ADR 0069): the owner's setup and the
+    /// share this phone holds for others.
+    pub(crate) words: crate::words::WordsState,
+    /// Words-and-friends operations in progress (not saved).
+    pub(crate) words_rt: crate::words::WordsRuntime,
     /// A friends-signed move away from this key, kept for the person to
     /// decide (K153, `own_move`); saved in the `me` table.
     pub(crate) own_move: Option<firl_protocol::records::KeyRotation>,
+    /// The move the person kept: not asked about again, while it stays the
+    /// same move (saved with `own_move`). A different move asks again.
+    pub(crate) own_move_kept: Option<firl_protocol::records::KeyRotation>,
     /// The cancel this phone posted for its move, to publish in the vouched
     /// slots (K153); saved in the `me` table.
     pub(crate) own_cancel: Option<firl_protocol::records::KeyChangeCancel>,
@@ -465,7 +477,10 @@ impl Node {
             contact_recovery_next: BTreeMap::new(),
             cert_owed: BTreeSet::new(),
             amigos: crate::vouch::Amigos::default(),
+            words: crate::words::WordsState::default(),
+            words_rt: crate::words::WordsRuntime::default(),
             own_move: None,
+            own_move_kept: None,
             own_cancel: None,
             vouch_open: BTreeMap::new(),
             vouch_found: BTreeMap::new(),
@@ -802,6 +817,41 @@ impl Node {
             let (answer, _) = self.on_meet(sig, device_keys, cert, now, &mut out)?;
             return Ok((answer, out));
         }
+        // Words-and-friends recovery (ADR 0069): a recovering phone is not a
+        // contact, so these asks are judged inside (contact, help screen).
+        // Recovery asks are only answered inside a confirmed meeting (ADR 0069):
+        // handle() refuses them, and the hold step, always.
+        if let Packet::WordsAsk {
+            purpose: WordsPurpose::Recover,
+            ..
+        }
+        | Packet::WordsKeyAsk {
+            purpose: WordsPurpose::Recover,
+            ..
+        }
+        | Packet::WordsHoldAsk { .. } = packet
+        {
+            return Ok((Packet::Refused, out));
+        }
+        if let Packet::WordsKeyAsk {
+            purpose,
+            owner,
+            salt,
+        } = packet
+        {
+            return Ok((self.words_on_key_ask(from, purpose, owner, &salt, now), out));
+        }
+        if let Packet::WordsAsk {
+            purpose,
+            owner,
+            kind,
+            point,
+            salt,
+        } = packet
+        {
+            let answer = self.words_on_ask(from, purpose, owner, kind, point, salt, now)?;
+            return Ok((answer, out));
+        }
         // A removed contact gets what's needed to hear that this phone left
         // (a session, the groups they're still in) and nothing else.
         let contact = self.contacts.contains_key(&from);
@@ -865,6 +915,8 @@ impl Node {
             // Three Amigos recovery (ADR 0063), between people who met.
             Packet::LostCert(cert) if contact => self.on_lost_cert(from, cert),
             Packet::VouchAsk(body) if contact => self.on_vouch_ask(from, body, now)?,
+            Packet::MoveHint { old } => self.on_move_hint(from, old),
+            Packet::WordsStore(copy) if contact => self.words_on_store(from, copy, now)?,
             Packet::Vouched(rotation) if contact => self.on_vouched(from, rotation, now),
             // Friend mailboxes (ADR 0043 §8), between people who met.
             p @ (Packet::MailboxDeposit { .. }
@@ -1104,13 +1156,90 @@ impl Node {
     /// `None`: nothing until something changes (K39).
     pub fn tick_due(&self, now: u64) -> Option<u64> {
         let me = self.id();
-        self.groups
+        let acks = self
+            .groups
             .iter()
             .filter(|(_, g)| g.is_active(me) && g.needs_ack(me))
             .map(|(id, _)| {
                 self.ack_owed
                     .get(id)
                     .map_or(now, |since| since.saturating_add(ACK_DELAY_SECS))
+            });
+        let words = self.groups.keys().filter_map(|id| self.words_due(*id, now));
+        acks.chain(words).min()
+    }
+
+    /// The words moves this phone still owes in `group` (ADR 0069, K220),
+    /// as `KeyChange`s to post now: its own sighting of each waiting move,
+    /// and the apply 48 hours after that sighting, unless the old key
+    /// cancelled.
+    fn words_actions(&self, group: GroupId, now: u64) -> Vec<KeyChange> {
+        let me = self.id();
+        let Some(g) = self.groups.get(&group).filter(|g| g.is_active(me)) else {
+            return Vec::new();
+        };
+        g.words_awaiting()
+            .into_iter()
+            .filter(|w| w.old != me && w.new != me)
+            .filter(|w| g.is_active(w.old) && g.status(w.new).is_none())
+            .filter_map(|w| match g.words_seen_by(me, w.of) {
+                None => Some(KeyChange::WordsSeen(w.of)),
+                Some(seen)
+                    if now >= seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
+                        && !g.cancelled_since(w.old, w.created_at) =>
+                {
+                    Some(KeyChange::WordsApply(w.of))
+                }
+                Some(_) => None,
+            })
+            .collect()
+    }
+
+    /// What this phone can tell about a words move waiting in `group` (ADR
+    /// 0069, K220). Read only: no record or rule changes. A phone that isn't
+    /// back in the group yet knows nothing, and reports `NotInGroup`.
+    pub fn group_words_wait(&self, group: GroupId) -> WordsWait {
+        let me = self.id();
+        let Some(g) = self.groups.get(&group).filter(|g| g.is_active(me)) else {
+            return WordsWait::NotInGroup;
+        };
+        let mut earliest: Option<u64> = None;
+        let mut waiting = false;
+        for w in g.words_awaiting() {
+            if w.old == me || w.new == me || !g.is_active(w.old) || g.status(w.new).is_some() {
+                continue;
+            }
+            if g.cancelled_since(w.old, w.created_at) {
+                continue;
+            }
+            waiting = true;
+            for m in g.membership_heads().keys() {
+                if let Some(seen) = g.words_seen_by(*m, w.of) {
+                    earliest = Some(earliest.map_or(seen, |e| e.min(seen)));
+                }
+            }
+        }
+        match (waiting, earliest) {
+            (false, _) => WordsWait::None,
+            (true, None) => WordsWait::AwaitingSighting,
+            (true, Some(seen)) => WordsWait::Until(seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS)),
+        }
+    }
+
+    /// When [`Node::words_actions`] next has something to post in `group`:
+    /// now for a new sighting, 48 hours after this phone's sighting for the
+    /// apply, `None` when nothing is owed.
+    fn words_due(&self, group: GroupId, now: u64) -> Option<u64> {
+        let me = self.id();
+        let g = self.groups.get(&group).filter(|g| g.is_active(me))?;
+        g.words_awaiting()
+            .into_iter()
+            .filter(|w| w.old != me && w.new != me)
+            .filter(|w| g.is_active(w.old) && g.status(w.new).is_none())
+            .filter(|w| !g.cancelled_since(w.old, w.created_at))
+            .map(|w| {
+                g.words_seen_by(me, w.of)
+                    .map_or(now, |seen| seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS))
             })
             .min()
     }
@@ -1132,6 +1261,16 @@ impl Node {
                 && self.post(group, Body::Seen, now).is_ok()
             {
                 out.pokes.extend(self.poke_all(group).pokes);
+            }
+        }
+        // Words moves (ADR 0069, K220): sight each one, and apply it 48 hours
+        // after this phone's own sighting.
+        let groups: Vec<GroupId> = self.groups.keys().copied().collect();
+        for group in groups {
+            for change in self.words_actions(group, now) {
+                if self.post(group, Body::KeyChange(change), now).is_ok() {
+                    out.pokes.extend(self.poke_all(group).pokes);
+                }
             }
         }
         Ok(out)
@@ -1429,4 +1568,19 @@ pub(crate) mod tests {
         assert!(!a.group(g).unwrap().is_active(a.id()));
         assert!(a.poke_all(g).pokes.is_empty());
     }
+}
+
+/// A group's words-move wait, as this phone can tell it (ADR 0069, K220).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordsWait {
+    /// This phone isn't an active member of the group, so it knows nothing.
+    NotInGroup,
+    /// No words move is waiting in the group.
+    None,
+    /// A move waits, and no member's sighting of it is known on this phone:
+    /// it waits for someone in the group to come online.
+    AwaitingSighting,
+    /// A move waits; the earliest known sighting lets it apply at this time
+    /// (unix seconds, as the sent times in the group read).
+    Until(u64),
 }

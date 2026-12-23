@@ -37,13 +37,15 @@
 //! ## Logs
 //! Nothing here logs. [`Message`]'s `Debug` leaves out the text; no type here
 //! holds a secret key or a meeting code. Recovery words cross this layer
-//! only as [`FirlNode::set_up_recovery`]'s result and as the input of
-//! [`FirlNode::recover`] and [`check_recovery_words`]; they are never kept,
+//! only as the words-path calls' results and inputs; they are never kept,
 //! never in an error or a `Debug`. (One exception: if the app's
 //! [`EventListener`] throws, Rust's panic hook prints that exception's
 //! message to stderr.)
 
 uniffi::setup_scaffolding!();
+
+mod words_recovery;
+pub use words_recovery::*;
 
 use firl_node::driver::{Created, Driver};
 use firl_node::host::{HardwareKeys, HardwareSigner, KeyCheck, Level, SignError};
@@ -150,6 +152,9 @@ pub enum FirlError {
     /// This phone must first get back its own earlier messages. It's
     /// catching up: try again soon.
     CatchingUp,
+    /// The device key needs the person to unlock first. Show the unlock
+    /// prompt, then try the same command again (ADR 0069).
+    UnlockNeeded,
     /// Recovery couldn't be set up or begun: the words aren't valid (a
     /// typo), this phone isn't new and empty any more, recovery is already
     /// set up, or there is no directory ([`FirlNode::use_directory`]).
@@ -173,6 +178,7 @@ impl std::fmt::Display for FirlError {
             FirlError::MeetingFailed { reason } => write!(f, "meeting failed: {reason}"),
             FirlError::OutOfReach { who } => write!(f, "{who}'s phone can't be reached"),
             FirlError::CatchingUp => f.write_str("catching up, try again soon"),
+            FirlError::UnlockNeeded => f.write_str("unlock needed"),
             FirlError::RecoveryFailed { reason } => write!(f, "recovery failed: {reason}"),
             FirlError::Failed { reason } => write!(f, "failed: {reason}"),
         }
@@ -190,6 +196,7 @@ impl From<NodeError> for FirlError {
             NodeError::Meet(why) => FirlError::MeetingFailed { reason: why.into() },
             NodeError::Behind => FirlError::CatchingUp,
             NodeError::Recovery(why) => FirlError::RecoveryFailed { reason: why.into() },
+            NodeError::Sign(SignError::NeedsAuth) => FirlError::UnlockNeeded,
             _ => FirlError::Failed { reason },
         }
     }
@@ -470,6 +477,10 @@ pub enum Event {
         /// The other person.
         contact: Person,
     },
+    /// An enrolment asks this phone for its friend key: call
+    /// [`FirlNode::start_friend_key_makes`] (under the unlock), then
+    /// [`FirlNode::finish_key_op`] with each result. Once per request.
+    KeyNeeded,
 }
 
 /// One emoji of a meeting, with its name (to say aloud, or for screen
@@ -548,8 +559,10 @@ pub enum RecoveryState {
     },
 }
 
-/// A move from this phone's key that its friends signed, which the owner
-/// hasn't decided on yet (K153, ADR 0063 part 7): [`FirlNode::pending_move`].
+/// A move from this phone's key that the owner hasn't decided on yet (K153,
+/// ADR 0063 part 7, ADR 0069 for words moves): [`FirlNode::pending_move`].
+/// For a words move, `friends` is empty and `takes_effect_at` counts 48 hours
+/// from when this phone first saw the move.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PendingMove {
     /// The phone the move takes this key to.
@@ -591,34 +604,6 @@ pub struct RecoveryStatus {
     pub has_directory: bool,
 }
 
-/// How far typed recovery words are ([`check_recovery_words`]). Holds no
-/// word.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct WordsCheck {
-    /// How many words were typed.
-    pub count: u32,
-    /// Which of them (from 1) aren't recovery words (a typo).
-    pub unknown: Vec<u32>,
-    /// Exactly 24 recovery words that add up: a recovery accepts them.
-    pub valid: bool,
-}
-
-/// Checks typed recovery words word by word, for a screen to show while
-/// they're typed: how many, which aren't recovery words, and whether all
-/// 24 add up (their checksum). Case and extra spaces don't matter.
-///
-/// Query, no I/O, keeps nothing; in every build. Can't fail. The words are
-/// a secret: don't log them.
-#[uniffi::export]
-pub fn check_recovery_words(words: String) -> WordsCheck {
-    let c = firl_node::check_recovery_words(&words);
-    WordsCheck {
-        count: c.count as u32,
-        unknown: c.unknown.into_iter().map(|i| i as u32).collect(),
-        valid: c.valid,
-    }
-}
-
 fn meeting(node: &Node, v: MeetingView) -> Meeting {
     use firl_node::meeting::MeetingState as S;
     let mut person = person(node, &v.who);
@@ -658,6 +643,73 @@ fn now() -> u64 {
 pub trait EventListener: Send + Sync {
     /// Something changed.
     fn on_event(&self, event: Event);
+}
+
+/// A step of looking for contacts who moved to a new phone (ADR 0069), for
+/// the app's debug log (ADR 0081): fixed names, never about whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LookStep {
+    /// There is no directory to look in.
+    NoDirectory,
+    /// No contact's recovery cert is known, so none can be looked for.
+    NobodyToLookFor,
+    /// The next look is due in this many hours.
+    NextLook,
+    /// Looking for this many contacts now.
+    Looking,
+    /// This many of a contact's slots couldn't be looked up.
+    Unanswered,
+    /// No move was in the slots; they held this many values.
+    NoMove,
+    /// This many moves were found.
+    MoveFound,
+    /// A words move was seen for the first time: its 48 hours start.
+    FirstSeen,
+    /// The move counts in this many hours.
+    Waiting,
+    /// The old phone cancelled the move.
+    Cancelled,
+    /// The move doesn't check out.
+    NotCounted,
+    /// The new phone's own card wasn't found; its slot held this many values.
+    NoCard,
+    /// The new phone didn't answer.
+    NoAnswer,
+    /// The new phone refused, or its answer didn't check out.
+    Refused,
+    /// The new phone took the old one's place here.
+    Followed,
+}
+
+impl From<firl_node::LookStep> for LookStep {
+    fn from(s: firl_node::LookStep) -> Self {
+        use firl_node::LookStep as S;
+        match s {
+            S::NoDirectory => LookStep::NoDirectory,
+            S::NobodyToLookFor => LookStep::NobodyToLookFor,
+            S::NextLook => LookStep::NextLook,
+            S::Looking => LookStep::Looking,
+            S::Unanswered => LookStep::Unanswered,
+            S::NoMove => LookStep::NoMove,
+            S::MoveFound => LookStep::MoveFound,
+            S::FirstSeen => LookStep::FirstSeen,
+            S::Waiting => LookStep::Waiting,
+            S::Cancelled => LookStep::Cancelled,
+            S::NotCounted => LookStep::NotCounted,
+            S::NoCard => LookStep::NoCard,
+            S::NoAnswer => LookStep::NoAnswer,
+            S::Refused => LookStep::Refused,
+            S::Followed => LookStep::Followed,
+        }
+    }
+}
+
+/// Gets the steps of looking for contacts who moved. The app implements it.
+/// Called on this library's threads with no lock held; return quickly.
+#[uniffi::export(with_foreign)]
+pub trait LookListener: Send + Sync {
+    /// A step, and the number its name speaks of, if any.
+    fn on_look(&self, step: LookStep, number: Option<u64>);
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -862,6 +914,7 @@ fn event(node: &mut Node, e: watch::Event) -> Option<Event> {
         watch::Event::MailChanged(k) => Event::MailChanged {
             contact: person(node, &k),
         },
+        watch::Event::KeyNeeded => Event::KeyNeeded,
         watch::Event::WaitingChatChanged(n) => Event::ChatChanged {
             chat_id: format!("{WAITING}{n}"),
         },
@@ -882,6 +935,11 @@ pub struct FirlNode {
     runtime: &'static Runtime,
     watcher: Arc<Mutex<Watcher>>,
     background: Mutex<Vec<JoinHandle<()>>>,
+    /// The friend key (ADR 0069), attached once after opening. Runs the
+    /// recovery's chip operations (the owner's HMAC, a friend's ECDH).
+    friend_key: Mutex<Option<Arc<dyn words_recovery::FriendKey>>>,
+    /// The words shape chosen in Settings (None: the default, 5 friends, 6 words).
+    words_shape: Mutex<Option<words_recovery::WordsShape>>,
     /// How the identity key fared under the release check (ADR 0060);
     /// none for dev phones with software keys.
     key_check: Option<KeyCheck>,
@@ -1086,6 +1144,8 @@ impl FirlNode {
                 runtime: runtime()?,
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
+                friend_key: Mutex::default(),
+                words_shape: Mutex::default(),
                 key_check: Some(check),
             }))
         })
@@ -1538,48 +1598,6 @@ impl FirlNode {
         .await;
     }
 
-    /// Makes recovery words for this phone (ADR 0008): 24 words, returned
-    /// once and kept nowhere (only a public recovery key is kept). Show
-    /// them (on a screen no screenshot can take), have them written down,
-    /// then drop them. Friends met from now on can find this phone's
-    /// successor; those met before learn it with the next proofs. Until
-    /// the first meeting, calling it again makes new words that replace
-    /// the old ones (e.g. they weren't written down).
-    ///
-    /// Local command: writes the database on the caller's thread. Errors:
-    /// `RecoveryFailed` (set up already and someone may have the recovery
-    /// key, or this phone is recovering: words can't be replaced then),
-    /// `Failed`.
-    pub fn set_up_recovery(&self) -> Result<Vec<String>, FirlError> {
-        let mut node = self.phone.node();
-        let words = node.set_up_recovery(now())?;
-        Ok(words.split(' ').map(String::from).collect())
-    }
-
-    /// Recovers an old identity on this new phone from its 24 recovery
-    /// words (ADR 0047): this phone's key takes the old one's place, and
-    /// friends' phones find it through the directory, one by one, as they
-    /// come online ([`Event::ContactAdded`] for each, then their chats). Old
-    /// messages aren't recovered. The words are kept in memory only: after a
-    /// restart, [`RecoveryState::Recovering`] says if they're needed again
-    /// (typing them again resumes). A recovery not answered by anyone yet
-    /// can be begun again with other words.
-    ///
-    /// Network command (`suspend`): publishes this phone's moved card, on
-    /// this library's threads (a failed publish is tried again in the
-    /// background). Errors: `RecoveryFailed` (the words aren't valid, this
-    /// phone isn't new and empty, or no [`FirlNode::use_directory`] yet),
-    /// `Failed`. The words are a secret: never in an error.
-    pub async fn recover(&self, words: String) -> Result<(), FirlError> {
-        if !self.phone.has_directory() {
-            return Err(FirlError::RecoveryFailed {
-                reason: "no directory to be found through".into(),
-            });
-        }
-        let phone = self.phone.clone();
-        run(async move { Ok(phone.recover(&words).await?) }).await
-    }
-
     /// The friends this phone's owner chose to vouch for them if they lose
     /// it (Three Amigos recovery, ADR 0063). Empty if none.
     ///
@@ -1635,9 +1653,10 @@ impl FirlNode {
         run(async move { Ok(phone.vouch_for(new, lost).await?) }).await
     }
 
-    /// On the old phone (K153): a move from this phone's key that its
-    /// friends signed and that is still waiting, if the owner hasn't
-    /// decided on it. `None` otherwise.
+    /// On the old phone (K153): a move from this phone's key that is still
+    /// waiting, if the owner hasn't decided on it. It covers a friends' move
+    /// (`friends` lists the signers) and a words move (`friends` is empty,
+    /// ADR 0069). `None` otherwise.
     ///
     /// Query, in memory, on the caller's thread. Can't fail.
     pub fn pending_move(&self) -> Option<PendingMove> {
@@ -1651,15 +1670,17 @@ impl FirlNode {
     }
 
     /// On the old phone (K153): the owner says the move is theirs (or
-    /// doesn't mind). Nothing is cancelled; the question goes away.
+    /// doesn't mind). Nothing is cancelled; the question goes away, and it
+    /// is not asked again for this same move. Friends' and words moves alike.
     ///
     /// Local command, saved at once. Errors: `Failed` (the store).
     pub fn keep_move(&self) -> Result<(), FirlError> {
         self.phone.node().keep_move().map_err(Into::into)
     }
 
-    /// On the old phone (K153): the owner cancels the move. Signs the
-    /// cancel with this phone's key, posts it into every group this phone
+    /// On the old phone (K153): the owner cancels the move, a friends' move
+    /// or a words move alike (for a words move the friends list is empty).
+    /// Signs the cancel with this phone's key, posts it into every group this phone
     /// shares, and publishes it next to the friends' cards, so contacts
     /// refuse the move. Returns how many groups got it.
     ///
@@ -1777,6 +1798,17 @@ impl FirlNode {
                 phone.set_directory(directory);
             }
         });
+    }
+
+    /// Tells `listener` each step of looking for contacts who moved to a new
+    /// phone, for the debug log (ADR 0081). Changes nothing else. Calling it
+    /// again replaces the listener. Returns at once; can't fail.
+    pub fn log_looks(&self, listener: Arc<dyn LookListener>) {
+        self.phone.set_look_log(Arc::new(move |step, number| {
+            // A crash in the app's code mustn't end the background work.
+            let call = std::panic::AssertUnwindSafe(|| listener.on_look(step.into(), number));
+            let _ = std::panic::catch_unwind(call);
+        }));
     }
 
     /// Starts the background work (catching up, receiving, retrying,
@@ -2118,6 +2150,8 @@ impl FirlNode {
                 runtime: runtime()?,
                 watcher: Arc::new(Mutex::new(watcher)),
                 background: Mutex::default(),
+                friend_key: Mutex::default(),
+                words_shape: Mutex::default(),
                 key_check: None,
             }))
         })

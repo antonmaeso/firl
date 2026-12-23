@@ -23,7 +23,7 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use firl_ports::{Slot, MAX_DIRECTORY_VALUE};
 use firl_protocol::records::{
-    DeviceKeys, EndpointCert, KeyChangeCancel, KeyRotation, RecoveryCert,
+    Authority, DeviceKeys, EndpointCert, KeyChangeCancel, KeyRotation, RecoveryCert,
 };
 use firl_protocol::{decode_canonical, encode, ProtocolVersion};
 use firl_types::PublicKey;
@@ -169,6 +169,59 @@ pub fn open_vouched(lost: &PublicKey, slot: &Slot, values: &[Vec<u8>]) -> Vec<Ke
         .collect()
 }
 
+/// The words-move slot of `lost` under its recovery key `recovery` (ADR
+/// 0069). Anyone who knows the old key and R can find it; nothing there is
+/// trusted without the signatures (ADR 0047 K110).
+pub fn words_move_slot(lost: &PublicKey, recovery: &PublicKey) -> Slot {
+    firl_crypto::hash(&[
+        b"firl/directory/words-move/v1",
+        lost.as_bytes(),
+        recovery.as_bytes(),
+    ])
+}
+
+fn words_move_cipher(lost: &PublicKey, recovery: &PublicKey) -> ChaCha20Poly1305 {
+    let k = firl_crypto::hash(&[
+        b"firl/directory/words-move-seal/v1",
+        lost.as_bytes(),
+        recovery.as_bytes(),
+    ]);
+    ChaCha20Poly1305::new(&k.into())
+}
+
+/// A words move (`Authority::Words(recovery)`) sealed for its slot. The
+/// rotation carries its own signatures, which readers check.
+pub fn seal_words_move(rotation: &KeyRotation) -> Option<(Slot, Vec<u8>)> {
+    let Authority::Words(r) = rotation.body.authority else {
+        return None;
+    };
+    let lost = rotation.body.old;
+    let slot = words_move_slot(&lost, &r);
+    let value = seal_raw(&words_move_cipher(&lost, &r), &slot, &encode(rotation))?;
+    Some((slot, value))
+}
+
+/// The words moves of `lost` under `recovery` found in `slot` that open and
+/// verify on their own. Whether they count (the 48-hour wait) is the caller's.
+pub fn open_words_moves(
+    lost: &PublicKey,
+    recovery: &PublicKey,
+    slot: &Slot,
+    values: &[Vec<u8>],
+) -> Vec<KeyRotation> {
+    if *slot != words_move_slot(lost, recovery) {
+        return Vec::new();
+    }
+    open_raw(&words_move_cipher(lost, recovery), slot, values)
+        .filter_map(|plain| decode_canonical::<KeyRotation>(&plain).ok())
+        .filter(|r| {
+            r.body.old == *lost
+                && matches!(r.body.authority, Authority::Words(x) if x == *recovery)
+                && r.verify().is_ok()
+        })
+        .collect()
+}
+
 fn vouched_cancel_cipher(lost: &PublicKey) -> ChaCha20Poly1305 {
     let k = firl_crypto::hash(&[b"firl/directory/vouched-cancel-seal/v1", lost.as_bytes()]);
     ChaCha20Poly1305::new(&k.into())
@@ -194,6 +247,45 @@ pub fn open_vouched_cancels(
     values: &[Vec<u8>],
 ) -> Vec<KeyChangeCancel> {
     open_raw(&vouched_cancel_cipher(lost), slot, values)
+        .filter_map(|plain| decode_canonical::<KeyChangeCancel>(&plain).ok())
+        .filter(|c| c.key == *lost && c.verify().is_ok())
+        .collect()
+}
+
+fn words_cancel_cipher(lost: &PublicKey, recovery: &PublicKey) -> ChaCha20Poly1305 {
+    let k = firl_crypto::hash(&[
+        b"firl/directory/words-cancel-seal/v1",
+        lost.as_bytes(),
+        recovery.as_bytes(),
+    ]);
+    ChaCha20Poly1305::new(&k.into())
+}
+
+/// `cancel` (the old key's cancel of a words move from `lost`, ADR 0069)
+/// sealed for the words-move slot of `lost` and `recovery`. Its own key, so
+/// it never opens as a rotation there, nor as a vouched cancel.
+pub fn seal_words_cancel(
+    lost: &PublicKey,
+    recovery: &PublicKey,
+    cancel: &KeyChangeCancel,
+) -> Option<(Slot, Vec<u8>)> {
+    let slot = words_move_slot(lost, recovery);
+    let value = seal_raw(&words_cancel_cipher(lost, recovery), &slot, &encode(cancel))?;
+    Some((slot, value))
+}
+
+/// The cancels of `lost` under `recovery` found in `slot` that open and
+/// verify on their own. Whether they count is the caller's check.
+pub fn open_words_cancels(
+    lost: &PublicKey,
+    recovery: &PublicKey,
+    slot: &Slot,
+    values: &[Vec<u8>],
+) -> Vec<KeyChangeCancel> {
+    if *slot != words_move_slot(lost, recovery) {
+        return Vec::new();
+    }
+    open_raw(&words_cancel_cipher(lost, recovery), slot, values)
         .filter_map(|plain| decode_canonical::<KeyChangeCancel>(&plain).ok())
         .filter(|c| c.key == *lost && c.verify().is_ok())
         .collect()
@@ -403,5 +495,156 @@ mod tests {
             newest_move(vec![good, newer.clone()], &old_cert, NOW + 20),
             Some(newer)
         );
+    }
+}
+
+#[cfg(test)]
+mod words_slot_tests {
+    use super::*;
+    use firl_crypto::words::scalar_from_random;
+    use firl_crypto::words_protocol::{recovery_public_key, sign_with_secret};
+    use firl_ports::{DeviceSigner, SoftwareSigner};
+    use firl_protocol::records::{KeyChangeCancel, RotationBody};
+
+    /// A words move from `old` to `new`, signed by `s` for recovery key R = s*G.
+    fn words_move(
+        old: &SoftwareSigner,
+        new: &SoftwareSigner,
+        s_seed: u8,
+    ) -> (KeyRotation, PublicKey) {
+        let s = scalar_from_random(&[s_seed; 32]).unwrap();
+        let r = recovery_public_key(&s);
+        let body = RotationBody {
+            version: ProtocolVersion::CURRENT,
+            old: old.public_key(),
+            new: new.public_key(),
+            created_at: 1_800_000_000,
+            authority: Authority::Words(r),
+        };
+        let rot = KeyRotation::sign(body, |k, b| {
+            if k == r {
+                sign_with_secret(&s, b).ok_or(())
+            } else {
+                Ok(new.sign(b).unwrap())
+            }
+        })
+        .unwrap();
+        (rot, r)
+    }
+
+    #[test]
+    fn a_sealed_words_move_opens_only_for_its_old_key_and_recovery_key() {
+        let old = SoftwareSigner::generate();
+        let new = SoftwareSigner::generate();
+        let (rot, r) = words_move(&old, &new, 7);
+        let (slot, value) = seal_words_move(&rot).unwrap();
+        assert_eq!(slot, words_move_slot(&old.public_key(), &r));
+        let found = open_words_moves(&old.public_key(), &r, &slot, std::slice::from_ref(&value));
+        assert_eq!(found, vec![rot.clone()]);
+        // Another recovery key, or another old key, finds nothing in that slot.
+        let other_r = recovery_public_key(&scalar_from_random(&[9; 32]).unwrap());
+        assert!(open_words_moves(
+            &old.public_key(),
+            &other_r,
+            &slot,
+            std::slice::from_ref(&value)
+        )
+        .is_empty());
+        let stranger = SoftwareSigner::generate().public_key();
+        assert!(open_words_moves(&stranger, &r, &slot, &[value]).is_empty());
+    }
+
+    #[test]
+    fn a_forged_words_move_in_the_slot_is_dropped() {
+        let old = SoftwareSigner::generate();
+        let new = SoftwareSigner::generate();
+        let (rot, r) = words_move(&old, &new, 7);
+        // A writer who knows old and R seals a move signed by another secret.
+        let forger_s = scalar_from_random(&[8; 32]).unwrap();
+        let body = rot.body.clone();
+        let forged = KeyRotation::sign(body, |k, b| {
+            if k == r {
+                sign_with_secret(&forger_s, b).ok_or(())
+            } else {
+                Ok(new.sign(b).unwrap())
+            }
+        })
+        .unwrap_or_else(|_| panic!("the forger can build a rotation with its own key"));
+        // The rotation itself does not verify, since R's signature is wrong.
+        assert!(forged.verify().is_err());
+        let slot = words_move_slot(&old.public_key(), &r);
+        let plain = encode(&forged);
+        let value = seal_raw(&words_move_cipher(&old.public_key(), &r), &slot, &plain).unwrap();
+        assert!(open_words_moves(&old.public_key(), &r, &slot, &[value]).is_empty());
+    }
+
+    #[test]
+    fn a_move_sealed_under_the_wrong_slot_is_not_read() {
+        let old = SoftwareSigner::generate();
+        let new = SoftwareSigner::generate();
+        let (rot, r) = words_move(&old, &new, 7);
+        let (_, value) = seal_words_move(&rot).unwrap();
+        let wrong = words_move_slot(
+            &old.public_key(),
+            &recovery_public_key(&scalar_from_random(&[1; 32]).unwrap()),
+        );
+        assert!(open_words_moves(&old.public_key(), &r, &wrong, &[value]).is_empty());
+    }
+
+    /// The old phone's cancel of a words move, signed by its own key.
+    fn cancel_by(old: &SoftwareSigner) -> KeyChangeCancel {
+        KeyChangeCancel::sign(old.public_key(), 1_800_000_100, |b| {
+            Ok::<_, ()>(old.sign(b).unwrap())
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cancel_in_the_words_slot_opens_only_for_its_old_key_and_recovery_key() {
+        let old = SoftwareSigner::generate();
+        let new = SoftwareSigner::generate();
+        let (_, r) = words_move(&old, &new, 7);
+        let cancel = cancel_by(&old);
+        let (slot, value) = seal_words_cancel(&old.public_key(), &r, &cancel).unwrap();
+        assert_eq!(slot, words_move_slot(&old.public_key(), &r));
+        assert_eq!(
+            open_words_cancels(&old.public_key(), &r, &slot, std::slice::from_ref(&value)),
+            vec![cancel.clone()]
+        );
+        // Another recovery key or another old key finds nothing there.
+        let other_r = recovery_public_key(&scalar_from_random(&[9; 32]).unwrap());
+        assert!(open_words_cancels(
+            &old.public_key(),
+            &other_r,
+            &slot,
+            std::slice::from_ref(&value)
+        )
+        .is_empty());
+        let stranger = SoftwareSigner::generate().public_key();
+        assert!(open_words_cancels(&stranger, &r, &slot, std::slice::from_ref(&value)).is_empty());
+    }
+
+    #[test]
+    fn a_words_cancel_never_opens_as_a_move_or_as_a_vouched_cancel() {
+        let old = SoftwareSigner::generate();
+        let new = SoftwareSigner::generate();
+        let (_, r) = words_move(&old, &new, 7);
+        let (slot, value) = seal_words_cancel(&old.public_key(), &r, &cancel_by(&old)).unwrap();
+        let values = std::slice::from_ref(&value);
+        assert!(open_words_moves(&old.public_key(), &r, &slot, values).is_empty());
+        assert!(open_vouched_cancels(&old.public_key(), &slot, values).is_empty());
+    }
+
+    #[test]
+    fn a_cancel_in_the_wrong_slot_is_not_read() {
+        let old = SoftwareSigner::generate();
+        let new = SoftwareSigner::generate();
+        let (_, r) = words_move(&old, &new, 7);
+        let (_, value) = seal_words_cancel(&old.public_key(), &r, &cancel_by(&old)).unwrap();
+        let wrong = words_move_slot(
+            &old.public_key(),
+            &recovery_public_key(&scalar_from_random(&[1; 32]).unwrap()),
+        );
+        assert!(open_words_cancels(&old.public_key(), &r, &wrong, &[value]).is_empty());
     }
 }

@@ -56,7 +56,13 @@ suspend fun openHardwarePhone(
     try {
         // Opening signs with the identity key; after the unlock window that
         // needs the person's fingerprint or screen lock first.
-        return withUnlock(unlock) { FirlNode.open(folder, SignerKey(signer), storage, relayUrl, false) }
+        val node = withUnlock(unlock) { FirlNode.open(folder, SignerKey(signer), storage, relayUrl, false) }
+        // The friend key needs no activity at open: its prompts queue on FriendPrompts (ADR 0069).
+        node.attachFriendKey(AndroidFriendKey(context) { node.finishKeyOp(it) })
+        // Starts the key making for any enrolment already waiting (ADR 0069). It needs no unlock:
+        // the key is made without a prompt, and its attestation goes to the owner's phone.
+        node.startFriendKeyMakes()
+        return node
     } finally {
         storage.fill(0)
     }

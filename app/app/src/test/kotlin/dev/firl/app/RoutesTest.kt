@@ -20,18 +20,17 @@ class RoutesTest {
         assertEquals(setOf(Routes.CHATS, Routes.PEOPLE, Routes.YOU), Routes.tabs.values.toSet())
     }
 
-    /** A new phone goes to the welcome, a recovery that forgot its words to the recover screen. */
+    /** A new phone goes to the welcome. */
     @Test
     fun aPhoneJustOpenedGoesWhereItShould() {
         assertEquals(Routes.CHATS, Routes.after(AfterSetup.CHATS))
         assertEquals(Routes.WELCOME, Routes.after(AfterSetup.WELCOME))
-        assertEquals(Routes.RECOVER, Routes.after(AfterSetup.RECOVER))
     }
 
-    /** 🔒 Recovery words are never on a screen a screenshot can take (the friends screen may ask for them). */
+    /** 🔒 Recovery words are never on a screen a screenshot can take (nor is who can bring the account back). */
     @Test
     fun screensWithRecoveryWordsAreSecure() {
-        assertEquals(setOf(Routes.WORDS, Routes.RECOVER, Routes.FRIENDS), Routes.secure)
+        assertEquals(setOf(Routes.WORDS, Routes.RECOVER, Routes.REAL_RECOVERY), Routes.secure)
         assertEquals(emptySet(), Routes.secure intersect Routes.tabs.values.toSet())
     }
 }

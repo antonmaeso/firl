@@ -2,6 +2,7 @@ package dev.firl.app
 
 import android.content.Context
 import android.content.Intent
+import android.app.Activity
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -36,6 +37,7 @@ import dev.firl.designsystem.FirlTheme
 import dev.firl.domain.Announcer
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.WordsPhase
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.contacts.PeopleScreen
@@ -46,16 +48,14 @@ import dev.firl.feature.meet.MeetScreen
 import dev.firl.feature.onboarding.AfterSetup
 import dev.firl.feature.onboarding.SetupScreen
 import dev.firl.feature.onboarding.WelcomeScreen
-import dev.firl.feature.recovery.FriendsScreen
-import dev.firl.feature.recovery.LostPhoneScreen
-import dev.firl.feature.recovery.RecoverScreen
-import dev.firl.feature.recovery.WordsScreen
 import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
 import dev.firl.platform.PhotoPicker
 import dev.firl.platform.QrScanner
 import dev.firl.platform.Settings
+import dev.firl.platform.android.FriendPrompts
+import dev.firl.platform.android.KeyCheck
 import dev.firl.platform.android.UnlockPrompt
 import dev.firl.platform.android.UnlockState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +66,11 @@ import org.koin.core.parameter.parametersOf
 
 /** The only activity: screens are composables, joined by navigation. */
 class MainActivity : ComponentActivity() {
+    /** The friend key's window unlock (Android 9 and 10) answers here (ADR 0069). */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!FriendPrompts.onActivityResult(requestCode, resultCode)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
     private val session: PhoneSession by inject()
 
     /** The chat a notification wants open, until it is. */
@@ -89,6 +94,9 @@ class MainActivity : ComponentActivity() {
             val unlock = koinInject<UnlockState>()
             val needsUnlock by unlock.needed.collectAsStateWithLifecycle()
             LaunchedEffect(needsUnlock) { if (needsUnlock) UnlockPrompt.show(this@MainActivity, unlock) }
+            // The friend key's prompts (ADR 0069): shown again after a rotation, from the queue.
+            val friendPrompt by FriendPrompts.requests.collectAsStateWithLifecycle()
+            LaunchedEffect(friendPrompt) { friendPrompt?.let { FriendPrompts.show(this@MainActivity, it) } }
             // Once unlocked, what waited for the key (a message written meanwhile) goes at once (K134).
             val session = koinInject<PhoneSession>()
             var unlocksSeen by remember { mutableIntStateOf(unlock.unlocks) }
@@ -132,21 +140,20 @@ object Routes {
     const val WELCOME = "welcome"
     const val WORDS = "recovery/words"
     const val RECOVER = "recovery/recover"
-    const val FRIENDS = "recovery/friends"
-    const val LOST = "recovery/lost"
+    const val DEMO_RECOVERY = "demo/recovery"
+    const val REAL_RECOVERY = "recovery/real"
 
     /**
-     * Screens that show or take recovery words (the friends screen asks for
-     * them when set up): no screenshots, not in the recent apps' pictures
+     * Screens that show or take recovery words, or show who can bring the
+     * account back: no screenshots, not in the recent apps' pictures
      * (FLAG_SECURE).
      */
-    val secure = setOf(WORDS, RECOVER, FRIENDS)
+    val secure = setOf(WORDS, RECOVER, REAL_RECOVERY)
 
     /** Where a phone opened on the set-up screen goes. */
     fun after(next: AfterSetup) = when (next) {
         AfterSetup.CHATS -> CHATS
         AfterSetup.WELCOME -> WELCOME
-        AfterSetup.RECOVER -> RECOVER
     }
 
     /** The screens with the tab bar under them. */
@@ -177,9 +184,15 @@ private fun Screens(wanted: MutableStateFlow<String?>) {
         nav.navigate(Routes.chat(id)) { popUpTo(Routes.CHATS) }
     }
     if (route != null && route in Routes.secure) SecureWindow()
-    Column(Modifier.fillMaxSize()) {
-        Destinations(nav, Modifier.weight(1f))
-        if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
+    val recoveryPort = koinInject<WordsRecoveryPort>()
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Destinations(nav, Modifier.weight(1f))
+            if (tab != null) FirlTabs(tab, onSelect = { nav.openTab(Routes.tabs.getValue(it)) })
+        }
+        // The old phone's warning shows wherever the app is (words move, ADR 0069).
+        OldPhoneWarningGate(recoveryPort, route)
+        FriendRequestGate(recoveryPort, route)
     }
 }
 
@@ -231,23 +244,38 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 koinInject<PhotoPicker>(),
                 onWords = { nav.navigate(Routes.WORDS) },
                 onRecover = { nav.navigate(Routes.RECOVER) },
-                onLost = { nav.navigate(Routes.LOST) },
                 onDone = { nav.finished(settings) },
             )
         }
-        composable(Routes.FRIENDS) {
-            FriendsScreen(koinViewModel(), onBack = { nav.popBackStack() }, onDone = { nav.popBackStack() })
+        composable(Routes.REAL_RECOVERY) {
+            // The phone's recovery port, set when the phone opened (ADR 0069).
+            RealRecovery(
+                port = koinInject<WordsRecoveryPort>().port,
+                onBack = { nav.popBackStack() },
+                onMeet = { nav.navigate(Routes.MEET) },
+            )
         }
-        composable(Routes.LOST) {
-            LostPhoneScreen(koinViewModel(), onBack = { nav.backOrChats() }, onMeet = { nav.navigate(Routes.MEET) })
+        composable(Routes.DEMO_RECOVERY) {
+            RecoveryDemo(onBack = { nav.popBackStack() })
         }
         composable(Routes.WORDS) {
             val settings = koinInject<Settings>()
-            WordsScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
+            val port = koinInject<WordsRecoveryPort>().port
+            // Once the words are made, the welcome is over.
+            NewWordsEntry(
+                port,
+                onBack = { if (port != null && port.progress().phase != WordsPhase.NOT_SET_UP) nav.finished(settings) else nav.backOrChats() },
+                onMeet = { nav.navigate(Routes.MEET) },
+            )
         }
         composable(Routes.RECOVER) {
             val settings = koinInject<Settings>()
-            RecoverScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
+            val port = koinInject<WordsRecoveryPort>().port
+            NewRecover(
+                port,
+                onBack = { if (port != null && (port.inRecoveryMode() || port.waitEndsAt() != null)) nav.finished(settings) else nav.backOrChats() },
+                onMeet = { nav.navigate(Routes.MEET) },
+            )
         }
         composable(Routes.CHATS) {
             ChatsScreen(
@@ -280,10 +308,9 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 onMeet = { nav.navigate(Routes.MEET) },
                 onPeople = { nav.openTab(Routes.PEOPLE) },
                 onRestart = context::restartApp,
-                onRecoveryWords = { nav.navigate(Routes.WORDS) },
-                onRecover = { nav.navigate(Routes.RECOVER) },
-                onFriends = { nav.navigate(Routes.FRIENDS) },
-                onLost = { nav.navigate(Routes.LOST) },
+                onKeyCheck = { done -> (context as? Activity)?.let { KeyCheck.run(it, done) } },
+                onRecoveryDemo = { nav.navigate(Routes.DEMO_RECOVERY) },
+                onWordsRecovery = { nav.navigate(Routes.REAL_RECOVERY) },
             )
         }
         composable(Routes.MEET) {

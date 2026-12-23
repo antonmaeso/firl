@@ -235,8 +235,16 @@ pub enum Refusal {
     /// Imported or otherwise not made inside the hardware, or not an EC
     /// P-256 signing key.
     WrongKind,
+    /// Not an RSA-2048 decryption key with no padding and exponent 65537
+    /// (see [`verify_rsa_decrypt`]).
+    WrongUse,
+    /// The key has a validity window, or stays unlocked for longer than the
+    /// policy allows after one unlock.
+    TimeWindow,
     /// The key can be used without the owner unlocking.
     NoUserAuth,
+    /// Android older than 11: not a recovery friend's phone (ADR 0069).
+    OsTooOld,
     /// The bootloader is unlocked, or the OS isn't verified (rooted or a
     /// custom OS the policy doesn't list).
     UntrustedOs,
@@ -262,6 +270,9 @@ impl Refusal {
             Refusal::Software => "the key isn't in secure hardware",
             Refusal::WrongChallenge => "the key wasn't made by firl",
             Refusal::WrongKind => "the key wasn't made inside the hardware as a P-256 signing key",
+            Refusal::WrongUse => "the key isn't an RSA-2048 decryption key with no padding and exponent 65537",
+            Refusal::TimeWindow => "the key has a validity window, or stays unlocked after one unlock",
+            Refusal::OsTooOld => "Android 11 or later is needed to be a recovery friend",
             Refusal::NoUserAuth => "the key can be used without unlocking the phone",
             Refusal::UntrustedOs => "the bootloader is unlocked or the OS isn't verified",
             Refusal::OtherApp => "the key was made by another app",
@@ -279,27 +290,26 @@ impl std::error::Error for Refusal {}
 
 /// KeyMint values.
 const PURPOSE_SIGN: u64 = 2;
+const PURPOSE_DECRYPT: u64 = 3;
 const ALGORITHM_EC: u64 = 3;
+const ALGORITHM_RSA: u64 = 1;
 const CURVE_P256: u64 = 1;
+const PADDING_NONE: u64 = 1;
 const ORIGIN_GENERATED: u64 = 0;
 const BOOT_VERIFIED: u64 = 0;
 const BOOT_SELF_SIGNED: u64 = 1;
 
-/// Does `proof` show that `key` lives in secure hardware, as `policy`
-/// asks, at the time `now` (Unix seconds, from the caller's clock)? See
-/// the crate docs for every check.
-pub fn verify(
-    policy: &Policy,
-    key: &PublicKey,
-    proof: &[u8],
-    now: u64,
-) -> Result<Verified, Refusal> {
-    let ders = decode_android(proof)?;
-    let certs = ders
-        .iter()
-        .map(|d| Cert::parse(d))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| Refusal::Malformed)?;
+/// The RSA key the words exchange uses (ADR 0069): 2048 bits, e = 65537.
+pub const RSA_BITS: u64 = 2048;
+/// The public exponent of the RSA key.
+pub const RSA_EXPONENT: u64 = 65537;
+/// The oldest Android a recovery friend's key may come from (the OS version
+/// code: 11.0 is 110000).
+pub const MIN_FRIEND_OS_VERSION: u64 = 110_000;
+
+/// Checks the chain (steps 1 to 3 of the crate docs) and returns the root's
+/// name. Shared by every kind of key.
+fn check_chain(policy: &Policy, certs: &[Cert<'_>], now: u64) -> Result<String, Refusal> {
     // 1. The chain.
     for pair in certs.windows(2) {
         let (child, parent) = (&pair[0], &pair[1]);
@@ -309,13 +319,7 @@ pub fn verify(
     }
     let top = certs.last().ok_or(Refusal::Malformed)?;
     let (root, root_valid) = policy.anchors.find(top.spki).ok_or(Refusal::UnknownRoot)?;
-    // 1b. Dates, as they were when the key was made: the creation time the
-    //     Keystore writes in the attestation (software list), or now if it is
-    //     absent or later than now. Every certificate between the leaf and
-    //     the root must be valid then, by the dates the phone sent. The root
-    //     is judged by our own copy when we hold one (the phone's copy may be
-    //     an old one that has expired), otherwise by the phone's copy. The
-    //     leaf's dates aren't used (see the crate docs and ADR 0060).
+    // 1b. Dates, as they were when the key was made (see the crate docs).
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     let made = match certs[0].key_description {
         Some(ext) => KeyDescription::parse(ext)
@@ -349,10 +353,74 @@ pub fn verify(
         return Err(Refusal::Revoked);
     }
     // 3. Only the leaf attests.
-    let leaf = &certs[0];
     if certs[1..].iter().any(|c| c.key_description.is_some()) {
         return Err(Refusal::NoAttestation);
     }
+    Ok(root.into())
+}
+
+/// Checks the attestation's version, level and challenge (step 5, the start).
+fn check_head(kd: &KeyDescription<'_>, challenge: &[u8]) -> Result<(), Refusal> {
+    if kd.version < 3 {
+        return Err(Refusal::TooOld);
+    }
+    if kd.attestation_level == Level::Software || kd.keymint_level == Level::Software {
+        return Err(Refusal::Software);
+    }
+    if kd.challenge != challenge {
+        return Err(Refusal::WrongChallenge);
+    }
+    Ok(())
+}
+
+/// Checks the locked, verified (or listed) OS and the app (step 5 end, 6).
+fn check_platform(policy: &Policy, kd: &KeyDescription<'_>) -> Result<(bool, AppId), Refusal> {
+    let bad = |_| Refusal::Malformed;
+    let hw = &kd.hardware;
+    let rot = hw
+        .root_of_trust()
+        .map_err(bad)?
+        .ok_or(Refusal::UntrustedOs)?;
+    let stock_os = match rot.state {
+        BOOT_VERIFIED => true,
+        BOOT_SELF_SIGNED if policy.os_keys.contains(&rot.boot_key) => false,
+        _ => return Err(Refusal::UntrustedOs),
+    };
+    if !rot.locked {
+        return Err(Refusal::UntrustedOs);
+    }
+    // The app (written by Android's keystore, outside the TEE: as
+    // trustworthy as the verified OS above).
+    let app = kd
+        .software
+        .application_id()
+        .map_err(bad)?
+        .or(hw.application_id().map_err(bad)?)
+        .ok_or(Refusal::OtherApp)?;
+    if policy.app.as_ref().is_some_and(|want| *want != app) {
+        return Err(Refusal::OtherApp);
+    }
+    Ok((stock_os, app))
+}
+
+/// Does `proof` show that `key` lives in secure hardware, as `policy`
+/// asks, at the time `now` (Unix seconds, from the caller's clock)? See
+/// the crate docs for every check.
+pub fn verify(
+    policy: &Policy,
+    key: &PublicKey,
+    proof: &[u8],
+    now: u64,
+) -> Result<Verified, Refusal> {
+    let ders = decode_android(proof)?;
+    let certs = ders
+        .iter()
+        .map(|d| Cert::parse(d))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Refusal::Malformed)?;
+    let root = check_chain(policy, &certs, now)?;
+    // 3 (cont.). The leaf's attestation.
+    let leaf = &certs[0];
     let ext = leaf.key_description.ok_or(Refusal::NoAttestation)?;
     // 4. The key.
     let (_, _, point) = spki_parts(leaf.spki).map_err(|_| Refusal::Malformed)?;
@@ -363,15 +431,7 @@ pub fn verify(
     // 5. What the hardware says.
     let kd = KeyDescription::parse(ext).map_err(|_| Refusal::Malformed)?;
     let bad = |_| Refusal::Malformed;
-    if kd.version < 3 {
-        return Err(Refusal::TooOld);
-    }
-    if kd.attestation_level == Level::Software || kd.keymint_level == Level::Software {
-        return Err(Refusal::Software);
-    }
-    if kd.challenge != CHALLENGE {
-        return Err(Refusal::WrongChallenge);
-    }
+    check_head(&kd, CHALLENGE)?;
     let hw = &kd.hardware;
     if hw.int(tag::ORIGIN).map_err(bad)? != Some(ORIGIN_GENERATED)
         || hw.int(tag::ALGORITHM).map_err(bad)? != Some(ALGORITHM_EC)
@@ -386,35 +446,117 @@ pub fn verify(
     if hw.has(tag::NO_AUTH_REQUIRED) || !hw.has(tag::USER_AUTH_TYPE) {
         return Err(Refusal::NoUserAuth);
     }
-    let rot = hw
-        .root_of_trust()
-        .map_err(bad)?
-        .ok_or(Refusal::UntrustedOs)?;
-    let stock_os = match rot.state {
-        BOOT_VERIFIED => true,
-        BOOT_SELF_SIGNED if policy.os_keys.contains(&rot.boot_key) => false,
-        _ => return Err(Refusal::UntrustedOs),
-    };
-    if !rot.locked {
-        return Err(Refusal::UntrustedOs);
-    }
-    // 6. The app (written by Android's keystore, outside the TEE: as
-    //    trustworthy as the verified OS above).
-    let app = kd
-        .software
-        .application_id()
-        .map_err(bad)?
-        .or(hw.application_id().map_err(bad)?)
-        .ok_or(Refusal::OtherApp)?;
-    if policy.app.as_ref().is_some_and(|want| *want != app) {
-        return Err(Refusal::OtherApp);
-    }
+    let (stock_os, app) = check_platform(policy, &kd)?;
     Ok(Verified {
         level: kd.keymint_level,
-        root: root.into(),
+        root,
         stock_os,
         app,
     })
+}
+
+/// Does `proof` show that the RSA key `(n, e)` lives in secure hardware and
+/// can only decrypt, with no padding, once the owner has unlocked for each
+/// use (ADR 0069)? `challenge` is the attestation challenge the key was made
+/// with. `n` is the big-endian modulus; `e` the public exponent.
+///
+/// Refused unless: the leaf's key is `(n, e)`; `e` is [`RSA_EXPONENT`] and
+/// the modulus is [`RSA_BITS`] bits; the key is only for decryption, with no
+/// padding; it has no validity window; the owner's unlock is needed for
+/// each use (no unlock timeout, on any Android), and Android is 11 or later
+/// ([`MIN_FRIEND_OS_VERSION`]). Dates are judged as
+/// of the key's creation, as for identity keys.
+pub fn verify_rsa_decrypt(
+    policy: &Policy,
+    n: &[u8],
+    e: u64,
+    challenge: &[u8],
+    proof: &[u8],
+    now: u64,
+) -> Result<Verified, Refusal> {
+    let ders = decode_android(proof)?;
+    let certs = ders
+        .iter()
+        .map(|d| Cert::parse(d))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| Refusal::Malformed)?;
+    let root = check_chain(policy, &certs, now)?;
+    let leaf = &certs[0];
+    let ext = leaf.key_description.ok_or(Refusal::NoAttestation)?;
+    // 4. The key: the leaf's modulus and exponent are the ones offered.
+    let (alg, _, key) = spki_parts(leaf.spki).map_err(|_| Refusal::Malformed)?;
+    if alg != cert::oid::RSA {
+        return Err(Refusal::OtherKey);
+    }
+    let (leaf_n, leaf_e) = rsa_key_parts(key).map_err(|_| Refusal::Malformed)?;
+    if strip_zeros(leaf_n) != strip_zeros(n) || leaf_e != e || e != RSA_EXPONENT {
+        return Err(Refusal::OtherKey);
+    }
+    // 5. What the hardware says.
+    let kd = KeyDescription::parse(ext).map_err(|_| Refusal::Malformed)?;
+    let bad = |_| Refusal::Malformed;
+    check_head(&kd, challenge)?;
+    let hw = &kd.hardware;
+    let purposes = hw.int_set(tag::PURPOSE).map_err(bad)?;
+    let padding = hw.int_set(tag::PADDING).map_err(bad)?;
+    if hw.int(tag::ORIGIN).map_err(bad)? != Some(ORIGIN_GENERATED)
+        || hw.int(tag::ALGORITHM).map_err(bad)? != Some(ALGORITHM_RSA)
+        || hw.int(tag::KEY_SIZE).map_err(bad)? != Some(RSA_BITS)
+        || hw.int(tag::RSA_PUBLIC_EXPONENT).map_err(bad)? != Some(RSA_EXPONENT)
+        || purposes != BTreeSet::from([PURPOSE_DECRYPT])
+        || padding != BTreeSet::from([PADDING_NONE])
+    {
+        return Err(Refusal::WrongUse);
+    }
+    if hw.has(tag::ACTIVE_DATETIME)
+        || hw.has(tag::ORIGINATION_EXPIRE_DATETIME)
+        || hw.has(tag::USAGE_EXPIRE_DATETIME)
+        || kd.software.has(tag::ACTIVE_DATETIME)
+        || kd.software.has(tag::ORIGINATION_EXPIRE_DATETIME)
+        || kd.software.has(tag::USAGE_EXPIRE_DATETIME)
+    {
+        return Err(Refusal::TimeWindow);
+    }
+    if hw.has(tag::NO_AUTH_REQUIRED)
+        || !hw.has(tag::USER_AUTH_TYPE)
+        || hw.has(tag::ALLOW_WHILE_ON_BODY)
+    {
+        return Err(Refusal::NoUserAuth);
+    }
+    // Every use needs the owner's unlock: a key with any unlock timeout is
+    // refused, on every Android version (ADR 0069).
+    if hw.int(tag::AUTH_TIMEOUT).map_err(bad)?.is_some() {
+        return Err(Refusal::TimeWindow);
+    }
+    // Android 11 or later only (ADR 0069): an older phone can't be a
+    // recovery friend, and a certificate with no version is refused too.
+    let os = kd.software.int(tag::OS_VERSION).map_err(bad)?;
+    if !os.is_some_and(|v| v >= MIN_FRIEND_OS_VERSION) {
+        return Err(Refusal::OsTooOld);
+    }
+    let (stock_os, app) = check_platform(policy, &kd)?;
+    Ok(Verified {
+        level: kd.keymint_level,
+        root,
+        stock_os,
+        app,
+    })
+}
+
+/// The modulus and exponent of an RSA public key (PKCS#1 `RSAPublicKey`).
+fn rsa_key_parts(key: &[u8]) -> Result<(&[u8], u64), der::Bad> {
+    let seq = der::single(key, der::Tag::SEQUENCE)?;
+    let mut r = seq.reader();
+    let n = r.expect(der::Tag::INTEGER)?.value;
+    let e = r.expect(der::Tag::INTEGER)?.small_uint()?;
+    r.finish()?;
+    Ok((n, e))
+}
+
+/// The bytes of a big-endian integer without leading zeros.
+fn strip_zeros(b: &[u8]) -> &[u8] {
+    let i = b.iter().position(|x| *x != 0).unwrap_or(b.len());
+    &b[i..]
 }
 
 /// Checks a proof that a key lives in secure hardware. The meeting asks

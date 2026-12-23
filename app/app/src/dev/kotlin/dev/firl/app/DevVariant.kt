@@ -1,6 +1,8 @@
 package dev.firl.app
 
 import android.content.Context
+import dev.firl.domain.FirlWordsRecovery
+import dev.firl.platform.android.FriendRsaKey
 import dev.firl.domain.DevClock
 import dev.firl.domain.DevCodeCalls
 import dev.firl.domain.DevMail
@@ -50,6 +52,7 @@ class DevPhoneOpener(
     private val context: Context,
     private val folder: AppFolder,
     private val unlock: UnlockState,
+    private val recovery: WordsRecoveryPort,
 ) : PhoneOpener {
     /** iroh's public test relay, so a dev build works without set-up (ADR 0040). */
     override val defaultRelay: String by lazy { publicTestRelay() }
@@ -57,14 +60,16 @@ class DevPhoneOpener(
     override suspend fun open(relayUrl: String?): Messenger {
         val node = cannotStart {
             if (usesSoftwareKeys(File(folder.path()))) {
-                FirlNode.openDev(folder.path(), relayUrl, false)
+                FirlNode.openDev(folder.path(), relayUrl, false).also { node ->
+                    node.attachFriendKey(SoftOwnerKey(File(folder.path())) { node.finishKeyOp(it) })
+                }
             } else {
                 openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
             }
         }
-        val clock = NodeClock(node, context)
-        clock.restore()
-        return FirlMessenger(node, NodeCodes(node), devClock = clock, devMail = NodeMail(node))
+        // The real recovery port (ADR 0069) for the dev route; the screens reach it through DI.
+        recovery.port = FirlWordsRecovery(node, keepsPieces = { !FriendRsaKey.friendTooOld() }, ownerFits = { !FriendRsaKey.ownerTooOld() })
+        return FirlMessenger(node, NodeCodes(node), devClock = NodeClock(node), devMail = NodeMail(node))
     }
 }
 
@@ -84,30 +89,11 @@ private class NodeCodes(private val node: FirlNode) : DevCodeCalls {
     override suspend fun meet(code: String): Person? = node.meet(code)
 }
 
-/**
- * The dev library's clock moved on (ADR 0063 part 8), and how many friends
- * must vouch (ADR 0066), which is kept in the app's preferences and set
- * again at each start.
- */
-private class NodeClock(private val node: FirlNode, context: Context) : DevClock {
-    private val prefs = context.getSharedPreferences("dev-recovery", Context.MODE_PRIVATE)
-
-    fun restore() = node.setVouchesNeeded(prefs.getInt(VOUCHES, 3).toUInt())
-
+/** The dev library's clock moved on (ADR 0063 part 8). */
+private class NodeClock(private val node: FirlNode) : DevClock {
     override fun moveOn(hours: Int) = node.moveClockOn(hours.toUInt())
 
     override fun aheadHours(): Int = node.clockAheadHours().toInt()
-
-    override fun vouchesNeeded(): Int = node.vouchesNeeded().toInt()
-
-    override fun setVouchesNeeded(n: Int) {
-        node.setVouchesNeeded(n.toUInt())
-        prefs.edit().putInt(VOUCHES, vouchesNeeded()).apply()
-    }
-
-    private companion object {
-        const val VOUCHES = "vouches-needed"
-    }
 }
 
 /** The dev library's mailbox monitor (ADR 0043), which the release library doesn't have. */
@@ -119,7 +105,7 @@ private class NodeMail(private val node: FirlNode) : DevMail {
 
 /** This variant's part of the wiring. */
 val variantModule = module {
-    single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get()) }
+    single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get(), get()) }
     single<QrScanner> { ZxingQrScanner() }
     // Bluetooth, or NFC if the person switches to it: dev only (ADR 0068 point 13).
     single<PhoneTouch> { CarrierTouch(androidContext(), get(), touchLog(get())) }

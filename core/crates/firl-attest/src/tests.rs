@@ -844,3 +844,369 @@ fn too_old_names_the_key_hardware_not_the_android_version() {
     assert!(text.contains("Keymaster 4"), "{text}");
     assert!(!text.contains("Android 9 or later needed"), "{text}");
 }
+
+// ---- RSA keys for the words exchange (ADR 0069) -----------------------
+
+/// The 2048-bit test modulus (the same test key as firl-crypto's exchange
+/// tests; no real key). Only its public part is used here.
+const RSA_TEST_N: &str = "b6fa7dca6943750df6e7ac8827d224b04bd825f9e09a6cd2141c55852ec03ea999680c0a83add10bae7148125bf871b5bdd50fd1dcbe099f5691b2edb5414d4a957d6e97f42a22f3ccdcafe32c87400b31d92f1251be267c5e3ab8bd480275ab3a5f978196e2942465bb9925ca9010eb4640e9ba11d3f4259fb0f6cf5a81968a5a36179f099f93d4f23cb76c6756dde4bf1af47a60370c42564590a265369f3bb2786e72f2dad74cbc801c9b41a254ad23338a5cc1e20a9e2773dc13500c0049ab2fc22263cf79984df0f79585f28d4de2eddf6dcd41ac755b3b8127d7df18721917586acaa3ca10cd85bcfa5797343aefbb670e25b64c13a7596c0b1e3c15e3";
+
+/// The challenge these test keys were made with.
+const RSA_CHALLENGE: &[u8] = b"test/words-rsa-key";
+
+fn rsa_n() -> Vec<u8> {
+    (0..RSA_TEST_N.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&RSA_TEST_N[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// A DER INTEGER for an unsigned big-endian value.
+fn uint(b: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = b.iter().copied().skip_while(|x| *x == 0).collect();
+    if v.first().is_some_and(|x| x & 0x80 != 0) {
+        v.insert(0, 0);
+    }
+    tlv(&[0x02], &v)
+}
+
+/// The SubjectPublicKeyInfo of an RSA key (n, e).
+fn rsa_spki(n: &[u8], e: u64) -> Vec<u8> {
+    seq(&[
+        seq(&[oid(cert::oid::RSA), tlv(&[0x05], &[])]),
+        bits(&seq(&[uint(n), int(e)])),
+    ])
+}
+
+/// The attestation of an RSA key: the fields a decryption key must have.
+#[derive(Clone)]
+struct RsaKd {
+    challenge: Vec<u8>,
+    att_level: u8,
+    purposes: Vec<u64>,
+    padding: Vec<u64>,
+    key_size: u64,
+    exponent: u64,
+    no_auth: bool,
+    user_auth: bool,
+    auth_timeout: Option<u64>,
+    active: Option<u64>,
+    os_version: Option<u64>,
+    creation: Option<u64>,
+}
+
+impl Default for RsaKd {
+    fn default() -> RsaKd {
+        RsaKd {
+            challenge: RSA_CHALLENGE.to_vec(),
+            att_level: 1,
+            purposes: vec![3],
+            padding: vec![1],
+            key_size: 2048,
+            exponent: 65537,
+            no_auth: false,
+            user_auth: true,
+            auth_timeout: None,
+            active: None,
+            os_version: Some(110_000),
+            creation: Some(CREATED * 1000),
+        }
+    }
+}
+
+impl RsaKd {
+    fn der(&self) -> Vec<u8> {
+        let app = seq(&[
+            set(&[seq(&[oct(OUR_APP), int(7)])]),
+            set(&[oct(OUR_SIGNER)]),
+        ]);
+        let mut sw = vec![explicit(709, oct(&app))];
+        if let Some(ms) = self.creation {
+            sw.push(explicit(701, int(ms)));
+        }
+        if let Some(v) = self.os_version {
+            sw.push(explicit(705, int(v)));
+        }
+        let mut hw = vec![
+            explicit(
+                1,
+                set(&self.purposes.iter().map(|p| int(*p)).collect::<Vec<_>>()),
+            ),
+            explicit(2, int(1)),
+            explicit(3, int(self.key_size)),
+            explicit(
+                5,
+                set(&self.padding.iter().map(|p| int(*p)).collect::<Vec<_>>()),
+            ),
+            explicit(200, int(self.exponent)),
+        ];
+        if let Some(a) = self.active {
+            hw.push(explicit(400, int(a)));
+        }
+        if self.no_auth {
+            hw.push(explicit(503, tlv(&[0x05], &[])));
+        }
+        if self.user_auth {
+            hw.push(explicit(504, int(3)));
+        }
+        if let Some(t) = self.auth_timeout {
+            hw.push(explicit(505, int(t)));
+        }
+        hw.push(explicit(702, int(0)));
+        hw.push(explicit(
+            704,
+            seq(&[
+                oct(&[0x11; 32]),
+                boolean(true),
+                enumerated(0),
+                oct(&[0x22; 32]),
+            ]),
+        ));
+        seq(&[
+            int(300),
+            enumerated(self.att_level),
+            int(300),
+            enumerated(self.att_level),
+            oct(&self.challenge),
+            oct(&[]),
+            seq(&sw),
+            seq(&hw),
+        ])
+    }
+}
+
+impl Setup {
+    /// A chain whose leaf is the RSA key `spki`, made as `kd` says.
+    fn rsa_chain(&self, kd: &RsaKd, spki: &[u8]) -> Vec<Vec<u8>> {
+        vec![
+            cert(
+                10,
+                "batch",
+                "Android Keystore Key",
+                spki,
+                Some(&kd.der()),
+                &self.batch,
+            ),
+            cert(2, "root", "batch", &key_spki(&self.batch), None, &self.root),
+            cert(1, "root", "root", &key_spki(&self.root), None, &self.root),
+        ]
+    }
+
+    fn check_rsa(&self, kd: &RsaKd, n: &[u8], e: u64) -> Result<Verified, Refusal> {
+        let proof = encode_android(&self.rsa_chain(kd, &rsa_spki(n, e))).unwrap();
+        verify_rsa_decrypt(&self.policy(), n, e, RSA_CHALLENGE, &proof, NOW)
+    }
+}
+
+#[test]
+fn a_decryption_key_in_hardware_made_by_firl_is_accepted() {
+    let s = setup();
+    let v = s.check_rsa(&RsaKd::default(), &rsa_n(), 65537).unwrap();
+    assert_eq!(v.level, Level::TrustedEnvironment);
+    assert_eq!(v.root, "test root");
+}
+
+#[test]
+fn an_rsa_key_in_software_is_refused() {
+    let s = setup();
+    let kd = RsaKd {
+        att_level: 0,
+        ..RsaKd::default()
+    };
+    assert_eq!(s.check_rsa(&kd, &rsa_n(), 65537), Err(Refusal::Software));
+}
+
+#[test]
+fn a_reused_or_other_challenge_is_refused() {
+    let s = setup();
+    let kd = RsaKd {
+        challenge: b"firl/identity/1".to_vec(),
+        ..RsaKd::default()
+    };
+    assert_eq!(
+        s.check_rsa(&kd, &rsa_n(), 65537),
+        Err(Refusal::WrongChallenge)
+    );
+}
+
+#[test]
+fn a_key_that_can_sign_or_use_padding_is_refused() {
+    let s = setup();
+    let sign = RsaKd {
+        purposes: vec![2],
+        ..RsaKd::default()
+    };
+    assert_eq!(s.check_rsa(&sign, &rsa_n(), 65537), Err(Refusal::WrongUse));
+    let both = RsaKd {
+        purposes: vec![2, 3],
+        ..RsaKd::default()
+    };
+    assert_eq!(s.check_rsa(&both, &rsa_n(), 65537), Err(Refusal::WrongUse));
+    let pkcs1 = RsaKd {
+        padding: vec![2],
+        ..RsaKd::default()
+    };
+    assert_eq!(s.check_rsa(&pkcs1, &rsa_n(), 65537), Err(Refusal::WrongUse));
+}
+
+#[test]
+fn a_key_that_is_not_2048_bits_or_not_exponent_65537_is_refused() {
+    let s = setup();
+    let small = RsaKd {
+        key_size: 1024,
+        ..RsaKd::default()
+    };
+    assert_eq!(s.check_rsa(&small, &rsa_n(), 65537), Err(Refusal::WrongUse));
+    let three = RsaKd {
+        exponent: 3,
+        ..RsaKd::default()
+    };
+    assert_eq!(s.check_rsa(&three, &rsa_n(), 65537), Err(Refusal::WrongUse));
+    // A key whose exponent is 3 can't be offered as the firl key either.
+    assert_eq!(
+        s.check_rsa(&RsaKd::default(), &rsa_n(), 3),
+        Err(Refusal::OtherKey)
+    );
+}
+
+#[test]
+fn a_key_that_needs_no_unlock_is_refused() {
+    let s = setup();
+    let open = RsaKd {
+        no_auth: true,
+        ..RsaKd::default()
+    };
+    assert_eq!(
+        s.check_rsa(&open, &rsa_n(), 65537),
+        Err(Refusal::NoUserAuth)
+    );
+    let no_type = RsaKd {
+        user_auth: false,
+        ..RsaKd::default()
+    };
+    assert_eq!(
+        s.check_rsa(&no_type, &rsa_n(), 65537),
+        Err(Refusal::NoUserAuth)
+    );
+}
+
+#[test]
+fn a_key_with_a_validity_window_is_refused() {
+    let s = setup();
+    let window = RsaKd {
+        active: Some(1),
+        ..RsaKd::default()
+    };
+    assert_eq!(
+        s.check_rsa(&window, &rsa_n(), 65537),
+        Err(Refusal::TimeWindow)
+    );
+}
+
+#[test]
+fn a_key_unlocked_for_a_while_is_refused_on_every_android() {
+    let s = setup();
+    for (timeout, os) in [
+        (300, 90_000),
+        (5, 90_000),
+        (5, 100_000),
+        (6, 100_000),
+        (5, 110_000),
+        (5, 130_000),
+    ] {
+        let key = RsaKd {
+            auth_timeout: Some(timeout),
+            os_version: Some(os),
+            ..RsaKd::default()
+        };
+        assert_eq!(
+            s.check_rsa(&key, &rsa_n(), 65537),
+            Err(Refusal::TimeWindow),
+            "timeout {timeout} on {os}"
+        );
+    }
+}
+
+#[test]
+fn a_per_use_key_on_android_nine_or_ten_is_refused_as_too_old() {
+    let s = setup();
+    for os in [90_000, 100_000, 109_999] {
+        let key = RsaKd {
+            os_version: Some(os),
+            ..RsaKd::default()
+        };
+        assert_eq!(
+            s.check_rsa(&key, &rsa_n(), 65537),
+            Err(Refusal::OsTooOld),
+            "{os}"
+        );
+    }
+}
+
+#[test]
+fn a_per_use_key_on_android_eleven_or_later_is_accepted() {
+    let s = setup();
+    for os in [110_000, 130_000] {
+        let key = RsaKd {
+            os_version: Some(os),
+            ..RsaKd::default()
+        };
+        assert!(s.check_rsa(&key, &rsa_n(), 65537).is_ok(), "{os}");
+    }
+}
+
+#[test]
+fn a_key_with_no_android_version_is_refused_as_too_old() {
+    let s = setup();
+    let no_version = RsaKd {
+        os_version: None,
+        ..RsaKd::default()
+    };
+    assert_eq!(
+        s.check_rsa(&no_version, &rsa_n(), 65537),
+        Err(Refusal::OsTooOld)
+    );
+}
+
+#[test]
+fn a_proof_for_another_modulus_is_refused() {
+    let s = setup();
+    let mut other = rsa_n();
+    other[255] ^= 2;
+    // The phone's key is `rsa_n()`, but the owner was offered `other`.
+    let proof =
+        encode_android(&s.rsa_chain(&RsaKd::default(), &rsa_spki(&rsa_n(), 65537))).unwrap();
+    assert_eq!(
+        verify_rsa_decrypt(&s.policy(), &other, 65537, RSA_CHALLENGE, &proof, NOW),
+        Err(Refusal::OtherKey)
+    );
+}
+
+#[test]
+fn an_rsa_proof_from_an_unknown_root_is_refused() {
+    let s = setup();
+    let mut policy = s.policy();
+    policy.anchors = Anchors::none();
+    let proof =
+        encode_android(&s.rsa_chain(&RsaKd::default(), &rsa_spki(&rsa_n(), 65537))).unwrap();
+    assert_eq!(
+        verify_rsa_decrypt(&policy, &rsa_n(), 65537, RSA_CHALLENGE, &proof, NOW),
+        Err(Refusal::UnknownRoot)
+    );
+}
+
+#[test]
+fn a_missing_or_identity_proof_is_refused_for_an_rsa_key() {
+    let s = setup();
+    assert_eq!(
+        verify_rsa_decrypt(&s.policy(), &rsa_n(), 65537, RSA_CHALLENGE, &[], NOW),
+        Err(Refusal::Missing)
+    );
+    // An identity-key chain doesn't prove an RSA key.
+    assert!(s.check(&Kd::default()).is_ok());
+    let proof = encode_android(&s.chain(&Kd::default())).unwrap();
+    assert_eq!(
+        verify_rsa_decrypt(&s.policy(), &rsa_n(), 65537, RSA_CHALLENGE, &proof, NOW),
+        Err(Refusal::OtherKey)
+    );
+}

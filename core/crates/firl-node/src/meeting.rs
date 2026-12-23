@@ -26,7 +26,7 @@ pub use firl_meet::emoji;
 pub use firl_meet::{CONFIRM_LIFETIME_SECS, TOUCH_LIFETIME_SECS};
 /// The largest photo a meeting carries, and the longest name (ADR 0065).
 pub use firl_meet::{MAX_PHOTO, MAX_PROFILE_NAME};
-use firl_protocol::records::{Direct, MetCert};
+use firl_protocol::records::{Direct, MetCert, Packet, WordsPurpose};
 use firl_types::{PublicKey, Signature};
 
 /// The attestation a phone asks of the other phone until it is told how to
@@ -59,6 +59,10 @@ pub(crate) enum Meeting {
 }
 
 /// After the handshake.
+/// How long the words step may run after both have confirmed (ADR 0069): a
+/// friend has this long to pick whom it helps and unlock.
+pub const WORDS_WINDOW_SECS: u64 = 5 * 60;
+
 pub(crate) struct Shown {
     met: Met,
     id: u64,
@@ -70,6 +74,8 @@ pub(crate) struct Shown {
     /// The Hello this phone sent in the meeting: its outbox number.
     hello: Option<u64>,
     state: MeetingState,
+    /// When both had confirmed (the words step's window starts then).
+    met_at: Option<u64>,
 }
 
 /// How far the meeting on the screen is.
@@ -289,6 +295,7 @@ impl Node {
             olm: None,
             hello: None,
             state: MeetingState::Comparing,
+            met_at: None,
         })));
     }
 
@@ -482,6 +489,120 @@ impl Node {
                 Ok((MeetStep::Cancelled, Some((frame, Outgoing::default()))))
             }
             Inner::Ack => Ok((MeetStep::Waiting, None)),
+            Inner::Words(bytes) => self.on_words(bytes, now),
+        }
+    }
+
+    /// The words step's window: the meeting must be confirmed by both and
+    /// within [`WORDS_WINDOW_SECS`] of that. Past it, the meeting's keys are
+    /// dropped. Returns the other phone's key.
+    fn words_window(&mut self, now: u64) -> Result<PublicKey, NodeError> {
+        let Some(Meeting::Shown(s)) = self.touch_meeting.as_ref() else {
+            return Err(NodeError::Meet("no meeting under way"));
+        };
+        if s.state != MeetingState::Met {
+            return Err(NodeError::Meet("the meeting isn't confirmed by both"));
+        }
+        let peer = s.met.their_key;
+        let open = s
+            .met_at
+            .is_some_and(|t| now <= t.saturating_add(WORDS_WINDOW_SECS));
+        if !open {
+            self.touch_meeting = None;
+            return Err(NodeError::Meet("the words step's time is up"));
+        }
+        Ok(peer)
+    }
+
+    /// The other phone of a confirmed meeting whose words step is open.
+    pub fn words_meeting_peer(&self, now: u64) -> Option<PublicKey> {
+        let Some(Meeting::Shown(s)) = self.touch_meeting.as_ref() else {
+            return None;
+        };
+        let open = s.state == MeetingState::Met
+            && s.met_at
+                .is_some_and(|t| now <= t.saturating_add(WORDS_WINDOW_SECS));
+        open.then_some(s.met.their_key)
+    }
+
+    /// New phone: the frame carrying a words request to the other phone of
+    /// the confirmed meeting. Returns the other phone's key, its address and
+    /// the frame to send.
+    pub(crate) fn words_meeting_frame(
+        &mut self,
+        packet: &Packet,
+        now: u64,
+    ) -> Result<(PublicKey, Address, Vec<u8>), NodeError> {
+        let peer = self.words_window(now)?;
+        let bytes = firl_protocol::encode(packet);
+        let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() else {
+            return Err(NodeError::Meet("no meeting under way"));
+        };
+        let frame = to_frame(&s.met.channel.seal(&Inner::Words(bytes)));
+        Ok((peer, address(&s.met.their_touch), frame))
+    }
+
+    /// New phone: the other phone's answer (a frame) to a words request.
+    pub(crate) fn words_meeting_reply(
+        &mut self,
+        frame: &[u8],
+        now: u64,
+    ) -> Result<Packet, NodeError> {
+        self.words_window(now)?;
+        let Some(msg) = from_frame(frame) else {
+            return Err(NodeError::Meet("the other phone didn't answer"));
+        };
+        let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() else {
+            return Err(NodeError::Meet("no meeting under way"));
+        };
+        let Ok(Inner::Words(bytes)) = s.met.channel.open(&msg) else {
+            return Err(NodeError::Meet("the other phone's answer doesn't open"));
+        };
+        firl_protocol::decode_canonical(&bytes)
+            .map_err(|_| NodeError::Meet("the other phone's answer is malformed"))
+    }
+
+    /// Friend side: a words request on the confirmed meeting. Only the two
+    /// recovery asks are answered (the hold step and the blinded ask); any
+    /// other words request is refused. The answer goes back on the channel.
+    fn on_words(
+        &mut self,
+        bytes: Vec<u8>,
+        now: u64,
+    ) -> Result<(MeetStep, Option<Answer>), NodeError> {
+        let peer = self.words_window(now)?;
+        let packet: Packet = firl_protocol::decode_canonical(&bytes)
+            .map_err(|_| NodeError::Meet("the words request is malformed"))?;
+        let answer = match packet {
+            Packet::WordsHoldAsk { salt } => self.words_on_hold_ask(peer, salt, now),
+            Packet::WordsAsk {
+                purpose: WordsPurpose::Recover,
+                owner,
+                kind,
+                point,
+                salt,
+            } => self.words_on_ask(peer, WordsPurpose::Recover, owner, kind, point, salt, now)?,
+            Packet::WordsKeyAsk {
+                purpose: WordsPurpose::Recover,
+                owner,
+                salt,
+            } => self.words_on_key_ask(peer, WordsPurpose::Recover, owner, &salt, now),
+            _ => Packet::Refused,
+        };
+        let reply = firl_protocol::encode(&answer);
+        let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() else {
+            return Err(NodeError::Meet("no meeting under way"));
+        };
+        let frame = to_frame(&s.met.channel.seal(&Inner::Words(reply)));
+        Ok((MeetStep::Waiting, Some((frame, Outgoing::default()))))
+    }
+
+    /// Ends the words step: the meeting's keys are dropped (ADR 0069).
+    pub fn words_meeting_end(&mut self) {
+        if let Some(Meeting::Shown(s)) = self.touch_meeting.as_ref() {
+            if s.state == MeetingState::Met {
+                self.touch_meeting = None;
+            }
         }
     }
 
@@ -571,6 +692,7 @@ impl Node {
         self.commit(c)?;
         if let Some(Meeting::Shown(s)) = self.touch_meeting.as_mut() {
             s.state = MeetingState::Met;
+            s.met_at = Some(now);
         }
         Ok((contact, hello))
     }

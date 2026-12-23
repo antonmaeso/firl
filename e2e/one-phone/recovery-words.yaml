@@ -1,6 +1,8 @@
-# Recovery words (roadmap 3.2, screens 1 and 8; ADR 0062): shown once, three
-# asked back. A wrong word is refused. The words are a throwaway test
-# identity's and are never printed (Maestro keeps them only in `output`).
+# Setting up recovery with words and friends (ADR 0069), as far as one phone
+# goes: six words shown once, typed back before a friend is met; an unknown
+# word and wrong words are refused, the right ones open the meeting. The words
+# are a throwaway test identity's and are never printed (Maestro keeps them
+# only in `output`). The owner's key is a file here (SoftOwnerKey, dev only).
 appId: dev.firl.dev
 name: recovery-words
 ---
@@ -9,13 +11,40 @@ name: recovery-words
     visible: "Welcome"
     timeout: 60000
 - tapOn: "Skip"
-- tapOn: "Show my words"
+- tapOn: "Set up recovery"
+- tapOn: "Make the words"
 - extendedWaitUntil:
-    visible: "Write these 24 words on paper, in this order."
+    visible: "Write down these 6 words"
+    timeout: 30000
+# The paper is lost before any friend: start over, with other words.
+- scrollUntilVisible:
+    element:
+      id: "words-written"
+    direction: DOWN
+- tapOn:
+    id: "words-written"
+- scrollUntilVisible:
+    element: "Continue"
+    direction: DOWN
+- tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "Add your friends"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Start over with new words"
+    direction: DOWN
+- tapOn: "Start over with new words"
+- assertVisible: "The words you wrote down stop counting.*"
+- scrollUntilVisible:
+    element: "Make new words"
+    direction: DOWN
+- tapOn: "Make new words"
+- extendedWaitUntil:
+    visible: "Write down these 6 words"
     timeout: 30000
 - evalScript: ${output.words = {}; output.n = 0}
 - repeat:
-    times: 24
+    times: 6
     commands:
       - evalScript: ${output.n = output.n + 1}
       - scrollUntilVisible:
@@ -24,31 +53,67 @@ name: recovery-words
           direction: DOWN
       - copyTextFrom:
           id: "word-${output.n}"
-      - evalScript: ${output.words[output.n] = maestro.copiedText}
+      - evalScript: ${output.words[output.n] = maestro.copiedText.split(' ').pop()}
 - scrollUntilVisible:
-    element: "I wrote them down"
+    element:
+      id: "words-written"
     direction: DOWN
-- tapOn: "I wrote them down"
-# A wrong answer first.
-- assertVisible: "Check you saved them"
 - tapOn:
-    text: "Word \\d+"
-- inputText: "zzzz"
-- tapOn: "Check"
-- assertVisible: "That isn't word .*"
-- eraseText: 10
-- repeat:
-    times: 3
-    commands:
-      - copyTextFrom:
-          text: "Look at your paper: which is word \\d+\\? .*"
-      - evalScript: ${output.asked = parseInt(maestro.copiedText.match(/word (\d+)\?/)[1])}
-      - tapOn:
-          text: "Word \\d+"
-      - eraseText: 20
-      - inputText: ${output.words[output.asked]}
-      - tapOn: "Check"
+    id: "words-written"
+- scrollUntilVisible:
+    element: "Continue"
+    direction: DOWN
+- tapOn: "Continue"
 - extendedWaitUntil:
-    visible: "Recovery is set up"
+    visible: "Add your friends"
+    timeout: 30000
+- assertVisible: "No recovery yet."
+- scrollUntilVisible:
+    element: "Add a friend in person"
+    direction: DOWN
+- tapOn: "Add a friend in person"
+# Not a word of the list.
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Add this friend"
+      W1: "zzzz"
+      W2: "zoo"
+      W3: "zoo"
+      W4: "zoo"
+      W5: "zoo"
+      W6: "zoo"
+- tapOn: "Add this friend"
+- extendedWaitUntil:
+    visible: "Word 1 isn’t in the word list.*"
     timeout: 10000
-- tapOn: "Done"
+# Words of the list, but not this setup's.
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Add this friend"
+      W1: "zoo"
+      W2: "zoo"
+      W3: "zoo"
+      W4: "zoo"
+      W5: "zoo"
+      W6: "zoo"
+- tapOn: "Add this friend"
+- extendedWaitUntil:
+    visible: "These aren’t the words you chose.*"
+    timeout: 30000
+# The right ones: now the friend can be met.
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Add this friend"
+      W1: ${output.words[1]}
+      W2: ${output.words[2]}
+      W3: ${output.words[3]}
+      W4: ${output.words[4]}
+      W5: ${output.words[5]}
+      W6: ${output.words[6]}
+- tapOn: "Add this friend"
+- extendedWaitUntil:
+    visible: "Meet someone"
+    timeout: 30000

@@ -26,13 +26,6 @@ data class PersonState(
     val removing: Boolean = false,
     /** The name field while it's being changed. */
     val naming: String? = null,
-    /**
-     * Choosing whose new phone this is (Three Amigos, ADR 0063): the other
-     * contacts; null when not choosing.
-     */
-    val vouching: List<Person>? = null,
-    /** Vouched: the name of the contact whose new phone this is. */
-    val vouchedFor: String? = null,
     /** Holding mail, both ways (ADR 0043). */
     val mail: MailWith = MailWith(),
     /** Showing what holding their mail means, to accept or decline. */
@@ -102,37 +95,6 @@ class PersonViewModel(
             try {
                 withContext(io) { messenger.renameContact(personId, name) }
                 reload()
-            } catch (e: Exception) {
-                state.update { it.copy(problem = e.forPeople()) }
-            }
-        }
-    }
-
-    /** "Vouch: this is the new phone of…": shows the other contacts to choose from. */
-    fun askVouch() {
-        viewModelScope.launch {
-            try {
-                val others = withContext(io) { messenger.contacts().filter { it.id != personId } }
-                state.update { it.copy(vouching = others.sortedBy { p -> p.name.lowercase() }, problem = null) }
-            } catch (e: Exception) {
-                state.update { it.copy(problem = e.forPeople()) }
-            }
-        }
-    }
-
-    /** Not vouching after all. */
-    fun keepVouch() = state.update { it.copy(vouching = null) }
-
-    /**
-     * This contact is the new phone of [lost], who lost theirs: vouch. The
-     * core refuses unless [lost] chose this phone's owner as a recovery friend.
-     */
-    fun vouchFor(lost: Person) {
-        state.update { it.copy(vouching = null, problem = null) }
-        viewModelScope.launch {
-            try {
-                withContext(io) { messenger.vouchFor(personId, lost.id) }
-                state.update { it.copy(vouchedFor = lost.name) }
             } catch (e: Exception) {
                 state.update { it.copy(problem = e.forPeople()) }
             }

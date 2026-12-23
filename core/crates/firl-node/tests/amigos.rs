@@ -43,7 +43,7 @@ fn three_friends_vouch_and_contacts_follow_after_48_hours() {
 #[test]
 fn too_few_or_wrong_vouchers_are_refused() {
     let (mut sim, _) = before_the_loss();
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.meet(n, 1);
     block_on(sim.d(1).vouch_for(sim.id(n), sim.id(0))).unwrap();
     let two = [sim.id(1), sim.id(2)];
@@ -56,7 +56,7 @@ fn too_few_or_wrong_vouchers_are_refused() {
 #[test]
 fn only_a_chosen_friend_can_vouch() {
     let (mut sim, _) = before_the_loss();
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.meet(n, 4);
     assert!(block_on(sim.d(4).vouch_for(sim.id(n), sim.id(0))).is_err());
     assert!(sim.d(n).node().lost_key().is_none());
@@ -68,7 +68,7 @@ fn only_a_chosen_friend_can_vouch() {
 fn a_friend_vouches_for_one_new_phone_a_month() {
     let (mut sim, _) = before_the_loss();
     vouched(&mut sim);
-    let (m, _) = sim.phone(false);
+    let m = sim.phone();
     sim.meet(m, 1);
     assert!(block_on(sim.d(1).vouch_for(sim.id(m), sim.id(0))).is_err());
     sim.later(31 * DAY);
@@ -79,7 +79,7 @@ fn a_friend_vouches_for_one_new_phone_a_month() {
 #[test]
 fn a_phone_in_use_wont_take_a_lost_key() {
     let (mut sim, _) = before_the_loss();
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.meet(n, 1);
     sim.meet(n, 2);
     sim.meet(1, 2);
@@ -96,7 +96,7 @@ fn a_phone_in_use_wont_take_a_lost_key() {
 fn friends_swapped_by_a_thief_dont_count() {
     let mut sim = Sim::new();
     for _ in 0..7 {
-        sim.phone(false);
+        sim.phone();
     }
     // K (0), true friends 1–3, the thief's accomplices 4–6 (also K's
     // contacts), and C is 1.
@@ -119,7 +119,7 @@ fn friends_swapped_by_a_thief_dont_count() {
     .unwrap();
     sim.settle();
     sim.lose(0);
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     // The accomplices only count for vouching after 48 hours.
     sim.meet(n, 4);
     assert!(block_on(sim.d(4).vouch_for(sim.id(n), sim.id(0))).is_err());
@@ -130,7 +130,7 @@ fn friends_swapped_by_a_thief_dont_count() {
 #[test]
 fn a_recovery_under_way_survives_a_restart() {
     let (mut sim, _) = before_the_loss();
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.meet(n, 1);
     block_on(sim.d(1).vouch_for(sim.id(n), sim.id(0))).unwrap();
     block_on(sim.d(n).choose_vouchers(&[sim.id(1), sim.id(2), sim.id(3)])).unwrap();
@@ -150,7 +150,7 @@ fn a_forged_rotation_in_the_directory_is_ignored() {
     use firl_protocol::ProtocolVersion;
     let mut sim = Sim::new();
     for _ in 0..8 {
-        sim.phone(false);
+        sim.phone();
     }
     // K (0), friends 1–3, contact C (4), forgers 5–7 (K's contacts too).
     for i in 1..8 {
@@ -163,7 +163,7 @@ fn a_forged_rotation_in_the_directory_is_ignored() {
     .unwrap();
     sim.settle();
     sim.lose(0);
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     let mut forgers = vec![sim.id(5), sim.id(6), sim.id(7)];
     forgers.sort();
     let body = RotationBody {
@@ -222,7 +222,7 @@ fn a_forged_rotation_in_the_directory_is_ignored() {
 fn friends_chosen_just_now_dont_move_an_older_group() {
     let mut sim = Sim::new();
     for _ in 0..5 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..5 {
         sim.meet(0, i);
@@ -291,7 +291,7 @@ fn a_cancel_needs_a_move_that_is_still_waiting() {
 fn before_the_loss_alive() -> (Sim, firl_protocol::records::GroupId) {
     let mut sim = Sim::new();
     for _ in 0..5 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..5 {
         sim.meet(0, i);
@@ -317,9 +317,9 @@ fn a_forged_move_in_the_old_phones_own_slots_is_not_kept() {
     use firl_protocol::ProtocolVersion;
     let (mut sim, _) = before_the_loss_alive();
     // Strangers 5 and 6 (not K's friends) sign a move to 7.
-    sim.phone(false);
-    sim.phone(false);
-    sim.phone(false);
+    sim.phone();
+    sim.phone();
+    sim.phone();
     let mut forgers = vec![sim.id(5), sim.id(6)];
     forgers.sort();
     let body = RotationBody {
@@ -399,4 +399,80 @@ fn the_kept_move_survives_a_restart() {
     assert!(sim.d(0).node().pending_move().is_none());
     // The cancel is still there for the friends' cards to be cancelled again.
     assert!(!sim.d(0).node().own_cancel_values().is_empty());
+}
+
+/// ADR 0069 item 4: a contact that has seen a words move hints the lost key
+/// to contacts that share a chat with it. A hint makes the next lookup of
+/// that key happen at once, even though the contact was just looked at (the
+/// usual schedule would wait a day).
+#[test]
+fn a_move_hint_makes_the_next_lookup_of_the_lost_key_happen_at_once() {
+    let (sim, _) = before_the_loss_alive();
+    let owner = sim.id(0);
+    sim.look();
+    let now = sim.now();
+    // Phone 4 shares a chat with the owner, and was just looked at: nothing due.
+    assert!(!sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+    // Phone 1 (also in the chat) hints; phone 4 hears it.
+    let targets = sim.d(1).node().move_hint_targets(owner);
+    assert!(targets.contains(&sim.id(4)), "a chat-mate is hinted");
+    assert!(!targets.contains(&sim.id(2)) && !targets.contains(&sim.id(3)));
+    let mut to_sync = Vec::new();
+    let (answer, _) = sim
+        .d(4)
+        .node()
+        .handle(
+            sim.id(1),
+            firl_protocol::records::Packet::MoveHint { old: owner },
+            now,
+            &mut to_sync,
+        )
+        .unwrap();
+    assert!(matches!(answer, firl_protocol::records::Packet::Ack));
+    // Now it's due at once, and the hint is spent by that lookup.
+    assert!(sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+    assert!(!sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
+}
+
+/// A hint from someone who is not a contact is refused, and changes nothing.
+#[test]
+fn a_move_hint_from_a_stranger_is_refused() {
+    let (mut sim, _) = before_the_loss_alive();
+    let owner = sim.id(0);
+    let now = sim.now();
+    sim.phone();
+    let stranger = sim.id(5);
+    let mut to_sync = Vec::new();
+    let (answer, _) = sim
+        .d(4)
+        .node()
+        .handle(
+            stranger,
+            firl_protocol::records::Packet::MoveHint { old: owner },
+            now,
+            &mut to_sync,
+        )
+        .unwrap();
+    assert!(matches!(answer, firl_protocol::records::Packet::Refused));
+    assert!(!sim
+        .d(4)
+        .node()
+        .vouch_lookups(now)
+        .iter()
+        .any(|(k, _)| *k == owner));
 }

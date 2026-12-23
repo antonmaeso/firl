@@ -66,7 +66,7 @@ Setup: `docs/running.md` §4. Two terminals A and B (two computers, or two
 | N12 | Two test builds (`docs/running.md` §4): `testcode` on both, wait 10 minutes, `meet` on both | They meet. Both say `TEST BUILD` when they start |
 | N13 🔒 | `testcode` in a test build, `meet` with that code in the usual `firl` (after `code`) | `! meeting failed: not a meeting code` |
 
-### Recovery with the 24 words (`firl`, roadmap 2.5, ADR 0047)
+### Recovery with the 24 words (terminal client only, `firl`, roadmap 2.5, ADR 0047)
 
 Setup: three terminals A, B, C as above, each with internet access for the
 DHT. Before meeting, `recovery ~/<name>-words.txt` on each. Then meet all
@@ -163,14 +163,72 @@ model, Android version, and what **You → Security → Your key** says.
 | H11 🔒 | `adb backup` / device transfer of the app (Android 12+: `adb shell bmgr backupnow dev.firl.dev`) | Nothing of firl is backed up (`no_backup`); the storage key file is in the no-backup files and useless without this phone's keystore |
 | H12 🔒 | Phone with a screen lock: close firl (swipe it away), wait 6 minutes, open firl | The unlock prompt shows over the set-up screen; after unlocking, the chats screen (no "Couldn't start"). Again, but dismiss the prompt: "Couldn't start: unlock the phone, then tap Try again"; **Try again** at once: the prompt shows again (not kept quiet); unlock, the chats screen |
 
+## Dev key check for words and friends (ADR 0069, dev builds only)
+
+Run from **You → Key check (ADR 0069)**. It shows the unlock prompt about 7 times
+per key: ECDH 3 (3 only where the phone's Android is API 37 or later), RSA 2,
+HMAC 2. Each prompt is one unlock. Write the whole report down, with the model.
+Do it on three phones, at least two models. Clearing the app's data resets it.
+
+| # | Steps | Expected |
+|---|---|---|
+| K1 🔒 | Fresh install, screen lock set, run the check | Three blocks per key (ECDH, RSA, HMAC). A StrongBox missing says "not available (not a failure)". ECDH on API 36 or earlier says "not supported on this Android version" |
+| K2 🔒 | After K1, restart the phone, open firl, run the check | "earlier run found" and "same output as the earlier run: true" for RSA and HMAC (and ECDH where it runs) |
+| K3 🔒 | Before any unlock, each block | "before any unlock: failed" |
+| K4 🔒 | Each block, prompt 1 | "use 1: ok" and "use 2 under the same unlock: failed". RSA also "round trip ok: true" |
+| K5 🔒 | Each block, prompt 2 | "use 3 under a new unlock: ok" and "same output as prompt 1: true" |
+| K6 🔒 | ECDH off-curve point (prompt 3) | "failed". An "ok" means the app must check the point before any use (open risk) |
+| K7 🔒 | Dismiss a prompt | "unlock not confirmed" or "not run" for that step; the rest still runs |
+| K8 🔒 | Phone with no StrongBox | TEE blocks only; StrongBox says not available |
+| K9 🔒 | Remove the screen lock and set it again (clears the phone's keys), then run | "KEY LOST" for each key; a new setup is needed (point 5) |
+| K10 | Note the time each "ok" takes (ms) for each block | Record it; the design needs it to be practical (a few hundred ms plus the prompt) |
+
+## Recovery with words and friends: the friend's side (ADR 0069)
+
+Dev builds: You, **Recovery with words and friends**, which has the setup, the
+new phone's recovery and **Help a friend recover**. With three phones, use
+**Test with 2 friends** at the setup (dev builds only).
+A friend's phone must have a screen lock. Each row is one person's phone, unless
+it says two phones.
+
+| # | Steps | Expected |
+| FD1 🔒 | Friend opens the help screen for an owner, then asks for help | One unlock prompt. After the unlock the request is answered. The owner's name is never on the new phone |
+| FD2 🔒 | Friend dismisses the prompt | Screen says the answer was not given and nothing was shared. No piece leaves the phone |
+| FD3 🔒 | Friend waits past the prompt's time out | Screen says "took too long, try again". The owner's phone shows "waiting" |
+| FD4 | Friend's phone has no screen lock | Screen says a screen lock is needed to help a friend. The key is not used |
+| FD5 🔒 | Friend adds a new fingerprint, then helps | Still answers; the friend's piece is not lost. If it says the key is gone, the owner must choose a new friend |
+| FD6 | Friend's phone is Android 9 or 10, even with a strong fingerprint | Before the meeting, the friend's phone says it is too old to keep a recovery piece for a friend. The owner is told to choose another friend. Nothing is sent |
+| FD6b | Owner on Android 9 with a strong fingerprint sets up their own recovery | Works. Setup and the owner's unlock per use run with the fingerprint |
+| FD7 | Friend helps owner A, then owner B on the same screen | Each answer is for the owner picked; owner B's answer needs the help screen opened for B |
+| FD8 | Three phones: the owner sets up with 2 friends, waits two minutes with every phone's firl open, clears firl's data and recovers with both friends | After the second friend: "Takes effect in 48 hours". The words were typed once |
+| FD9 | FD8, but close firl on the new phone after the first friend, then **Recover my account** again | One unlock, then "1 of 2 friends met". The words aren't asked for |
+| FD10 | After FD8: You, **Move the clock on** 4 times on every phone, wait two minutes; 4 times more, wait two minutes | Each friend's People shows the new phone in the old one's place, once |
+| FD11 | Android 9 or 10 owner with a PIN and no fingerprint opens **Set up my recovery** | It says a fingerprint is needed; no words are made |
+| FD12 | FD8 up to the first friend helped, close firl. On the new phone remove the screen lock and set it again, then **Recover my account** | "The saved recovery can't be read", with **Start again**, which asks for the words. It never just asks for the words without saying why |
+| FD13 🔒 | FD8 up to **Recovery works**. Owner: **Set up my recovery**, **Change friends or words**, **Test with 2 friends**, write the new words, **Continue**. Add one friend, then **Keep my earlier setup** | While adding: "Your earlier words and friends still work". Afterwards **Recovery works** again, and the first words still recover the account (FD8) |
+
+## Recovery on the real core (dev build, ADR 0069)
+
+Dev build only. You → **Recovery (real core, dev)**. The banner says what is
+wired. Two phones are enough for setup; dev builds allow 1 or 2 friends.
+
+| # | Steps | Expected |
+| R1 🔒 | Set up words on the owner's phone, with two friends | Shows "N of 3 friends found". "No recovery yet" until 3 are enrolled; never called an error |
+| R2 🔒 | Friend's phone: You → recovery, open the help screen for the owner | The help screen opens for ten minutes. Nothing is answered until the person unlocks |
+| R3 🔒 | Recovery on a fresh install: type the words once, then meet friends one at a time, on different days | Progress survives a restart; the friends' names never appear on the new phone |
+| R4 🔒 | Finish recovery with enough friends | Shows the 48-hour wait with the time it takes effect |
+| R5 | Old phone cancels during the wait | Cancelled state is shown on the new phone (not wired yet: the core's cancel state is in, the screen isn't) |
+| R6 | Dev build, release build alongside | The real route is only in dev; release shows "not in this build" |
+| P1 | Phone check: background open | Start the app, put it in the background during a prompt's answer; the prompt still answers and the phone still opens |
+| P2 | Phone check: rotation during a prompt | Rotate the phone while the friend's unlock prompt is open; it is shown again and nothing crashes |
+
 ## Android app on two phones (dev build, fast track B.3)
 
 Setup: `docs/running.md` §5. Phones A and B, on the public test relay or the Pi.
 
 `python3 scripts/phone-tests.py` does B1, T20 and B5 on the two phones by
 itself, and with `--all` also B6, B8–B10, B14 and B16 (B8 by switching Wi-Fi and mobile data off, B9 by stopping the app,
-B10 with this computer as the third person), and O3 and O6 (`--only recovery`: it reads the words from the screen's
-accessibility tree, which `FLAG_SECURE` doesn't hide). Left for people: meeting by code (B2–B4, dev only; the core tests the refusals of B4),
+B10 with this computer as the third person). Left for people: meeting by code (B2–B4, dev only; the core tests the refusals of B4),
 mobile data (B7), B11, and how it feels.
 
 | # | Steps | Expected |
@@ -220,7 +278,7 @@ mobile data (B7), B11, and how it feels.
 | B44 | Paste a very long text (more than 150 words) into a chat's message field; then paste one word of 2,000 letters; then start a chat named with 60 characters | The field stops after the 150th word, and at 1,500 characters for the long word, and each message is sent; the chat's name is cut to 40 characters |
 | B45 | Three phones in a chat. On A turn off automatic date and time and set the clock 2 hours back. B and C each write a message; A goes to the People tab and back to Chats | A's chats list says the clock seems about 2 hours behind and to turn on automatic time; B's and C's messages don't show on A yet. Turn automatic time back on: the warning goes and the messages arrive |
 | B39 | Look at firl on the home screen and in the app list; then turn on themed icons (Android 13+: Wallpaper & style) | A navy icon with a maroon and a cream phone leaning together, the corner where they cross gold, nothing cut off by the icon's shape. With themed icons it takes the theme's colours and the crossed corner stays the strongest part |
-| B46 🔒 | Old phone O is still in use. Friends vouch for a new phone N of O's account (Three Amigos). Open the app on O and go to You | The card "Your friends are moving this account to a new phone" names the friends who signed it, with **Cancel the move** and **It's me**. Tap **Cancel the move**: the card goes, and a contact who opens the new move still refuses it. Restart O's app before choosing: the card is still there |
+| B46 🔒 | Old phone O is still in use. Friends vouch for a new phone N of O's account (Three Amigos; the app no longer offers it, so O chose its friends, N asks and the friends vouch with terminal phones or an older build). Open the app on O and go to You | The card "Your friends are moving this account to a new phone" names the friends who signed it, with **Cancel the move** and **It's me**. Tap **Cancel the move**: the card goes, and a contact who opens the new move still refuses it. Restart O's app before choosing: the card is still there |
 | B50 | A and B have the app open on a chat. B writes three messages a few seconds apart; then both leave the phones alone, screen on, for 10 minutes (K39, ADR 0090) | Each message shows on A within a second or two, not in a burst. While idle, Android's battery screen (or `adb shell dumpsys batterystats`) shows firl using next to no CPU; writing again still arrives at once |
 
 ## Mail with friends (ADR 0043, dev build)
@@ -302,27 +360,13 @@ the internet (UDP); write down which network each case ran on.
 
 | # | Steps | Expected |
 |---|---|---|
-| O1 | Fresh A: open firl. Type `Sam`, **Next**, then **Later**. Look at **You**; close firl from recents and open it again | Welcome, then "Recovery words" with **Show my words** and **Later**; then the chats. **You** shows "Sam", "On this phone only. Others see contact-… until they name you", and under **Recovery** "Set up recovery words: Not set up". Reopening goes straight to the chats |
-| O2 🔒 | Fresh A: **Skip**, **Show my words**. Try a screenshot (power + volume down), a screen recording, and look at A in the recent apps | 24 numbered words. The screenshot is refused or black, the recording black, and the recent apps show a blank card |
-| O3 | Continue O2: write the words down, **I wrote them down**; answer the first word wrongly; **See the words again**; **I wrote them down**; answer all three | "That isn't word N. Look at your paper again"; the same words again; the check starts over with the same three numbers; then "Recovery is set up", **Done** goes to the chats. **You**: "Recovery words: Set up today …" and **Make new words** (nobody met yet) |
-| O4 | Fresh A: **Skip**, **Show my words**, then swipe firl away before **I wrote them down**; open it again | The welcome again; **Show my words** gives **other** words (the first ones were never checked, nobody has them) |
-| O5 🔒 | After O3, meet B (T1, T2). Look at **You** > **Recovery** | No **Make new words** any more; "Lost phone? Recover: On a new phone: this one has friends or chats of its own", which opens nothing |
-| O6 🔒 | A with words set up (O3) **before** meeting B, a chat with B with messages. Uninstall firl on A and install it again (or use a third phone). On the welcome tap **Recover with your 24 words**; type the 24 words; **Start recovering**, **Done**. Open firl on B | Each word goes into the numbered list as you type a space; "All 24 words add up"; "Recovering". Within about 2 minutes with both online: A's chats screen says 1 contact, B keeps A's name and still has 1 contact, the old chat comes back on A with the old messages locked, and new messages go both ways |
-| O7 🔒 | On the Recover screen: type a word with a typo, then swap two words of a correct list | "Word N isn't a recovery word: check its spelling" and the word stays in the field; with all 24 typed "The words don't add up: …" and no **Start recovering**; tapping a word puts it back in the field to change it |
-| O8 | As O6, but B in airplane mode. After **Done** on A, swipe firl away on A and open it again; then B back online | A opens on the Recover screen: "firl was closed before any friend found this phone. Type your 24 words again …"; after typing them, B finds A as in O6. **You** on A said "Recovering … Type your words again" before |
-| O9 | As O6, but with firl swiped away on B the whole time (don't open it) | B finds A within about 15 minutes, in the background (catch-up, ADR 0041); B gets a notification once A writes |
-| O10 🔒 | A fresh phone recovers with 24 valid words nobody uses (another fresh install's, from O2) | "Recovering", but nobody finds it, and B (who never met that identity) changes nothing |
-| O11 🔒 | On a computer, `adb logcat` during O3 and O6; afterwards search it for two of the words | Neither word appears anywhere |
-| O12 🔒 | On the words and Recover screens, look at the keyboard while typing; then in a notes app type the first letters of one of the words | No suggestions on firl's word fields; the notes app doesn't suggest the word (the keyboard didn't learn it) |
+| O1 | Fresh A: open firl. Type `Sam`, **Next**, then **Later**. Look at **You**; close firl from recents and open it again | Welcome, then "Recovery" with **Set up recovery** and **Later**; then the chats. **You** shows "Sam", and under **Recovery** "Recovery with words and friends". Reopening goes straight to the chats |
+| O2 🔒 | Release build. Fresh A: **Skip**, **Set up recovery**, **Make the words**. Try a screenshot (power + volume down), a screen recording, and look at A in the recent apps | 6 numbered words, and no **Test with 2 friends**. The screenshot is refused or black, the recording black, and the recent apps show a blank card |
+| O4 | Fresh A: **Skip**, **Set up recovery**, **Make the words**, tick that they are written down, **Continue**, **Back** | The chats, not the welcome: recovery goes on from **You** |
+| O11 🔒 | On a computer, `adb logcat` during FD8; afterwards search it for two of the words | Neither word appears anywhere |
+| O12 🔒 | On the screens that take the words (**Add a friend in person**, **Recover my account**), look at the keyboard while typing; then in a notes app type the first letters of one of the words | No suggestions on firl's word fields; the notes app doesn't suggest the word (the keyboard didn't learn it) |
 | O13 | **You**: tap the name card, change the name, **Save**; then empty it and **Save** | The new name at once and after a restart; empty shows "contact-…" and "What others see until people have names" again |
-| O14 | Repeat O6 with both phones on mobile data only (Wi-Fi off) | Same as O6 (some mobile networks block UDP: then note it, it's K142) |
-| O15 | A has met at least 3 people. **You** > **Recovery friends**: tick 2, then a third; **Save 3 friends** | The button says "Choose 1 more" until 3 are ticked; after saving, **You** lists their names: "… they vouch for you if you lose this phone" |
-| O16 | Three Amigos with one phone (dev build): `scripts/three-amigos.sh --phone` (ADR 0063; the computer plays Carol, Dave and Erin) | The flow passes: the chat "amigos" comes back on the phone after it was "lost", all vouched, and every clock moved on 4 days |
-| O17 🔒 | Three Amigos with two phones A and B plus terminal friends: A chooses B and two terminal phones as friends; reinstall A; A meets B; on B open A's new contact: **Vouch: this is the new phone of…**, choose A's old name. On the new A: **You** > **Your friends are vouching**, tick the three, meet the terminal friends and let them `vouch last 1`; **Ask again**; **Move the clock on** 4 times on both phones and `later 96` in each terminal | "Your friends vouched for you."; within a few minutes B shows A's chats again and A's contacts come back one by one. B can't vouch for a **second** new phone of A (another reinstall) within 30 days: "you vouched for another phone of theirs less than 30 days ago" |
-| O18 🔒 | On B, open a contact who did **not** choose B as a recovery friend: **Vouch: this is the new phone of…** and pick them | "they didn't choose you as a recovery friend"; nothing changes on either phone |
-| O19 🔒 | Release build: **You** | No "Move the clock on" and no "Friends needed to vouch" anywhere |
-| O20 | Dev builds, two phones A and B (ADR 0066): on both, **You** > **Friends needed to vouch** until it says 1. A chooses B as its one recovery friend; reinstall A, set 1 again, meet B; B vouches (as O17); **Move the clock on** 4 times on both | "Your friends vouched for you." at once; B follows A's new phone and the chats come back. Or with one phone: `scripts/three-amigos.sh --phone --one` |
-| O21 🔒 | As O20, but leave B at 3 | A can't choose B alone on B's side of the rules: the move never counts on B. Phones with different settings don't accept the move |
+| O19 🔒 | Release build: **You**, the welcome, and a contact's screen | No "Move the clock on", and nothing about friends who vouch: no "Recovery friends", no "Lost your phone? Your recovery friends bring you back", no "Vouch: this is the new phone of…" |
 
 ---
 

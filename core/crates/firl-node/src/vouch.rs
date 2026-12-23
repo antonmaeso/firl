@@ -45,7 +45,7 @@ use firl_protocol::records::{
 use firl_protocol::ProtocolVersion;
 use firl_types::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A friend vouches for at most one new phone of the same key in this long
 /// (30 days).
@@ -59,6 +59,48 @@ pub const LOOKUPS_PER_ROUND: usize = 3;
 
 /// Each contact is looked up at most this often (a day).
 pub const LOOKUP_EVERY_SECS: u64 = 24 * 60 * 60;
+
+/// A step of looking for contacts who moved to a new phone, for the app's
+/// debug log (ADR 0081): fixed names, never whose key or phone it was. The
+/// number that goes with it is named in each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookStep {
+    /// There is no directory to look in.
+    NoDirectory,
+    /// No contact's recovery cert is known, so none can be looked for.
+    NobodyToLookFor,
+    /// The next look is due in this many hours (rounded up).
+    NextLook,
+    /// Looking for this many contacts now.
+    Looking,
+    /// This many of a contact's slots couldn't be looked up.
+    Unanswered,
+    /// No move was in the slots; they held this many values.
+    NoMove,
+    /// This many moves were found.
+    MoveFound,
+    /// A words move was seen for the first time: its 48 hours start.
+    FirstSeen,
+    /// The move counts in this many hours (rounded up).
+    Waiting,
+    /// The old phone cancelled the move.
+    Cancelled,
+    /// The move's wait is over or unknown, but it doesn't check out.
+    NotCounted,
+    /// The new phone's own card wasn't found; its slot held this many values.
+    NoCard,
+    /// The new phone didn't answer.
+    NoAnswer,
+    /// The new phone refused, or its answer didn't check out.
+    Refused,
+    /// The new phone took the old one's place here.
+    Followed,
+}
+
+/// Seconds as hours, rounded up.
+pub(crate) fn hours(secs: u64) -> u64 {
+    secs.div_ceil(60 * 60)
+}
 
 /// A rotation to sign must be this recent (a day): it is made just before
 /// the friends are asked.
@@ -82,6 +124,15 @@ pub(crate) struct Amigos {
     pub heard: BTreeMap<PublicKey, u64>,
     /// When each contact's vouched slots were last looked up.
     pub looked: BTreeMap<PublicKey, u64>,
+    /// Keys a contact hinted (ADR 0069, item 4): look at their slots next
+    /// round, whatever the usual schedule says.
+    #[serde(default)]
+    pub hinted: BTreeSet<PublicKey>,
+    /// When a words move (old key, new key) was first seen here (ADR 0069).
+    /// Its 48-hour wait counts from the later of this and the move's own
+    /// date, so a backdated move can't skip the wait.
+    #[serde(default)]
+    pub words_seen: BTreeMap<(PublicKey, PublicKey), u64>,
 }
 
 /// A new phone's recovery under way.
@@ -420,6 +471,21 @@ impl Node {
             .filter(|(_, since)| since.saturating_add(MOVED_CARD_SECS) >= now)
             .filter_map(|(r, _)| directory::seal_vouched(&me, r))
             .collect();
+        // A words move (ADR 0069) goes to its own slot while it is fresh,
+        // with this phone's card for the hand-over.
+        for m in &self.my_moves {
+            if let Authority::Words(_) = m.rotation.body.authority {
+                if m.rotation
+                    .body
+                    .created_at
+                    .saturating_add(directory::MOVED_CARD_SECS)
+                    >= now
+                {
+                    out.extend(directory::seal_words_move(&m.rotation));
+                    out.extend(self.own_card());
+                }
+            }
+        }
         if self.recovering(now) {
             for m in &self.my_moves {
                 if let Authority::Friends(ks) = &m.rotation.body.authority {
@@ -450,6 +516,96 @@ impl Node {
         }
     }
 
+    /// When contact `k` is due a look in the directory (0: a contact hinted
+    /// that it moved). `None` if its recovery cert isn't known.
+    fn look_due_at(&self, k: PublicKey, now: u64) -> Option<u64> {
+        let met_at = self.contacts.get(&k)?.cert.body.met_at;
+        let cert = self.contact_recovery_at(k, now)?;
+        if cert.body.friends.is_empty() && cert.body.recovery.is_none() {
+            return None;
+        }
+        let a = &self.amigos;
+        if a.hinted.contains(&k) {
+            return Some(0);
+        }
+        let heard = a.heard.get(&k).copied().unwrap_or(met_at);
+        let looked = a.looked.get(&k).copied().unwrap_or(0);
+        Some(
+            heard
+                .saturating_add(SILENT_SECS)
+                .max(looked.saturating_add(LOOKUP_EVERY_SECS)),
+        )
+    }
+
+    /// When the next contact is due a look. `None` if there is nobody to
+    /// look for. A query, for the debug log.
+    pub fn next_look_at(&self, now: u64) -> Option<u64> {
+        self.contacts
+            .keys()
+            .filter_map(|k| self.look_due_at(*k, now))
+            .min()
+    }
+
+    /// Why no move of contact `k` in `found` counts at `now`, for the debug
+    /// log: after [`Node::on_vouched_lookup`] gave none. A query.
+    pub fn why_not_followed(
+        &self,
+        k: PublicKey,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> (LookStep, Option<u64>) {
+        let Some(newest) = self
+            .moves_in(k, found, now)
+            .into_iter()
+            .max_by_key(|r| r.body.created_at)
+        else {
+            let values = found.iter().map(|(_, v)| v.len() as u64).sum();
+            return (LookStep::NoMove, Some(values));
+        };
+        let effective = self.words_effective_at(&newest);
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        let cancelled = found.iter().any(|(slot, values)| {
+            let mut cancels = directory::open_vouched_cancels(&k, slot, values);
+            if let Some(r) = words {
+                cancels.extend(directory::open_words_cancels(&k, &r, slot, values));
+            }
+            cancels
+                .iter()
+                .any(|c| c.cancels(k, newest.body.created_at, effective))
+        });
+        if cancelled {
+            (LookStep::Cancelled, None)
+        } else if now < effective && effective != u64::MAX {
+            (LookStep::Waiting, Some(hours(effective - now)))
+        } else {
+            (LookStep::NotCounted, None)
+        }
+    }
+
+    /// The moves of contact `k` in `found` that open and verify on their own.
+    pub(crate) fn moves_in(
+        &self,
+        k: PublicKey,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> Vec<KeyRotation> {
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        found
+            .iter()
+            .flat_map(|(slot, values)| {
+                let mut moves = directory::open_vouched(&k, slot, values);
+                if let Some(r) = words {
+                    moves.extend(directory::open_words_moves(&k, &r, slot, values));
+                }
+                moves
+            })
+            .collect()
+    }
+
     /// Contacts to look for this round, with their vouched slots: silent
     /// for [`SILENT_SECS`], with chosen friends, not looked up in the last
     /// day, at most [`LOOKUPS_PER_ROUND`] (those waiting longest first).
@@ -458,19 +614,19 @@ impl Node {
         let a = &self.amigos;
         let mut due: Vec<(u64, PublicKey, Vec<Slot>)> = self
             .contacts
-            .iter()
-            .filter_map(|(k, c)| {
-                let friends = &self.contact_recovery_at(*k, now)?.body.friends;
-                let heard = a.heard.get(k).copied().unwrap_or(c.cert.body.met_at);
+            .keys()
+            .filter_map(|k| {
+                let due = now >= self.look_due_at(*k, now)?;
+                let cert = self.contact_recovery_at(*k, now)?;
+                let friends = &cert.body.friends;
+                let words = cert.body.recovery;
                 let looked = a.looked.get(k).copied().unwrap_or(0);
-                let due = !friends.is_empty()
-                    && now >= heard.saturating_add(SILENT_SECS)
-                    && now >= looked.saturating_add(LOOKUP_EVERY_SECS);
                 due.then(|| {
-                    let slots = friends
+                    let mut slots: Vec<Slot> = friends
                         .iter()
                         .map(|f| directory::vouched_slot(k, f))
                         .collect();
+                    slots.extend(words.map(|r| directory::words_move_slot(k, &r)));
                     (looked, *k, slots)
                 })
             })
@@ -479,6 +635,7 @@ impl Node {
         due.truncate(LOOKUPS_PER_ROUND);
         for (_, k, _) in &due {
             self.amigos.looked.insert(*k, now);
+            self.amigos.hinted.remove(k);
         }
         if !due.is_empty() {
             let _ = self.commit(Changes {
@@ -487,6 +644,81 @@ impl Node {
             });
         }
         due.into_iter().map(|(_, k, s)| (k, s)).collect()
+    }
+
+    /// A contact says it has seen a words move from `old` (ADR 0069, item 4):
+    /// look at `old`'s slots next round. Only a contact can hint, and the hint
+    /// says nothing about anyone else.
+    pub(crate) fn on_move_hint(&mut self, from: PublicKey, old: PublicKey) -> Packet {
+        if !self.contacts.contains_key(&from) {
+            return Packet::Refused;
+        }
+        if self.amigos.hinted.insert(old) {
+            let _ = self.commit(Changes {
+                amigos: true,
+                ..Changes::default()
+            });
+        }
+        Packet::Ack
+    }
+
+    /// Whether this lookup of contact `k`'s slots shows a words move from `k`
+    /// for the first time (ADR 0069, item 4). Records it, as `on_vouched_lookup`
+    /// does; only a fresh sight is hinted on.
+    pub fn on_move_first_seen(
+        &mut self,
+        k: PublicKey,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> bool {
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        let before = self.amigos.words_seen.len();
+        self.note_words_seen(k, words, found, now);
+        self.amigos.words_seen.len() > before
+    }
+
+    /// Whether a contact hinted this phone's own key (it is the lost one):
+    /// clears the hint, and says so once. Saved.
+    pub fn take_own_hint(&mut self) -> bool {
+        let me = self.id();
+        if self.amigos.hinted.remove(&me) {
+            let _ = self.commit(Changes {
+                amigos: true,
+                ..Changes::default()
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Who to hint about a words move from `old` (ADR 0069, item 4): the
+    /// contacts that share an active chat with `old`, and `old` itself if it
+    /// is a contact. Nothing else leaves this phone.
+    pub fn move_hint_targets(&self, old: PublicKey) -> Vec<PublicKey> {
+        let me = self.id();
+        let mut out = BTreeSet::new();
+        for (_, g) in self.groups() {
+            if !g.is_active(old) {
+                continue;
+            }
+            for k in self.contacts.keys() {
+                if *k != old && *k != me && g.is_active(*k) {
+                    out.insert(*k);
+                }
+            }
+        }
+        if self.contacts.contains_key(&old) {
+            out.insert(old);
+        }
+        out.into_iter().collect()
+    }
+
+    /// A contact's certified endpoint, if this phone knows it.
+    pub fn contact_endpoint(&self, k: PublicKey) -> Option<EndpointCert> {
+        self.contacts.get(&k).and_then(|c| c.endpoint.clone())
     }
 
     /// Does `rotation` move contact `k` by its friends, at `now`? It holds
@@ -498,22 +730,81 @@ impl Node {
         let Some(contact) = self.contacts.get(&k) else {
             return false;
         };
-        let Authority::Friends(ks) = &b.authority else {
-            return false;
-        };
         let Some(cert) = self.contact_recovery_at(k, b.created_at) else {
             return false;
         };
-        let friends = &cert.body.friends;
-        rotation.verify().is_ok()
+        let common = rotation.verify().is_ok()
             && b.old == k
             && b.new != self.id()
-            && ks.iter().all(|f| friends.contains(f))
-            && ks.len() >= recovery_friends_needed(friends.len())
             && b.created_at >= contact.cert.body.met_at
             && b.created_at <= now.saturating_add(FUTURE_SLACK_SECS)
             && b.created_at.saturating_add(MOVED_CARD_SECS) >= now
-            && now >= rotation.effective_at()
+            && now >= self.words_effective_at(rotation);
+        if !common {
+            return false;
+        }
+        match &b.authority {
+            Authority::Friends(ks) => {
+                let friends = &cert.body.friends;
+                ks.iter().all(|f| friends.contains(f))
+                    && ks.len() >= recovery_friends_needed(friends.len())
+            }
+            // A words move counts when it is signed by the recovery key the
+            // contact's cert names (ADR 0069).
+            Authority::Words(r) => cert.body.recovery == Some(*r),
+            _ => false,
+        }
+    }
+
+    /// Records when each verified words move in `found` was first seen
+    /// (ADR 0069). Only moves that open and verify are recorded.
+    pub(crate) fn note_words_seen(
+        &mut self,
+        k: PublicKey,
+        words: Option<PublicKey>,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) {
+        let Some(r) = words else { return };
+        let mut changed = false;
+        for (slot, values) in found {
+            for m in directory::open_words_moves(&k, &r, slot, values) {
+                let key = (m.body.old, m.body.new);
+                if let std::collections::btree_map::Entry::Vacant(e) =
+                    self.amigos.words_seen.entry(key)
+                {
+                    e.insert(now);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = self.commit(Changes {
+                amigos: true,
+                ..Changes::default()
+            });
+        }
+    }
+
+    /// When a rotation takes effect here. A words move's wait counts from
+    /// the later of its own date and when this phone first saw it; an
+    /// unseen words move never counts yet (ADR 0069).
+    pub(crate) fn words_effective_at(&self, rotation: &KeyRotation) -> u64 {
+        let b = &rotation.body;
+        match b.authority {
+            Authority::Words(_) => {
+                let seen = self
+                    .amigos
+                    .words_seen
+                    .get(&(b.old, b.new))
+                    .copied()
+                    .unwrap_or(u64::MAX);
+                b.created_at
+                    .max(seen)
+                    .saturating_add(b.authority.delay_secs())
+            }
+            _ => rotation.effective_at(),
+        }
     }
 
     /// What was found in contact `k`'s vouched slots: the new key of a
@@ -526,18 +817,35 @@ impl Node {
         now: u64,
     ) -> Option<PublicKey> {
         // K153: a cancel the old key posted during the wait stops the move.
-        let cancels: Vec<_> = found
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        let mut cancels: Vec<_> = found
             .iter()
             .flat_map(|(slot, values)| directory::open_vouched_cancels(&k, slot, values))
             .collect();
+        if let Some(r) = words {
+            cancels.extend(
+                found
+                    .iter()
+                    .flat_map(|(slot, values)| directory::open_words_cancels(&k, &r, slot, values)),
+            );
+        }
+        self.note_words_seen(k, words, found, now);
         let best = found
             .iter()
-            .flat_map(|(slot, values)| directory::open_vouched(&k, slot, values))
+            .flat_map(|(slot, values)| {
+                let mut moves = directory::open_vouched(&k, slot, values);
+                if let Some(r) = words {
+                    moves.extend(directory::open_words_moves(&k, &r, slot, values));
+                }
+                moves
+            })
             .filter(|r| self.vouched_move_counts(k, r, now))
             .filter(|r| {
                 !cancels
                     .iter()
-                    .any(|c| c.cancels(k, r.body.created_at, r.effective_at()))
+                    .any(|c| c.cancels(k, r.body.created_at, self.words_effective_at(r)))
             })
             .max_by_key(|r| r.body.created_at)?;
         let new = best.body.new;

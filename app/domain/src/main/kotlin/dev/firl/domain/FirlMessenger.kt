@@ -2,14 +2,16 @@ package dev.firl.domain
 
 import dev.firl.bridge.CoreEvents
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
-import uniffi.firl_ffi.checkRecoveryWords
+import uniffi.firl_ffi.LookListener
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
 import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
+import uniffi.firl_ffi.LookStep as CoreLookStep
 import uniffi.firl_ffi.MailHelp as CoreMailHelp
 import uniffi.firl_ffi.MailSettings as CoreMailSettings
 import uniffi.firl_ffi.MailWith as CoreMailWith
@@ -22,7 +24,6 @@ import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
-import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 
 /**
  * [Messenger] over the real core. Built against the release library's
@@ -34,8 +35,7 @@ import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
  * [directory]: DHT nodes (`host:port`) to join the directory through (ADR
  * 0047), empty for the usual ones, null for none (then recovery can't
  * begin and friends who moved aren't found). Set before the background work
- * starts. [checkWords] is the core's word check (a function of the library,
- * replaceable in tests).
+ * starts.
  */
 class FirlMessenger(
     private val node: FirlNodeInterface,
@@ -43,7 +43,6 @@ class FirlMessenger(
     directory: List<String>? = emptyList(),
     override val devClock: DevClock? = null,
     override val devMail: DevMail? = null,
-    private val checkWords: (String) -> CoreWordsCheck = ::checkRecoveryWords,
 ) : Messenger {
     init {
         // Without it the phone still works; the You tab says recovery can't start.
@@ -52,7 +51,9 @@ class FirlMessenger(
 
     private val events = CoreEvents(node).also { it.start() }
 
-    override val changes: Flow<Change> = events.events.map { it.toChange() }
+    override val changes: Flow<Change> = events.events
+        .onEach { if (it is Event.KeyNeeded) runCatching { node.startFriendKeyMakes() } }
+        .map { it.toChange() }
 
     override fun me(): Person = node.me().toDomain()
 
@@ -72,6 +73,10 @@ class FirlMessenger(
         runCatching { node.photo(personId) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(::Photo)
 
     override fun clockBehindSecs(): Long? = node.clockBehindSecs()?.toLong()
+
+    override fun noteLooks(note: (LookStep, Long?) -> Unit) = node.logLooks(object : LookListener {
+        override fun onLook(step: CoreLookStep, number: ULong?) = note(step.toDomain(), number?.toLong())
+    })
 
     override fun chats(): List<Chat> = node.chats().map { it.toDomain() }
         .sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
@@ -113,36 +118,6 @@ class FirlMessenger(
     override suspend fun cancelMeeting() = node.cancelMeeting()
 
     override fun recovery(): RecoveryStatus = node.recovery().toDomain()
-
-    override fun setUpRecovery(): RecoveryWords = translate { RecoveryWords(node.setUpRecovery()) }
-
-    override fun checkRecoveryWords(words: String): WordsCheck = checkWords(words).let { c ->
-        WordsCheck(c.count.toInt(), c.unknown.map { it.toInt() }, c.valid)
-    }
-
-    override suspend fun recover(words: String) = translate { node.recover(words) }
-
-    override fun recoveryFriends(): List<Person> = node.recoveryFriends().map { it.toDomain() }
-
-    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) =
-        translate { node.chooseRecoveryFriends(contactIds, words) }
-
-    override suspend fun vouchFor(newId: String, lostId: String) = translate { node.vouchFor(newId, lostId) }
-
-    override fun lostPhone(): LostPhone? = node.lostPhone()?.let { l ->
-        LostPhone(
-            lost = l.lost.toDomain(),
-            friends = l.friends.map { it.toDomain() },
-            needed = l.needed.toInt(),
-            vouchers = l.vouchers,
-            signed = l.signed,
-            done = l.done,
-        )
-    }
-
-    override suspend fun chooseVouchers(friendIds: List<String>) = translate { node.chooseVouchers(friendIds) }
-
-    override suspend fun askVouches() = node.askVouches()
 
     override fun mailWith(contactId: String): MailWith = translate { node.mailWith(contactId).toDomain() }
 
@@ -220,6 +195,7 @@ internal fun FirlException.toProblem(): FirlProblem = when (this) {
     is FirlException.MeetingFailed -> FirlProblem(FirlProblem.Kind.MEETING_FAILED, reason)
     is FirlException.CatchingUp -> FirlProblem(FirlProblem.Kind.CATCHING_UP, "catching up")
     is FirlException.RecoveryFailed -> FirlProblem(FirlProblem.Kind.RECOVERY_FAILED, reason)
+    is FirlException.UnlockNeeded -> FirlProblem(FirlProblem.Kind.UNLOCK_NEEDED, "unlock needed")
     is FirlException.Failed -> FirlProblem(FirlProblem.Kind.FAILED, reason)
 }
 
@@ -303,6 +279,7 @@ internal fun Event.toChange(): Change = when (this) {
     is Event.ChatChanged -> Change.ChatChanged(chatId)
     is Event.MessageReceived -> Change.MessageReceived(chatId, message.toDomain(), chatName)
     is Event.MeetingChanged -> Change.MeetingChanged
+    is Event.KeyNeeded -> Change.KeyNeeded
     is Event.MailChanged -> Change.MailChanged(contact.toDomain())
 }
 
@@ -329,3 +306,21 @@ internal fun CoreKeyProtection.toDomain(): KeyProtection = KeyProtection(
     attested = attested,
     problem = problem,
 )
+
+private fun CoreLookStep.toDomain(): LookStep = when (this) {
+    CoreLookStep.NO_DIRECTORY -> LookStep.NO_DIRECTORY
+    CoreLookStep.NOBODY_TO_LOOK_FOR -> LookStep.NOBODY_TO_LOOK_FOR
+    CoreLookStep.NEXT_LOOK -> LookStep.NEXT_LOOK
+    CoreLookStep.LOOKING -> LookStep.LOOKING
+    CoreLookStep.UNANSWERED -> LookStep.UNANSWERED
+    CoreLookStep.NO_MOVE -> LookStep.NO_MOVE
+    CoreLookStep.MOVE_FOUND -> LookStep.MOVE_FOUND
+    CoreLookStep.FIRST_SEEN -> LookStep.FIRST_SEEN
+    CoreLookStep.WAITING -> LookStep.WAITING
+    CoreLookStep.CANCELLED -> LookStep.CANCELLED
+    CoreLookStep.NOT_COUNTED -> LookStep.NOT_COUNTED
+    CoreLookStep.NO_CARD -> LookStep.NO_CARD
+    CoreLookStep.NO_ANSWER -> LookStep.NO_ANSWER
+    CoreLookStep.REFUSED -> LookStep.REFUSED
+    CoreLookStep.FOLLOWED -> LookStep.FOLLOWED
+}
