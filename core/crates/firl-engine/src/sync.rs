@@ -95,11 +95,35 @@ pub enum Response {
 /// (A real transport such as iroh authenticates `requester` by its key.)
 pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response {
     if !replica.is_active(requester) {
-        let proof = replica
-            .exit_proof(requester)
+        // PROBE (not for main): the exit entries and their causal past, and nothing newer.
+        let mut clock = replica.exit_proof(requester);
+        loop {
+            let mut grew = false;
+            let heads: Vec<(firl_types::PublicKey, u64)> = clock.iter().map(|(a, n)| (*a, *n)).collect();
+            for (a, n) in heads {
+                for e in replica.range(a, n, n) {
+                    for (da, dn) in e.deps.iter() {
+                        if clock.get(da).copied().unwrap_or(0) < *dn {
+                            clock.insert(*da, *dn);
+                            grew = true;
+                        }
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        let mut proof: Vec<Envelope> = clock
             .iter()
             .flat_map(|(a, n)| replica.range(*a, 1, *n))
             .collect();
+        // PROBE 2: plus every membership entry (not chat, not Seen).
+        for e in replica.envelopes() {
+            if !matches!(e.body, firl_protocol::records::Body::Chat(_) | firl_protocol::records::Body::Seen) && !proof.iter().any(|p| p.author == e.author && p.seq == e.seq) {
+                proof.push(e.clone());
+            }
+        }
         return Response::Denied { proof };
     }
     match req {
