@@ -60,6 +60,48 @@ pub const LOOKUPS_PER_ROUND: usize = 3;
 /// Each contact is looked up at most this often (a day).
 pub const LOOKUP_EVERY_SECS: u64 = 24 * 60 * 60;
 
+/// A step of looking for contacts who moved to a new phone, for the app's
+/// debug log (ADR 0081): fixed names, never whose key or phone it was. The
+/// number that goes with it is named in each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LookStep {
+    /// There is no directory to look in.
+    NoDirectory,
+    /// No contact's recovery cert is known, so none can be looked for.
+    NobodyToLookFor,
+    /// The next look is due in this many hours (rounded up).
+    NextLook,
+    /// Looking for this many contacts now.
+    Looking,
+    /// This many of a contact's slots couldn't be looked up.
+    Unanswered,
+    /// No move was in the slots; they held this many values.
+    NoMove,
+    /// This many moves were found.
+    MoveFound,
+    /// A words move was seen for the first time: its 48 hours start.
+    FirstSeen,
+    /// The move counts in this many hours (rounded up).
+    Waiting,
+    /// The old phone cancelled the move.
+    Cancelled,
+    /// The move's wait is over or unknown, but it doesn't check out.
+    NotCounted,
+    /// The new phone's own card wasn't found; its slot held this many values.
+    NoCard,
+    /// The new phone didn't answer.
+    NoAnswer,
+    /// The new phone refused, or its answer didn't check out.
+    Refused,
+    /// The new phone took the old one's place here.
+    Followed,
+}
+
+/// Seconds as hours, rounded up.
+pub(crate) fn hours(secs: u64) -> u64 {
+    secs.div_ceil(60 * 60)
+}
+
 /// A rotation to sign must be this recent (a day): it is made just before
 /// the friends are asked.
 const ASK_FRESH_SECS: u64 = 24 * 60 * 60;
@@ -474,6 +516,96 @@ impl Node {
         }
     }
 
+    /// When contact `k` is due a look in the directory (0: a contact hinted
+    /// that it moved). `None` if its recovery cert isn't known.
+    fn look_due_at(&self, k: PublicKey, now: u64) -> Option<u64> {
+        let met_at = self.contacts.get(&k)?.cert.body.met_at;
+        let cert = self.contact_recovery_at(k, now)?;
+        if cert.body.friends.is_empty() && cert.body.recovery.is_none() {
+            return None;
+        }
+        let a = &self.amigos;
+        if a.hinted.contains(&k) {
+            return Some(0);
+        }
+        let heard = a.heard.get(&k).copied().unwrap_or(met_at);
+        let looked = a.looked.get(&k).copied().unwrap_or(0);
+        Some(
+            heard
+                .saturating_add(SILENT_SECS)
+                .max(looked.saturating_add(LOOKUP_EVERY_SECS)),
+        )
+    }
+
+    /// When the next contact is due a look. `None` if there is nobody to
+    /// look for. A query, for the debug log.
+    pub fn next_look_at(&self, now: u64) -> Option<u64> {
+        self.contacts
+            .keys()
+            .filter_map(|k| self.look_due_at(*k, now))
+            .min()
+    }
+
+    /// Why no move of contact `k` in `found` counts at `now`, for the debug
+    /// log: after [`Node::on_vouched_lookup`] gave none. A query.
+    pub fn why_not_followed(
+        &self,
+        k: PublicKey,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> (LookStep, Option<u64>) {
+        let Some(newest) = self
+            .moves_in(k, found, now)
+            .into_iter()
+            .max_by_key(|r| r.body.created_at)
+        else {
+            let values = found.iter().map(|(_, v)| v.len() as u64).sum();
+            return (LookStep::NoMove, Some(values));
+        };
+        let effective = self.words_effective_at(&newest);
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        let cancelled = found.iter().any(|(slot, values)| {
+            let mut cancels = directory::open_vouched_cancels(&k, slot, values);
+            if let Some(r) = words {
+                cancels.extend(directory::open_words_cancels(&k, &r, slot, values));
+            }
+            cancels
+                .iter()
+                .any(|c| c.cancels(k, newest.body.created_at, effective))
+        });
+        if cancelled {
+            (LookStep::Cancelled, None)
+        } else if now < effective && effective != u64::MAX {
+            (LookStep::Waiting, Some(hours(effective - now)))
+        } else {
+            (LookStep::NotCounted, None)
+        }
+    }
+
+    /// The moves of contact `k` in `found` that open and verify on their own.
+    pub(crate) fn moves_in(
+        &self,
+        k: PublicKey,
+        found: &[(Slot, Vec<Vec<u8>>)],
+        now: u64,
+    ) -> Vec<KeyRotation> {
+        let words = self
+            .contact_recovery_at(k, now)
+            .and_then(|c| c.body.recovery);
+        found
+            .iter()
+            .flat_map(|(slot, values)| {
+                let mut moves = directory::open_vouched(&k, slot, values);
+                if let Some(r) = words {
+                    moves.extend(directory::open_words_moves(&k, &r, slot, values));
+                }
+                moves
+            })
+            .collect()
+    }
+
     /// Contacts to look for this round, with their vouched slots: silent
     /// for [`SILENT_SECS`], with chosen friends, not looked up in the last
     /// day, at most [`LOOKUPS_PER_ROUND`] (those waiting longest first).
@@ -482,18 +614,13 @@ impl Node {
         let a = &self.amigos;
         let mut due: Vec<(u64, PublicKey, Vec<Slot>)> = self
             .contacts
-            .iter()
-            .filter_map(|(k, c)| {
+            .keys()
+            .filter_map(|k| {
+                let due = now >= self.look_due_at(*k, now)?;
                 let cert = self.contact_recovery_at(*k, now)?;
                 let friends = &cert.body.friends;
                 let words = cert.body.recovery;
-                let heard = a.heard.get(k).copied().unwrap_or(c.cert.body.met_at);
                 let looked = a.looked.get(k).copied().unwrap_or(0);
-                let hinted = a.hinted.contains(k);
-                let due = (!friends.is_empty() || words.is_some())
-                    && (hinted
-                        || (now >= heard.saturating_add(SILENT_SECS)
-                            && now >= looked.saturating_add(LOOKUP_EVERY_SECS)));
                 due.then(|| {
                     let mut slots: Vec<Slot> = friends
                         .iter()

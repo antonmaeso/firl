@@ -1596,6 +1596,61 @@ fn a_hint_gets_the_old_phone_to_warn_and_cancel_in_time() {
     assert_eq!(contact.on_vouched_lookup(owner, &found_after, t), None);
 }
 
+/// The debug log can tell why a friend's phone follows or not (ADR 0081):
+/// each step of a look, and when the next is due, but not every round.
+#[test]
+fn a_look_for_a_contact_who_moved_says_how_far_it_got() {
+    use firl_node::LookStep as S;
+    let (sim, rot, _, _) = setup_move();
+    let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = steps.clone();
+    sim.d(1).set_look_log(std::sync::Arc::new(move |step, n| {
+        log.lock().unwrap().push((step, n));
+    }));
+    let said = || std::mem::take(&mut *steps.lock().unwrap());
+    let round = |sim: &Sim| block_on(sim.d(1).directory_round(false));
+    round(&sim);
+    assert!(matches!(said()[..], [(S::NextLook, Some(1..=72))]));
+    round(&sim);
+    assert_eq!(said(), [], "nothing new to say");
+    // Silent for days, but no move is there yet.
+    sim.later(4 * DAY);
+    round(&sim);
+    assert_eq!(
+        said(),
+        [
+            (S::Looking, Some(1)),
+            (S::NoMove, Some(0)),
+            (S::NextLook, Some(24))
+        ]
+    );
+    publish_words_move(&sim, &rot);
+    sim.later(DAY);
+    round(&sim);
+    assert_eq!(
+        said(),
+        [
+            (S::Looking, Some(1)),
+            (S::MoveFound, Some(1)),
+            (S::FirstSeen, None),
+            (S::Waiting, Some(48)),
+            (S::NextLook, Some(24))
+        ]
+    );
+    // The wait is over, but the new phone left no card to find it by.
+    sim.later(3 * DAY);
+    round(&sim);
+    assert_eq!(
+        said(),
+        [
+            (S::Looking, Some(1)),
+            (S::MoveFound, Some(1)),
+            (S::NoCard, Some(0)),
+            (S::NextLook, Some(24))
+        ]
+    );
+}
+
 /// The world of `setup_move`, with a chat: the owner, phone 1 and phone 4
 /// are in one active group, and 1 and 4 are contacts.
 fn setup_move_with_chat() -> (Sim, KeyRotation, PublicKey, PublicKey) {

@@ -7,9 +7,11 @@ import kotlinx.coroutines.flow.map
 import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.LookListener
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
 import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
+import uniffi.firl_ffi.LookStep as CoreLookStep
 import uniffi.firl_ffi.MailHelp as CoreMailHelp
 import uniffi.firl_ffi.MailSettings as CoreMailSettings
 import uniffi.firl_ffi.MailWith as CoreMailWith
@@ -71,6 +73,10 @@ class FirlMessenger(
         runCatching { node.photo(personId) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(::Photo)
 
     override fun clockBehindSecs(): Long? = node.clockBehindSecs()?.toLong()
+
+    override fun noteLooks(note: (LookStep, Long?) -> Unit) = node.logLooks(object : LookListener {
+        override fun onLook(step: CoreLookStep, number: ULong?) = note(step.toDomain(), number?.toLong())
+    })
 
     override fun chats(): List<Chat> = node.chats().map { it.toDomain() }
         .sortedWith(compareByDescending<Chat> { it.lastAtSecs }.thenBy { it.name.lowercase() })
@@ -300,3 +306,21 @@ internal fun CoreKeyProtection.toDomain(): KeyProtection = KeyProtection(
     attested = attested,
     problem = problem,
 )
+
+private fun CoreLookStep.toDomain(): LookStep = when (this) {
+    CoreLookStep.NO_DIRECTORY -> LookStep.NO_DIRECTORY
+    CoreLookStep.NOBODY_TO_LOOK_FOR -> LookStep.NOBODY_TO_LOOK_FOR
+    CoreLookStep.NEXT_LOOK -> LookStep.NEXT_LOOK
+    CoreLookStep.LOOKING -> LookStep.LOOKING
+    CoreLookStep.UNANSWERED -> LookStep.UNANSWERED
+    CoreLookStep.NO_MOVE -> LookStep.NO_MOVE
+    CoreLookStep.MOVE_FOUND -> LookStep.MOVE_FOUND
+    CoreLookStep.FIRST_SEEN -> LookStep.FIRST_SEEN
+    CoreLookStep.WAITING -> LookStep.WAITING
+    CoreLookStep.CANCELLED -> LookStep.CANCELLED
+    CoreLookStep.NOT_COUNTED -> LookStep.NOT_COUNTED
+    CoreLookStep.NO_CARD -> LookStep.NO_CARD
+    CoreLookStep.NO_ANSWER -> LookStep.NO_ANSWER
+    CoreLookStep.REFUSED -> LookStep.REFUSED
+    CoreLookStep.FOLLOWED -> LookStep.FOLLOWED
+}

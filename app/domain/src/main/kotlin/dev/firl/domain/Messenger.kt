@@ -47,6 +47,13 @@ interface Messenger {
     /** How far this phone's clock seems behind, in seconds, or null (K120). */
     fun clockBehindSecs(): Long? = null
 
+    /**
+     * Gives [note] each step of looking for contacts who moved to a new phone,
+     * with its number if it has one, for the debug log (ADR 0081). Called on
+     * the core's threads.
+     */
+    fun noteLooks(note: (LookStep, Long?) -> Unit) {}
+
     /** Every chat, the latest first. */
     fun chats(): List<Chat>
 

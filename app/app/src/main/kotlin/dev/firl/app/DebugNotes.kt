@@ -41,12 +41,15 @@ fun noteCrashes(log: DebugLog) {
     }
 }
 
-/** [inner], noting in the debug log whether the phone opened, and if not, the problem's kind. */
+/** [inner], noting in the debug log whether the phone opened, and if not, the problem's kind; then each look for contacts who moved. */
 class NotedOpener(private val inner: PhoneOpener, private val log: DebugLog) : PhoneOpener {
     override val defaultRelay: String? get() = inner.defaultRelay
 
     override suspend fun open(relayUrl: String?): Messenger = try {
-        inner.open(relayUrl).also { log.note(DebugEvent.PHONE_OPENED) }
+        inner.open(relayUrl).also {
+            log.note(DebugEvent.PHONE_OPENED)
+            it.noteLooks { step, number -> log.note(DebugEvent.LOOK, count = number, detail = step) }
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: FirlProblem) {

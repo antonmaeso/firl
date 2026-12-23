@@ -645,6 +645,73 @@ pub trait EventListener: Send + Sync {
     fn on_event(&self, event: Event);
 }
 
+/// A step of looking for contacts who moved to a new phone (ADR 0069), for
+/// the app's debug log (ADR 0081): fixed names, never about whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LookStep {
+    /// There is no directory to look in.
+    NoDirectory,
+    /// No contact's recovery cert is known, so none can be looked for.
+    NobodyToLookFor,
+    /// The next look is due in this many hours.
+    NextLook,
+    /// Looking for this many contacts now.
+    Looking,
+    /// This many of a contact's slots couldn't be looked up.
+    Unanswered,
+    /// No move was in the slots; they held this many values.
+    NoMove,
+    /// This many moves were found.
+    MoveFound,
+    /// A words move was seen for the first time: its 48 hours start.
+    FirstSeen,
+    /// The move counts in this many hours.
+    Waiting,
+    /// The old phone cancelled the move.
+    Cancelled,
+    /// The move doesn't check out.
+    NotCounted,
+    /// The new phone's own card wasn't found; its slot held this many values.
+    NoCard,
+    /// The new phone didn't answer.
+    NoAnswer,
+    /// The new phone refused, or its answer didn't check out.
+    Refused,
+    /// The new phone took the old one's place here.
+    Followed,
+}
+
+impl From<firl_node::LookStep> for LookStep {
+    fn from(s: firl_node::LookStep) -> Self {
+        use firl_node::LookStep as S;
+        match s {
+            S::NoDirectory => LookStep::NoDirectory,
+            S::NobodyToLookFor => LookStep::NobodyToLookFor,
+            S::NextLook => LookStep::NextLook,
+            S::Looking => LookStep::Looking,
+            S::Unanswered => LookStep::Unanswered,
+            S::NoMove => LookStep::NoMove,
+            S::MoveFound => LookStep::MoveFound,
+            S::FirstSeen => LookStep::FirstSeen,
+            S::Waiting => LookStep::Waiting,
+            S::Cancelled => LookStep::Cancelled,
+            S::NotCounted => LookStep::NotCounted,
+            S::NoCard => LookStep::NoCard,
+            S::NoAnswer => LookStep::NoAnswer,
+            S::Refused => LookStep::Refused,
+            S::Followed => LookStep::Followed,
+        }
+    }
+}
+
+/// Gets the steps of looking for contacts who moved. The app implements it.
+/// Called on this library's threads with no lock held; return quickly.
+#[uniffi::export(with_foreign)]
+pub trait LookListener: Send + Sync {
+    /// A step, and the number its name speaks of, if any.
+    fn on_look(&self, step: LookStep, number: Option<u64>);
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -1731,6 +1798,17 @@ impl FirlNode {
                 phone.set_directory(directory);
             }
         });
+    }
+
+    /// Tells `listener` each step of looking for contacts who moved to a new
+    /// phone, for the debug log (ADR 0081). Changes nothing else. Calling it
+    /// again replaces the listener. Returns at once; can't fail.
+    pub fn log_looks(&self, listener: Arc<dyn LookListener>) {
+        self.phone.set_look_log(Arc::new(move |step, number| {
+            // A crash in the app's code mustn't end the background work.
+            let call = std::panic::AssertUnwindSafe(|| listener.on_look(step.into(), number));
+            let _ = std::panic::catch_unwind(call);
+        }));
     }
 
     /// Starts the background work (catching up, receiving, retrying,

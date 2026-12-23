@@ -8,6 +8,7 @@ use crate::identity::random_bytes;
 use crate::meeting::{MeetStep, MeetingView};
 use crate::node::{Contact, Node, NodeError, Outgoing, SyncReport, SyncRun};
 use crate::replica::ComposeError;
+use crate::vouch::LookStep;
 use crate::waiting_chat::WaitProblem;
 use firl_ports::{Address, BoxFuture, Directory, Inbound, Slot, Transport, WakeError, WakeSender};
 use firl_protocol::records::{EndpointCert, GroupId, Packet, PacketFrame, ProofSet};
@@ -238,6 +239,21 @@ pub struct Driver<T: Transport> {
     picked_up: Mutex<Option<u64>>,
     /// Told whenever the node changed or background work came in (K39).
     changes: Signal,
+    /// Told each step of looking for contacts who moved (ADR 0081), if set.
+    look_log: Mutex<Option<LookLog>>,
+    /// What was last noted about the next look, not to repeat it each round.
+    next_look_noted: Mutex<Option<NextLook>>,
+}
+
+/// Gets the steps of looking for contacts who moved, each with its number.
+pub type LookLog = Arc<dyn Fn(LookStep, Option<u64>) + Send + Sync>;
+
+/// What the debug log was last told about the next look.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NextLook {
+    NoDirectory,
+    Nobody,
+    At(u64),
 }
 
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -330,6 +346,57 @@ impl<T: Transport> Driver<T> {
             answered: Mutex::new(BTreeMap::new()),
             picked_up: Mutex::new(None),
             changes: Signal::default(),
+            look_log: Mutex::new(None),
+            next_look_noted: Mutex::new(None),
+        }
+    }
+
+    /// From now on, `log` gets each step of looking for contacts who moved to
+    /// a new phone (ADR 0081): fixed names and numbers, nothing about whom.
+    /// It is called with no lock held and should return quickly.
+    pub fn set_look_log(&self, log: LookLog) {
+        *lock(&self.look_log) = Some(log);
+        *lock(&self.next_look_noted) = None;
+    }
+
+    fn note_look(&self, step: LookStep, number: Option<u64>) {
+        let log = lock(&self.look_log).clone();
+        if let Some(log) = log {
+            log(step, number);
+        }
+    }
+
+    /// Notes when the next look is due: the first time, after a look, and
+    /// when it moved by a day or more. Not each round: the log is small.
+    fn note_next_look(&self, looked: bool) {
+        if lock(&self.look_log).is_none() {
+            return;
+        }
+        let now = self.now();
+        let next = if self.dir().is_none() {
+            NextLook::NoDirectory
+        } else {
+            let at = self.node().next_look_at(now);
+            at.map_or(NextLook::Nobody, NextLook::At)
+        };
+        let before = *lock(&self.next_look_noted);
+        let same = match (before, next) {
+            (Some(NextLook::At(a)), NextLook::At(b)) => {
+                a.abs_diff(b) < crate::vouch::LOOKUP_EVERY_SECS
+            }
+            (before, next) => before == Some(next),
+        };
+        if same && !looked {
+            return;
+        }
+        *lock(&self.next_look_noted) = Some(next);
+        match next {
+            NextLook::NoDirectory => self.note_look(LookStep::NoDirectory, None),
+            NextLook::Nobody => self.note_look(LookStep::NobodyToLookFor, None),
+            NextLook::At(at) => {
+                let left = crate::vouch::hours(at.saturating_sub(now));
+                self.note_look(LookStep::NextLook, Some(left));
+            }
         }
     }
 
@@ -475,7 +542,12 @@ impl<T: Transport> Driver<T> {
     async fn vouched_lookups(&self, dir: &Arc<dyn Directory>) {
         let now = self.now();
         let due = self.node().vouch_lookups(now);
+        let looked = !due.is_empty();
+        if looked {
+            self.note_look(LookStep::Looking, Some(due.len() as u64));
+        }
         for (lost, slots) in due {
+            let asked = slots.len();
             let mut found = Vec::new();
             for slot in slots {
                 let decoy: Slot = random_bytes();
@@ -484,12 +556,21 @@ impl<T: Transport> Driver<T> {
                     found.push((slot, values));
                 }
             }
+            if found.len() < asked {
+                self.note_look(LookStep::Unanswered, Some((asked - found.len()) as u64));
+            }
             let now = self.now();
+            let moves = self.node().moves_in(lost, &found, now).len();
+            if moves > 0 {
+                self.note_look(LookStep::MoveFound, Some(moves as u64));
+            }
             // The first sight of a words move starts its clock here, so tell
             // the chat-mates of the lost key now, not when it counts (ADR 0069,
             // item 4): they look at its slots at once, and the old phone can
             // warn and cancel inside the wait.
-            if self.node().on_move_first_seen(lost, &found, now) {
+            let first = self.node().on_move_first_seen(lost, &found, now);
+            if first {
+                self.note_look(LookStep::FirstSeen, None);
                 let targets = self.node().move_hint_targets(lost);
                 for target in targets {
                     let endpoint = self.node().contact_endpoint(target);
@@ -501,14 +582,18 @@ impl<T: Transport> Driver<T> {
                 }
             }
             let Some(new) = self.node().on_vouched_lookup(lost, &found, now) else {
+                let (step, number) = self.node().why_not_followed(lost, &found, now);
+                self.note_look(step, number);
                 continue;
             };
             let own_slot = crate::directory::slot(crate::directory::Kind::Own, &new);
             let Ok(values) = dir.lookup(own_slot).await else {
+                self.note_look(LookStep::Unanswered, Some(1));
                 continue;
             };
-            let Some((their_endpoint, handover)) = self.node().on_vouched_card(lost, &values)
-            else {
+            let card = self.node().on_vouched_card(lost, &values);
+            let Some((their_endpoint, handover)) = card else {
+                self.note_look(LookStep::NoCard, Some(values.len() as u64));
                 continue;
             };
             let own = self.node().own_card();
@@ -516,16 +601,21 @@ impl<T: Transport> Driver<T> {
                 let _ = dir.publish(slot, value).await;
             }
             let Some(answer) = self.exchange(&their_endpoint, handover).await else {
+                self.note_look(LookStep::NoAnswer, None);
                 continue;
             };
             let now = self.now();
             let done = self.node().on_vouched_answer(lost, answer, now);
             if let Ok(out) = done {
+                self.note_look(LookStep::Followed, None);
                 lock(&self.retries).remove(&lost);
                 lock(&self.looked_up).remove(&lost);
                 self.flush(out).await;
+            } else {
+                self.note_look(LookStep::Refused, None);
             }
         }
+        self.note_next_look(looked);
     }
 
     /// The directory's part of background work (ADR 0047); call it every
@@ -537,7 +627,10 @@ impl<T: Transport> Driver<T> {
     ///   found moved gets the hand-over: its rotation is posted into the
     ///   shared groups and a session starts.
     pub async fn directory_round(&self, all: bool) {
-        let Some(dir) = self.dir() else { return };
+        let Some(dir) = self.dir() else {
+            self.note_next_look(false);
+            return;
+        };
         self.publish_moved(false).await;
         self.publish_vouched(false).await;
         self.vouched_lookups(&dir).await;

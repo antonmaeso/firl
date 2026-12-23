@@ -27,7 +27,11 @@ there is nothing to look at.
    handling, as before). Since 2026-12-18 also each step of meeting over
    Bluetooth (`BLUETOOTH`, ADR 0068): the step's fixed name (`TouchStep`)
    and a number (path loss in dB, Android's status code, chunks or bytes),
-   given through the `TouchLog` port, so the same shape holds.
+   given through the `TouchLog` port, so the same shape holds. Since
+   2026-12-23 also each step of looking for a contact who moved to a new
+   phone (`LOOK`, ADR 0069): when the next look is due, what a look found
+   and why it stopped, as a fixed name (`LookStep`) and a number (hours or a
+   count), from the core through `FirlNode.logLooks`. Never whose move.
 4. **The person shares it** from **You → Help → Share debug log**, through
    Android's share sheet: it leaves the phone only when they pick an app.
    In every build, release included.
@@ -45,7 +49,7 @@ there is nothing to look at.
   text, without any message, name, contact or address in it.
 - Bad / costs: it holds when firl ran and the phone model; the person sees
   it before sending (share sheets show the text). Only what is noted can be
-  seen: the core's own trouble (relay, sync) isn't in it yet.
+  seen: the core's other trouble (relay, sync) isn't in it yet.
 - Follow-up: events from the core (relay reachable, sync rounds, counts
   only) with the event-driven core work (K39); a Konsist rule if `DebugLog`
   ever grows another way in.

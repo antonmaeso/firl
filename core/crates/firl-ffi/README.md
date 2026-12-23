@@ -71,6 +71,7 @@ threads to the end, even if the coroutine is cancelled).
 | `cancelMeeting()` ("Not them", leaving the screen) | N | none | all |
 | `recovery()` → `RecoveryStatus` | Q (in memory) | none | all |
 | `useDirectory(bootstrap)` (the Mainline DHT; empty: the usual nodes) | C (returns at once; the client starts on this library's threads) | none (`recovery().hasDirectory` stays false) | all |
+| `logLooks(listener)` (`LookListener.onLook(step, number)`: each `LookStep` of looking for contacts who moved, for the debug log, ADR 0081; nothing about whom) | C (returns at once; called on this library's threads) | none | all |
 | `mailWith(contactId)` → `MailWith` (`they`: `MailHelp` `NotAsked`/`Asked`/`Yes`/`No`/`Stopped`; `asksMe`, `iHold`; ADR 0043) | Q (in memory) | `NotFound` | all |
 | `mailRequests()` → who asks this phone to hold their mail | Q | none | all |
 | `askToHold(contactId)` | C | `NotFound`, `OutOfReach`, `Failed` | all |

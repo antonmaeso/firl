@@ -41,8 +41,59 @@ enum class DebugEvent {
      */
     BLUETOOTH,
 
+    /** A step of looking for a contact who moved to a new phone (ADR 0069): a [LookStep] and its number, never about whom. */
+    LOOK,
+
     /** A touch's handshake failed; the detail is the problem's kind, the error's types follow. */
     TOUCH_FAILED,
+}
+
+/** The steps of [DebugEvent.LOOK], as the core gives them (`LookStep` in `firl-ffi`). */
+enum class LookStep {
+    /** There is no directory to look in. */
+    NO_DIRECTORY,
+
+    /** No contact's recovery cert is known, so none can be looked for. */
+    NOBODY_TO_LOOK_FOR,
+
+    /** The next look is due in this many hours. */
+    NEXT_LOOK,
+
+    /** Looking for this many contacts now. */
+    LOOKING,
+
+    /** This many of a contact's slots couldn't be looked up. */
+    UNANSWERED,
+
+    /** No move was in the slots; they held this many values. */
+    NO_MOVE,
+
+    /** This many moves were found. */
+    MOVE_FOUND,
+
+    /** A words move was seen for the first time: its 48 hours start. */
+    FIRST_SEEN,
+
+    /** The move counts in this many hours. */
+    WAITING,
+
+    /** The old phone cancelled the move. */
+    CANCELLED,
+
+    /** The move doesn't check out. */
+    NOT_COUNTED,
+
+    /** The new phone's own card wasn't found; its slot held this many values. */
+    NO_CARD,
+
+    /** The new phone didn't answer. */
+    NO_ANSWER,
+
+    /** The new phone refused, or its answer didn't check out. */
+    REFUSED,
+
+    /** The new phone took the old one's place here. */
+    FOLLOWED,
 }
 
 /**

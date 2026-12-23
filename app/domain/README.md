@@ -28,7 +28,7 @@ Screens shouldn't know about UniFFI records, hex ids or JNA. This module gives t
 - `FirlMessenger(node, devCodes = null, directory = emptyList(), devClock = null, devMail = null, checkWords)`.
 - `PhoneSession(opener)` or `PhoneSession(profile, opener)`: `open(relayUrl)` (gives the phone the owner's name and photo, ADR 0065), `profileChanged()`, `defaultRelay`, `messenger`, `require()`; `relayProblem(url)`.
 - `FirlProblem(kind, reason)`.
-- `DebugLog(file, about, now)`: `note(event, count, detail, error)`, `export()`, `clear()`; `DebugLog.whereFrom(error)`; `DebugEvent`.
+- `DebugLog(file, about, now)`: `note(event, count, detail, error)`, `export()`, `clear()`; `DebugLog.whereFrom(error)`; `DebugEvent`. `LookStep`: the steps of looking for a contact who moved, as `Messenger.noteLooks` gives them.
 
 - `Announcer`: `tell(show)` (messages to notify about: each chat's latest, at most once a second, never the chat on the screen: `AnnouncerTest`), `opened`, `closed`; `News` (`toString()` leaves out who and what).
 

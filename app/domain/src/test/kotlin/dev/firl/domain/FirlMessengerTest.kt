@@ -13,6 +13,7 @@ import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.EventListener
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.LookListener
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.ChatWaiting as CoreChatWaiting
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
@@ -26,6 +27,7 @@ import uniffi.firl_ffi.MailHelp as CoreMailHelp
 import uniffi.firl_ffi.MailSettings as CoreMailSettings
 import uniffi.firl_ffi.MailWith as CoreMailWith
 import uniffi.firl_ffi.Note as CoreNote
+import uniffi.firl_ffi.LookStep as CoreLookStep
 import uniffi.firl_ffi.LostPhone as CoreLostPhone
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
@@ -181,6 +183,10 @@ internal open class FakeNode : FirlNodeInterface by notUsedHere() {
     }
     override fun start(listener: EventListener) {
         this.listener = listener
+    }
+    var looks: LookListener? = null
+    override fun logLooks(listener: LookListener) {
+        looks = listener
     }
     override suspend fun stop() = Unit
     override suspend fun catchUp() {
@@ -486,5 +492,17 @@ class FirlMessengerTest {
         val first = async(start = CoroutineStart.UNDISPATCHED) { m.changes.first() }
         node.listener!!.onEvent(Event.ChatChanged("c1"))
         assertEquals(Change.ChatChanged("c1"), first.await())
+    }
+
+    /** Each step of the core has its own name here (ADR 0081), and keeps its number. */
+    @Test
+    fun theStepsOfALookArePassedOn() {
+        val node = FakeNode()
+        val seen = mutableListOf<Pair<LookStep, Long?>>()
+        FirlMessenger(node).noteLooks { step, number -> seen += step to number }
+        CoreLookStep.entries.forEach { node.looks!!.onLook(it, 7uL) }
+        node.looks!!.onLook(CoreLookStep.FOLLOWED, null)
+        assertEquals(CoreLookStep.entries.map { it.name to 7L } + ("FOLLOWED" to null), seen.map { it.first.name to it.second })
+        assertEquals(LookStep.entries.size, CoreLookStep.entries.size)
     }
 }

@@ -69,7 +69,7 @@ pub use persist::LoadError;
 pub use relay::Helper;
 pub use unread::Summary;
 pub use unsent::Unsent;
-pub use vouch::LostKey;
+pub use vouch::{LookStep, LostKey};
 /// The transport a host phone uses.
 #[cfg(feature = "host")]
 pub type IrohNetHandle = firl_net_iroh::IrohNet;
