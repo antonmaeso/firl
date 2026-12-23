@@ -1,0 +1,199 @@
+# A whole recovery with words and friends (ADR 0069) on one phone: six words,
+# two friends in person (the dev builds' setup; both are needed), the phone
+# lost, then a new one that has only the words and the same friends. Closed
+# halfway, it goes on without the words. The friends follow it once 48 hours
+# passed since they first saw the move, and not before.
+#
+# Carol and Dave are terminal phones; the touch is swapped in files, and
+# Carol's and Dave's keys are kept by scripts/maestro-peer.py. So this doesn't
+# try Bluetooth, a friend's own screens, or any chip key: the three-phone test
+# does (docs/manual-testing.md, FD8 to FD10).
+appId: dev.firl.dev
+name: recovery-friends
+tags: [two-people, by-touch]
+---
+- evalScript: ${output.Carol = json(http.get(PEER + '/start?name=Carol').body).contact}
+- evalScript: ${output.Dave = json(http.get(PEER + '/start?name=Dave').body).contact}
+- runFlow: common/start.yaml
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Recovery with words and friends"
+    direction: DOWN
+- tapOn: "Recovery with words and friends"
+- tapOn: "Set up my recovery"
+- tapOn: "Test with 2 friends"
+- extendedWaitUntil:
+    visible: "Write down these 6 words"
+    timeout: 30000
+- runFlow: common/write-words.yaml
+- scrollUntilVisible:
+    element: "Add a friend in person"
+    direction: DOWN
+- tapOn: "Add a friend in person"
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Add this friend"
+      W1: ${output.words[1]}
+      W2: ${output.words[2]}
+      W3: ${output.words[3]}
+      W4: ${output.words[4]}
+      W5: ${output.words[5]}
+      W6: ${output.words[6]}
+- tapOn: "Add this friend"
+- runFlow:
+    file: common/touch.yaml
+    env:
+      NAME: Carol
+      THEY_FIRST: "no"
+- evalScript: "${output.r = http.get(PEER + '/piece?name=Carol'); console.log('Carol answers, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- scrollUntilVisible:
+    element: "Done"
+    direction: DOWN
+- tapOn: "Done"
+- extendedWaitUntil:
+    visible: "1 of 2 added.*"
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Add a friend in person"
+    direction: DOWN
+- tapOn: "Add a friend in person"
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Add this friend"
+      W1: ${output.words[1]}
+      W2: ${output.words[2]}
+      W3: ${output.words[3]}
+      W4: ${output.words[4]}
+      W5: ${output.words[5]}
+      W6: ${output.words[6]}
+- tapOn: "Add this friend"
+- runFlow:
+    file: common/touch.yaml
+    env:
+      NAME: Dave
+      THEY_FIRST: "yes"
+- evalScript: "${output.r = http.get(PEER + '/piece?name=Dave'); console.log('Dave answers, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- scrollUntilVisible:
+    element: "Done"
+    direction: DOWN
+- tapOn: "Done"
+# Both friends must have its recovery cert, or they couldn't follow it.
+- extendedWaitUntil:
+    visible: "Recovery works"
+    timeout: 300000
+- evalScript: ${output.old = json(http.get(PEER + '/contacts?name=Carol').body).names[0]}
+# Lost: a new phone with a new key.
+- evalScript: "${output.r = http.get(PEER + '/lose'); console.log('lost, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- runFlow: common/start.yaml
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Recovery with words and friends"
+    direction: DOWN
+- tapOn: "Recovery with words and friends"
+- tapOn: "Recover on this phone"
+- tapOn: "Recover my account"
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Next: meet your friends"
+      W1: ${output.words[1]}
+      W2: ${output.words[2]}
+      W3: ${output.words[3]}
+      W4: ${output.words[4]}
+      W5: ${output.words[5]}
+      W6: ${output.words[6]}
+- tapOn: "Next: meet your friends"
+- extendedWaitUntil:
+    visible: "Meet your first friend"
+    timeout: 30000
+# Carol says whose account it is, and only then meets the new phone.
+- evalScript: "${output.r = http.get(PEER + '/help?name=Carol'); console.log('Carol helps, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- scrollUntilVisible:
+    element: "Meet a friend"
+    direction: DOWN
+- tapOn: "Meet a friend"
+- runFlow:
+    file: common/touch.yaml
+    env:
+      NAME: Carol
+      THEY_FIRST: "yes"
+- evalScript: "${output.r = http.get(PEER + '/piece?name=Carol'); console.log('Carol answers, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- scrollUntilVisible:
+    element: "Done"
+    direction: DOWN
+- tapOn: "Done"
+- extendedWaitUntil:
+    visible: "✓ Friend 1"
+    timeout: 60000
+# Closed and opened again: one friend helped, and the words aren't asked again.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "People"
+    timeout: 60000
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Recovery with words and friends"
+    direction: DOWN
+- tapOn: "Recovery with words and friends"
+- tapOn: "Recover on this phone"
+- runFlow:
+    when:
+      visible: "Recover my account"
+    commands:
+      - tapOn: "Recover my account"
+- extendedWaitUntil:
+    visible: "Welcome back.*"
+    timeout: 30000
+- assertVisible: "✓ Friend 1"
+# Dave says whose account it is, and only then meets the new phone.
+- evalScript: "${output.r = http.get(PEER + '/help?name=Dave'); console.log('Dave helps, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- scrollUntilVisible:
+    element: "Meet a friend"
+    direction: DOWN
+- tapOn: "Meet a friend"
+- runFlow:
+    file: common/touch.yaml
+    env:
+      NAME: Dave
+      THEY_FIRST: "no"
+- evalScript: "${output.r = http.get(PEER + '/piece?name=Dave'); console.log('Dave answers, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- scrollUntilVisible:
+    element: "Done"
+    direction: DOWN
+- tapOn: "Done"
+- extendedWaitUntil:
+    visible: "Takes effect in 48 hours"
+    timeout: 60000
+- runFlow: common/to-chats.yaml
+- tapOn: "You"
+- scrollUntilVisible:
+    element: "Move the clock on"
+    direction: DOWN
+# Friends look for someone after three silent days, and their 48 hours start
+# when they first see the move. So: four days on, on every phone together.
+- runFlow: common/four-days-later.yaml
+# 🔒 Seen at the earliest now: nobody follows yet.
+- assertTrue: ${output.c.count == 2 && output.d.count == 2}
+- assertTrue: ${output.c.names.indexOf(output.old) >= 0 && output.d.names.indexOf(output.old) >= 0}
+# Four more days, and the wait is over. The lookup goes over the public
+# directory, which doesn't answer every time (K224): so up to four times.
+- evalScript: ${output.jumps = 1; output.followed = false}
+- repeat:
+    times: 4
+    while:
+      true: ${!output.followed}
+    commands:
+      - runFlow: common/four-days-later.yaml
+      - evalScript: ${output.jumps = output.jumps + 1; output.followed = output.c.count == 1 && output.d.count == 1; console.log('after ' + (output.jumps * 4) + ' days, Carol has ' + output.c.count + ' and Dave has ' + output.d.count)}
+# Each friend has this person once: the new phone took the old one's place.
+- assertTrue: ${output.followed}

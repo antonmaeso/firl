@@ -1,0 +1,42 @@
+# On Meet someone, meets the terminal phone ${NAME} by touch (tag `by-touch`:
+# files stand in for the radio, FileTouch.kt). The emoji on the phone are the
+# ones ${NAME} sees. With THEY_FIRST, ${NAME} confirms before the phone does.
+# Ends on the meeting's last page.
+appId: dev.firl.dev
+---
+- extendedWaitUntil:
+    visible: "Start touch"
+    timeout: 30000
+- evalScript: "${output.touch = http.get(PEER + '/touch?name=' + NAME); console.log('touch, ' + output.touch.status + (output.touch.status == 200 ? '' : ' ' + output.touch.body))}"
+- assertTrue: ${output.touch.status == 200}
+- evalScript: ${output.emoji = json(output.touch.body).emoji}
+- extendedWaitUntil:
+    visible: "Is this .*"
+    timeout: 60000
+- assertVisible: ".*${output.emoji[0]}.*"
+- assertVisible: ".*${output.emoji[1]}.*"
+- assertVisible: ".*${output.emoji[2]}.*"
+- assertVisible: ".*${output.emoji[3]}.*"
+- scrollUntilVisible:
+    element: "Confirm"
+    direction: DOWN
+- runFlow:
+    when:
+      true: ${THEY_FIRST == 'yes'}
+    commands:
+      - evalScript: ${output.confirmed = http.get(PEER + '/confirm?name=' + NAME).status}
+      - assertTrue: ${output.confirmed == 200}
+      - tapOn: "Confirm"
+- runFlow:
+    when:
+      true: ${THEY_FIRST != 'yes'}
+    commands:
+      - tapOn: "Confirm"
+      - extendedWaitUntil:
+          visible: "Waiting for .*"
+          timeout: 30000
+      - evalScript: ${output.confirmed = http.get(PEER + '/confirm?name=' + NAME).status}
+      - assertTrue: ${output.confirmed == 200}
+- extendedWaitUntil:
+    visible: "Met .*"
+    timeout: 60000

@@ -108,5 +108,8 @@ val variantModule = module {
     single<PhoneOpener> { DevPhoneOpener(androidContext(), get(), get(), get()) }
     single<QrScanner> { ZxingQrScanner() }
     // Bluetooth, or NFC if the person switches to it: dev only (ADR 0068 point 13).
-    single<PhoneTouch> { CarrierTouch(androidContext(), get(), touchLog(get())) }
+    single<PhoneTouch> {
+        val byFiles = File(get<AppFolder>().path(), TOUCH_BY_FILES_FOR_TESTS)
+        if (byFiles.isDirectory) FileTouch(byFiles) else CarrierTouch(androidContext(), get(), touchLog(get()))
+    }
 }

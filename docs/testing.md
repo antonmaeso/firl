@@ -197,7 +197,10 @@ deletes firl dev's data on that phone**. Flows tagged `two-people` meet
 small HTTP server on 127.0.0.1 that Maestro's scripts call (they run on the
 computer); it also types meeting codes with adb, as Maestro types 800 letters
 about as slowly as a code lasts. Without `core/target/release/firl` those
-flows are skipped. Each flow gets new terminal phones.
+flows are skipped. Each flow gets new terminal phones. Nothing can touch an
+emulator, so in flows tagged `by-touch` the dev app and the helper swap a
+touch's bytes in files (`FileTouch.kt`, dev only); the handshake, the emoji and
+both Confirms are the real ones.
 
 CI runs every flow on an Android 14 emulator after the Android job
 (`maestro` in `ci.yml`), with Maestro pinned and its analytics off; on a
@@ -212,6 +215,7 @@ test phrase.
 |---|---|
 | `welcome` | a name, words later, the chats ("You are <name>"); the name stays after a restart, the welcome isn't shown again |
 | `recovery-words` | six words shown; an unknown word and wrong words are refused, the right ones open the meeting (ADR 0069) |
+| `recovery-friends` 🔒 | (tag `by-touch`) a whole recovery (ADR 0069): six words, Carol and Dave added in person with the same emoji on both phones, the phone lost, a new one with only the words and both friends, closed in between; nobody follows it after four days, both do after four more. Not covered: Bluetooth, a friend's own screens, chip keys (FD8 to FD10) |
 | `recover` | on a new phone an unknown word is refused, six words of the list lead to the first friend, starting over asks for them again (ADR 0069) |
 | `meet-and-chat` | meet Carol by code, a chat, each reads the other's message |
 | `group` | Carol and Dave met each other; a chat with both, both read it, Dave's answer arrives |

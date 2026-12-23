@@ -1,0 +1,20 @@
+# On You, with "Move the clock on" in sight: four days pass on this phone and
+# on Carol's and Dave's, who then look in the directory. Who they have as
+# contacts afterwards is in output.c and output.d.
+appId: dev.firl.dev
+---
+- repeat:
+    times: 4
+    commands:
+      - tapOn: "Move the clock on"
+- evalScript: "${output.r = http.get(PEER + '/later?hours=96'); console.log('clocks, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- evalScript: "${output.r = http.get(PEER + '/find?name=Carol'); console.log('Carol looks, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- evalScript: "${output.r = http.get(PEER + '/find?name=Dave'); console.log('Dave looks, ' + output.r.status + ' ' + output.r.body)}"
+- assertTrue: ${output.r.status == 200}
+- extendedWaitUntil:
+    visible: "never shown, so this only waits"
+    timeout: 10000
+    optional: true
+- evalScript: ${output.c = json(http.get(PEER + '/contacts?name=Carol').body); output.d = json(http.get(PEER + '/contacts?name=Dave').body)}

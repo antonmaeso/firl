@@ -46,6 +46,14 @@ commands:
   lost                        on a new phone: the recovery under way, and the lost phone's friends
   vouchers <friend#>...       on a new phone: which of those friends will vouch (numbers from `lost`)
   ask                         on a new phone: ask the vouchers met so far to sign
+  touch                       meet by touch (ADR 0045), by hand: what this phone gives in one
+  touched <hex>               what the other phone gave: both then show the same emoji
+  emoji                       the meeting to compare
+  confirm                     it's them: met once both confirmed
+  pieces <modulus>            DEV: hold recovery pieces (ADR 0069) with an RSA-2048 key kept elsewhere,
+                              and list the requests waiting for it: `asks <id> <message>`
+  piece <id> <answer>         DEV: that key's answer, message^d mod modulus
+  help <contact#>             help <contact#> recover, for ten minutes; then meet their new phone
   later <hours>               DEV: move this phone's clock on (every phone in a test together)
   needed <1|2|3>              DEV: how many friends must vouch (every phone in a test the same)
   quit";
@@ -168,7 +176,8 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
     };
     let now = || (firl_node::driver::system_clock())();
     match cmd {
-        "help" => println!("{HELP}{TEST_HELP}"),
+        // With a number it's a friend's recovery, further down.
+        "help" if line.split_whitespace().count() == 1 => println!("{HELP}{TEST_HELP}"),
         "quit" | "exit" => return Ok(false),
         "id" => {
             let node = phone.node();
@@ -395,6 +404,64 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
                 }
             );
         }
+        "touch" => {
+            let offer = phone.node().touch_offer(now()).map_err(|e| e.to_string())?;
+            println!("Touch {}", to_hex(&offer));
+        }
+        "touched" => {
+            let theirs = from_hex(words.next().ok_or("touched <hex>")?)?;
+            phone.touched(&theirs).await.map_err(|e| e.to_string())?;
+            println!("Touched: see emoji.");
+        }
+        "emoji" => match phone.node().meeting(now()) {
+            Some(m) => {
+                let names: Vec<_> = firl_node::meeting::emoji::show(&m.emoji)
+                    .iter()
+                    .map(|(_, name)| *name)
+                    .collect();
+                println!("{}? {}", m.name, names.join(", "));
+            }
+            None => println!("No meeting yet."),
+        },
+        "confirm" => match phone.confirm_meeting().await.map_err(|e| e.to_string())? {
+            Some(c) => println!("Met {}.", c.name),
+            None => println!("Waiting: when they confirm too, you're met."),
+        },
+        // The friend's part of recovery with words (ADR 0069). The key stays
+        // with whoever types these: this phone never has it. The core takes a
+        // key that no chip vouches for only from dev builds.
+        "pieces" => {
+            let n = from_hex(words.next().ok_or("pieces <modulus>")?)?;
+            let mut node = phone.node();
+            for (id, _, _) in node.words_key_makes() {
+                node.words_key_made(&id, n.clone(), b"terminal phone".to_vec())
+                    .map_err(|e| e.to_string())?;
+                println!("Key given.");
+            }
+            let mut waiting = 0;
+            for (id, _, _) in node.words_friend_requests() {
+                if let Some((message, _, _)) = node.words_rsa_request(&id) {
+                    println!("asks {id} {}", to_hex(&message));
+                    waiting += 1;
+                }
+            }
+            println!("{waiting} waiting.");
+        }
+        "piece" => {
+            let id = words.next().ok_or("piece <id> <answer>")?;
+            let answer = from_hex(words.next().ok_or("piece <id> <answer>")?)?;
+            let answer = answer.try_into().map_err(|_| "an answer has 256 bytes")?;
+            phone
+                .node()
+                .words_rsa_done(id, answer)
+                .map_err(|e| e.to_string())?;
+            println!("Answered.");
+        }
+        "help" => {
+            let owner = pick(&contacts(phone), words.next())?;
+            phone.node().words_open_help(owner.id(), now() + 600);
+            println!("Helping {}: meet their new phone.", owner.name);
+        }
         "later" => {
             let hours: u64 = words
                 .next()
@@ -417,6 +484,20 @@ async fn run(phone: &Phone, line: &str) -> Result<bool, String> {
         other => return Err(format!("unknown command {other} (try help)")),
     }
     Ok(true)
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(text: &str) -> Result<Vec<u8>, String> {
+    let digits = text
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect::<Option<Vec<_>>>()
+        .filter(|d| d.len() % 2 == 0)
+        .ok_or("not hex")?;
+    Ok(digits.chunks(2).map(|d| d[0] << 4 | d[1]).collect())
 }
 
 /// A new file only this user can read.

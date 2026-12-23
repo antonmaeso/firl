@@ -54,6 +54,7 @@ dex_dev=(
   'Test with 2 friends'
   'a fake phone. Nothing is recovered'
   'e2e-owner-key'
+  'e2e-touch'
   'com/journeyapps/barcodescanner'
   'dev/firl/platform/android/TouchCardService'
 )

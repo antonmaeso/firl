@@ -1,0 +1,29 @@
+# Writes down the six new words on the screen (ADR 0069), into output.words,
+# and goes on to the friends. Never printed: Maestro keeps them only there.
+appId: dev.firl.dev
+---
+- evalScript: ${output.words = {}; output.n = 0}
+- repeat:
+    times: 6
+    commands:
+      - evalScript: ${output.n = output.n + 1}
+      - scrollUntilVisible:
+          element:
+            id: "word-${output.n}"
+          direction: DOWN
+      - copyTextFrom:
+          id: "word-${output.n}"
+      - evalScript: ${output.words[output.n] = maestro.copiedText.split(' ').pop()}
+- scrollUntilVisible:
+    element:
+      id: "words-written"
+    direction: DOWN
+- tapOn:
+    id: "words-written"
+- scrollUntilVisible:
+    element: "Continue"
+    direction: DOWN
+- tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "Add your friends"
+    timeout: 30000

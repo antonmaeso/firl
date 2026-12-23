@@ -15,7 +15,8 @@
 # scripts/maestro-peer.py, which this starts on 127.0.0.1; without `firl`
 # they are skipped. Each flow gets new terminal phones. Flows tagged
 # `bluetooth` switch Bluetooth on (put back at the end) and are skipped on a
-# phone without Bluetooth LE; the others get the Bluetooth permissions granted.
+# phone without Bluetooth LE. Flows tagged `by-touch` meet by touch, with files
+# in place of the radio (FileTouch.kt). The others get the Bluetooth permissions granted.
 #
 # DELETES firl dev's data on the phone. Needs Maestro (docs/running.md) and adb.
 # Maestro's analytics are switched off.
@@ -28,7 +29,7 @@ device="" flows=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --device) device=$2; shift ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) flows+=("e2e/one-phone/${1%.yaml}.yaml") ;;
   esac
   shift
@@ -74,6 +75,10 @@ for flow in "${flows[@]}"; do
   "$adb" -s "$device" shell pm clear "$APP" >/dev/null
   "$adb" -s "$device" shell pm grant "$APP" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
   "$adb" -s "$device" shell run-as "$APP" sh -c "'mkdir -p files/phone && touch files/phone/e2e-software-keys'"
+  # Nothing can touch an emulator: these flows swap the touch in files (FileTouch.kt).
+  if grep -q "tags: \[.*by-touch" "$flow"; then
+    "$adb" -s "$device" shell run-as "$APP" mkdir -p files/phone/e2e-touch
+  fi
   if [ $ble = 1 ]; then
     # The flow asks for the permission itself (and picks Bluetooth on a phone with NFC).
     bluetooth enable

@@ -28,7 +28,9 @@ full CLI (unfriend, guardians) comes later.
 **Not responsible for:** anything a release build needs. It is dev-only
 throughout (software keys in a file, pasted codes instead of meeting in
 person).
-- Three Amigos (ADR 0063): `friends <contact#>...`, `vouch <new#|last> <lost#>`, `lost`, `vouchers <friend#>...`, `ask`; dev only `later <hours>` (moves this phone's clock on). `scripts/maestro-peer.py` drives these for `e2e/one-phone/three-amigos.yaml`.
+- Three Amigos (ADR 0063): `friends <contact#>...`, `vouch <new#|last> <lost#>`, `lost`, `vouchers <friend#>...`, `ask`; dev only `later <hours>` (moves this phone's clock on).
+- Meeting by touch, by hand (ADR 0045): `touch`, `touched <hex>`, `emoji`, `confirm`.
+- A recovery friend (ADR 0069), dev only: `pieces <modulus>`, `piece <id> <answer>`, `help <contact#>`. The friend's RSA key stays outside this program; dev builds take one no chip vouches for. `scripts/maestro-peer.py` drives these for `e2e/one-phone/recovery-friends.yaml`.
 - Dev: `needed <1|2|3>` (ADR 0066): how many friends must vouch on this terminal phone.
 
 ## Public API
@@ -56,9 +58,9 @@ Each failed command prints `! <reason>` (from `NodeError`) and the prompt contin
 ## Testing
 - Manual: `docs/manual-testing.md` cases N1–N9 (two computers), R1–R5 (recovery and discovery).
 - The node underneath is tested in `firl-node/tests` (in-memory and iroh).
-- By hand, or through `scripts/three-amigos.sh --phone` (terminal friends for a real phone).
+- Driven by the Maestro flows (`docs/testing.md`).
 
 ## Related flows & ADRs
 - Flows: `docs/architecture/flows/sync-catch-up.md`.
 - Flows: `docs/architecture/flows/recovery-qr.md`.
-- ADRs: 0063, 0066, 0033, 0047.
+- ADRs: 0045, 0063, 0066, 0069, 0033, 0047.

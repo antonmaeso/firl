@@ -42,31 +42,7 @@ name: recovery-words
 - extendedWaitUntil:
     visible: "Write down these 6 words"
     timeout: 30000
-- evalScript: ${output.words = {}; output.n = 0}
-- repeat:
-    times: 6
-    commands:
-      - evalScript: ${output.n = output.n + 1}
-      - scrollUntilVisible:
-          element:
-            id: "word-${output.n}"
-          direction: DOWN
-      - copyTextFrom:
-          id: "word-${output.n}"
-      - evalScript: ${output.words[output.n] = maestro.copiedText.split(' ').pop()}
-- scrollUntilVisible:
-    element:
-      id: "words-written"
-    direction: DOWN
-- tapOn:
-    id: "words-written"
-- scrollUntilVisible:
-    element: "Continue"
-    direction: DOWN
-- tapOn: "Continue"
-- extendedWaitUntil:
-    visible: "Add your friends"
-    timeout: 30000
+- runFlow: common/write-words.yaml
 - assertVisible: "No recovery yet."
 - scrollUntilVisible:
     element: "Add a friend in person"
