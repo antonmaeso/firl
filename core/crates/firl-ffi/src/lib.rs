@@ -37,8 +37,7 @@
 //! ## Logs
 //! Nothing here logs. [`Message`]'s `Debug` leaves out the text; no type here
 //! holds a secret key or a meeting code. Recovery words cross this layer
-//! only as [`FirlNode::set_up_recovery`]'s result and as the input of
-//! [`FirlNode::recover`] and [`check_recovery_words`]; they are never kept,
+//! only as the words-path calls' results and inputs; they are never kept,
 //! never in an error or a `Debug`. (One exception: if the app's
 //! [`EventListener`] throws, Rust's panic hook prints that exception's
 //! message to stderr.)
@@ -603,34 +602,6 @@ pub struct RecoveryStatus {
     /// Is a directory in use ([`FirlNode::use_directory`])? Without one a
     /// recovery can't begin and moved friends aren't found.
     pub has_directory: bool,
-}
-
-/// How far typed recovery words are ([`check_recovery_words`]). Holds no
-/// word.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct WordsCheck {
-    /// How many words were typed.
-    pub count: u32,
-    /// Which of them (from 1) aren't recovery words (a typo).
-    pub unknown: Vec<u32>,
-    /// Exactly 24 recovery words that add up: a recovery accepts them.
-    pub valid: bool,
-}
-
-/// Checks typed recovery words word by word, for a screen to show while
-/// they're typed: how many, which aren't recovery words, and whether all
-/// 24 add up (their checksum). Case and extra spaces don't matter.
-///
-/// Query, no I/O, keeps nothing; in every build. Can't fail. The words are
-/// a secret: don't log them.
-#[uniffi::export]
-pub fn check_recovery_words(words: String) -> WordsCheck {
-    let c = firl_node::check_recovery_words(&words);
-    WordsCheck {
-        count: c.count as u32,
-        unknown: c.unknown.into_iter().map(|i| i as u32).collect(),
-        valid: c.valid,
-    }
 }
 
 fn meeting(node: &Node, v: MeetingView) -> Meeting {
@@ -1558,48 +1529,6 @@ impl FirlNode {
             Ok(())
         })
         .await;
-    }
-
-    /// Makes recovery words for this phone (ADR 0008): 24 words, returned
-    /// once and kept nowhere (only a public recovery key is kept). Show
-    /// them (on a screen no screenshot can take), have them written down,
-    /// then drop them. Friends met from now on can find this phone's
-    /// successor; those met before learn it with the next proofs. Until
-    /// the first meeting, calling it again makes new words that replace
-    /// the old ones (e.g. they weren't written down).
-    ///
-    /// Local command: writes the database on the caller's thread. Errors:
-    /// `RecoveryFailed` (set up already and someone may have the recovery
-    /// key, or this phone is recovering: words can't be replaced then),
-    /// `Failed`.
-    pub fn set_up_recovery(&self) -> Result<Vec<String>, FirlError> {
-        let mut node = self.phone.node();
-        let words = node.set_up_recovery(now())?;
-        Ok(words.split(' ').map(String::from).collect())
-    }
-
-    /// Recovers an old identity on this new phone from its 24 recovery
-    /// words (ADR 0047): this phone's key takes the old one's place, and
-    /// friends' phones find it through the directory, one by one, as they
-    /// come online ([`Event::ContactAdded`] for each, then their chats). Old
-    /// messages aren't recovered. The words are kept in memory only: after a
-    /// restart, [`RecoveryState::Recovering`] says if they're needed again
-    /// (typing them again resumes). A recovery not answered by anyone yet
-    /// can be begun again with other words.
-    ///
-    /// Network command (`suspend`): publishes this phone's moved card, on
-    /// this library's threads (a failed publish is tried again in the
-    /// background). Errors: `RecoveryFailed` (the words aren't valid, this
-    /// phone isn't new and empty, or no [`FirlNode::use_directory`] yet),
-    /// `Failed`. The words are a secret: never in an error.
-    pub async fn recover(&self, words: String) -> Result<(), FirlError> {
-        if !self.phone.has_directory() {
-            return Err(FirlError::RecoveryFailed {
-                reason: "no directory to be found through".into(),
-            });
-        }
-        let phone = self.phone.clone();
-        run(async move { Ok(phone.recover(&words).await?) }).await
     }
 
     /// The friends this phone's owner chose to vouch for them if they lose

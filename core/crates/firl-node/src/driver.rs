@@ -386,17 +386,6 @@ impl<T: Transport> Driver<T> {
         lock(&self.directory).clone()
     }
 
-    /// Starts recovering this new phone from the 24 words
-    /// ([`Node::begin_recovery`]) and publishes its moved card, so contacts
-    /// of the old key can find it. A failed publish is tried again by
-    /// [`Driver::directory_round`].
-    pub async fn recover(&self, words: &str) -> Result<(), NodeError> {
-        let now = self.now();
-        self.node().begin_recovery(words, now)?;
-        self.publish_moved(true).await;
-        Ok(())
-    }
-
     async fn publish_moved(&self, force: bool) {
         let now = self.now();
         let due = force || lock(&self.published).is_none_or(|t| now >= t + REPUBLISH_SECS);
