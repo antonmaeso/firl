@@ -669,3 +669,64 @@ fn k220_a_late_sighting_does_not_apply_the_move_early() {
     w.group.insert(b_seen).unwrap();
     assert!(w.group.is_active(a2.pk));
 }
+
+/// K220, a known hole (pinned, not fixed): the count of "others" is the
+/// members in the apply's own causal past, not every member of the group.
+/// A dishonest member (b) applies a move while the apply's causal past does
+/// not include c's Add. The apply then counts only b, and one sighting from b
+/// is enough. A fix needs the rules to count members outside the causal past,
+/// which is a consensus change (reported to the coordinator, K227's sibling).
+#[test]
+fn k220_known_hole_an_apply_that_does_not_cite_a_later_member_needs_one_sighting() {
+    let (a, b, c, r, a2) = (
+        Key::new(1),
+        Key::new(2),
+        Key::new(3),
+        Key::new(10),
+        Key::new(20),
+    );
+    let cert = recovery_cert(&a, Some(&r), &[]);
+    let (g, create) = create_with_recovery(&a, &[&a, &b], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    // The move itself is stored and waits for its apply (AwaitingApply).
+    let _ = group.insert(msg(&b, g, 1, &[(&a, 1)], 100, Body::KeyChange(mv)));
+    group
+        .insert(msg(
+            &a,
+            g,
+            2,
+            &[],
+            150,
+            Body::Add {
+                member: c.pk,
+                certs: vec![met(&c, &a, 1), met(&c, &b, 1)],
+                guardians: vec![],
+                approvals: vec![],
+                recovery: vec![],
+                moves: Vec::new(),
+            },
+        ))
+        .unwrap();
+    group
+        .insert(msg(
+            &b,
+            g,
+            2,
+            &[(&a, 1)],
+            200,
+            Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+        ))
+        .unwrap();
+    let r_apply = group.insert(msg(
+        &b,
+        g,
+        3,
+        &[],
+        200 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    ));
+    assert_eq!(r_apply, Ok(()));
+    assert!(group.is_active(a2.pk));
+}
