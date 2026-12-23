@@ -907,3 +907,21 @@ fn a_start_over_after_wrong_words_is_allowed_with_friends_met() {
     assert_eq!(rot.body.old, owner, "the move is Alice's");
     assert_eq!(rot.body.new, sim.id(n), "to this phone");
 }
+
+/// Once a recovery has finished, the phone has contacts and the start-over mark
+/// is cleared: a later start on it is refused, as on any phone with an account.
+#[test]
+fn a_finished_recovery_clears_the_start_over_mark() {
+    let (mut sim, _, words) = words_friends();
+    let n = words_recovery_begin_new(&mut sim, &words);
+    words_recovery_finish(&mut sim, n);
+    assert!(
+        sim.d(n).node().holds_account(),
+        "the friends are contacts now"
+    );
+    let err = sim.d(n).node().words_recovery_begin(&words).unwrap_err();
+    assert!(
+        matches!(&err, NodeError::Recovery(m) if m.contains("already has contacts") || m.contains("already under way")),
+        "refused after the recovery: {err:?}"
+    );
+}

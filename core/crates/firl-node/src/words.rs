@@ -2401,6 +2401,9 @@ impl Node {
             recovery: r,
             cancelled: false,
         });
+        // The recovery is done: this phone is the recovered one now, with
+        // contacts, so a later start is refused (the mark is for a start over).
+        self.words.recovery_started = false;
         self.commit(Changes {
             recovery: true,
             words: true,
