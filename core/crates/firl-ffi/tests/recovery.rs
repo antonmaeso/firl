@@ -211,13 +211,22 @@ async fn a_recovered_phone_is_found_by_a_friends_background_work() {
     })
     .await;
     // And chat goes on in the old chat.
+    // The group runs its own 48 hours, started by a member's phone after it
+    // sees the new key (coordinator's note). Move past it and let both sync.
+    move_clock_on_hours(&b, 49);
     let end = Instant::now() + Duration::from_secs(120);
     while !n.chats().iter().any(|c| c.id == chat.id && c.active) {
+        if Instant::now() >= end - Duration::from_secs(60) {
+            move_clock_on_hours(&b, 49);
+        }
         if Instant::now() >= end {
             // Diagnostic: is the chat missing on the new phone, or present and inactive?
             let mine: Vec<_> = n.chats().iter().map(|c| (c.id.clone(), c.active)).collect();
             let theirs: Vec<_> = b.chats().iter().map(|c| (c.id.clone(), c.active)).collect();
-            eprintln!("DIAG chat {} new phone chats {:?} Bob chats {:?}", chat.id, mine, theirs);
+            eprintln!(
+                "DIAG chat {} new phone chats {:?} Bob chats {:?}",
+                chat.id, mine, theirs
+            );
             panic!("no the chat on the new phone");
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
