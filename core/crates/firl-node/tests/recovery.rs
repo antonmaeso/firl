@@ -567,7 +567,8 @@ fn hand_over(sim: &Sim, from: usize, to: usize, packet: Packet) -> Option<Packet
 }
 
 /// 🔒 A move in Alice's words slot that a thief signed (with its own key,
-/// not the recovery key) is never followed, however long it stays there.
+/// not the recovery key) is never found by a contact, however long it stays
+/// there: the contact's lookup refuses it, so no hand-over is sent.
 #[test]
 fn a_forged_words_move_in_the_slot_is_not_followed() {
     let (sim, _, _) = words_friends();
@@ -591,31 +592,76 @@ fn a_forged_words_move_in_the_slot_is_not_followed() {
     let rot = KeyRotation::sign(body, |_, b| Ok::<_, ()>(thief.sign(b).unwrap())).unwrap();
     let (slot, value) = directory::seal_words_move(&rot).unwrap();
     block_on(firl_ports::Directory::publish(&sim.dir, slot, value)).unwrap();
+    let owner = sim.id(0);
+    let found = |sim: &Sim| {
+        let values = block_on(firl_ports::Directory::lookup(&sim.dir, slot)).unwrap();
+        vec![(slot, values)]
+    };
+    // Seen, then 48 hours on: a real move would count now.
     sim.later(3 * DAY);
-    sim.look();
-    sim.later(3 * DAY);
-    sim.look();
-    assert!(sim.d(1).node().contact(sim.id(0)).is_some(), "still Alice");
-    assert!(sim.d(1).node().contact(thief_id).is_none());
+    let now = sim.now();
+    let _ = sim.d(1).node().on_vouched_lookup(owner, &found(&sim), now);
+    sim.later(2 * DAY + 60);
+    let now = sim.now();
+    assert!(
+        sim.d(1)
+            .node()
+            .on_vouched_lookup(owner, &found(&sim), now)
+            .is_none(),
+        "a forged move is never found"
+    );
+    assert!(sim.d(1).node().contact(owner).is_some(), "still Alice");
 }
 
-/// 🔒 A real words move found only after it went stale (30 days) is not
-/// followed.
+/// 🔒 A words move that passes every other check (signed under R, effective
+/// after its 48 hours, seen first by this contact) is refused only because
+/// it is 30 days old. The contact's own lookup is called directly, so only
+/// the age rule in `vouched_move_counts` decides. Without it the move counts.
 #[test]
-fn a_stale_words_move_is_not_followed() {
+fn a_stale_words_move_is_refused_for_its_age_alone() {
     let (mut sim, _, words) = words_friends();
     let n = words_recovery_begin_new(&mut sim, &words);
     words_recovery_finish(&mut sim, n);
-    // A contact first sees the move a day after it was made, so its 48 hours
-    // are over by the time it is 30 days old. Then it is stale: refused, and
-    // Alice's old key stays the contact (a followed move would replace it).
+    let owner = sim.id(0);
+    let r = sim
+        .d(1)
+        .node()
+        .contact_recovery(owner)
+        .unwrap()
+        .body
+        .recovery
+        .unwrap();
+    let slot = directory::words_move_slot(&owner, &r);
+    let found = |sim: &Sim| {
+        let values = block_on(firl_ports::Directory::lookup(&sim.dir, slot)).unwrap();
+        (slot, values)
+    };
+    // Seen a day after it was made: its 48 hours run from then.
     sim.later(DAY);
-    sim.look();
-    sim.later(MOVED_CARD_SECS);
-    sim.look();
+    let now = sim.now();
+    let _ = sim
+        .d(1)
+        .node()
+        .on_vouched_lookup(owner, &[found(&sim)], now);
+    // Control: 4 days on, effective and fresh: it counts.
+    sim.later(3 * DAY);
+    let now = sim.now();
     assert!(
-        sim.d(1).node().contact(sim.id(0)).is_some(),
-        "stale move refused"
+        sim.d(1)
+            .node()
+            .on_vouched_lookup(owner, &[found(&sim)], now)
+            .is_some(),
+        "control: a fresh, effective move counts"
+    );
+    // 31 days on: the same move, every other check still passing, is stale.
+    sim.later(MOVED_CARD_SECS - 3 * DAY + DAY);
+    let now = sim.now();
+    assert!(
+        sim.d(1)
+            .node()
+            .on_vouched_lookup(owner, &[found(&sim)], now)
+            .is_none(),
+        "a move 30 days old is refused"
     );
 }
 
@@ -688,7 +734,8 @@ fn a_handover_needs_a_meeting_with_the_old_key_words() {
 }
 
 /// 🔒 An answer to the hand-over that doesn't carry the move Alice's contacts
-/// found changes nothing.
+/// found changes nothing. The contact has already found the real move and
+/// the new phone's card, so only the answer's check can refuse it.
 #[test]
 fn a_forged_move_in_the_answer_is_refused_words() {
     let (mut sim, _, words) = words_friends();
@@ -719,6 +766,9 @@ fn a_forged_move_in_the_answer_is_refused_words() {
         .node()
         .on_vouched_lookup(owner, &[(slot, values)], now);
     assert!(found.is_some(), "the real move counts");
+    // The new phone's own card, found by the contact as the real flow does.
+    let own = sim.d(n).node().own_card().unwrap();
+    assert!(sim.d(1).node().on_vouched_card(owner, &[own.1]).is_some());
     // The new phone's answer, minus its move.
     let empty = Packet::Proofs(ProofSet::default());
     assert!(sim
@@ -751,4 +801,41 @@ fn recovery_certs_travel_with_meetings_words() {
     assert!(sim.d(x).node().contact_recovery(sim.id(0)).is_none());
     sim.meet(0, x);
     assert!(sim.d(x).node().contact_recovery(sim.id(0)).is_some());
+}
+
+/// 🔒 Finding (no refusal on the words path): a words recovery started on a
+/// phone that already has an account is not refused, as the 24-word one was
+/// (a phone someone knows isn't new). The phone keeps its own contacts, chats
+/// and messages, and takes on Alice's contacts under its own key, with no
+/// warning. This test pins that: its own account survives, and Alice's
+/// contacts arrive.
+#[test]
+fn a_words_recovery_on_a_phone_with_an_account_keeps_it() {
+    let (mut sim, g, words) = words_friends();
+    let x = sim.phone();
+    let eve = sim.phone();
+    sim.meet(x, eve);
+    sim.meet(x, 1);
+    let own_group = block_on(sim.d(x).create_group("mine", &[sim.id(1)])).unwrap();
+    sim.settle();
+    block_on(sim.d(x).send(own_group, "my own message")).unwrap();
+    sim.settle();
+    sim.d(x).node().words_recovery_begin(&words).unwrap();
+    words_recovery_finish(&mut sim, x);
+    sim.later(3 * DAY);
+    sim.look();
+    let eve_known = sim.d(x).node().contact(sim.id(eve)).is_some();
+    let texts = sim.texts(x, own_group);
+    let group_ok = sim.d(x).node().group(own_group).is_some();
+    let alice_gone = sim.d(x).node().contact(sim.id(0)).is_none();
+    let dan_arrived = sim.d(x).node().contact(sim.id(3)).is_some();
+    assert!(eve_known, "own contact kept");
+    assert_eq!(texts, vec!["my own message"], "own messages kept");
+    assert!(group_ok, "own group kept");
+    assert!(
+        alice_gone,
+        "Alice's old key is no longer a contact here (it moved)"
+    );
+    assert!(dan_arrived, "Alice's friends arrive under this key");
+    let _ = g;
 }
