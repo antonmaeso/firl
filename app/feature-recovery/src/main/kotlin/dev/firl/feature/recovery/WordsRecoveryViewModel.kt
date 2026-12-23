@@ -96,6 +96,9 @@ class WordsRecoveryViewModel(
     /** The person confirmed the words are written down: the words leave the screen. */
     fun wordsConfirmed() = state.update { it.copy(words = emptyList()) }
 
+    /** Drops the new setup and goes back to the earlier one, which still works. */
+    fun keepEarlierSetup() = command { recovery.keepEarlierSetup() }
+
     /** Enrols one friend, at the meeting, with the words typed in. */
     fun enrolFriend(contactId: String, words: List<String>) = command { recovery.enrolFriend(contactId, words) }
 

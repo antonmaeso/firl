@@ -205,6 +205,7 @@ it says two phones.
 | FD10 | After FD8: You, **Move the clock on** 4 times on every phone, wait two minutes; 4 times more, wait two minutes | Each friend's People shows the new phone in the old one's place, once |
 | FD11 | Android 9 or 10 owner with a PIN and no fingerprint opens **Set up my recovery** | It says a fingerprint is needed; no words are made |
 | FD12 | FD8 up to the first friend helped, close firl. On the new phone remove the screen lock and set it again, then **Recover my account** | "The saved recovery can't be read", with **Start again**, which asks for the words. It never just asks for the words without saying why |
+| FD13 🔒 | FD8 up to **Recovery works**. Owner: **Set up my recovery**, **Change friends or words**, **Test with 2 friends**, write the new words, **Continue**. Add one friend, then **Keep my earlier setup** | While adding: "Your earlier words and friends still work". Afterwards **Recovery works** again, and the first words still recover the account (FD8) |
 
 ## Recovery on the real core (dev build, ADR 0069)
 

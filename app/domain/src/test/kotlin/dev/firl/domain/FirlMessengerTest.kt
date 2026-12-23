@@ -59,6 +59,7 @@ internal open class FakeNode : FirlNodeInterface {
     override fun attachFriendKey(key: uniffi.firl_ffi.FriendKey) = Unit
     override fun beginWordsSetup(): List<String> = emptyList()
     override fun cancelWordsRecovery() = Unit
+    override fun cancelWordsSetup() = Unit
     override fun declineShareRequest(id: String) = Unit
     override suspend fun enrolFriend(contactId: String, words: List<String>) = Unit
     override suspend fun finishEnrolment() = Unit

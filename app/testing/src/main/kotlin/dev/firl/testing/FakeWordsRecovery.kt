@@ -47,10 +47,22 @@ class FakeWordsRecovery : WordsRecovery {
 
     override suspend fun beginSetup(): List<String> {
         maybeFail()
+        if (earlier == null && progressNow.recoveryPossible) earlier = progressNow to words
         words = List(progressNow.shape.wordCount) { "word${it + 1}" }
-        progressNow = progressNow.copy(phase = WordsPhase.ENROLLING, friendsEnrolled = 0)
+        progressNow = progressNow.copy(phase = WordsPhase.ENROLLING, friendsEnrolled = 0, replacing = earlier != null)
         enrolled.clear()
         return words
+    }
+
+    /** The working setup being replaced, with its words, as the core keeps it. */
+    private var earlier: Pair<WordsProgress, List<String>>? = null
+
+    override fun keepEarlierSetup() {
+        maybeFail()
+        val (progress, oldWords) = checkNotNull(earlier) { "no earlier setup to go back to" }
+        progressNow = progress
+        words = oldWords
+        earlier = null
     }
 
     /** Set by a test: the core refuses the words at enrolment, as the real core does for wrong words. */
@@ -66,6 +78,11 @@ class FakeWordsRecovery : WordsRecovery {
         check(progressNow.phase == WordsPhase.ENROLLING) { "enrolment is closed" }
         enrolled += contactId
         progressNow = progressNow.copy(friendsEnrolled = enrolled.size)
+        // Enough new friends: the new setup takes over.
+        if (progressNow.recoveryPossible) {
+            earlier = null
+            progressNow = progressNow.copy(replacing = false)
+        }
     }
 
     override suspend fun finishEnrolment() {

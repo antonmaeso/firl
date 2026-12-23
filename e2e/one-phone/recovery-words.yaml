@@ -16,6 +16,32 @@ name: recovery-words
 - extendedWaitUntil:
     visible: "Write down these 6 words"
     timeout: 30000
+# The paper is lost before any friend: start over, with other words.
+- scrollUntilVisible:
+    element:
+      id: "words-written"
+    direction: DOWN
+- tapOn:
+    id: "words-written"
+- scrollUntilVisible:
+    element: "Continue"
+    direction: DOWN
+- tapOn: "Continue"
+- extendedWaitUntil:
+    visible: "Add your friends"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Start over with new words"
+    direction: DOWN
+- tapOn: "Start over with new words"
+- assertVisible: "The words you wrote down stop counting.*"
+- scrollUntilVisible:
+    element: "Make new words"
+    direction: DOWN
+- tapOn: "Make new words"
+- extendedWaitUntil:
+    visible: "Write down these 6 words"
+    timeout: 30000
 - evalScript: ${output.words = {}; output.n = 0}
 - repeat:
     times: 6

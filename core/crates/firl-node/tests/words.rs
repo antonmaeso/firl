@@ -1418,6 +1418,7 @@ fn a_replaced_setup_keeps_the_old_cert_for_contacts_for_48_hours() {
     enrol_replacement(&mut sim, 3);
     let (r_new, _) = sim.d(0).node().words_recovery_facts().unwrap();
     assert_ne!(r_old, r_new);
+    assert!(!sim.d(0).node().words_replacing(), "taken over");
     sim.look();
     let owner = sim.id(0);
     let seen = sim.now();
@@ -1444,8 +1445,10 @@ fn a_cancelled_replacement_puts_the_earlier_setup_back() {
     // Replacement begun; only one friend enrolled into it.
     enrol_replacement(&mut sim, 1);
     assert!(sim.d(0).node().words_progress().unwrap().enrolled == 1);
+    assert!(sim.d(0).node().words_replacing());
     sim.d(0).node().words_cancel_setup().unwrap();
     let after = sim.d(0).node().words_progress().unwrap();
+    assert!(!sim.d(0).node().words_replacing());
     assert_eq!(after.enrolled, before.enrolled);
     assert_eq!(sim.d(0).node().words_recovery_facts().unwrap().0, r_old);
     // Nothing to go back to once the setup is back.

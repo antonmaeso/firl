@@ -11,6 +11,7 @@ be written down, and are never kept or shown again by the app.
 
 ## Responsibilities
 - `RecoveryScreens.kt`: the screens of ADR 0069, stateless: the words once, adding friends, typing the words, the new phone's meetings and its 48 hours, the friend's request, the old phone's warning, and each problem.
+- `ChangeFriendsScreen`: changing friends or words is a new setup; the earlier one works until enough new friends are added, and can be kept (`changingFriendsKeepsTheEarlierSetupUntilTheNewOneWorks`).
 - `WordsRecoveryViewModel`: the owner's setup. Typed words are checked before a friend is met, and dropped once the friend is added.
 - `NewPhoneViewModel`: the new phone. Goes on with a saved recovery, or takes the words; meets friends one at a time; shows the 48 hours. A saved recovery that can't go on says why and is started again (`aSavedRecoveryThatCantGoOnIsStartedAgain`).
 - `FriendApprovalViewModel`, `OldPhoneViewModel`, `ContactCardViewModel`: a friend's request, the old phone's cancel, contact cards.

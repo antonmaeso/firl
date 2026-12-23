@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import dev.firl.domain.WordsRecovery
+import dev.firl.feature.recovery.ChangeFriendsScreen
 import dev.firl.feature.recovery.FriendsEnrolmentScreen
 import dev.firl.feature.recovery.SetUpWordsScreen
 import dev.firl.feature.recovery.WordsEntryScreen
@@ -51,6 +52,11 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
     val ui by vm.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     var typing by remember { mutableStateOf(false) }
     var written by remember { mutableStateOf(false) }
+    var changing by remember { mutableStateOf(false) }
+    val newWords = { shape: WordsShape ->
+        changing = false
+        vm.beginSetup(shape)
+    }
     val messenger = koinInject<Messenger>()
     val fits by produceState<Boolean?>(null, recovery) { value = withContext(Dispatchers.IO) { recovery.ownerPhoneFits() } }
     // The contacts get this phone's recovery cert in the background, with no event.
@@ -67,7 +73,24 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                     onContinue = { if (written) { written = false; vm.wordsConfirmed() } },
                 )
                 fits == false -> TooOldForOwner()
+                changing -> ChangeFriendsScreen(
+                    ui.progress,
+                    onNewWords = { newWords(WordsShape.DEFAULT) },
+                    others = { TestShapes(onPick = newWords) },
+                )
                 ui.progress.phase == WordsPhase.NOT_SET_UP -> Column(Modifier.fillMaxSize().padding(24.dp)) {
+                    // The new words were made but this phone's unlock was refused: they don't count.
+                    if (ui.progress.replacing) {
+                        Text(
+                            "The new words weren't saved on this phone, so they don't count. Your earlier words and friends still work.",
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        WideOutlinedButton(
+                            "Keep my earlier setup",
+                            onClick = { vm.keepEarlierSetup() },
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        )
+                    }
                     Text(
                         "firl makes six secret words. You write them on paper: they're shown once and firl doesn't keep them. " +
                             "Then you add 3 to 5 friends in person, on any day, and each keeps a piece. " +
@@ -90,8 +113,9 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                                 "Keep firl open for a few minutes, here and on their phones."
                         },
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(top = 12.dp),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 24.dp),
                     )
+                    WideOutlinedButton("Change friends or words", onClick = { changing = true }, modifier = Modifier.fillMaxWidth())
                 }
                 typing -> WordsEntryScreen(
                     typed = ui.typed,
@@ -117,6 +141,8 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                     enrolled = List(ui.progress.friendsEnrolled) { "Friend ${it + 1}" },
                     onAddFriend = { typing = true },
                     onFinish = { vm.finishEnrolment() },
+                    onStartOver = { changing = true },
+                    onKeepEarlier = { vm.keepEarlierSetup() },
                 )
             }
         }
@@ -128,7 +154,7 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
             onClick = {
                 MeetingHandoff.cancelExpected()
                 vm.clearTyped()
-                onBack()
+                if (changing) changing = false else onBack()
             },
             modifier = Modifier.fillMaxWidth().padding(24.dp),
         )

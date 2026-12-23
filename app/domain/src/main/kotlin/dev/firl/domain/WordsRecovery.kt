@@ -22,6 +22,12 @@ interface WordsRecovery {
     /** Makes new words and returns them once. Until a friend is enrolled, calling again replaces them. */
     suspend fun beginSetup(): List<String>
 
+    /**
+     * Goes back to the earlier setup while a new one replaces it ([WordsProgress.replacing]): the new words
+     * and the friends added to them stop counting.
+     */
+    fun keepEarlierSetup()
+
     /** Enrols one friend, at a meeting, with the words typed in (one friend at a time). */
     suspend fun enrolFriend(contactId: String, words: List<String>)
 
@@ -179,9 +185,14 @@ data class WordsProgress(
     val enrolmentEndsAt: Long?,
     /** Contacts whose phones can't follow this account to a new phone yet: they haven't got its recovery cert. */
     val contactsWaiting: Int = 0,
+    /** This setup replaces an earlier one (changing friends), which works until enough new friends are added. */
+    val replacing: Boolean = false,
 ) {
     /** "No recovery yet" until enough friends are enrolled (ADR 0069). */
-    val recoveryPossible: Boolean get() = phase == WordsPhase.READY
+    val recoveryPossible: Boolean get() = phase == WordsPhase.READY || canFinish
+
+    /** Some setup works now: this one, or the earlier one it replaces. */
+    val somethingWorks: Boolean get() = recoveryPossible || replacing
 
     /** Friends still to add before recovery works. */
     val friendsStillNeeded: Int get() = (friendsNeeded - friendsEnrolled).coerceAtLeast(0)

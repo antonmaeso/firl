@@ -325,3 +325,30 @@ fn typed_words_are_checked_against_the_2048_word_list() {
     assert!(check.complete);
     assert!(!check_secret_words(vec!["abandon".into()], 2).complete);
 }
+
+/// Changing friends (ADR 0069) goes back only to a setup that worked: the
+/// first one has none, and says so. Starting over can change the shape.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_setup_has_nothing_to_go_back_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let (phone, _log) = open(&dir).await;
+    let key = attach(&phone);
+    tokio::spawn(pump(phone.clone(), key));
+    let shape = |friends_chosen, word_count| WordsShape {
+        friends_chosen,
+        word_count,
+    };
+    for wanted in [shape(5, 6), shape(3, 4)] {
+        phone.set_words_shape(wanted).unwrap();
+        let words = phone.begin_words_setup().unwrap();
+        assert_eq!(words.len(), wanted.word_count as usize);
+        let end = Instant::now() + Duration::from_secs(30);
+        while phone.words_status().state != WordsState::Enrolling {
+            assert!(Instant::now() < end, "the chip sealed the setup");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let status = phone.words_status();
+        assert_eq!((status.shape, status.replacing), (wanted, false));
+    }
+    assert!(!phone.words_status().replacing);
+}

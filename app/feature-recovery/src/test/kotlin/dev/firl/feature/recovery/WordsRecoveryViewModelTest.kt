@@ -40,6 +40,31 @@ class WordsRecoveryViewModelTest {
         assertEquals("Recovery works", model.ui.value.headline)
     }
 
+    /** Changing friends is a new setup (ADR 0069): the earlier one counts until enough new friends are in. */
+    @Test
+    fun changingFriendsKeepsTheEarlierSetupUntilTheNewOneWorks() {
+        val model = model()
+        model.beginSetup()
+        val words = model.ui.value.words
+        listOf("ana", "bo", "cy").forEach { model.enrolFriend(it, words) }
+        model.finishEnrolment()
+
+        model.beginSetup()
+        model.enrolFriend("di", model.ui.value.words)
+        assertTrue(model.ui.value.progress.replacing)
+        assertFalse(model.ui.value.progress.recoveryPossible)
+        assertTrue(model.ui.value.progress.somethingWorks)
+        model.keepEarlierSetup()
+        assertEquals(WordsPhase.READY to false, model.ui.value.progress.run { phase to replacing })
+
+        model.beginSetup()
+        listOf("di", "ed", "flo").forEach { model.enrolFriend(it, model.ui.value.words) }
+        assertFalse(model.ui.value.progress.replacing, "the new setup took over")
+        assertTrue(model.ui.value.progress.recoveryPossible)
+        model.keepEarlierSetup()
+        assertTrue(model.ui.value.problem != null, "nothing to go back to")
+    }
+
     @Test
     fun wordsLeaveTheStateOnceConfirmedAndNeverPrint() {
         val model = model()
