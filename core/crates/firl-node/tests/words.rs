@@ -588,6 +588,11 @@ fn a_recovery_makes_a_signed_move_from_the_old_key_to_the_new_phone() {
     assert_eq!(rot.body.new, sim.id(new), "to the new phone");
     assert_eq!(rot.body.authority, Authority::Words(r));
     assert!(rot.verify().is_ok());
+    // At once, with no round in between: a contact who looks too early looks
+    // again only a day later (found by the emulator flow, 2026-12-23).
+    block_on(sim.d(new).publish_own_move());
+    let there = words_slot_now(&sim, owner, r);
+    assert!(there.iter().any(|(_, values)| !values.is_empty()));
 }
 
 /// A 2048-bit TEST KEY (generated for the crypto tests), used only here.

@@ -820,6 +820,8 @@ impl FirlNode {
         run(async move {
             let now = (firl_node::driver::system_clock())();
             phone.node().words_recovery_move(now)?;
+            // Apart: the screen doesn't wait for the directory.
+            tokio::spawn(async move { phone.publish_own_move().await });
             Ok(())
         })
         .await

@@ -440,6 +440,13 @@ impl<T: Transport> Driver<T> {
         }
     }
 
+    /// Publishes this phone's own move now, not at the next round (ADR 0069):
+    /// a contact who looks before it is there looks again only a day later.
+    /// Without a directory, or if it doesn't answer, the next round tries.
+    pub async fn publish_own_move(&self) {
+        self.publish_vouched(true).await;
+    }
+
     async fn publish_vouched(&self, force: bool) {
         let now = self.now();
         let due = force
