@@ -150,10 +150,7 @@ class SetupViewModelTest {
         assertEquals(AfterSetup.WELCOME, afterSetup(new.copy(state = RecoveryState.SetUp(1)), welcomed = false), "words not checked yet")
         assertEquals(AfterSetup.CHATS, afterSetup(new, welcomed = true))
         assertEquals(AfterSetup.CHATS, afterSetup(known, welcomed = false), "an older install with friends")
-        val forgot = RecoveryStatus(RecoveryState.Recovering(1, needsWords = true), canRecover = true)
-        assertEquals(AfterSetup.RECOVER, afterSetup(forgot, welcomed = true))
-        assertEquals(AfterSetup.RECOVER, afterSetup(forgot, welcomed = false))
-        val found = forgot.copy(state = RecoveryState.Recovering(1, needsWords = false))
+        val found = RecoveryStatus(RecoveryState.Recovering(1, needsWords = false), canRecover = true)
         assertEquals(AfterSetup.CHATS, afterSetup(found, welcomed = false))
     }
 }

@@ -1,18 +1,18 @@
 # Flow: recovering with the recovery words / QR
 
-**Status:** recovery key in `firl-crypto`, rules in `firl-rules` (roadmap 1.5, ADR 0023); played out in the `firl-prototype` simulator; on real phones in `firl-node` and the CLI, found through the Mainline DHT (roadmap 2.5, ADR 0047, proposed); in the Android app: the Recover screen, and the directory in the background work (roadmap 3.2, ADR 0062, proposed). QR comes later (K144).
-**Modules:** `:feature-recovery` (Recover screen), `:feature-settings` ("Lost phone? Recover"), `:feature-onboarding` (the welcome's link), `:domain` (`Messenger.recover`), `:app` (routes, `FLAG_SECURE`, catch-up worker), `firl-ffi` (`recover`, `recovery`, `use_directory`, `check_recovery_words`, background loop), `firl-cli`, `firl-node`, `firl-crypto` (recovery key), `firl-protocol`, `firl-rules`, `firl-engine` (sessions), `firl-ports` (DeviceSigner, Transport, Directory), `firl-net-iroh` (iroh, Mainline DHT).
+**Status:** recovery key in `firl-crypto`, rules in `firl-rules` (roadmap 1.5, ADR 0023); played out in the `firl-prototype` simulator; on real phones in `firl-node` and the CLI, found through the Mainline DHT (roadmap 2.5, ADR 0047, proposed); in the terminal client only: the Android app recovers with words and friends (ADR 0069), and the 24 words are being removed.
+**Modules:** `:app` (catch-up worker), `firl-ffi` (`recover`, `recovery`, `use_directory`, `check_recovery_words`, background loop), `firl-cli`, `firl-node`, `firl-crypto` (recovery key), `firl-protocol`, `firl-rules`, `firl-engine` (sessions), `firl-ports` (DeviceSigner, Transport, Directory), `firl-net-iroh` (iroh, Mainline DHT).
 
 ```mermaid
 sequenceDiagram
-    participant U as Alice (new phone: Recover screen in :feature-recovery, or firl-cli restore)
+    participant U as Alice (new phone: firl-cli restore)
     participant F as firl-ffi (FirlNode, background loop)
     participant N as New phone core (firl-node, key N)
     participant D as Directory (Mainline DHT)
     participant C as Bob's phone (contact of old key K)
     participant G as Group members (firl-rules)
     U->>U: each word checked as typed (check_recovery_words), then all 24 add up
-    U->>F: Messenger.recover(words) → FirlNode.recover
+    U->>F: FirlNode.recover(words)
     F->>N: Driver::recover(words)
     N->>N: RecoverySecret::from_words → R · sign RecoveryCert(N, R) with N and R · secret in memory only
     N->>D: publish moved card {EndpointCert N, DeviceKeys N, RecoveryCert(N, R)} sealed, at slot(R)
@@ -34,7 +34,7 @@ sequenceDiagram
 ```
 
 ## Steps
-0. In the app (roadmap 3.2, ADR 0062): on a phone nobody knows yet (`Node::can_recover`), the welcome's "Recover with your 24 words" or **You** > "Lost phone? Recover" opens the Recover screen (`:feature-recovery`, `FLAG_SECURE` from `:app`). `RecoverViewModel` checks each word as it is finished (`FirlNode.check_recovery_words`: known words only), then all 24 together (checksum), and calls `Messenger.recover` → `FirlNode.recover`, which refuses without a directory. `FirlMessenger` started the directory when the phone opened (`FirlNode.use_directory`, the usual DHT bootstrap nodes, K142), and `FirlNode.start` runs `Driver::directory_round(false)` 10 s after starting and every minute after (every 10 s while waiting for cards), so it also runs in the 15-minute catch-up worker (ADR 0041). After a restart before anyone answered, `FirlNode.recovery` says `needs_words` and the app opens on the Recover screen to take them again.
+0. Terminal client only. The Android app has no 24-word screens any more; its recovery is ADR 0069 (`recovery-words.md`). The directory works the same for both: `FirlMessenger` starts it when the phone opens (`FirlNode.use_directory`, K142), and `FirlNode.start` runs `Driver::directory_round(false)` 10 s after starting and every minute after, also in the 15-minute catch-up worker (ADR 0041).
 1. The user types the 24 words (the CLI reads them from a file: `restore <file>`). `firl-crypto` checks the checksum and derives the recovery key `R`, the same on every platform. `Node::begin_recovery` signs `RecoveryCert(N, R)` with the new device key and `R`; the secret stays in memory only (a restart forgets it; typing the words again resumes). A recovery cert this phone set up itself (the welcome's words) is replaced: nobody has it yet.
 2. `Driver::recover` publishes the moved card in `R`'s moved slot (`firl_node::directory`, ADR 0047): existing signed records, sealed with a key derived from `R`, so the DHT sees random bytes. It republishes hourly for 30 days.
 3. Contacts got `R` right after the meeting (a touch, over Bluetooth or NFC: `Driver::retry` sends the `RecoveryCert` in a `Packet::Proofs` until they answer, `a_friend_met_by_touch_finds_the_recovered_phone`; the dev code carries it itself) or with proofs. When the old key `K` is out of reach (at most every 6 h; `find` in the CLI at once), `Driver::directory_round` looks up `K`'s moved slot. `Node::on_moved_lookup` keeps only a card whose recovery cert is for another key, signed by the recovery key registered for `K`, not older than `K`'s cert, for a key it doesn't know yet, at most 30 days old and not from the future; forged, replayed and stale cards are refused.

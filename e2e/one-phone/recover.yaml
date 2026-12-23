@@ -1,6 +1,7 @@
-# Recover (roadmap 3.2, screen 9; ADR 0062): words checked as typed; 24 that
-# don't add up are refused; ones that do start a recovery. The words are
-# BIP 39's public test phrase: a throwaway identity, never a person's.
+# Recovering on a new phone (ADR 0069), as far as one phone goes: a word that
+# isn't in the list is refused; six that are lead to the first friend; starting
+# over asks for the words again. The words are the list's first ones: a
+# throwaway identity, never a person's.
 appId: dev.firl.dev
 name: recover
 ---
@@ -10,34 +11,43 @@ name: recover
     timeout: 60000
 # Below the name and photo (ADR 0065): on a small screen, scroll to it.
 - scrollUntilVisible:
-    element: "Recover with your 24 words"
+    element: "Recover with your words and friends"
     direction: DOWN
-- tapOn: "Recover with your 24 words"
-- assertVisible: "Type your 24 recovery words in order.*"
-# An unknown word stays in the field.
-- tapOn:
-    text: "Word 1"
-- inputText: "notaword "
-- assertVisible: "0 of 24 words"
-- eraseText: 20
-# 24 words that don't add up.
-- inputText: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon "
-- assertVisible: "The words don't add up.*"
-- assertNotVisible: "Start recovering"
-# The field goes with the 24th word, and so does the keyboard: Undo can be
-# tapped (it was under the keyboard, whose Back left the screen).
-- tapOn: "Undo"
-- tapOn:
-    text: "Word 24"
-- inputText: "art "
+- tapOn: "Recover with your words and friends"
+- assertVisible: "Do you already have an account.*"
+- tapOn: "Recover my account"
 - extendedWaitUntil:
-    visible: "All 24 words add up"
+    visible: "Enter your six words"
     timeout: 10000
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Next: meet your friends"
+      W1: "zzzz"
+      W2: "ability"
+      W3: "able"
+      W4: "about"
+      W5: "above"
+      W6: "absent"
+- tapOn: "Next: meet your friends"
 - scrollUntilVisible:
-    element: "Start recovering"
+    element: "Check word 1"
     direction: DOWN
-- tapOn: "Start recovering"
+- runFlow:
+    file: common/type-words.yaml
+    env:
+      NEXT: "Next: meet your friends"
+      W1: "abandon"
+      W2: "ability"
+      W3: "able"
+      W4: "about"
+      W5: "above"
+      W6: "absent"
+- tapOn: "Next: meet your friends"
 - extendedWaitUntil:
-    visible: "Recovering"
-    timeout: 60000
-- tapOn: "Done"
+    visible: "Meet your first friend"
+    timeout: 30000
+- tapOn: "Start over with the words"
+- extendedWaitUntil:
+    visible: "Enter your six words"
+    timeout: 10000

@@ -15,7 +15,8 @@ records must update the affected flows in the same change (`CLAUDE.md`).
 | `session-rotation.md` | implemented in `firl-engine` (1.6); simulated in `firl-prototype` |
 | `sync-catch-up.md` | design (planner implemented in `firl-prototype`) |
 | `group-membership-change.md` | rules implemented in `firl-rules` (1.4); simulated in `firl-prototype` |
-| `recovery-qr.md` | key and rules implemented (1.5); simulated in `firl-prototype`; on real phones with directory discovery in `firl-node` (2.5); Recover screen in the app (3.2) |
-| `onboarding.md` | welcome and recovery words in the app (3.2) |
+| `recovery-qr.md` | key and rules implemented (1.5); simulated in `firl-prototype`; on real phones with directory discovery in `firl-node` (2.5); terminal client only |
+| `recovery-words.md` | words and friends (ADR 0069): core and app; not run on real phones yet |
+| `onboarding.md` | welcome (3.2) and setting up recovery with words and friends (ADR 0069) |
 | `recovery-social.md` | Three Amigos recovery (ADR 0063): core, CLI and app; old-phone cancel to come |
 | `receive-and-wake.md`, `create-group.md`, `guardian-link.md`, `guardian-approve-revoke.md`, `key-revocation.md` | to write in Phase 1–2 |

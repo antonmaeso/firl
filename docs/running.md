@@ -202,12 +202,12 @@ been out of reach, at most every 6 hours). `--dht host:port,...` joins the
 DHT through other nodes; `--no-directory` turns discovery off. The DHT needs
 UDP to the internet.
 
-In the app (roadmap 3.2, ADR 0062): the welcome screen offers **Show my words**
-(shown once, then three are asked back), **You → Recovery** sets them up later,
-and **Lost phone? Recover** on a new phone takes the 24 words. The app joins the
-public Mainline DHT itself (plain UDP, covered by the `INTERNET` permission;
-no setting yet, K142) and looks for moved contacts in the background. Cases
-O1–O14 in `docs/manual-testing.md`; `python3 scripts/phone-tests.py --only recovery`.
+In the app, recovery is with words and friends (ADR 0069): the welcome's **Set up
+recovery**, or **You → Recovery with words and friends**, which also recovers on
+a new phone and helps a friend. A dev build can set up with 2 friends, for a
+test with three phones. The app joins the public Mainline DHT itself (plain UDP,
+covered by the `INTERNET` permission; no setting yet, K142) and looks for moved
+contacts in the background. Cases FD1 to FD12 in `docs/manual-testing.md`.
 
 ### See it in the browser
 Two throwaway phones on this computer, chatting only through the relay:

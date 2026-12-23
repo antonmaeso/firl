@@ -30,7 +30,6 @@ import uniffi.firl_ffi.LostPhone as CoreLostPhone
 import uniffi.firl_ffi.Person as CorePerson
 import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
-import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
 import uniffi.firl_ffi.PendingMove as CorePendingMove
@@ -254,7 +253,7 @@ class FirlMessengerTest {
         val node = FakeNode()
         val phone = FirlMessenger(node)
         assertEquals(listOf(ANA.id), phone.recoveryFriends().map { it.id })
-        phone.chooseRecoveryFriends(listOf("a", "b", "c"), null)
+        phone.chooseRecoveryFriends(listOf("a", "b", "c"))
         phone.vouchFor("n", "k")
         phone.chooseVouchers(listOf("a", "b", "c"))
         phone.askVouches()
@@ -485,22 +484,6 @@ class FirlMessengerTest {
         val m = FirlMessenger(node, directory = listOf("192.168.1.50:6881"))
         assertEquals(listOf("192.168.1.50:6881"), node.directory, "the directory is set up when opened")
         assertEquals(RecoveryStatus(RecoveryState.NotSetUp, canRecover = true, hasDirectory = true), m.recovery())
-        val words = m.setUpRecovery()
-        assertEquals(24, words.words.size)
-        // 🔒 The words stay out of logs.
-        assertEquals("RecoveryWords(24 words)", words.toString())
-        assertEquals(RecoveryState.SetUp(5), m.recovery().state)
-        val again = assertFailsWith<FirlProblem> { m.setUpRecovery() }
-        assertEquals(FirlProblem.Kind.RECOVERY_FAILED, again.kind)
-        assertEquals("Recovery is already set up on this phone", again.forPeople())
-        m.recover(words.words.joinToString(" "))
-        assertEquals("recover 24 words", node.calls.last())
-        assertEquals(RecoveryState.Recovering(6, needsWords = false), m.recovery().state)
-        node.refuse = FirlException.RecoveryFailed("those aren't valid recovery words")
-        val typo = assertFailsWith<FirlProblem> { m.recover("abandon") }
-        assertEquals("Those words don't add up. Check each one for a typo", typo.forPeople())
-        node.refuse = FirlException.RecoveryFailed("recover on a new, empty phone")
-        assertTrue("new phone" in assertFailsWith<FirlProblem> { m.recover("abandon") }.forPeople())
     }
 
     @Test
@@ -509,12 +492,6 @@ class FirlMessengerTest {
         val m = FirlMessenger(node)
         assertEquals(false, m.recovery().hasDirectory)
         assertEquals(null, FakeNode().also { FirlMessenger(it, directory = null) }.directory, "none asked for")
-    }
-
-    @Test
-    fun typedWordsAreCheckedByTheCore() {
-        val m = FirlMessenger(FakeNode(), checkWords = { CoreWordsCheck(it.split(" ").size.toUInt(), listOf(2u), false) })
-        assertEquals(WordsCheck(3, listOf(2), false), m.checkRecoveryWords("a b c"))
     }
 
     @Test

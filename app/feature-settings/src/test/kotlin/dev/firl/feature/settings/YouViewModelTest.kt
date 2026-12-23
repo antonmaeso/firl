@@ -215,11 +215,10 @@ class YouViewModelTest {
         val model = YouViewModel(phone, PhoneSession(Opener), settings, main.dispatcher)
         runCurrent()
         assertEquals(RecoveryStatus(RecoveryState.NotSetUp, canRecover = true), model.ui.value.recovery)
-        phone.setUpRecovery()
-        phone.recovery = phone.recovery.copy(canRecover = false)
+        phone.recovery = RecoveryStatus(RecoveryState.Recovering(5, needsWords = false), canRecover = false)
         phone.emit(Change.ContactAdded(Person("bb", "contact-bb", false)))
         runCurrent()
-        assertEquals(RecoveryStatus(RecoveryState.SetUp(1_800_000_000), canRecover = false), model.ui.value.recovery)
+        assertEquals(RecoveryStatus(RecoveryState.Recovering(5, needsWords = false), canRecover = false), model.ui.value.recovery)
     }
 
     /** ADR 0065: a new name or photo goes to the phone at once, for the next meetings. */

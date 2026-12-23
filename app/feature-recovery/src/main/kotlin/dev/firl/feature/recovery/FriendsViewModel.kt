@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.firl.domain.Messenger
 import dev.firl.domain.Person
-import dev.firl.domain.RecoveryState
 import dev.firl.domain.forPeople
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** What the recovery friends screen shows. [words] is a secret: [toString] leaves it out. */
+/** What the recovery friends screen shows. */
 data class FriendsState(
     /** Everyone met, to choose from. */
     val contacts: List<Person> = emptyList(),
@@ -23,9 +22,6 @@ data class FriendsState(
     val chosen: Set<String> = emptySet(),
     /** Friends chosen before (empty: none yet). */
     val current: List<Person> = emptyList(),
-    /** Recovery words are set up: they must be typed, so they stay valid. */
-    val needsWords: Boolean = false,
-    val words: String = "",
     val saving: Boolean = false,
     /** Saved: the screen closes. */
     val saved: Boolean = false,
@@ -33,12 +29,11 @@ data class FriendsState(
     /** The fewest friends: [MIN_FRIENDS], or fewer set in a dev build (ADR 0066). */
     val fewest: Int = MIN_FRIENDS,
 ) {
-    /** Can they be saved? At least [fewest], and the words if needed. */
-    val canSave: Boolean
-        get() = chosen.size >= fewest && !saving && (!needsWords || words.isNotBlank())
+    /** Can they be saved? At least [fewest]. */
+    val canSave: Boolean get() = chosen.size >= fewest && !saving
 
     override fun toString() =
-        "FriendsState(${contacts.size} contacts, ${chosen.size} chosen, ${current.size} before, needsWords=$needsWords, " +
+        "FriendsState(${contacts.size} contacts, ${chosen.size} chosen, ${current.size} before, " +
             "saving=$saving, saved=$saved)"
 
     companion object {
@@ -64,15 +59,12 @@ class FriendsViewModel(
     init {
         viewModelScope.launch {
             try {
-                val (contacts, current, recovery) = withContext(io) {
-                    Triple(messenger.contacts(), messenger.recoveryFriends(), messenger.recovery())
-                }
+                val (contacts, current) = withContext(io) { messenger.contacts() to messenger.recoveryFriends() }
                 state.update {
                     it.copy(
                         contacts = contacts.sortedBy { p -> p.name.lowercase() },
                         current = current,
                         chosen = current.map { p -> p.id }.toSet(),
-                        needsWords = recovery.state is RecoveryState.SetUp,
                         fewest = messenger.devClock?.vouchesNeeded() ?: FriendsState.MIN_FRIENDS,
                     )
                 }
@@ -87,9 +79,6 @@ class FriendsViewModel(
         it.copy(chosen = if (id in it.chosen) it.chosen - id else it.chosen + id, problem = null)
     }
 
-    /** The words field changed. */
-    fun wordsChanged(text: String) = state.update { it.copy(words = text, problem = null) }
-
     /** Keeps the ticked friends: shared with every chat and contact. */
     fun save() {
         val s = state.value
@@ -97,16 +86,11 @@ class FriendsViewModel(
         state.update { it.copy(saving = true, problem = null) }
         viewModelScope.launch {
             try {
-                val words = s.words.trim().ifEmpty { null }.takeIf { s.needsWords }
-                withContext(io) { messenger.chooseRecoveryFriends(s.chosen.toList(), words) }
-                state.update { it.copy(saving = false, saved = true, words = "") }
+                withContext(io) { messenger.chooseRecoveryFriends(s.chosen.toList()) }
+                state.update { it.copy(saving = false, saved = true) }
             } catch (e: Exception) {
                 state.update { it.copy(saving = false, problem = e.forPeople()) }
             }
         }
-    }
-
-    override fun onCleared() {
-        state.update { it.copy(words = "") }
     }
 }

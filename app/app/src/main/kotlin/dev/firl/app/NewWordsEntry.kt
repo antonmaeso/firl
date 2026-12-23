@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -18,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.WideButton
 import dev.firl.designsystem.WideOutlinedButton
 import dev.firl.domain.Messenger
@@ -31,9 +31,6 @@ import dev.firl.feature.recovery.FriendsEnrolmentScreen
 import dev.firl.feature.recovery.SetUpWordsScreen
 import dev.firl.feature.recovery.WordsEntryScreen
 import dev.firl.feature.recovery.WordsRecoveryViewModel
-
-/** The words-and-friends setup is in dev builds only until the 24-word screens are removed (ADR 0069). */
-internal const val NEW_WORDS_IN_BUILD = true
 
 /**
  * The words-and-friends setup: make the words, then add friends one at a time. A friend is met with
@@ -50,7 +47,8 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
         return
     }
     val vm = remember(recovery) { NewWordsSession.setup(recovery) }
-    val ui by vm.ui.collectAsState()
+    // At once, not a moment later: a letter typed in between would be lost.
+    val ui by vm.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
     var typing by remember { mutableStateOf(false) }
     val messenger = koinInject<Messenger>()
     val fits by produceState<Boolean?>(null, recovery) { value = withContext(Dispatchers.IO) { recovery.ownerPhoneFits() } }
@@ -68,15 +66,16 @@ fun NewWordsEntry(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Un
                 )
                 fits == false -> TooOldForOwner()
                 ui.progress.phase == WordsPhase.NOT_SET_UP -> Column(Modifier.fillMaxSize().padding(24.dp)) {
+                    Text(
+                        "firl makes six secret words. You write them on paper: they're shown once and firl doesn't keep them. " +
+                            "Then you add 3 to 5 friends in person, on any day, and each keeps a piece. " +
+                            "To come back on a new phone you need your words and 3 of those friends.",
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(bottom = 24.dp),
+                    )
                     WideButton("Make the words", onClick = { vm.beginSetup(WordsShape.DEFAULT) }, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(12.dp))
-                    // Dev builds only (scripts/check-release-apk.sh looks for this text): the release core refuses it.
-                    WideOutlinedButton("Test with 2 friends", onClick = { vm.beginSetup(TWO_FRIENDS) }, modifier = Modifier.fillMaxWidth())
-                    Text(
-                        "For testing with three phones: both friends are needed to recover. A real setup has 3 to 5 friends.",
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
+                    TestShapes(onPick = { vm.beginSetup(it) })
                 }
                 ui.progress.phase == WordsPhase.READY -> Column(Modifier.fillMaxSize().padding(24.dp)) {
                     val waiting = ui.progress.contactsWaiting
@@ -144,9 +143,6 @@ internal fun TooOldForOwner() {
         )
     }
 }
-
-/** The three-phone test's shape: both friends are needed. Only the dev core accepts it. */
-private val TWO_FRIENDS = WordsShape(friendsChosen = 2, wordCount = WordsShape.DEFAULT.wordCount)
 
 /** Keeps one setup view model for the app's life, so a meeting can leave and come back to it. */
 private object NewWordsSession {

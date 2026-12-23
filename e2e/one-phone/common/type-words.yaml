@@ -1,0 +1,25 @@
+# Types six secret words, W1 to W6, over what is in the fields (ADR 0069),
+# then scrolls to the button NEXT.
+appId: dev.firl.dev
+---
+- evalScript: ${output.type = [W1, W2, W3, W4, W5, W6]; output.at = 0}
+- scrollUntilVisible:
+    element:
+      id: "type-1"
+    direction: UP
+- repeat:
+    times: 6
+    commands:
+      - evalScript: ${output.at = output.at + 1}
+      - scrollUntilVisible:
+          element:
+            id: "type-${output.at}"
+          direction: DOWN
+      - tapOn:
+          id: "type-${output.at}"
+      - eraseText: 12
+      - inputText: ${output.type[output.at - 1]}
+- hideKeyboard
+- scrollUntilVisible:
+    element: ${NEXT}
+    direction: DOWN

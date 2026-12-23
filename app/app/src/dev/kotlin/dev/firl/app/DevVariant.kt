@@ -60,7 +60,9 @@ class DevPhoneOpener(
     override suspend fun open(relayUrl: String?): Messenger {
         val node = cannotStart {
             if (usesSoftwareKeys(File(folder.path()))) {
-                FirlNode.openDev(folder.path(), relayUrl, false)
+                FirlNode.openDev(folder.path(), relayUrl, false).also { node ->
+                    node.attachFriendKey(SoftOwnerKey(File(folder.path())) { node.finishKeyOp(it) })
+                }
             } else {
                 openHardwarePhone(context, folder.path(), KeyPolicy.dev(hasScreenLock(context)), unlock, relayUrl)
             }

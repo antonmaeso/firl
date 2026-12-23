@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.map
 import uniffi.firl_ffi.Event
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
-import uniffi.firl_ffi.checkRecoveryWords
 import uniffi.firl_ffi.Chat as CoreChat
 import uniffi.firl_ffi.KeyLevel as CoreKeyLevel
 import uniffi.firl_ffi.KeyProtection as CoreKeyProtection
@@ -23,7 +22,6 @@ import uniffi.firl_ffi.RecoveryState as CoreRecoveryState
 import uniffi.firl_ffi.RecoveryStatus as CoreRecoveryStatus
 import uniffi.firl_ffi.Unsent as CoreUnsent
 import uniffi.firl_ffi.What as CoreWhat
-import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
 
 /**
  * [Messenger] over the real core. Built against the release library's
@@ -35,8 +33,7 @@ import uniffi.firl_ffi.WordsCheck as CoreWordsCheck
  * [directory]: DHT nodes (`host:port`) to join the directory through (ADR
  * 0047), empty for the usual ones, null for none (then recovery can't
  * begin and friends who moved aren't found). Set before the background work
- * starts. [checkWords] is the core's word check (a function of the library,
- * replaceable in tests).
+ * starts.
  */
 class FirlMessenger(
     private val node: FirlNodeInterface,
@@ -44,7 +41,6 @@ class FirlMessenger(
     directory: List<String>? = emptyList(),
     override val devClock: DevClock? = null,
     override val devMail: DevMail? = null,
-    private val checkWords: (String) -> CoreWordsCheck = ::checkRecoveryWords,
 ) : Messenger {
     init {
         // Without it the phone still works; the You tab says recovery can't start.
@@ -117,18 +113,10 @@ class FirlMessenger(
 
     override fun recovery(): RecoveryStatus = node.recovery().toDomain()
 
-    override fun setUpRecovery(): RecoveryWords = translate { RecoveryWords(node.setUpRecovery()) }
-
-    override fun checkRecoveryWords(words: String): WordsCheck = checkWords(words).let { c ->
-        WordsCheck(c.count.toInt(), c.unknown.map { it.toInt() }, c.valid)
-    }
-
-    override suspend fun recover(words: String) = translate { node.recover(words) }
-
     override fun recoveryFriends(): List<Person> = node.recoveryFriends().map { it.toDomain() }
 
-    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) =
-        translate { node.chooseRecoveryFriends(contactIds, words) }
+    override suspend fun chooseRecoveryFriends(contactIds: List<String>) =
+        translate { node.chooseRecoveryFriends(contactIds, null) }
 
     override suspend fun vouchFor(newId: String, lostId: String) = translate { node.vouchFor(newId, lostId) }
 

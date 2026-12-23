@@ -233,20 +233,6 @@ sealed interface RecoveryState {
  */
 data class RecoveryStatus(val state: RecoveryState, val canRecover: Boolean, val hasDirectory: Boolean = true)
 
-/**
- * The 24 recovery words, made once. A secret: show them only on a screen
- * no screenshot can take, never log or save them. [toString] leaves them out.
- */
-class RecoveryWords(val words: List<String>) {
-    override fun toString() = "RecoveryWords(${words.size} words)"
-}
-
-/**
- * How far typed recovery words are: [count] words, [unknown] the ones (from
- * 1) that aren't recovery words, [valid] when all 24 add up. Holds no word.
- */
-data class WordsCheck(val count: Int, val unknown: List<Int>, val valid: Boolean)
-
 /** Something changed in the core. */
 sealed interface Change {
     /** Met someone (also when they completed the meeting). */

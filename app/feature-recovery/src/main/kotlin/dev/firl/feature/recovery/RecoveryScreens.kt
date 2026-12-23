@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -113,7 +114,7 @@ fun SetUpWordsScreen(
                 pair.forEachIndexed { col, word ->
                     Panel {
                         Text("${row * 2 + col + 1}", color = RecoveryPalette.Burgundy, fontSize = 12.sp)
-                        Text(word, color = RecoveryPalette.Ink, fontSize = 14.sp, modifier = Modifier.semantics { contentDescription = "Word ${row * 2 + col + 1}, $word" })
+                        Text(word, color = RecoveryPalette.Ink, fontSize = 14.sp, modifier = Modifier.testTag("word-${row * 2 + col + 1}").semantics { contentDescription = "Word ${row * 2 + col + 1}, $word" })
                     }
                 }
             }
@@ -122,7 +123,7 @@ fun SetUpWordsScreen(
             Body("Keep your friends’ names somewhere else. Write down who they are, but never on the same paper as these words.")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = confirmed, onCheckedChange = onConfirmedChange)
+            Checkbox(checked = confirmed, onCheckedChange = onConfirmedChange, modifier = Modifier.testTag("words-written"))
             Text("I have written all ${words.size} words down", color = RecoveryPalette.Ink, fontSize = 15.sp)
         }
         Spacer(Modifier.weight(1f))
@@ -210,7 +211,9 @@ fun WordsEntryScreen(
                 label = { Text("Word ${i + 1}") },
                 singleLine = true,
                 isError = (i + 1) in unknownAt,
-                modifier = Modifier.fillMaxWidth(),
+                // 🔒 No suggestions, and nothing learned by the keyboard (K146).
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth().testTag("type-${i + 1}"),
             )
         }
         when (problem) {
@@ -326,7 +329,7 @@ fun RecoveryWordsScreen(
                         label = { Text("Word ${index + 1}") },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).testTag("type-${index + 1}"),
                     )
                 }
             }

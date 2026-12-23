@@ -37,6 +37,7 @@ import dev.firl.designsystem.FirlTheme
 import dev.firl.domain.Announcer
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.PhoneSession
+import dev.firl.domain.WordsPhase
 import dev.firl.feature.chat.ChatScreen
 import dev.firl.feature.chat.ChatsScreen
 import dev.firl.feature.contacts.PeopleScreen
@@ -49,8 +50,6 @@ import dev.firl.feature.onboarding.SetupScreen
 import dev.firl.feature.onboarding.WelcomeScreen
 import dev.firl.feature.recovery.FriendsScreen
 import dev.firl.feature.recovery.LostPhoneScreen
-import dev.firl.feature.recovery.RecoverScreen
-import dev.firl.feature.recovery.WordsScreen
 import dev.firl.feature.settings.YouScreen
 import dev.firl.platform.Notifier
 import dev.firl.platform.PhoneTouch
@@ -149,8 +148,8 @@ object Routes {
     const val REAL_RECOVERY = "recovery/real"
 
     /**
-     * Screens that show or take recovery words (the friends screen asks for
-     * them when set up): no screenshots, not in the recent apps' pictures
+     * Screens that show or take recovery words, or show who can bring the
+     * account back: no screenshots, not in the recent apps' pictures
      * (FLAG_SECURE).
      */
     val secure = setOf(WORDS, RECOVER, FRIENDS, REAL_RECOVERY)
@@ -159,7 +158,6 @@ object Routes {
     fun after(next: AfterSetup) = when (next) {
         AfterSetup.CHATS -> CHATS
         AfterSetup.WELCOME -> WELCOME
-        AfterSetup.RECOVER -> RECOVER
     }
 
     /** The screens with the tab bar under them. */
@@ -273,27 +271,22 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
         }
         composable(Routes.WORDS) {
             val settings = koinInject<Settings>()
-            if (NEW_WORDS_IN_BUILD) {
-                NewWordsEntry(
-                    koinInject<WordsRecoveryPort>().port,
-                    onBack = { nav.backOrChats() },
-                    onMeet = { nav.navigate(Routes.MEET) },
-                )
-            } else {
-                WordsScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
-            }
+            val port = koinInject<WordsRecoveryPort>().port
+            // Once the words are made, the welcome is over.
+            NewWordsEntry(
+                port,
+                onBack = { if (port != null && port.progress().phase != WordsPhase.NOT_SET_UP) nav.finished(settings) else nav.backOrChats() },
+                onMeet = { nav.navigate(Routes.MEET) },
+            )
         }
         composable(Routes.RECOVER) {
             val settings = koinInject<Settings>()
-            if (NEW_WORDS_IN_BUILD) {
-                NewRecover(
-                    koinInject<WordsRecoveryPort>().port,
-                    onBack = { nav.backOrChats() },
-                    onMeet = { nav.navigate(Routes.MEET) },
-                )
-            } else {
-                RecoverScreen(koinViewModel(), onBack = { nav.backOrChats() }, onDone = { nav.finished(settings) })
-            }
+            val port = koinInject<WordsRecoveryPort>().port
+            NewRecover(
+                port,
+                onBack = { if (port != null && (port.inRecoveryMode() || port.waitEndsAt() != null)) nav.finished(settings) else nav.backOrChats() },
+                onMeet = { nav.navigate(Routes.MEET) },
+            )
         }
         composable(Routes.CHATS) {
             ChatsScreen(
@@ -326,13 +319,11 @@ private fun Destinations(nav: NavHostController, modifier: Modifier) {
                 onMeet = { nav.navigate(Routes.MEET) },
                 onPeople = { nav.openTab(Routes.PEOPLE) },
                 onRestart = context::restartApp,
-                onRecoveryWords = { nav.navigate(Routes.WORDS) },
-                onRecover = { nav.navigate(Routes.RECOVER) },
                 onFriends = { nav.navigate(Routes.FRIENDS) },
                 onLost = { nav.navigate(Routes.LOST) },
                 onKeyCheck = { done -> (context as? Activity)?.let { KeyCheck.run(it, done) } },
                 onRecoveryDemo = { nav.navigate(Routes.DEMO_RECOVERY) },
-                onRecoveryReal = { nav.navigate(Routes.REAL_RECOVERY) },
+                onWordsRecovery = { nav.navigate(Routes.REAL_RECOVERY) },
             )
         }
         composable(Routes.MEET) {

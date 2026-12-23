@@ -34,8 +34,8 @@ internal class UnlockingMessenger(
     ) { inner.confirmMeeting() }.also { person -> if (person != null) MeetingHandoff.met(person) }
 
     // Three Amigos recovery (ADR 0063): each signs with the identity key.
-    override suspend fun chooseRecoveryFriends(contactIds: List<String>, words: String?) =
-        signing { inner.chooseRecoveryFriends(contactIds, words) }
+    override suspend fun chooseRecoveryFriends(contactIds: List<String>) =
+        signing { inner.chooseRecoveryFriends(contactIds) }
 
     override suspend fun vouchFor(newId: String, lostId: String) = signing { inner.vouchFor(newId, lostId) }
 

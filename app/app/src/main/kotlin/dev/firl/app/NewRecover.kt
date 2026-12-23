@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /**
- * Dev build: the new phone's recovery (ADR 0069). The words once, then one meeting per friend, then
+ * The new phone's recovery (ADR 0069). The words once, then one meeting per friend, then
  * the 48 hours. A meeting that both confirm runs the friend's hold and ask by itself
  * ([MeetingHandoff]), and the last friend's answer starts the wait.
  */

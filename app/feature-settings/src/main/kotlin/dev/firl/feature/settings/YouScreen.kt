@@ -52,8 +52,8 @@ import kotlinx.coroutines.Dispatchers
 
 /**
  * This phone's owner, their recovery, and the settings there are so far.
- * [onRestart] starts the app again; [onRecoveryWords] sets up recovery
- * words; [onRecover] recovers an old identity ("Lost phone? Recover").
+ * [onRestart] starts the app again; [onWordsRecovery] opens the recovery
+ * with words and friends (ADR 0069).
  */
 @Composable
 fun YouScreen(
@@ -62,13 +62,11 @@ fun YouScreen(
     onMeet: () -> Unit,
     onPeople: () -> Unit,
     onRestart: () -> Unit,
-    onRecoveryWords: () -> Unit = {},
-    onRecover: () -> Unit = {},
+    onWordsRecovery: () -> Unit = {},
     onFriends: () -> Unit = {},
     onLost: () -> Unit = {},
     onKeyCheck: ((String) -> Unit) -> Unit = {},
     onRecoveryDemo: (() -> Unit)? = null,
-    onRecoveryReal: (() -> Unit)? = null,
 ) {
     // At once, not a moment later: a letter typed in between would be lost.
     val ui by model.ui.collectAsStateWithLifecycle(context = Dispatchers.Main.immediate)
@@ -145,9 +143,6 @@ fun YouScreen(
                     onRecoveryDemo?.let { demo ->
                         Entry("Recovery screens (demo)", "A fake phone to click through. Nothing is recovered", demo)
                     }
-                    onRecoveryReal?.let { real ->
-                        Entry("Recovery with words and friends", "Set it up, recover on a new phone, or help a friend", real)
-                    }
                     Entry(
                         "Key check (ADR 0069)",
                         "$keyCheck. Tap to run; it asks for your unlock twice",
@@ -157,6 +152,7 @@ fun YouScreen(
             }
             // Last, so the entries above stay where scripts/phone-tests.py finds them.
             Group("Recovery") {
+                Entry("Recovery with words and friends", "Set it up, recover on a new phone, or help a friend", onWordsRecovery)
                 Entry(
                     "Recovery friends",
                     if (ui.friends.isEmpty()) {
@@ -166,7 +162,7 @@ fun YouScreen(
                     },
                     onFriends,
                 )
-                ui.recovery?.let { RecoveryEntries(it, ui.met, onRecoveryWords, onRecover) }
+                ui.recovery?.let { RecoveryNotes(it, ui.met) }
                 if (ui.lostPhone) {
                     Entry("Your friends are vouching", "See who vouched for you so far", onLost)
                 } else if (ui.recovery?.canRecover == true) {
@@ -310,36 +306,13 @@ private fun MoveCard(move: MoveAsk, onKeep: () -> Unit, onCancel: () -> Unit) = 
     }
 }
 
-/** Recovery on this phone (roadmap 3.2, screen 8): the words, and "Lost phone? Recover". */
+/** A recovery under way on this phone, and a warning when none can work. */
 @Composable
-private fun RecoveryEntries(r: RecoveryStatus, met: Int, onRecoveryWords: () -> Unit, onRecover: () -> Unit) {
-    when (val state = r.state) {
-        RecoveryState.NotSetUp -> Entry(
-            "Set up recovery words",
-            "Not set up: if you lose this phone, you lose your friends and chats",
-            onRecoveryWords,
-        )
-        is RecoveryState.SetUp -> {
-            Entry(
-                "Recovery words",
-                "Set up ${onDay(state.sinceSecs)}. firl doesn't keep them, so they can't be shown again: keep your paper safe",
-            )
-            if (r.canRecover) {
-                Entry("Make new words", "Lost the paper? Until you meet someone, new words can replace them", onRecoveryWords)
-            }
-        }
-        is RecoveryState.Recovering -> {
-            val found = if (met == 1) "1 friend" else "$met friends"
-            Entry("Recovering", "Since ${onDay(state.sinceSecs)}: friends' phones find this one as they come online. $found so far")
-            if (state.needsWords) {
-                Entry("Type your words again", "firl was closed before any friend found this phone", onRecover)
-            }
-        }
-    }
-    if (r.canRecover) {
-        Entry("Lost phone? Recover", "Bring back your friends and chats from your 24 words", onRecover)
-    } else if (r.state !is RecoveryState.Recovering) {
-        Entry("Lost phone? Recover", "On a new phone: this one has friends or chats of its own")
+private fun RecoveryNotes(r: RecoveryStatus, met: Int) {
+    val state = r.state
+    if (state is RecoveryState.Recovering) {
+        val found = if (met == 1) "1 friend" else "$met friends"
+        Entry("Recovering", "Since ${onDay(state.sinceSecs)}: friends' phones find this one as they come online. $found so far")
     }
     if (!r.hasDirectory) {
         Text(

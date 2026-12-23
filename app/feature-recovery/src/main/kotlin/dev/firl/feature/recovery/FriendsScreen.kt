@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,8 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.firl.designsystem.FirlTopBar
@@ -68,20 +64,6 @@ fun FriendsScreen(model: FriendsViewModel, onBack: () -> Unit, onDone: () -> Uni
                 Text("Meet at least ${ui.fewest} people first.", color = MaterialTheme.colorScheme.error)
             }
             for (p in ui.contacts) PersonTick(p, p.id in ui.chosen) { model.toggle(p.id) }
-            if (ui.needsWords) {
-                OutlinedTextField(
-                    value = ui.words,
-                    onValueChange = model::wordsChanged,
-                    label = { Text("Your 24 recovery words") },
-                    supportingText = { Text("They stay valid. firl doesn't keep them.") },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Password,
-                    ),
-                    modifier = Modifier.fillMaxWidth().testTag("friends-words"),
-                )
-            }
             ProblemText(ui.problem)
         }
         Column(Modifier.padding(20.dp)) {

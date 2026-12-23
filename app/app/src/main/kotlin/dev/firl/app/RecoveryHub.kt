@@ -28,7 +28,7 @@ import org.koin.compose.koinInject
 
 private enum class Hub { MENU, SET_UP, RECOVER, HELP }
 
-/** Dev builds: the three parts of a recovery with words and friends (ADR 0069), always reachable from You. */
+/** The three parts of a recovery with words and friends (ADR 0069), always reachable from You. */
 @Composable
 fun RealRecovery(port: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Unit) {
     // Saved, so coming back from the meeting's screen returns to the same part.

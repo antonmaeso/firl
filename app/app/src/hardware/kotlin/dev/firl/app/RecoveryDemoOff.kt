@@ -9,19 +9,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.firl.designsystem.FirlTopBar
 import dev.firl.designsystem.WideOutlinedButton
+import dev.firl.domain.WordsShape
 
-/** Release builds have no real recovery route either (dev only, ADR 0069). */
+/** Release builds offer real setups only: no two-friend test. */
 @Composable
 @Suppress("UNUSED_PARAMETER")
-fun RealRecovery(port: dev.firl.domain.WordsRecovery?, onBack: () -> Unit, onMeet: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        FirlTopBar("Recovery", onBack = onBack)
-        Column(Modifier.padding(24.dp)) {
-            Text("The real recovery route is not in this build.")
-            WideOutlinedButton("Back", onClick = onBack, modifier = Modifier)
-        }
-    }
-}
+internal fun TestShapes(onPick: (WordsShape) -> Unit) = Unit
 
 /** Release builds have no recovery demo: it is compiled out (dev only, with the fake). */
 @Composable

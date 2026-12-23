@@ -17,8 +17,6 @@ import dev.firl.feature.onboarding.SetupViewModel
 import dev.firl.feature.onboarding.WelcomeViewModel
 import dev.firl.feature.recovery.FriendsViewModel
 import dev.firl.feature.recovery.LostPhoneViewModel
-import dev.firl.feature.recovery.RecoverViewModel
-import dev.firl.feature.recovery.WordsViewModel
 import dev.firl.feature.settings.YouViewModel
 import dev.firl.platform.AppFolder
 import dev.firl.platform.KeyUnlock
@@ -65,8 +63,6 @@ val appModule = module {
     factory<Messenger> { UnlockingMessenger(get<PhoneSession>().require(), get()) }
     viewModel { SetupViewModel(get(), get()) }
     viewModel { WelcomeViewModel(get(), get<PhoneSession>()::profileChanged) }
-    viewModel { WordsViewModel(get()) }
-    viewModel { RecoverViewModel(get()) }
     viewModel { FriendsViewModel(get()) }
     viewModel { LostPhoneViewModel(get()) }
     viewModel { ChatsViewModel(get(), { get<Settings>().ownName }) }

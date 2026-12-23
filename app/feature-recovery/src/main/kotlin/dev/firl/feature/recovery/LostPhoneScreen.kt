@@ -58,7 +58,7 @@ private fun FirstFriend(onMeet: () -> Unit) {
         style = MaterialTheme.typography.bodyLarge,
     )
     WideButton("Meet a friend", onMeet)
-    Quiet("Didn't choose recovery friends? Recover with your 24 words instead.")
+    Quiet("Didn't choose recovery friends? Recover with your words and friends instead, if you set that up.")
 }
 
 @Composable

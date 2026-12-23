@@ -2,15 +2,12 @@ package dev.firl.feature.recovery
 
 import dev.firl.domain.FirlProblem
 import dev.firl.domain.Person
-import dev.firl.domain.RecoveryState
-import dev.firl.domain.RecoveryStatus
 import dev.firl.testing.FakeMessenger
 import dev.firl.testing.MainDispatcher
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FriendsViewModelTest {
@@ -37,7 +34,6 @@ class FriendsViewModelTest {
         model.save()
         assertEquals(setOf(ana, bo, cy), phone.friends.toSet())
         assertTrue(model.ui.value.saved)
-        assertNull(phone.friendsWords, "no words set up, none given")
     }
 
     /** Dev builds (ADR 0066): with 1 set as the vouches needed, one friend is enough. */
@@ -59,21 +55,6 @@ class FriendsViewModelTest {
         assertEquals(setOf(ana.id, bo.id, cy.id), model.ui.value.chosen)
         model.toggle(bo.id)
         assertEquals(setOf(ana.id, cy.id), model.ui.value.chosen)
-    }
-
-    /** With recovery words set up, they're asked for, so they stay valid. */
-    @Test
-    fun recoveryWordsSetUpAreAskedFor() {
-        phone.recovery = RecoveryStatus(RecoveryState.SetUp(100), canRecover = false, hasDirectory = true)
-        val model = model()
-        assertTrue(model.ui.value.needsWords)
-        listOf(ana, bo, cy).forEach { model.toggle(it.id) }
-        assertFalse(model.ui.value.canSave)
-        model.wordsChanged(" word1 word2 ")
-        model.save()
-        assertEquals("word1 word2", phone.friendsWords)
-        assertEquals("", model.ui.value.words, "not kept")
-        assertFalse(model.ui.value.toString().contains("word1"), "🔒 never in the state's text")
     }
 
     @Test
