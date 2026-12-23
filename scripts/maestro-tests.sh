@@ -98,6 +98,7 @@ for flow in "${flows[@]}"; do
     echo "What the screen says (no words or codes):"
     "$adb" -s "$device" exec-out uiautomator dump /dev/tty 2>/dev/null | python3 scripts/screen-texts.py || true
   fi
+  echo "PROBE of $(basename "$flow" .yaml):"; tr -d '\000' <"$peer_said" | tail -n 200
 done
 "$adb" -s "$device" shell am force-stop "$APP"
 [ ${#no_ble[@]} = 0 ] || echo "– skipped (no Bluetooth LE on this phone): ${no_ble[*]}"

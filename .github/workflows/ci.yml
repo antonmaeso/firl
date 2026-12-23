@@ -201,7 +201,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb install -r apk/*.apk
-            scripts/maestro-tests.sh --device emulator-5554 recovery-friends
+            scripts/maestro-tests.sh --device emulator-5554 recovery-friends recovery-friends recovery-friends recovery-friends recovery-friends
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
