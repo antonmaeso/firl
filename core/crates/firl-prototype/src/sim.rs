@@ -1399,7 +1399,8 @@ impl Sim {
         req: &Request,
     ) -> Result<Response, ReplyError> {
         let (peer_id, my_id) = (self.phones[p].identity.id(), self.phones[me].identity.id());
-        let reply = respond(self.phones[p].groups[&group].rules(), my_id, req);
+        let have = self.phones[me].groups.get(&group).map(|r| r.rules().version_vector()).unwrap_or_default();
+        let reply = firl_engine::sync::respond_with_have(self.phones[p].groups[&group].rules(), my_id, req, &have);
         let sealed = seal_reply(&mut self.phones[p].crypto, my_id, group, &reply)?;
         // Sealing moved `p`'s Olm ratchet on: it is saved before the reply
         // leaves, or a crash would roll the ratchet back and break the

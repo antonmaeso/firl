@@ -94,6 +94,17 @@ pub enum Response {
 /// How a phone answers sync requests. Only current members get answers.
 /// (A real transport such as iroh authenticates `requester` by its key.)
 pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response {
+    respond_with_have(replica, requester, req, &Default::default())
+}
+
+/// PROBE G2 (not for main): as [`respond`], but a refusal only carries records
+/// the requester doesn't already have (`have` is its version vector).
+pub fn respond_with_have(
+    replica: &Group,
+    requester: PublicId,
+    req: &Request,
+    have: &BTreeMap<PublicId, u64>,
+) -> Response {
     if !replica.is_active(requester) {
         // PROBE F (not for main): the exit entries and their causal past, reading
         // pending records too, and nothing newer.
@@ -140,7 +151,7 @@ pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response 
                 set.insert(*k, e.clone());
             }
         }
-        let proof: Vec<Envelope> = set.into_values().collect();
+        let proof: Vec<Envelope> = set.into_values().filter(|e| e.seq > have.get(&e.author).copied().unwrap_or(0)).collect();
         return Response::Denied { proof };
     }
     match req {
