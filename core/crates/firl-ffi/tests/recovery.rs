@@ -138,6 +138,10 @@ async fn a_recovered_phone_is_found_by_a_friends_background_work() {
     let chat = a.create_chat("us".into(), vec![b.me().id]).await.unwrap();
     wait_for("the chat", || !b.chats().is_empty()).await;
 
+    // The owner stays online a little after the last friend is enrolled, so
+    // its words cert reaches every contact (another thread's finding).
+    tokio::time::sleep(Duration::from_secs(15)).await;
+
     // Alice loses her phone; the new one recovers from her words, meeting
     // each friend in person.
     a.stop().await;
@@ -183,13 +187,22 @@ async fn a_recovered_phone_is_found_by_a_friends_background_work() {
         move_clock_on_hours(&b, 49);
         tokio::time::sleep(Duration::from_millis(1000)).await;
     }
-    // Bob drops the old key once the hand-over is done (its own background work).
-    let end = Instant::now() + Duration::from_secs(120);
-    while b.contacts().iter().any(|c| c.id == old.id) {
-        assert!(Instant::now() < end, "Bob still has the old key");
-        move_clock_on_hours(&b, 1);
-        tokio::time::sleep(Duration::from_millis(1000)).await;
+    // Bob drops the old key once the hand-over is done (its own background
+    // work). Each round moves the clock on, and gives a directory round a minute.
+    for _ in 0..3 {
+        if !b.contacts().iter().any(|c| c.id == old.id) {
+            break;
+        }
+        move_clock_on_hours(&b, 96);
+        let end = Instant::now() + Duration::from_secs(70);
+        while b.contacts().iter().any(|c| c.id == old.id) && Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+        }
     }
+    assert!(
+        b.contacts().iter().all(|c| c.id != old.id),
+        "Bob still has the old key"
+    );
     // The new phone finds Bob's card in its own background work.
     wait_for("Bob on the new phone", || !n.contacts().is_empty()).await;
     wait_for("the event", || {

@@ -529,9 +529,7 @@ pub fn words(data: &[u8]) {
 /// must hold: nothing panics, and the incremental state equals a full replay.
 pub fn group_log(data: &[u8]) {
     use crate::rules_common::{create_with_recovery, msg, recovery_cert, rotation, Key};
-    use firl_protocol::records::{
-        Authority, Body, EntryRef, KeyChange, KeyChangeCancel,
-    };
+    use firl_protocol::records::{Authority, Body, EntryRef, KeyChange, KeyChangeCancel};
     let members: Vec<Key> = (1..=3).map(Key::new).collect();
     let r = Key::new(10);
     let friends: Vec<Key> = (11..=13).map(Key::new).collect();
@@ -546,13 +544,21 @@ pub fn group_log(data: &[u8]) {
         let who = (chunk[1] % 3) as usize;
         let other = (chunk[2] % 3) as usize;
         let seq_of = (chunk[3] % 4) as u64 + 1;
-        let at = 1_000 + u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]])) % 400_000;
+        let at = 1_000
+            + u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]])) % 400_000;
         seqs[who] += 1;
         let body = match chunk[0] % 4 {
             0 => {
                 // A words move of `other` to a fresh key, dated `at`.
                 let new = Key::new(20 + (chunk[2] >> 2) % 3);
-                let mv = rotation(&members[other], &new, at, Authority::Words(r.pk), &[&r], None);
+                let mv = rotation(
+                    &members[other],
+                    &new,
+                    at,
+                    Authority::Words(r.pk),
+                    &[&r],
+                    None,
+                );
                 Body::KeyChange(mv)
             }
             1 => Body::KeyChange(KeyChange::WordsSeen(EntryRef {
@@ -577,4 +583,3 @@ pub fn group_log(data: &[u8]) {
         "incremental state != full replay"
     );
 }
-
