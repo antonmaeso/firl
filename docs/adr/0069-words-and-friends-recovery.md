@@ -455,3 +455,30 @@ Decided by ant in the design thread (2026-12-22): the 24-word `RecoveryKey` reco
 6. The `RecoveryKey` variant stays in the code, documented as reserved, and the docs (`records.md`, `wire-format.md`) say so.
 
 **Status.** Steps 1 and 2 are written and pass their own tests, but they break the 24-word node tests, so they sit on the local branch `protocol3-end-wip`, not on this branch. Steps 3 to 6 are not started.
+
+## Setup overlap, K222 (step 1 and 2, 2026-12-22, branch words-setup-overlap)
+
+Approved by ant ("Overlap only", 2026-12-22) on the card for this work. Not yet merged; step 3 (the new phone) is not built.
+
+Record changes in protocol 3 (unreleased, so no version bump; recorded here and in `docs/protocol/`):
+
+- `WordsHoldAsk { salt: Option<[u8; 16]> }`: `None` asks for the newest copy; `Some(s)` asks for setup `s`, answered only while that copy is the newest or kept, and its 48 hours have not passed. Anything else is refused.
+- `WordsHoldAnswer` gains `older: Option<OlderSetup>` (the previous setup's salt, K, kind, R and cert). Only in the answer to a `None` ask, and only while the friend keeps that copy.
+- `WordsAsk` gains `salt: [u8; 16]`. The friend answers an ask with the copy, and the RSA key, for that setup only. A kept copy's ask waits for the person's unlock like any other.
+
+The new phone keeps an older setup only if its cert checks, names the owner and its R, and has no friends list; a forged one is dropped and the newest answer still counts.
+
+Step 2 tests: `the_hold_ask_names_the_setup_and_the_answer_names_the_kept_one`, `the_new_phone_keeps_the_older_setup_the_friend_names`, `a_forged_older_setup_is_not_kept_and_the_newest_answer_still_stands`, `a_kept_setup_is_refused_after_48_hours_and_the_newest_stands`, `an_ask_for_the_kept_setup_waits_for_its_own_unlock_then_is_refused_after_48_hours`.
+
+Step 3, the new phone (built 2026-12-22, after ant chose "keep answers apart"):
+
+- Setups are told apart by their recovery key R, which the owner's signed cert names. At most two R's are tracked (`MAX_SETUPS`): a new R takes a free slot, or pushes out the R whose newest cert is oldest, but only if its cert is newer. Certs are checked to be signed by the owner before they count, so a friend can't push out a real setup with a made-up date.
+- A friend whose salt differs under a tracked R is kept apart as its own setup. It is never combined with another setup's pieces, and it doesn't take a slot.
+- Each friend contributes at most one newest and one older fact, so at most two setups per friend.
+- Pieces, blindings and RSA asks are kept per setup. The asks name the setup's salt, and the friend answers for that setup only.
+- The recovery finishes with the newest setup that has K shares. Its shares alone are used.
+- The sealed progress holds the setups' facts and their shares, and starts with the tag `WRS1`. No FFI signature changed. A saved recovery from an older version (no tag) is not erased; it fails with "This recovery was started in an older version of firl. Start it again.". A tagged one that doesn't decode fails with "The saved recovery is damaged. You can start it again.". Starting again (`words_recovery_begin`) erases the saved recovery. Neither error erases anything by itself.
+- Not tested end to end: an old-format blob sealed by a real older build. The format check is unit-tested on the bytes.
+- Guessing: each setup's point is `H(words, salt)` with its own salt, so two setups give no shortcut (test `the_same_words_blind_to_different_points_under_two_setups`).
+
+Tests for step 3: `a_liar_with_a_made_up_salt_does_not_block_the_honest_friends`, `a_lying_friend_is_not_combined_and_the_disagreement_is_reported` (updated to the approved behaviour), and unit tests in `setup_tracking` for the cap, the newest two, stale friends, and made-up salts.

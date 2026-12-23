@@ -177,6 +177,9 @@ pub enum Packet {
     /// with [`Packet::WordsAnswer`] once its person has unlocked, and until
     /// then with [`Packet::WordsPending`]. Safe to repeat.
     WordsAsk {
+        /// The setup's public salt the point was made with (K222): a friend
+        /// with two copies answers for this setup only.
+        salt: [u8; 16],
         /// Why: setting up a friend, or recovering a phone.
         purpose: WordsPurpose,
         /// The owner's key the share belongs to (the old key, for a recovery).
@@ -207,7 +210,14 @@ pub enum Packet {
     /// The new phone, after it is met, asks a friend what it holds for the
     /// owner the friend picked on its help screen (ADR 0069, recovery). Only
     /// answered on a meeting with a contact, while the help screen is open.
-    WordsHoldAsk,
+    /// `salt` names the setup asked about: `None` is the friend's newest copy
+    /// (and its answer also names the previous setup, if one is kept); `Some`
+    /// is that setup's copy, while it is the newest or kept (K222, the
+    /// overlap). Anything else is refused.
+    WordsHoldAsk {
+        /// The setup's salt, or `None` for the newest copy.
+        salt: Option<[u8; 16]>,
+    },
     /// Asks a friend for its RSA public key for `owner` (ADR 0069, RSA). At
     /// enrolment the friend makes the key; at recovery it returns the same one,
     /// under the same gate as a recovery ask. Answered with [`Packet::WordsKey`].
@@ -245,6 +255,9 @@ pub enum Packet {
         recovery_key: PublicKey,
         /// The owner's signed words cert (see [`WordsShareCopy::cert`]).
         cert: Option<RecoveryCert>,
+        /// The previous setup, if the friend still keeps its copy for the
+        /// overlap (K222). Only in the answer to a `None` ask; nothing secret.
+        older: Option<OlderSetup>,
     },
     /// Friend mailboxes (ADR 0043 §8): a sender, or a go-between, leaves
     /// mail with a holder. Only the holder can open the deposit, which
@@ -332,6 +345,23 @@ pub enum WordsPurpose {
     Recover,
 }
 
+/// A previous setup a friend still keeps for the overlap (K222), named in a
+/// [`Packet::WordsHoldAnswer`]. The same facts as the newest answer; nothing
+/// secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OlderSetup {
+    /// The previous setup's public salt.
+    pub salt: [u8; 16],
+    /// Friends needed for that setup (K).
+    pub needed: u8,
+    /// The exchange the friend's copy of that setup was made with.
+    pub kind: ExchangeKind,
+    /// That setup's R = s·G.
+    pub recovery_key: PublicKey,
+    /// That setup's signed words cert, if the friend kept one.
+    pub cert: Option<RecoveryCert>,
+}
+
 /// A friend's stored share, as the friend keeps it: the salt, its index, and
 /// `share XOR mask`. Public to nobody but the owner's phone; never logged.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,7 +425,7 @@ impl std::fmt::Debug for Packet {
             Packet::WordsKeyAsk { purpose, .. } => write!(f, "WordsKeyAsk({purpose:?}, ..)"),
             Packet::WordsKey { .. } => f.write_str("WordsKey(..)"),
             Packet::WordsStore(_) => f.write_str("WordsStore(..)"),
-            Packet::WordsHoldAsk => f.write_str("WordsHoldAsk"),
+            Packet::WordsHoldAsk { .. } => f.write_str("WordsHoldAsk"),
             Packet::WordsHoldAnswer { .. } => f.write_str("WordsHoldAnswer(..)"),
             Packet::Vouch { .. } => f.write_str("Vouch(..)"),
             Packet::Vouched(_) => f.write_str("Vouched(..)"),

@@ -217,7 +217,7 @@ fn real_hold(sim: &mut Sim, friend: usize) -> firl_protocol::records::Packet {
     let now = sim.now();
     let owner = sim.id(0);
     sim.d(friend).node().words_open_help(owner, now + 3600);
-    sim.d(friend).node().words_on_hold_ask(owner, now)
+    sim.d(friend).node().words_on_hold_ask(owner, None, now)
 }
 
 /// The hold step with friends `from..=to`, each in its own meeting.
@@ -302,7 +302,12 @@ fn a_remote_contact_cannot_ask_outside_a_meeting() {
     let (answer, _) = sim
         .d(1)
         .node()
-        .handle(sim.id(0), Packet::WordsHoldAsk, now, &mut Vec::new())
+        .handle(
+            sim.id(0),
+            Packet::WordsHoldAsk { salt: None },
+            now,
+            &mut Vec::new(),
+        )
         .unwrap();
     assert!(matches!(answer, Packet::Refused));
     let ask = Packet::WordsAsk {
@@ -310,6 +315,7 @@ fn a_remote_contact_cannot_ask_outside_a_meeting() {
         owner,
         kind: firl_protocol::records::ExchangeKind::Ecdh,
         point: vec![2; 33],
+        salt: [7; 16],
     };
     let (answer, _) = sim
         .d(1)
@@ -339,7 +345,7 @@ fn a_friend_holding_for_two_owners_names_only_the_one_picked() {
     // picks phone 2. Asking for phone 0's facts is refused.
     let now = sim.now();
     sim.d(1).node().words_open_help(sim.id(2), now + 3600);
-    let answer = sim.d(1).node().words_on_hold_ask(sim.id(0), now);
+    let answer = sim.d(1).node().words_on_hold_ask(sim.id(0), None, now);
     assert!(matches!(answer, firl_protocol::records::Packet::Refused));
 }
 
@@ -369,10 +375,15 @@ fn a_lying_friend_is_not_combined_and_the_disagreement_is_reported() {
         needed,
         recovery_key,
         cert,
+        older: None,
     };
-    let err = sim.d(0).node().words_on_hold_answer(sim.id(3), lie);
-    assert!(err.is_err(), "a disagreeing copy is not kept");
-    // The friends who agree still carry on.
+    // K222 (approved 2026-12-22): a disagreeing copy is kept apart as its own
+    // setup. It is not refused, and it is never combined with the others.
+    sim.d(0)
+        .node()
+        .words_on_hold_answer(sim.id(3), lie)
+        .expect("a disagreeing copy is kept apart, not refused");
+    // The friends who agree still carry on, and the count is theirs alone.
     sim.d(0).node().words_recovery_begin(&words).unwrap();
     ask_friends(&mut sim, 1, 2).unwrap();
     assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 2);
@@ -402,6 +413,7 @@ fn k_below_the_minimum_or_above_five_is_refused() {
             needed: bad,
             recovery_key,
             cert,
+            older: None,
         };
         assert!(sim
             .d(0)
@@ -665,6 +677,7 @@ fn a_friend_answers_an_rsa_ask_with_its_chip_and_the_owner_unblinds_it() {
         owner,
         kind: ExchangeKind::Rsa,
         point: m.to_vec(),
+        salt,
     };
     let (first, _) = sim
         .d(1)
@@ -1098,7 +1111,8 @@ fn an_owners_old_key_is_deleted_only_once_the_new_share_is_stored() {
         recovery_key: owner,
         cert: None,
     };
-    sim.d(1).node().words_on_store(owner, copy).unwrap();
+    let now = sim.now();
+    sim.d(1).node().words_on_store(owner, copy, now).unwrap();
     assert_eq!(sim.d(1).node().words_keys_to_delete(), vec![old.clone()]);
     // The app reports it deleted: nothing is left to delete.
     sim.d(1).node().words_key_deleted(&old).unwrap();
@@ -1733,4 +1747,328 @@ fn a_slow_friend_counts_once_when_it_answers_late() {
     assert!(block_on(sim.d(0).words_meeting_ask()).is_err());
     assert_eq!(sim.d(0).node().words_recovery_progress().unwrap().found, 1);
     sim.d(0).node().words_meeting_end();
+}
+
+/// K222 (step 1): when a friend stores the new setup's copy, it keeps the old
+/// setup's copy for 48 hours, then erases it. The new copy stays.
+#[test]
+fn a_friend_keeps_the_old_copy_for_the_overlap_then_erases_it() {
+    let mut sim = Sim::new();
+    let old = enrol_five(&mut sim);
+    let old_salt = sim.d(1).node().words_holds_salt(&sim.id(0)).unwrap();
+    // The owner replaces the setup and enrols friend 1 again with the new words.
+    let now = sim.now();
+    let new = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
+    assert_ne!(old, new);
+    sim.d(0)
+        .words_enrol_start(
+            sim.id(1),
+            &new,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the new enrolment stalls");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored {
+            break;
+        }
+    }
+    let owner = sim.id(0);
+    let stored = sim.now();
+    let (kept, until) = sim
+        .d(1)
+        .node()
+        .words_overlap(&owner)
+        .expect("old copy kept");
+    assert_eq!(kept, old_salt, "the old setup's copy is the one kept");
+    assert_eq!(until, stored + 48 * 3600);
+    assert_ne!(sim.d(1).node().words_holds_salt(&owner).unwrap(), old_salt);
+    // Still kept at 47 hours; erased at 48.
+    sim.later(47 * 3600);
+    sim.d(1).node().words_expire_overlap(sim.now());
+    assert!(sim.d(1).node().words_overlap(&owner).is_some());
+    sim.later(3600 + 1);
+    sim.d(1).node().words_expire_overlap(sim.now());
+    assert!(sim.d(1).node().words_overlap(&owner).is_none());
+}
+
+/// K222 (step 2): friend 1 is enrolled again with a new setup, so it holds
+/// the new copy and keeps the old one for 48 hours. Returns (old, new) salts.
+fn replace_setup_for_friend_one(sim: &mut Sim) -> ([u8; 16], [u8; 16]) {
+    let old: [u8; 16] = sim
+        .d(1)
+        .node()
+        .words_holds_salt(&sim.id(0))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let now = sim.now();
+    let new_words = sim.d(0).words_setup(5, 6, now, &owner_chip).unwrap();
+    sim.d(0)
+        .words_enrol_start(
+            sim.id(1),
+            &new_words,
+            firl_protocol::records::ExchangeKind::Ecdh,
+            &owner_chip,
+        )
+        .unwrap();
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        assert!(tries < 10, "the new enrolment stalls");
+        sim.d(1).words_serve(&friend_chip(1)).unwrap();
+        if block_on(sim.d(0).words_enrol_step()).unwrap() == firl_node::words::EnrolStep::Stored {
+            break;
+        }
+    }
+    let new: [u8; 16] = sim
+        .d(1)
+        .node()
+        .words_holds_salt(&sim.id(0))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_ne!(old, new);
+    (old, new)
+}
+
+/// A hold ask to friend 1 for `salt` (`None` = newest), with the help screen
+/// open until `until`.
+fn hold_ask_to_friend_one(
+    sim: &mut Sim,
+    salt: Option<[u8; 16]>,
+    until: u64,
+) -> firl_protocol::records::Packet {
+    let owner = sim.id(0);
+    let now = sim.now();
+    sim.d(1).node().words_open_help(owner, until);
+    sim.d(1).node().words_on_hold_ask(owner, salt, now)
+}
+
+#[test]
+fn the_hold_ask_names_the_setup_and_the_answer_names_the_kept_one() {
+    use firl_protocol::records::Packet;
+    let mut sim = Sim::new();
+    enrol_five(&mut sim);
+    let (old, new) = replace_setup_for_friend_one(&mut sim);
+    let until = sim.now() + 3600;
+    // The newest copy, and the previous setup it still keeps.
+    let Packet::WordsHoldAnswer { salt, older, .. } = hold_ask_to_friend_one(&mut sim, None, until)
+    else {
+        panic!("the newest copy should be answered");
+    };
+    assert_eq!(salt, new);
+    assert_eq!(older.expect("the previous setup is named").salt, old);
+    // Asked by salt: the previous setup's copy, then the newest's.
+    let Packet::WordsHoldAnswer { salt, older, .. } =
+        hold_ask_to_friend_one(&mut sim, Some(old), until)
+    else {
+        panic!("the kept copy should be answered by its salt");
+    };
+    assert_eq!(salt, old);
+    assert!(
+        older.is_none(),
+        "only the newest answer names an older setup"
+    );
+    let Packet::WordsHoldAnswer { salt, .. } = hold_ask_to_friend_one(&mut sim, Some(new), until)
+    else {
+        panic!("the newest copy should be answered by its salt");
+    };
+    assert_eq!(salt, new);
+    // Any other salt is refused.
+    assert!(matches!(
+        hold_ask_to_friend_one(&mut sim, Some([9; 16]), until),
+        Packet::Refused
+    ));
+}
+
+#[test]
+fn the_new_phone_keeps_the_older_setup_the_friend_names() {
+    let mut sim = Sim::new();
+    enrol_five(&mut sim);
+    let (old, new) = replace_setup_for_friend_one(&mut sim);
+    let until = sim.now() + 3600;
+    let answer = hold_ask_to_friend_one(&mut sim, None, until);
+    sim.d(0)
+        .node()
+        .words_on_hold_answer(sim.id(1), answer)
+        .unwrap();
+    let peer = sim.id(1);
+    let kept_salt = sim
+        .d(0)
+        .node()
+        .words_hold_older(&peer)
+        .expect("the older setup is kept as a fact")
+        .salt;
+    assert_eq!(kept_salt, old);
+    assert_ne!(kept_salt, new);
+}
+
+#[test]
+fn a_forged_older_setup_is_not_kept_and_the_newest_answer_still_stands() {
+    use firl_protocol::records::{OlderSetup, Packet};
+    let mut sim = Sim::new();
+    enrol_five(&mut sim);
+    let (old, _new) = replace_setup_for_friend_one(&mut sim);
+    let until = sim.now() + 3600;
+    let Packet::WordsHoldAnswer {
+        owner,
+        kind,
+        salt,
+        needed,
+        recovery_key,
+        cert,
+        older,
+    } = hold_ask_to_friend_one(&mut sim, None, until)
+    else {
+        panic!("the newest copy should be answered");
+    };
+    let older = older.expect("the friend names the old setup");
+    // The old setup's R is swapped for someone else's: its cert no longer names it.
+    let forged = OlderSetup {
+        recovery_key: sim.id(4),
+        ..older.clone()
+    };
+    let answer = Packet::WordsHoldAnswer {
+        owner,
+        kind,
+        salt,
+        needed,
+        recovery_key,
+        cert,
+        older: Some(forged),
+    };
+    let facts = sim.d(0).node().words_on_hold_answer(sim.id(1), answer);
+    assert!(facts.is_ok(), "the newest answer still counts");
+    assert!(sim.d(0).node().words_hold_older(&sim.id(1)).is_none());
+    assert_eq!(older.salt, old);
+}
+
+#[test]
+fn a_kept_setup_is_refused_after_48_hours_and_the_newest_stands() {
+    use firl_protocol::records::Packet;
+    let mut sim = Sim::new();
+    enrol_five(&mut sim);
+    let (old, new) = replace_setup_for_friend_one(&mut sim);
+    // 48 hours later, the previous copy is over (not yet erased: no expiry run).
+    sim.later(48 * 3600);
+    let until = sim.now() + 3600;
+    assert!(matches!(
+        hold_ask_to_friend_one(&mut sim, Some(old), until),
+        Packet::Refused
+    ));
+    let Packet::WordsHoldAnswer { salt, older, .. } = hold_ask_to_friend_one(&mut sim, None, until)
+    else {
+        panic!("the newest copy should still be answered");
+    };
+    assert_eq!(salt, new);
+    assert!(older.is_none(), "an over setup is not named");
+}
+
+#[test]
+fn an_ask_for_the_kept_setup_waits_for_its_own_unlock_then_is_refused_after_48_hours() {
+    use firl_protocol::records::ExchangeKind;
+    use firl_protocol::records::{Packet, WordsPurpose};
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    let (old, _new) = replace_setup_for_friend_one(&mut sim);
+    let owner = sim.id(0);
+    let canonical = firl_crypto::words::canonical_words(&words).unwrap();
+    let point = firl_crypto::words_protocol::owner_blind(&canonical, &old, &[3; 32])
+        .unwrap()
+        .point
+        .to_vec();
+    let now = sim.now();
+    sim.d(1).node().words_open_help(owner, now + 3600);
+    // The ask for the kept setup is queued for the person's unlock; nothing
+    // is answered until they unlock it.
+    let answer = sim.d(1).node().words_on_ask(
+        owner,
+        WordsPurpose::Recover,
+        owner,
+        ExchangeKind::Ecdh,
+        point.clone(),
+        old,
+        now,
+    );
+    assert!(matches!(answer, Ok(Packet::WordsPending)));
+    let requests = sim.d(1).node().words_friend_requests();
+    assert_eq!(
+        requests.len(),
+        1,
+        "the kept setup's ask waits for the unlock"
+    );
+    // After 48 hours the same ask is refused, and nothing new is queued.
+    sim.later(48 * 3600);
+    sim.d(1).node().words_open_help(owner, sim.now() + 3600);
+    let later = sim.d(1).node().words_on_ask(
+        owner,
+        WordsPurpose::Recover,
+        owner,
+        ExchangeKind::Ecdh,
+        point,
+        old,
+        sim.now(),
+    );
+    assert!(matches!(later, Ok(Packet::Refused)));
+}
+
+/// K222 (step 3): a friend that names a made-up salt for the owner's real
+/// setup is kept apart. It doesn't block the honest friends, who finish.
+#[test]
+fn a_liar_with_a_made_up_salt_does_not_block_the_honest_friends() {
+    use firl_protocol::records::Packet;
+    let mut sim = Sim::new();
+    let words = enrol_five(&mut sim);
+    sim.d(0).node().words_recovery_begin(&words).unwrap();
+    open_help(&mut sim, 1, 5);
+    // Friend 3 answers first with a made-up salt for the same setup.
+    let Packet::WordsHoldAnswer {
+        owner,
+        kind,
+        needed,
+        recovery_key,
+        cert,
+        ..
+    } = real_hold(&mut sim, 3)
+    else {
+        panic!("the friend should answer");
+    };
+    let lie = Packet::WordsHoldAnswer {
+        owner,
+        kind,
+        salt: [9; 16],
+        needed,
+        recovery_key,
+        cert,
+        older: None,
+    };
+    sim.d(0)
+        .node()
+        .words_on_hold_answer(sim.id(3), lie)
+        .expect("a disagreeing copy is kept apart, not refused");
+    // The honest friends 1, 2 and 4 finish the recovery without friend 3.
+    hold(&mut sim, 1, 2);
+    hold(&mut sim, 4, 4);
+    ask_friends(&mut sim, 1, 2).unwrap();
+    ask_friends(&mut sim, 4, 4).unwrap();
+    let progress = sim.d(0).node().words_recovery_progress().unwrap();
+    assert_eq!(progress.found, 3);
+    assert!(sim.d(0).node().words_recovery_check().is_ok());
+}
+
+/// K222 (step 3): the blinded point depends on the setup's salt, so asking
+/// under two setups gives a guesser no shortcut: each setup's point is its own.
+#[test]
+fn the_same_words_blind_to_different_points_under_two_setups() {
+    let words =
+        firl_crypto::words::canonical_words(&["one".into(), "two".into(), "three".into()]).unwrap();
+    let r = [5u8; 32];
+    let a = firl_crypto::words_protocol::owner_blind(&words, &[1; 16], &r).unwrap();
+    let b = firl_crypto::words_protocol::owner_blind(&words, &[2; 16], &r).unwrap();
+    assert_ne!(a.point, b.point);
 }
