@@ -151,7 +151,27 @@ pub fn respond_with_have(
                 set.insert(*k, e.clone());
             }
         }
-        let proof: Vec<Envelope> = set.into_values().filter(|e| e.seq > have.get(&e.author).copied().unwrap_or(0)).collect();
+        // PROBE H (not for main): drop anything that causally follows the exit, even when dated before it.
+        let exit = replica.exit_proof(requester);
+        let by_key: BTreeMap<(PublicId, u64), Envelope> = replica.envelopes().map(|e| ((e.author, e.seq), e.clone())).collect();
+        let follows_exit = |e: &Envelope| {
+            let mut seen: BTreeSet<(PublicId, u64)> = BTreeSet::new();
+            let mut stack: Vec<(PublicId, u64)> = e.deps.iter().map(|(a, n)| (*a, *n)).collect();
+            while let Some((a, n)) = stack.pop() {
+                for s in 1..=n {
+                    if !seen.insert((a, s)) { continue; }
+                    if let Some(d) = by_key.get(&(a, s)) {
+                        stack.extend(d.deps.iter().map(|(x, m)| (*x, *m)));
+                    }
+                }
+            }
+            exit.iter().any(|(a, n)| (1..=*n).any(|s| seen.contains(&(*a, s))))
+        };
+        let proof: Vec<Envelope> = set
+            .into_values()
+            .filter(|e| e.seq > have.get(&e.author).copied().unwrap_or(0))
+            .filter(|e| std::env::var("NOFILTER").is_ok() || !follows_exit(e))
+            .collect();
         return Response::Denied { proof };
     }
     match req {

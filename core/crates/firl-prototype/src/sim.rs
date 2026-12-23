@@ -1401,6 +1401,34 @@ impl Sim {
         let (peer_id, my_id) = (self.phones[p].identity.id(), self.phones[me].identity.id());
         let have = self.phones[me].groups.get(&group).map(|r| r.rules().version_vector()).unwrap_or_default();
         let reply = firl_engine::sync::respond_with_have(self.phones[p].groups[&group].rules(), my_id, req, &have);
+        // PROBE H check (not for main): no refused record may have the requester's removal in its causal past.
+        if let firl_engine::sync::Response::Denied { proof } = &reply {
+            if std::env::var("CHECK_CAUSAL").is_ok() {
+                let replica = self.phones[p].groups[&group].rules();
+                let exit = replica.exit_proof(my_id);
+                let all: std::collections::BTreeMap<(firl_types::PublicKey, u64), firl_protocol::records::Envelope> =
+                    replica.envelopes().map(|e| ((e.author, e.seq), e.clone())).collect();
+                for e in proof {
+                    // Causal closure of e: the highest seq per author it depends on.
+                    let mut reach: std::collections::BTreeMap<firl_types::PublicKey, u64> = Default::default();
+                    let mut stack: Vec<(firl_types::PublicKey, u64)> = e.deps.iter().map(|(a, n)| (*a, *n)).collect();
+                    while let Some((a, n)) = stack.pop() {
+                        let cur = reach.get(&a).copied().unwrap_or(0);
+                        if n <= cur { continue; }
+                        reach.insert(a, n);
+                        for s in cur + 1..=n {
+                            if let Some(d) = all.get(&(a, s)) {
+                                stack.extend(d.deps.iter().map(|(x, m)| (*x, *m)));
+                            }
+                        }
+                    }
+                    for (a, n) in exit.iter() {
+                        let seen_removal = reach.get(a).copied().unwrap_or(0) >= *n;
+                        assert!(!seen_removal, "CAUSAL: refused record ({:?},{}) has the requester's removal ({:?},{}) in its causal past", e.author.0.get(0..2), e.seq, a.0.get(0..2), n);
+                    }
+                }
+            }
+        }
         let sealed = seal_reply(&mut self.phones[p].crypto, my_id, group, &reply)?;
         // Sealing moved `p`'s Olm ratchet on: it is saved before the reply
         // leaves, or a crash would roll the ratchet back and break the
