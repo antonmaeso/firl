@@ -105,7 +105,8 @@ class FirlWordsRecovery(
     }
 
     override suspend fun enterRecoveryWords(words: List<String>) {
-        recovery(RecoveryProblem.WRONG_WORDS) { node.startWordsRecovery(words) }
+        // Not "wrong words": nobody knows that yet. The refusal says why (this phone is already in use).
+        translate { node.startWordsRecovery(words) }
         changedNow()
     }
 

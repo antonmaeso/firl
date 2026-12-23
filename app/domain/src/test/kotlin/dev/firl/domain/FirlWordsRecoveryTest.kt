@@ -12,6 +12,7 @@ import uniffi.firl_ffi.WordsRecoveryState
 import uniffi.firl_ffi.WordsRecoveryStatus
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** The new phone's meeting with a friend, as calls to the core (ADR 0069). */
@@ -67,6 +68,18 @@ class FirlWordsRecoveryTest {
             waitEndsAt = if (state == WordsRecoveryState.FINISHED) 1_800_172_800uL else null,
             savedProblem = savedProblem,
         )
+    }
+
+    /** A phone in use can't start a recovery, and isn't told that its words are wrong. */
+    @Test
+    fun aPhoneInUseIsToldWhyItCantRecover() = runTest {
+        val node = object : FakeNode() {
+            override fun startWordsRecovery(words: List<String>) = throw FirlException.RecoveryFailed(
+                "this phone already has contacts, chats or groups: a recovery starts on a new phone or after an app reset",
+            )
+        }
+        val refused = assertFailsWith<FirlProblem> { FirlWordsRecovery(node).enterRecoveryWords(List(6) { "zoo" }) }
+        assertTrue(refused.forPeople().startsWith("This phone already has people or chats."), refused.forPeople())
     }
 
     @Test
