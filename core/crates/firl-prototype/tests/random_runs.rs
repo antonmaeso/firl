@@ -213,3 +213,17 @@ fn a_seed_replays_byte_for_byte_in_a_seeded_build() {
     }
     assert_ne!(everything(0).1, everything(1).1);
 }
+
+/// K157: seed 2920 (one of 10,000) ends with P2 counting P0, P2 and P3 as
+/// members while P3 and P4 count P3 and P4. Its run has no recovery, only a
+/// leave and two unfriends in one group. Fails until the racing departures
+/// settle the same way on every phone. Seeded builds only, where the run
+/// replays byte for byte (ADR 0032).
+#[cfg(getrandom_backend = "custom")]
+#[test]
+fn seed_2920_keeps_the_group_rules() {
+    let config = RunConfig::default();
+    if let Err(f) = run(2920, &config) {
+        panic!("{}", f.what);
+    }
+}
