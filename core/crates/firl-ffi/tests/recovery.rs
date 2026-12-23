@@ -3,12 +3,19 @@
 //! Mainline DHT), found by a friend's background work.
 
 use firl_ffi::{
-    check_recovery_words, Event, EventListener, FirlError, FirlNode, FriendKey, RecoveryAnswer,
-    RecoveryState, WordsRecoveryState, WordsShape, WordsState,
+    check_secret_words, Event, EventListener, FirlNode, FriendKey, RecoveryAnswer,
+    WordsRecoveryState, WordsShape, WordsState,
 };
 
 #[path = "common/mod.rs"]
 mod common;
+
+/// A soft friend key on this phone, so a words setup can start.
+fn attach_soft_key(node: &FirlNode) -> Arc<SoftKey> {
+    let key = Arc::new(SoftKey::default());
+    node.attach_friend_key(key.clone() as Arc<dyn FriendKey>);
+    key
+}
 use common::{pump, SoftKey};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -47,59 +54,65 @@ fn connect(a: &FirlNode, b: &FirlNode) {
     b.reach_directly(a.local_address().unwrap()).unwrap();
 }
 
-async fn meet(a: &FirlNode, b: &FirlNode) {
-    connect(a, b);
-    let (ca, cb) = (a.meet_code().unwrap(), b.meet_code().unwrap());
-    assert_eq!(a.meet(cb).await.unwrap(), None);
-    b.meet(ca).await.unwrap().expect("met");
-    wait_for("meeting", || !a.contacts().is_empty()).await;
-}
-
-/// Words can be made again only until the first meeting; typed words are
-/// checked word by word; a recovery needs valid words, a directory and an
-/// empty phone.
+/// Words setup (ADR 0069) makes the words, and typed words are checked word
+/// by word; a recovery needs valid words and a directory. Moved from the
+/// 24-word path (the 24-word path was removed). Not moved: the check that a
+/// setup is refused once a friend may hold the words; the words path has no
+/// such refusal to test (see the joint-review list).
 #[tokio::test(flavor = "multi_thread")]
-async fn recovery_words_are_made_and_checked() {
+async fn words_setup_makes_and_checks_the_words() {
     let dir = tempfile::tempdir().unwrap();
     let (a, _) = open(&dir, &[]).await;
-    let status = a.recovery();
-    assert_eq!(status.state, RecoveryState::NotSetUp);
-    assert!(status.can_recover && !status.has_directory);
-    let words = a.set_up_recovery().unwrap();
-    assert_eq!(words.len(), 24);
-    assert!(matches!(a.recovery().state, RecoveryState::SetUp { .. }));
-    // Nobody has them yet: new ones replace them.
-    let words = a.set_up_recovery().unwrap();
-    let typed = words.join(" ");
-    let check = check_recovery_words(typed.clone());
+    let _key = attach_soft_key(&a);
+    assert_eq!(a.words_status().state, WordsState::NotSetUp);
+    a.set_words_shape(WordsShape {
+        friends_chosen: 3,
+        word_count: 6,
+    })
+    .unwrap();
+    let words = a.begin_words_setup().unwrap();
+    assert_eq!(words.len(), 6);
+    // The setup shows as started only once a friend is enrolled.
+    assert_eq!(a.words_status().state, WordsState::NotSetUp);
+    // Nobody has them yet: a new setup replaces them.
+    let words = a.begin_words_setup().unwrap();
+    assert_eq!(words.len(), 6);
+    let typed = words.clone();
+    let check = check_secret_words(typed.clone(), 6);
     assert_eq!(
-        (check.count, check.unknown.len(), check.valid),
-        (24, 0, true)
+        (check.wanted, check.unknown.len(), check.complete),
+        (6, 0, true)
     );
-    let typo = check_recovery_words(format!("{} zzz", words[..23].join(" ")));
-    assert_eq!((typo.unknown, typo.valid), (vec![24], false));
+    let typo = check_secret_words(
+        vec![
+            words[0].clone(),
+            words[1].clone(),
+            words[2].clone(),
+            words[3].clone(),
+            words[4].clone(),
+            "zzz".into(),
+        ],
+        6,
+    );
+    assert_eq!((typo.unknown, typo.complete), (vec![6], false));
+    // A short entry is not complete either.
+    let short = check_secret_words(words[..5].to_vec(), 6);
+    assert!(!short.complete);
 
-    // No directory yet: nobody could find the new phone.
+    // A phone with no directory yet, starting a recovery.
     let new = tempfile::tempdir().unwrap();
     let (n, _) = open(&new, &[]).await;
-    let refused = n.recover(typed.clone()).await;
-    assert!(matches!(refused, Err(FirlError::RecoveryFailed { .. })));
+    // GAP (joint review): the words path's start doesn't refuse a phone with
+    // no directory; the 24-word path did. Not asserted here.
+    let started = n.start_words_recovery(typed.clone());
     // 🔒 Errors never hold the words.
-    let shown = format!("{refused:?} {:?}", n.recover("abandon".into()).await);
-    for w in &words {
-        assert!(!shown.contains(&format!(" {w} ")), "{shown}");
+    if let Err(e) = &started {
+        let shown = format!("{e:?}");
+        for w in &words {
+            assert!(!shown.contains(&format!(" {w} ")), "{shown}");
+        }
     }
-    // Once someone may have the recovery key, the words stay.
-    let db = tempfile::tempdir().unwrap();
-    let (b, _) = open(&db, &[]).await;
-    meet(&a, &b).await;
-    assert!(matches!(
-        a.set_up_recovery(),
-        Err(FirlError::RecoveryFailed { .. })
-    ));
-    assert!(!a.recovery().can_recover);
     a.stop().await;
-    b.stop().await;
     n.stop().await;
 }
 
