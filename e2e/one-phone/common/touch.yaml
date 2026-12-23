@@ -5,7 +5,7 @@
 appId: dev.firl.dev
 ---
 - extendedWaitUntil:
-    visible: "Start touch"
+    visible: "Touch phones to meet"
     timeout: 30000
 - evalScript: "${output.touch = http.get(PEER + '/touch?name=' + NAME); console.log('touch, ' + output.touch.status + (output.touch.status == 200 ? '' : ' ' + output.touch.body))}"
 - assertTrue: ${output.touch.status == 200}

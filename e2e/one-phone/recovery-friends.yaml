@@ -129,8 +129,9 @@ tags: [two-people, by-touch]
     element: "Done"
     direction: DOWN
 - tapOn: "Done"
-- extendedWaitUntil:
-    visible: "✓ Friend 1"
+- scrollUntilVisible:
+    element: "✓ Friend 1"
+    direction: DOWN
     timeout: 60000
 # Closed and opened again: one friend helped, and the words aren't asked again.
 - launchApp:
@@ -152,7 +153,9 @@ tags: [two-people, by-touch]
 - extendedWaitUntil:
     visible: "Welcome back.*"
     timeout: 30000
-- assertVisible: "✓ Friend 1"
+- scrollUntilVisible:
+    element: "✓ Friend 1"
+    direction: DOWN
 # Dave says whose account it is, and only then meets the new phone.
 - evalScript: "${output.r = http.get(PEER + '/help?name=Dave'); console.log('Dave helps, ' + output.r.status + ' ' + output.r.body)}"
 - assertTrue: ${output.r.status == 200}
