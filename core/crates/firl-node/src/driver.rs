@@ -475,6 +475,8 @@ impl<T: Transport> Driver<T> {
     async fn vouched_lookups(&self, dir: &Arc<dyn Directory>) {
         let now = self.now();
         let due = self.node().vouch_lookups(now);
+        #[cfg(feature = "dev")]
+        println!("probe: {} to look for", due.len());
         for (lost, slots) in due {
             let mut found = Vec::new();
             for slot in slots {
@@ -484,6 +486,11 @@ impl<T: Transport> Driver<T> {
                     found.push((slot, values));
                 }
             }
+            #[cfg(feature = "dev")]
+            println!(
+                "probe: values in each slot {:?}",
+                found.iter().map(|(_, v)| v.len()).collect::<Vec<_>>()
+            );
             let now = self.now();
             // The first sight of a words move starts its clock here, so tell
             // the chat-mates of the lost key now, not when it counts (ADR 0069,
@@ -501,6 +508,8 @@ impl<T: Transport> Driver<T> {
                 }
             }
             let Some(new) = self.node().on_vouched_lookup(lost, &found, now) else {
+                #[cfg(feature = "dev")]
+                println!("probe: no move counts yet");
                 continue;
             };
             let own_slot = crate::directory::slot(crate::directory::Kind::Own, &new);
@@ -509,6 +518,8 @@ impl<T: Transport> Driver<T> {
             };
             let Some((their_endpoint, handover)) = self.node().on_vouched_card(lost, &values)
             else {
+                #[cfg(feature = "dev")]
+                println!("probe: a move counts, no card in {} values", values.len());
                 continue;
             };
             let own = self.node().own_card();
@@ -516,10 +527,24 @@ impl<T: Transport> Driver<T> {
                 let _ = dir.publish(slot, value).await;
             }
             let Some(answer) = self.exchange(&their_endpoint, handover).await else {
+                #[cfg(feature = "dev")]
+                println!("probe: the new phone didn't answer");
                 continue;
             };
+            #[cfg(feature = "dev")]
+            println!(
+                "probe: the new phone answered {}",
+                match &answer {
+                    Packet::Refused => "refused",
+                    Packet::Ack => "ack",
+                    Packet::Proofs(_) => "proofs",
+                    _ => "something else",
+                }
+            );
             let now = self.now();
             let done = self.node().on_vouched_answer(lost, answer, now);
+            #[cfg(feature = "dev")]
+            println!("probe: taken in: {}", done.is_ok());
             if let Ok(out) = done {
                 lock(&self.retries).remove(&lost);
                 lock(&self.looked_up).remove(&lost);

@@ -199,6 +199,10 @@ class People:
 
     def find(self, name):
         self.ask(name, "find", r"^Looked\.", 120)
+        for line in self.phone(name).lines:
+            if line.startswith("probe: "):
+                print(name, line, file=sys.stderr, flush=True)
+        self.phone(name).lines[:] = [l for l in self.phone(name).lines if not l.startswith("probe: ")]
         return {"looked": True}
 
     def lose(self):
