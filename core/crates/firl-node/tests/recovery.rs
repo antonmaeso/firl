@@ -2,14 +2,17 @@
 //! 0047): phones over an in-memory transport and an in-memory directory.
 //! Every future here completes at once, so a tiny `block_on` is enough.
 
+use firl_crypto::recovery::RecoverySecret;
 use firl_node::directory;
 use firl_node::driver::{Clock, Driver};
 use firl_node::{GroupId, Identity, Node, NodeError, MOVED_CARD_SECS};
+use firl_ports::DeviceSigner;
 use firl_ports::{
     Address, BoxFuture, Inbound, MemoryDirectory, MemoryStore, SoftwareSigner, Transport,
     TransportError,
 };
-use firl_protocol::records::KeyRotation;
+use firl_protocol::records::{Authority, KeyRotation, Packet, PacketFrame, ProofSet, RotationBody};
+use firl_protocol::{from_frame, to_frame, ProtocolVersion};
 
 use firl_rules::Status;
 use firl_types::PublicKey;
@@ -547,4 +550,205 @@ fn a_restarted_recovered_phone_is_back_in_its_group_and_chats() {
     block_on(sim.d(1).send(g, "back to you")).unwrap();
     sim.settle();
     assert!(sim.texts(n, g).contains(&"back to you".to_string()));
+}
+
+// ---- Checks the 24-word tests protected, on the words path (ADR 0069). ----
+
+/// Sends `packet` from phone `from` to phone `to` by hand, as a contact or a
+/// stranger would over the network.
+fn hand_over(sim: &Sim, from: usize, to: usize, packet: Packet) -> Option<Packet> {
+    let cert = sim.d(from).node().endpoint().cloned().unwrap();
+    let answer = sim.d(to).answer(
+        sim.phones[from].endpoint,
+        &to_frame(&PacketFrame::new(Packet::Cert(cert))),
+        &to_frame(&PacketFrame::new(packet)),
+    )?;
+    Some(from_frame::<PacketFrame>(&answer).unwrap().packet)
+}
+
+/// 🔒 A move in Alice's words slot that a thief signed (with its own key,
+/// not the recovery key) is never followed, however long it stays there.
+#[test]
+fn a_forged_words_move_in_the_slot_is_not_followed() {
+    let (sim, _, _) = words_friends();
+    let r = sim
+        .d(1)
+        .node()
+        .contact_recovery(sim.id(0))
+        .unwrap()
+        .body
+        .recovery
+        .unwrap();
+    let thief = SoftwareSigner::generate();
+    let thief_id = thief.public_key();
+    let body = RotationBody {
+        version: ProtocolVersion::CURRENT,
+        old: sim.id(0),
+        new: thief_id,
+        created_at: sim.now(),
+        authority: Authority::Words(r),
+    };
+    let rot = KeyRotation::sign(body, |_, b| Ok::<_, ()>(thief.sign(b).unwrap())).unwrap();
+    let (slot, value) = directory::seal_words_move(&rot).unwrap();
+    block_on(firl_ports::Directory::publish(&sim.dir, slot, value)).unwrap();
+    sim.later(3 * DAY);
+    sim.look();
+    sim.later(3 * DAY);
+    sim.look();
+    assert!(sim.d(1).node().contact(sim.id(0)).is_some(), "still Alice");
+    assert!(sim.d(1).node().contact(thief_id).is_none());
+}
+
+/// 🔒 A real words move found only after it went stale (30 days) is not
+/// followed.
+#[test]
+fn a_stale_words_move_is_not_followed() {
+    let (mut sim, _, words) = words_friends();
+    let n = words_recovery_begin_new(&mut sim, &words);
+    words_recovery_finish(&mut sim, n);
+    // A contact first sees the move a day after it was made, so its 48 hours
+    // are over by the time it is 30 days old. Then it is stale: refused, and
+    // Alice's old key stays the contact (a followed move would replace it).
+    sim.later(DAY);
+    sim.look();
+    sim.later(MOVED_CARD_SECS);
+    sim.look();
+    assert!(
+        sim.d(1).node().contact(sim.id(0)).is_some(),
+        "stale move refused"
+    );
+}
+
+/// Looking up a recovery key that nobody published under finds nothing, and
+/// changes nothing.
+#[test]
+fn nobody_moved_means_nothing_found_words() {
+    let (sim, _, _) = words_friends();
+    let before: Vec<_> = sim.d(1).contacts().iter().map(|c| c.id()).collect();
+    sim.look();
+    let after: Vec<_> = sim.d(1).contacts().iter().map(|c| c.id()).collect();
+    assert_eq!(before, after);
+    let other = RecoverySecret::from_entropy([3; 32]).public_key();
+    let slot = directory::words_move_slot(&sim.id(0), &other);
+    assert!(block_on(firl_ports::Directory::lookup(&sim.dir, slot))
+        .unwrap()
+        .is_empty());
+    let now = sim.now();
+    assert!(sim
+        .d(1)
+        .node()
+        .on_vouched_lookup(sim.id(0), &[], now)
+        .is_none());
+}
+
+/// 🔒 Only someone who met the old key gets the hand-over of a words move,
+/// and a phone with no move in progress answers no stranger at all.
+#[test]
+fn a_handover_needs_a_meeting_with_the_old_key_words() {
+    let (mut sim, _, words) = words_friends();
+    let eve = sim.phone();
+    let n = words_recovery_begin_new(&mut sim, &words);
+    let now = sim.now();
+    let owner = sim.id(0);
+    let _ = words_recovery_finish(&mut sim, n);
+    let old_cert = sim.d(1).node().contact_recovery(owner).cloned().unwrap();
+    let bobs_met = sim.d(1).node().contact(owner).unwrap().cert.clone();
+    // Eve has Alice's recovery cert and Bob's MetCert with her (both travel
+    // in group logs), but never met Alice herself.
+    let stolen = Packet::Proofs(ProofSet {
+        certs: vec![bobs_met.clone()],
+        recovery: vec![old_cert.clone()],
+        ..ProofSet::default()
+    });
+    assert!(matches!(
+        hand_over(&sim, eve, n, stolen),
+        Some(Packet::Refused)
+    ));
+    assert!(sim.d(n).node().moves().is_empty() || sim.d(n).node().moves().len() == 1);
+    // Bob, who met Alice, is answered with the move: the gate is the meeting.
+    let bobs = Packet::Proofs(ProofSet {
+        certs: vec![bobs_met],
+        recovery: vec![old_cert.clone()],
+        ..ProofSet::default()
+    });
+    assert!(matches!(
+        hand_over(&sim, 1, n, bobs),
+        Some(Packet::Proofs(_))
+    ));
+    // A phone with no move in progress answers no stranger.
+    let any = Packet::Proofs(ProofSet {
+        recovery: vec![old_cert],
+        ..ProofSet::default()
+    });
+    assert!(!matches!(
+        hand_over(&sim, eve, 2, any),
+        Some(Packet::Proofs(_))
+    ));
+    let _ = now;
+}
+
+/// 🔒 An answer to the hand-over that doesn't carry the move Alice's contacts
+/// found changes nothing.
+#[test]
+fn a_forged_move_in_the_answer_is_refused_words() {
+    let (mut sim, _, words) = words_friends();
+    let n = words_recovery_begin_new(&mut sim, &words);
+    words_recovery_finish(&mut sim, n);
+    let owner = sim.id(0);
+    let r = sim
+        .d(1)
+        .node()
+        .contact_recovery(owner)
+        .unwrap()
+        .body
+        .recovery
+        .unwrap();
+    let slot = directory::words_move_slot(&owner, &r);
+    // The move has to be effective before it counts: first seen, then 48 hours.
+    sim.later(3 * DAY);
+    let values = block_on(firl_ports::Directory::lookup(&sim.dir, slot)).unwrap();
+    let now = sim.now();
+    let _ = sim
+        .d(1)
+        .node()
+        .on_vouched_lookup(owner, &[(slot, values.clone())], now);
+    sim.later(2 * DAY + 60);
+    let now = sim.now();
+    let found = sim
+        .d(1)
+        .node()
+        .on_vouched_lookup(owner, &[(slot, values)], now);
+    assert!(found.is_some(), "the real move counts");
+    // The new phone's answer, minus its move.
+    let empty = Packet::Proofs(ProofSet::default());
+    assert!(sim
+        .d(1)
+        .node()
+        .on_vouched_answer(owner, empty, now)
+        .is_err());
+    // Alice's old key is still the contact: the forged answer moved nothing.
+    assert!(sim.d(1).node().contact(owner).is_some());
+}
+
+/// A words recovery takes a 3 to 10 word list, and only one at a time.
+#[test]
+fn a_words_recovery_checks_the_count_and_runs_one_at_a_time() {
+    let (mut sim, _, words) = words_friends();
+    let (n, _) = (sim.phone(), ());
+    assert!(sim.d(n).node().words_recovery_begin(&words[..2]).is_err());
+    let mut more = words.clone();
+    more.extend(words.clone());
+    assert!(sim.d(n).node().words_recovery_begin(&more).is_err());
+    sim.d(n).node().words_recovery_begin(&words).unwrap();
+    assert!(sim.d(n).node().words_recovery_begin(&words).is_err());
+}
+
+/// A contact met after the words cert exists gets the cert at that meeting.
+#[test]
+fn recovery_certs_travel_with_meetings_words() {
+    let (mut sim, _, _) = words_friends();
+    let x = sim.phone();
+    assert!(sim.d(x).node().contact_recovery(sim.id(0)).is_none());
+    sim.meet(0, x);
+    assert!(sim.d(x).node().contact_recovery(sim.id(0)).is_some());
 }
