@@ -85,7 +85,11 @@ for flow in "${flows[@]}"; do
     done
   fi
   echo "── $(basename "$flow" .yaml)"
-  if ! maestro --device "$device" test -e "PEER=http://127.0.0.1:$port" "$flow"; then failed+=("$(basename "$flow" .yaml)"); fi
+  if ! maestro --device "$device" test -e "PEER=http://127.0.0.1:$port" "$flow"; then
+    failed+=("$(basename "$flow" .yaml)")
+    echo "What the screen says (no words or codes):"
+    "$adb" -s "$device" exec-out uiautomator dump /dev/tty 2>/dev/null | python3 scripts/screen-texts.py || true
+  fi
 done
 "$adb" -s "$device" shell am force-stop "$APP"
 [ ${#no_ble[@]} = 0 ] || echo "– skipped (no Bluetooth LE on this phone): ${no_ble[*]}"
