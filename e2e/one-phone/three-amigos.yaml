@@ -110,8 +110,24 @@ tags: [two-people]
 - evalScript: ${output.later = http.get(PEER + '/later?hours=96').status}
 - assertTrue: ${output.later == 200}
 # The friends find the new phone; the chat comes back.
-- evalScript: ${http.get(PEER + '/find?name=Carol'); http.get(PEER + '/find?name=Dave'); http.get(PEER + '/find?name=Erin')}
 - tapOn: "Chats"
-- extendedWaitUntil:
-    visible: "amigos"
-    timeout: 240000
+# They look up to three times, as real phones look again too: the lookup goes
+# over the public directory, which doesn't answer every time (K224).
+- evalScript: ${output.looks = 0}
+- repeat:
+    times: 3
+    while:
+      notVisible: "amigos"
+    commands:
+      - evalScript: ${output.looks = output.looks + 1; console.log('friends look, time ' + output.looks)}
+      - evalScript: ${output.found = http.get(PEER + '/find?name=Carol').status}
+      - assertTrue: ${output.found == 200}
+      - evalScript: ${output.found = http.get(PEER + '/find?name=Dave').status}
+      - assertTrue: ${output.found == 200}
+      - evalScript: ${output.found = http.get(PEER + '/find?name=Erin').status}
+      - assertTrue: ${output.found == 200}
+      - extendedWaitUntil:
+          visible: "amigos"
+          timeout: 80000
+          optional: true
+- assertVisible: "amigos"

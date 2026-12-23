@@ -82,8 +82,20 @@ tags: [two-people]
 - assertVisible: ".*Now 96h ahead.*"
 - evalScript: ${output.later = http.get(PEER + '/later?hours=96').status}
 - assertTrue: ${output.later == 200}
-- evalScript: ${http.get(PEER + '/find?name=Carol')}
 - tapOn: "Chats"
-- extendedWaitUntil:
-    visible: "one amigo"
-    timeout: 240000
+# They look up to three times, as real phones look again too: the lookup goes
+# over the public directory, which doesn't answer every time (K224).
+- evalScript: ${output.looks = 0}
+- repeat:
+    times: 3
+    while:
+      notVisible: "one amigo"
+    commands:
+      - evalScript: ${output.looks = output.looks + 1; console.log('friends look, time ' + output.looks)}
+      - evalScript: ${output.found = http.get(PEER + '/find?name=Carol').status}
+      - assertTrue: ${output.found == 200}
+      - extendedWaitUntil:
+          visible: "one amigo"
+          timeout: 80000
+          optional: true
+- assertVisible: "one amigo"
