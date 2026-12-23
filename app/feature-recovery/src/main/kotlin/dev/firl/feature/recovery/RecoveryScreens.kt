@@ -395,7 +395,12 @@ fun RecoveryWaitScreen(move: PendingMove, timeLeft: String?, onBack: () -> Unit)
             Text("New key", color = RecoveryPalette.Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(move.newKeyFingerprint, color = RecoveryPalette.Ink, fontSize = 14.sp)
         }
-        Panel { Body("Your contacts see a signed card and wait the same 48 hours.") }
+        Panel {
+            Body(
+                "Each contact and each chat counts its own 48 hours, from when someone there first sees this. " +
+                    "So your chats come back one by one, and some take longer.",
+            )
+        }
         Text("Keep this phone on. You can close the app and come back to check.", color = RecoveryPalette.Muted, fontSize = 12.sp)
         Spacer(Modifier.weight(1f))
         WideOutlinedButton("Back", onClick = onBack, modifier = Modifier.fillMaxWidth())
@@ -501,6 +506,14 @@ fun RecoveryProblemsScreen(problem: RecoveryProblem, onTryAgain: () -> Unit, onS
                 Text("NO ANSWER YET", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Body("Your friend didn’t approve on their phone in time. Stay together, ask them to approve, then try again.")
             }
+            RecoveryProblem.SAVED_IN_OLDER_VERSION -> Panel {
+                Text("FIRL HAS CHANGED SINCE", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("You started this recovery in an older version of firl, so it can’t go on. Start again with your words, then meet your friends again.")
+            }
+            RecoveryProblem.SAVED_IS_DAMAGED -> Panel {
+                Text("THE SAVED RECOVERY CAN’T BE READ", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Body("This can happen when the phone’s screen lock or fingerprints changed. Start again with your words, then meet your friends again.")
+            }
             RecoveryProblem.CANNOT_RECOVER -> Panel {
                 Text("CAN’T RECOVER", color = RecoveryPalette.Burgundy, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Body("The words are lost, or fewer than 3 friends were set up. This account cannot be recovered.")
@@ -508,9 +521,9 @@ fun RecoveryProblemsScreen(problem: RecoveryProblem, onTryAgain: () -> Unit, onS
         }
         Spacer(Modifier.weight(1f))
         if (problem != RecoveryProblem.CANNOT_RECOVER) {
-            WideButton("Try again", onClick = onTryAgain, modifier = Modifier.fillMaxWidth())
+            WideButton(if (problem.needsStartAgain) "Start again" else "Try again", onClick = onTryAgain, modifier = Modifier.fillMaxWidth())
         }
-        WideOutlinedButton("Start a new account", onClick = onStartNew, modifier = Modifier.fillMaxWidth())
+        WideOutlinedButton(if (problem.needsStartAgain) "Not now" else "Start a new account", onClick = onStartNew, modifier = Modifier.fillMaxWidth())
     }
 }
 

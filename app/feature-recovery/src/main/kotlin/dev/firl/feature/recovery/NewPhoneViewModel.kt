@@ -123,7 +123,7 @@ class NewPhoneViewModel(
     /** Erases the words and the answers on this phone, to type the words again. */
     fun startOver() = command {
         recovery.cancelRecovery()
-        state.update { it.copy(wordsEntered = false) }
+        state.update { it.copy(started = true, wordsEntered = false) }
     }
 
     /** Drops the typed words, when the app goes to the background. */

@@ -62,7 +62,9 @@ fun NewRecover(recovery: WordsRecovery?, onBack: () -> Unit, onMeet: () -> Unit)
             problem,
             onTryAgain = {
                 // The meeting is still open for these: ask the same friend again.
-                if (problem == RecoveryProblem.FRIEND_CANNOT_HELP || problem == RecoveryProblem.FRIEND_DID_NOT_ANSWER) {
+                if (problem.needsStartAgain) {
+                    vm.startOver()
+                } else if (problem == RecoveryProblem.FRIEND_CANNOT_HELP || problem == RecoveryProblem.FRIEND_DID_NOT_ANSWER) {
                     vm.meetFriend()
                 } else {
                     vm.dismissProblem()

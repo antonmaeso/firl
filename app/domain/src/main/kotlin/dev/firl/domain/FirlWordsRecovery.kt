@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.FirlNodeInterface
+import uniffi.firl_ffi.SavedRecoveryProblem
 import uniffi.firl_ffi.SetupWordsFit
 import uniffi.firl_ffi.RecoveryAnswer as CoreAnswer
 import uniffi.firl_ffi.ShareKind as CoreShareKind
@@ -151,6 +152,11 @@ class FirlWordsRecovery(
         // The chip answers once the person has unlocked.
         val end = clock() + UNLOCK_FOR_SECS
         while (!inRecoveryMode()) {
+            when (node.wordsRecoveryStatus().savedProblem) {
+                SavedRecoveryProblem.OLDER_VERSION -> throw WordsRecoveryProblem(RecoveryProblem.SAVED_IN_OLDER_VERSION)
+                SavedRecoveryProblem.DAMAGED -> throw WordsRecoveryProblem(RecoveryProblem.SAVED_IS_DAMAGED)
+                null -> Unit
+            }
             if (clock() >= end) throw FirlProblem(FirlProblem.Kind.UNLOCK_NEEDED, "")
             delay(ASK_EVERY_MS / 2)
         }

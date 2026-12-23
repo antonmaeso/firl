@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import uniffi.firl_ffi.FirlException
 import uniffi.firl_ffi.RecoveryAnswer
+import uniffi.firl_ffi.SavedRecoveryProblem
 import uniffi.firl_ffi.WordsRecoveryState
 import uniffi.firl_ffi.WordsRecoveryStatus
 import kotlin.test.assertEquals
@@ -23,6 +24,7 @@ class FirlWordsRecoveryTest {
         var state = WordsRecoveryState.COLLECTING
         var refusedHolds = 0
         var saved = false
+        var savedProblem: SavedRecoveryProblem? = null
 
         override suspend fun recoveryHoldInMeeting() {
             steps += "hold"
@@ -55,7 +57,7 @@ class FirlWordsRecoveryTest {
 
         override fun resumeWordsRecovery() {
             if (!saved) throw FirlException.RecoveryFailed("no saved recovery")
-            state = WordsRecoveryState.COLLECTING
+            if (savedProblem == null) state = WordsRecoveryState.COLLECTING
         }
 
         override fun wordsRecoveryStatus() = WordsRecoveryStatus(
@@ -63,6 +65,7 @@ class FirlWordsRecoveryTest {
             found = found.toUInt(),
             needed = if (found == 0) 0u else needed.toUInt(),
             waitEndsAt = if (state == WordsRecoveryState.FINISHED) 1_800_172_800uL else null,
+            savedProblem = savedProblem,
         )
     }
 
@@ -116,5 +119,25 @@ class FirlWordsRecoveryTest {
         assertFalse(port.resumeRecovery())
         node.saved = true
         assertTrue(port.resumeRecovery())
+    }
+
+    /** Not "nothing saved": the friends met before would be lost without a word. */
+    @Test
+    fun aSavedRecoveryThatCantGoOnSaysWhy() {
+        val why = mapOf(
+            SavedRecoveryProblem.OLDER_VERSION to RecoveryProblem.SAVED_IN_OLDER_VERSION,
+            SavedRecoveryProblem.DAMAGED to RecoveryProblem.SAVED_IS_DAMAGED,
+        )
+        for ((core, shown) in why) {
+            val node = NewPhone(unlocksAfter = 1).apply {
+                state = WordsRecoveryState.NOT_STARTED
+                saved = true
+                savedProblem = core
+            }
+            val e = assertThrows<WordsRecoveryProblem> {
+                kotlinx.coroutines.runBlocking { FirlWordsRecovery(node).resumeRecovery() }
+            }
+            assertEquals(shown, e.problem)
+        }
     }
 }

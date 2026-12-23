@@ -378,6 +378,19 @@ pub(crate) struct WordsRuntime {
     pub hold_older: BTreeMap<PublicKey, HoldFacts>,
     /// The recovery under way on this (new) phone, if any.
     pub recover: Option<RecoverRun>,
+    /// Why the saved recovery couldn't be opened the last time it was tried.
+    /// The chip answers in the background, so the screens read it here.
+    pub saved_problem: Option<SavedProblem>,
+}
+
+/// Why a saved recovery can't go on. It stays saved until the person starts
+/// again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedProblem {
+    /// An older version of firl saved it, in another format.
+    OlderVersion,
+    /// It doesn't open or decode, for example because this phone's key is new.
+    Damaged,
 }
 
 /// What a friend said it holds for an owner (ADR 0069, recovery). Unproven
@@ -1221,9 +1234,14 @@ impl Node {
                     .recover
                     .clone()
                     .ok_or(NodeError::Recovery("no saved recovery"))?;
-                let plain = open_secret(&key, &sealed.sealed)
-                    .ok_or(NodeError::Recovery("the words don't open this recovery"))?;
-                let saved = open_saved(&plain)?;
+                let opened = open_secret(&key, &sealed.sealed)
+                    .ok_or(NodeError::Recovery("the words don't open this recovery"))
+                    .and_then(|plain| open_saved(&plain));
+                self.words_rt.saved_problem = opened.as_ref().err().map(|e| match e {
+                    NodeError::Recovery(OLDER_FORMAT) => SavedProblem::OlderVersion,
+                    _ => SavedProblem::Damaged,
+                });
+                let saved = opened?;
                 self.words_rt.hold_facts = saved.holds;
                 self.words_rt.hold_older = saved.older;
                 self.words_rt.recover = Some(RecoverRun {
@@ -1437,6 +1455,7 @@ impl Node {
         if self.words.recover.is_none() {
             return Err(NodeError::Recovery("no saved recovery"));
         }
+        self.words_rt.saved_problem = None;
         let id = op_id();
         self.words_rt.waits.insert(id.clone(), KeyWait::Open);
         Ok(id)
@@ -2004,6 +2023,7 @@ impl Node {
             .map_err(|_| NodeError::Recovery("could not read the words"))?;
         // Starting again erases a saved recovery: it may be from an older
         // version, and the person chose to start over.
+        self.words_rt.saved_problem = None;
         if self.words.recover.is_some() {
             self.words.recover = None;
             self.commit(Changes {
@@ -2399,9 +2419,15 @@ impl Node {
         Ok(cancelled)
     }
 
+    /// Why the last try to open the saved recovery failed, if it did.
+    pub fn words_saved_problem(&self) -> Option<SavedProblem> {
+        self.words_rt.saved_problem
+    }
+
     /// Cancels the recovery and erases what it kept.
     pub fn words_recovery_cancel(&mut self) {
         self.words_rt.recover = None;
+        self.words_rt.saved_problem = None;
         self.words_rt.hold_facts.clear();
         self.words_rt.hold_older.clear();
         self.words.recover = None;

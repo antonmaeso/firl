@@ -227,6 +227,20 @@ pub struct WordsRecoveryStatus {
     /// When the 48-hour wait ends (Unix seconds), while the move waits
     /// (`Finished`) or was cancelled (`Cancelled`). `None` otherwise.
     pub wait_ends_at: Option<u64>,
+    /// Why the saved recovery couldn't go on, after
+    /// [`FirlNode::resume_words_recovery`]: the chip answers in the background,
+    /// so it shows here. `None` when nothing failed.
+    pub saved_problem: Option<SavedRecoveryProblem>,
+}
+
+/// Why a saved words recovery can't go on. It stays saved until the person
+/// starts again ([`FirlNode::cancel_words_recovery`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SavedRecoveryProblem {
+    /// An older version of firl saved it.
+    OlderVersion,
+    /// It can't be read any more.
+    Damaged,
 }
 
 /// The answer to [`FirlNode::ask_friend_for_recovery`].
@@ -674,6 +688,10 @@ impl FirlNode {
     /// Stub: always `NotStarted`.
     pub fn words_recovery_status(&self) -> WordsRecoveryStatus {
         let node = self.phone.node();
+        let saved_problem = node.words_saved_problem().map(|p| match p {
+            firl_node::words::SavedProblem::OlderVersion => SavedRecoveryProblem::OlderVersion,
+            firl_node::words::SavedProblem::Damaged => SavedRecoveryProblem::Damaged,
+        });
         match node.words_recovery_progress() {
             None => match node.words_pending_move(now()) {
                 Some((ends, cancelled)) => WordsRecoveryStatus {
@@ -685,12 +703,14 @@ impl FirlNode {
                     found: 0,
                     needed: 0,
                     wait_ends_at: Some(ends),
+                    saved_problem,
                 },
                 None => WordsRecoveryStatus {
                     state: WordsRecoveryState::NotStarted,
                     found: 0,
                     needed: 0,
                     wait_ends_at: None,
+                    saved_problem,
                 },
             },
             Some(p) => WordsRecoveryStatus {
@@ -702,6 +722,7 @@ impl FirlNode {
                 found: p.found as u32,
                 needed: u32::from(p.needed),
                 wait_ends_at: None,
+                saved_problem,
             },
         }
     }

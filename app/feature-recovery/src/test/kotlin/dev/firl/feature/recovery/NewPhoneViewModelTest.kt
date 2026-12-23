@@ -1,6 +1,7 @@
 package dev.firl.feature.recovery
 
 import dev.firl.domain.RecoveryProblem
+import dev.firl.domain.WordsRecoveryProblem
 import dev.firl.testing.FakeWordsRecovery
 import dev.firl.testing.MainDispatcher
 import kotlinx.coroutines.runBlocking
@@ -114,6 +115,22 @@ class NewPhoneViewModelTest {
         model.startRecovery()
         assertTrue(model.ui.value.inRecovery)
         assertNull(phone.recoveryWords, "the words weren't asked for")
+    }
+
+    @Test
+    fun aSavedRecoveryThatCantGoOnIsStartedAgain() {
+        val phone = FakeWordsRecovery().apply {
+            savedRecovery = true
+            failNext = WordsRecoveryProblem(RecoveryProblem.SAVED_IN_OLDER_VERSION)
+        }
+        val model = NewPhoneViewModel(phone, main.dispatcher)
+        model.startRecovery()
+        assertEquals(RecoveryProblem.SAVED_IN_OLDER_VERSION, model.ui.value.problem)
+        assertTrue(phone.savedRecovery, "kept until the person starts again")
+        model.startOver()
+        assertFalse(phone.savedRecovery)
+        assertNull(model.ui.value.problem)
+        assertTrue(model.ui.value.started, "the words come next")
     }
 
     @Test

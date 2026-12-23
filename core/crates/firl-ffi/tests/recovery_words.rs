@@ -7,7 +7,8 @@ mod common;
 
 use common::{connect, meet, open, pump, SoftKey};
 use firl_ffi::{
-    FirlError, FirlNode, FriendKey, RecoveryAnswer, WordsRecoveryState, WordsShape, WordsState,
+    FirlError, FirlNode, FriendKey, KeyError, KeyOp, KeyOpResult, RecoveryAnswer,
+    SavedRecoveryProblem, WordsRecoveryState, WordsShape, WordsState,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -255,6 +256,60 @@ async fn two_friends_recover_a_phone_that_was_closed_in_between() {
         }
     }
     assert!(days >= 8, "nobody follows before their 48 hours");
+}
+
+/// A key port that only notes what it was asked: the test answers by hand.
+#[derive(Default)]
+struct NotedKey(std::sync::Mutex<Vec<String>>);
+
+impl FriendKey for NotedKey {
+    fn create_keys(&self) -> Result<(), KeyError> {
+        Ok(())
+    }
+    fn public_key(&self) -> Result<Vec<u8>, KeyError> {
+        Err(KeyError::Unavailable)
+    }
+    fn start_op(&self, request_id: String, _op: KeyOp) {
+        self.0.lock().unwrap().push(request_id);
+    }
+}
+
+/// The chip answers in the background, so a saved recovery that won't open
+/// (here: the phone's key is another one) is told in the status. It stays
+/// saved until the person starts again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_recovery_that_wont_open_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (phone, _log) = open(&dir).await;
+    let key = Arc::new(NotedKey::default());
+    phone.attach_friend_key(key.clone() as Arc<dyn FriendKey>);
+    let answer = |byte: u8| {
+        let request_id = key.0.lock().unwrap().pop().expect("the chip was asked");
+        phone.finish_key_op(KeyOpResult {
+            request_id,
+            output: vec![byte; 32],
+            error: None,
+        });
+    };
+    let words = ["abandon", "ability", "able", "about", "above", "absent"].map(String::from);
+    phone.start_words_recovery(words.to_vec()).unwrap();
+    phone.save_words_recovery().unwrap();
+    answer(1);
+    phone.resume_words_recovery().unwrap();
+    assert_eq!(phone.words_recovery_status().saved_problem, None);
+    answer(2);
+    assert_eq!(
+        phone.words_recovery_status().saved_problem,
+        Some(SavedRecoveryProblem::Damaged)
+    );
+    // Still saved: the right key opens it, and the problem is gone.
+    phone.resume_words_recovery().unwrap();
+    assert_eq!(phone.words_recovery_status().saved_problem, None);
+    answer(1);
+    assert_eq!(phone.words_recovery_status().saved_problem, None);
+    // Starting again erases it.
+    phone.cancel_words_recovery();
+    assert!(phone.resume_words_recovery().is_err(), "nothing saved");
 }
 
 /// The entry screens check each typed word against the 2,048 words: a word

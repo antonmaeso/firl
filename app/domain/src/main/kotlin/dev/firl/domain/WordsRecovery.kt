@@ -67,7 +67,8 @@ interface WordsRecovery {
 
     /**
      * Opens a recovery saved on this phone before the app was closed, with the owner's unlock: the
-     * words aren't typed again. False if nothing is saved.
+     * words aren't typed again. False if nothing is saved. Throws [WordsRecoveryProblem]
+     * ([RecoveryProblem.needsStartAgain]) when it can't go on; it stays saved until [cancelRecovery].
      */
     suspend fun resumeRecovery(): Boolean
 
@@ -254,6 +255,15 @@ enum class RecoveryProblem {
 
     /** This friend's phone is Android 9 or 10: it can't keep a piece. The owner chooses another friend (ADR 0069). */
     FRIEND_TOO_OLD,
+
+    /** The recovery saved on this new phone is from an older firl. Start again with the words. */
+    SAVED_IN_OLDER_VERSION,
+
+    /** The recovery saved on this new phone can't be read any more. Start again with the words. */
+    SAVED_IS_DAMAGED;
+
+    /** Only starting again helps: the friends already met must be met again. */
+    val needsStartAgain: Boolean get() = this == SAVED_IN_OLDER_VERSION || this == SAVED_IS_DAMAGED
 }
 
 /** Thrown by [WordsRecovery.meetFriend] and the like; carries the kind for the screen. */
