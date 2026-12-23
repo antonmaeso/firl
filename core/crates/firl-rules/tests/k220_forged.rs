@@ -256,7 +256,8 @@ fn k220_j_five_members_two_and_three_dishonest() {
     let two = put(&mut group, g, &d, 1, &[(&c, 1)], SIGHT_B + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
     eprintln!("K220 j (5 members, 2 sightings): apply {two:?}, active = {}", group.is_active(a2.pk));
     // A third sighting (d) by an honest member, then apply by e.
-    let _ = put(&mut group, g, &d, 2, &[(&c, 1)], SIGHT_B + 2, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let sd = put(&mut group, g, &d, 2, &[(&c, 1), (&d, 1)], SIGHT_B + 2, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    eprintln!("K220 j third sighting: {sd:?}");
     let three = put(&mut group, g, &e, 1, &[(&d, 2)], SIGHT_B + 2 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
     eprintln!("K220 j (5 members, 3 sightings): apply {three:?}, active = {}", group.is_active(a2.pk));
 }
