@@ -154,3 +154,70 @@ fn k220_d_cancel_inserted_after_the_apply() {
     let c1 = put(&mut group, g, &a, 2, &[(&b, 1)], t + 2, Body::KeyChange(KeyChange::Cancel(cancel)));
     eprintln!("K220 reverse: apply {apply:?}, cancel inserted later {c1:?}, new key active = {}", group.is_active(a2.pk));
 }
+
+const SIGHT_B: u64 = 101;
+
+fn move_by_b(a: &Key, b: &Key, g: GroupId, group: &mut Group, r: &Key) -> Key {
+    let a2 = Key::new(20);
+    let mv = rotation(a, &a2, 100, Authority::Words(r.pk), &[r], None);
+    let _ = put(group, g, b, 1, &[(a, 1)], 100, Body::KeyChange(mv));
+    a2
+}
+
+#[test]
+fn k220_e_probe_one_dishonest_plus_honest_auto_apply() {
+    let (a, b, c, r, g, mut group) = setup();
+    let a2 = move_by_b(&a, &b, g, &mut group, &r);
+    let sight_b = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let apply = put(&mut group, g, &c, 1, &[(&b, 2)], SIGHT_B + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 e (one dishonest + honest auto-apply): sighting {sight_b:?}, apply {apply:?}, active = {}", group.is_active(a2.pk));
+}
+
+#[test]
+fn k220_f_probe_two_dishonest() {
+    let (a, b, c, r, g, mut group) = setup();
+    let a2 = move_by_b(&a, &b, g, &mut group, &r);
+    let _ = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let _ = put(&mut group, g, &c, 1, &[(&b, 1)], SIGHT_B + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let apply = put(&mut group, g, &b, 3, &[(&c, 1)], SIGHT_B + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 f (two dishonest): apply {apply:?}, active = {}", group.is_active(a2.pk));
+}
+
+#[test]
+fn k220_g_probe_cancel_order_independence() {
+    // Two sightings (b, c), then old key a cancels dated 110, apply by b dated later without citing the cancel.
+    for cancel_first in [true, false] {
+        let (a, b, c, r, g, mut group) = setup();
+        let a2 = move_by_b(&a, &b, g, &mut group, &r);
+        let _ = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+        let _ = put(&mut group, g, &c, 1, &[(&b, 1)], SIGHT_B + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+        let cancel = KeyChangeCancel::sign(a.pk, 110, a.signer()).unwrap();
+        let (apply, cancel_res) = if cancel_first {
+            let cr = put(&mut group, g, &a, 2, &[], 110, Body::KeyChange(KeyChange::Cancel(cancel)));
+            let ap = put(&mut group, g, &b, 3, &[(&c, 1)], SIGHT_B + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+            (ap, cr)
+        } else {
+            let ap = put(&mut group, g, &b, 3, &[(&c, 1)], SIGHT_B + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+            let cr = put(&mut group, g, &a, 2, &[], 110, Body::KeyChange(KeyChange::Cancel(cancel)));
+            (ap, cr)
+        };
+        eprintln!("K220 g (cancel_first={cancel_first}): cancel {cancel_res:?}, apply {apply:?}, new key active = {}", group.is_active(a2.pk));
+    }
+}
+
+#[test]
+fn k220_h_probe_two_person_chat() {
+    let (a, b, r) = (Key::new(1), Key::new(2), Key::new(10));
+    let f: Vec<Key> = (11..16).map(Key::new).collect();
+    let fr: Vec<&Key> = f.iter().collect();
+    let cert = recovery_cert(&a, Some(&r), &fr);
+    let (g, create) = create_with_recovery(&a, &[&a, &b], vec![cert]);
+    let mut group = Group::new(g);
+    group.insert(create).unwrap();
+    let a2 = Key::new(20);
+    let mv = rotation(&a, &a2, 100, Authority::Words(r.pk), &[&r], None);
+    let _ = put(&mut group, g, &b, 1, &[(&a, 1)], 100, Body::KeyChange(mv));
+    let _ = put(&mut group, g, &b, 2, &[], SIGHT_B, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let apply = put(&mut group, g, &b, 3, &[], SIGHT_B + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    eprintln!("K220 h (two-person chat, one member): apply {apply:?}, active = {}", group.is_active(a2.pk));
+}

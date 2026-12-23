@@ -1702,21 +1702,33 @@ impl<'a> Replay<'a> {
         if cert.and_then(|c| c.body.recovery) != Some(r) {
             return Err(Reject::NoAuthority);
         }
-        let witnessed = self.order.iter().take_while(|s| **s != k).any(|s| {
-            saw(self.clocks, *s, k)
+        // PROBE (K220, not for merge): more than half of the other members
+        // (not counting the old key) must have sighted the move, each 48 h
+        // before this apply, and the cancel counts whenever it is dated inside
+        // the wait, not only when it is in the causal past.
+        let mut witnesses: BTreeSet<PublicKey> = BTreeSet::new();
+        for s in self.order.iter().take_while(|s| **s != k) {
+            let ok = saw(self.clocks, *s, k)
                 && st.outcomes.get(s) == Some(&Outcome::Applied)
                 && matches!(
                     &self.entry(*s).body,
                     Body::KeyChange(KeyChange::WordsSeen(w)) if (w.author, w.seq) == of_key(of)
                 )
-                && self
-                    .entry(*s)
-                    .sent_at
-                    .saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
-                    <= e.sent_at
-        });
-        if !witnessed {
+                && self.entry(*s).sent_at.saturating_add(SOCIAL_RECOVERY_DELAY_SECS) <= e.sent_at;
+            if ok {
+                witnesses.insert(s.0);
+            }
+        }
+        let others = st.members.keys().filter(|m| **m != b.old).count();
+        if witnesses.len() * 2 <= others {
             return Err(Reject::NoWitness);
+        }
+        if self
+            .cancel_keys
+            .iter()
+            .any(|(_, c)| c.key == b.old && b.created_at <= c.created_at && c.created_at < e.sent_at)
+        {
+            return Err(Reject::Cancelled);
         }
         if self.words_cancelled(b.old, b.created_at, k) {
             return Err(Reject::Cancelled);
