@@ -212,7 +212,11 @@ class FakeWordsRecovery : WordsRecovery {
 
     override fun friendCanKeepPiece(): Boolean = !friendTooOld
 
+    /** Set by a test: the check itself fails. */
+    var checkFails: Exception? = null
+
     override suspend fun wordsFitSetup(words: List<String>): SetupWordsCheck = when {
+        checkFails != null -> throw checkFails!!
         unlockNeeded -> SetupWordsCheck.UNLOCK_NEEDED
         words == this.words -> SetupWordsCheck.FITS
         else -> SetupWordsCheck.NOT_THESE_WORDS

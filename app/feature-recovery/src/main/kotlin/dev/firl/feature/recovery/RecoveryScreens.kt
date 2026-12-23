@@ -1,5 +1,6 @@
 package dev.firl.feature.recovery
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,6 +74,14 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit
             .border(1.dp, RecoveryPalette.Line, RoundedCornerShape(12.dp))
             .padding(14.dp),
     ) { content() }
+}
+
+/** What is wrong shows above the button, at the end: a small screen scrolls to it, so a tap never seems to do nothing. */
+@Composable
+private fun ScrollToEndOn(message: Any?, scroll: ScrollState) = LaunchedEffect(message) {
+    if (message == null) return@LaunchedEffect
+    withFrameNanos { } // the message has its place first
+    scroll.animateScrollTo(scroll.maxValue)
 }
 
 @Composable
@@ -199,8 +210,10 @@ fun WordsEntryScreen(
     onBack: () -> Unit,
 ) {
     val words = List(wordCount) { typed.getOrElse(it) { "" } }
+    val scroll = rememberScrollState()
+    ScrollToEndOn(problem, scroll)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Heading("FRIEND · WORDS", "Type your words")
@@ -320,8 +333,10 @@ fun RecoveryWordsScreen(
     onType: (Int, String) -> Unit,
     onNext: () -> Unit,
 ) {
+    val scroll = rememberScrollState()
+    ScrollToEndOn(note, scroll)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Heading("STEP 1 OF 3 · YOUR WORDS", "Enter your six words")

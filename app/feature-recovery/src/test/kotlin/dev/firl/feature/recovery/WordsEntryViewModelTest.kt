@@ -70,6 +70,17 @@ class WordsEntryViewModelTest {
         assertEquals(null, model.ui.value.entryProblem)
     }
 
+    /** For example no key on this phone: said on the screen, and the button works again. */
+    @Test
+    fun aCheckThatFailsIsShown() {
+        val (phone, model) = readyPhone()
+        model.typeWords(List(6) { "word${it + 1}" })
+        phone.checkFails = IllegalStateException("no friend key attached")
+        model.checkTypedWords { error("nobody may be met") }
+        assertTrue(model.ui.value.problem != null)
+        assertEquals(false, model.ui.value.busy)
+    }
+
     @Test
     fun clearingDropsTheTypedWords() {
         val (_, model) = readyPhone()

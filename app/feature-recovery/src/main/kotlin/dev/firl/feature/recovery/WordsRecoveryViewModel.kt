@@ -140,12 +140,20 @@ class WordsRecoveryViewModel(
         val wanted = state.value.progress.shape.wordCount
         state.update { it.copy(busy = true, entryProblem = null) }
         viewModelScope.launch {
-            val entry = withContext(io) { recovery.checkWords(words, wanted) }
+            val (entry, fits) = try {
+                withContext(io) {
+                    val entry = recovery.checkWords(words, wanted)
+                    entry to if (entry.complete && entry.unknown.isEmpty()) recovery.wordsFitSetup(words) else null
+                }
+            } catch (e: Exception) {
+                state.update { it.copy(busy = false, problem = e.forPeople()) }
+                return@launch
+            }
             if (!entry.complete || entry.unknown.isNotEmpty()) {
                 state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_IN_LIST, unknownAt = entry.unknown) }
                 return@launch
             }
-            when (withContext(io) { recovery.wordsFitSetup(words) }) {
+            when (fits) {
                 SetupWordsCheck.NOT_THESE_WORDS -> {
                     state.update { it.copy(busy = false, entryProblem = WordsEntryProblem.NOT_THESE_WORDS) }
                     return@launch
@@ -154,7 +162,7 @@ class WordsRecoveryViewModel(
                     state.update { it.copy(busy = false, problem = "Unlock the phone, then try again") }
                     return@launch
                 }
-                SetupWordsCheck.FITS -> state.update { it.copy(busy = false) }
+                SetupWordsCheck.FITS, null -> state.update { it.copy(busy = false) }
             }
             onFits(words)
         }
