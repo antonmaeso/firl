@@ -211,10 +211,17 @@ async fn a_recovered_phone_is_found_by_a_friends_background_work() {
     })
     .await;
     // And chat goes on in the old chat.
-    wait_for("the chat on the new phone", || {
-        n.chats().iter().any(|c| c.id == chat.id && c.active)
-    })
-    .await;
+    let end = Instant::now() + Duration::from_secs(120);
+    while !n.chats().iter().any(|c| c.id == chat.id && c.active) {
+        if Instant::now() >= end {
+            // Diagnostic: is the chat missing on the new phone, or present and inactive?
+            let mine: Vec<_> = n.chats().iter().map(|c| (c.id.clone(), c.active)).collect();
+            let theirs: Vec<_> = b.chats().iter().map(|c| (c.id.clone(), c.active)).collect();
+            eprintln!("DIAG chat {} new phone chats {:?} Bob chats {:?}", chat.id, mine, theirs);
+            panic!("no the chat on the new phone");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     n.send(chat.id.clone(), "I'm back".into()).unwrap();
     wait_for("the message", || {
         let all = b.messages(chat.id.clone()).unwrap();
