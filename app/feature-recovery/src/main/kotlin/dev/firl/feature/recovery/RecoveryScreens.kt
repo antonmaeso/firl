@@ -64,9 +64,9 @@ private fun Heading(step: String?, title: String) {
 }
 
 @Composable
-private fun Panel(content: @Composable () -> Unit) {
+private fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .background(RecoveryPalette.Card, RoundedCornerShape(12.dp))
             .border(1.dp, RecoveryPalette.Line, RoundedCornerShape(12.dp))
             .padding(14.dp),
@@ -112,7 +112,8 @@ fun SetUpWordsScreen(
         words.chunked(2).forEachIndexed { row, pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEachIndexed { col, word ->
-                    Panel {
+                    // Half the row each: a panel alone takes it all, and the second word was never seen.
+                    Panel(Modifier.weight(1f)) {
                         Text("${row * 2 + col + 1}", color = RecoveryPalette.Burgundy, fontSize = 12.sp)
                         Text(word, color = RecoveryPalette.Ink, fontSize = 14.sp, modifier = Modifier.testTag("word-${row * 2 + col + 1}").semantics { contentDescription = "Word ${row * 2 + col + 1}, $word" })
                     }

@@ -10,7 +10,7 @@ name: welcome
 - inputText: "Maestro"
 - hideKeyboard
 - tapOn: "Next"
-- assertVisible: "Recovery words"
+- assertVisible: "Set up recovery"
 - tapOn: "Later"
 - extendedWaitUntil:
     visible: "You are Maestro · 0 contacts"
