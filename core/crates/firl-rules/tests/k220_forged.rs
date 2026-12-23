@@ -140,3 +140,17 @@ fn k220_c_old_phone_cancel_sent_at_once() {
         group.is_active(a2.pk)
     );
 }
+
+#[test]
+fn k220_d_cancel_inserted_after_the_apply() {
+    let (a, b, c, r, g, mut group) = setup();
+    let a2 = Key::new(20);
+    let t = 100u64;
+    let mv = rotation(&a, &a2, t, Authority::Words(r.pk), &[&r], None);
+    let _ = put(&mut group, g, &b, 1, &[(&a, 1)], t, Body::KeyChange(mv));
+    let _ = put(&mut group, g, &c, 1, &[(&b, 1)], t + 1, Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))));
+    let apply = put(&mut group, g, &b, 2, &[(&c, 1)], t + 1 + DAY2, Body::KeyChange(KeyChange::WordsApply(of(&b, 1))));
+    let cancel = KeyChangeCancel::sign(a.pk, t + 2, a.signer()).unwrap();
+    let c1 = put(&mut group, g, &a, 2, &[(&b, 1)], t + 2, Body::KeyChange(KeyChange::Cancel(cancel)));
+    eprintln!("K220 reverse: apply {apply:?}, cancel inserted later {c1:?}, new key active = {}", group.is_active(a2.pk));
+}
