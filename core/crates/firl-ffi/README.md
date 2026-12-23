@@ -10,7 +10,7 @@ phone to Kotlin as plain objects, `suspend` functions and events (fast track
 B.2, ADR 0035).
 
 ## Responsibilities
-- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events, recovery (set up the words, recover from them, status) and the directory it is found through (ADR 0047, ADR 0062).
+- `FirlNode`: open, meet (by touch with emoji in all builds; by code in dev builds), contacts, chats, messages, send, events, recovery (the words path, status) and the directory it is found through (ADR 0047, ADR 0062).
 - Runs the background work (catching up, receiving, retrying, the directory
   10 s after starting and then every minute) on its own threads, and
   commands to the end even if the waiting coroutine is cancelled. Nothing
@@ -69,11 +69,8 @@ threads to the end, even if the coroutine is cancelled).
 | `meeting()` → the meeting by touch, if any (`Meeting.photo`: theirs as sent, ADR 0065) | Q | none | all |
 | `confirmMeeting()` → new contact, or none while the other still has to | N | `MeetingFailed`, `Failed` | all |
 | `cancelMeeting()` ("Not them", leaving the screen) | N | none | all |
-| `setUpRecovery()` → the 24 words (once; new ones replace unused ones until the first meeting) | C | `RecoveryFailed`, `Failed` | all |
-| `recover(words)` (a phone nobody knows; publishes its moved card) | N | `RecoveryFailed` (bad words, not a new phone, no directory), `Failed` | all |
 | `recovery()` → `RecoveryStatus` | Q (in memory) | none | all |
 | `useDirectory(bootstrap)` (the Mainline DHT; empty: the usual nodes) | C (returns at once; the client starts on this library's threads) | none (`recovery().hasDirectory` stays false) | all |
-| `checkRecoveryWords(words)` (function) → `WordsCheck` | Q (no I/O) | none | all |
 | `mailWith(contactId)` → `MailWith` (`they`: `MailHelp` `NotAsked`/`Asked`/`Yes`/`No`/`Stopped`; `asksMe`, `iHold`; ADR 0043) | Q (in memory) | `NotFound` | all |
 | `mailRequests()` → who asks this phone to hold their mail | Q | none | all |
 | `askToHold(contactId)` | C | `NotFound`, `OutOfReach`, `Failed` | all |
@@ -116,8 +113,8 @@ again; they are not a log to rebuild state from.
 - **Used by:** the Android app (B.3); `kotlin-tests/`.
 
 ## Invariants & security guarantees
-- 🔒 Recovery words cross this layer only as `setUpRecovery`'s result and as the input of `recover` and `checkRecoveryWords`; they are never kept, and never in an error (`recovery_words_are_made_and_checked`, Kotlin `aNewPhoneRecoversOnlyWithValidWordsAndADirectory`). They are plain strings on both sides (K140).
-- A phone someone knows can't recover, and its words can't be replaced (`aPhoneSomeoneKnowsCantRecover`).
+- 🔒 Recovery words cross this layer only as `beginWordsSetup`'s result and as the input of `enrolFriend`, `checkSetupWords`, `startWordsRecovery` and `checkSecretWords`; they are never in an error (Kotlin `aNewPhoneRecoversAndGoesOnAfterARestart`), and kept only sealed under the owner's chip key while a recovery runs. They are plain strings on both sides (K140).
+- A phone someone knows isn't new any more: `recovery().canRecover` is false (`aPhoneSomeoneKnowsIsNotNewAnyMore`).
 - 🔒 Nothing here logs. `Message`'s `Debug` leaves out the text (`debug_output_leaves_out_message_text`); no exported type holds a secret key or a meeting code, and error reasons hold neither. `Meeting`'s `Debug` leaves out the emoji; the touch bytes hold only public values and are never logged. In Kotlin the records are data classes whose `toString()` shows the text: the app logs nothing (a Konsist rule) and maps them to `:domain` models whose `toString()` hides it (ADR 0070).
 - Without the `dev` feature the only way to open a phone is `open` with a hardware key whose own attestation passes (ADR 0060; `a_release_build_refuses_a_key_without_attestation` in `firl-node`), and none of the dev-only items in the table is in the library (`scripts/check-test-codes.sh` checks the release library for all of them, and for the call that gives the test relay; `scripts/check-release-apk.sh` checks the release APK's library the same way, ADR 0070).
 - 🔒 Every signature from the app's `HardwareKey` is turned into the core's form and checked against its public key before use; a wrong one is `Unavailable`, a locked key `NeedsAuth` (the core tries again later) (`a_phone_with_the_apps_key_meets_chats_and_reopens`, `aKotlinKeyMeetsAndALockedOneWaits`). A key that isn't P-256, or a storage key that isn't 32 bytes, is `CannotStart` (`a_bad_key_or_storage_key_cannot_start`, `aShortStorageKeyCannotStart`).

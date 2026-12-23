@@ -1,7 +1,7 @@
 # Flow: recovering with the recovery words / QR
 
-**Status:** recovery key in `firl-crypto`, rules in `firl-rules` (roadmap 1.5, ADR 0023); played out in the `firl-prototype` simulator; on real phones in `firl-node` and the CLI, found through the Mainline DHT (roadmap 2.5, ADR 0047, proposed); in the terminal client only: the Android app recovers with words and friends (ADR 0069), and the 24 words are being removed.
-**Modules:** `:app` (catch-up worker), `firl-ffi` (`recover`, `recovery`, `use_directory`, `check_recovery_words`, background loop), `firl-cli`, `firl-node`, `firl-crypto` (recovery key), `firl-protocol`, `firl-rules`, `firl-engine` (sessions), `firl-ports` (DeviceSigner, Transport, Directory), `firl-net-iroh` (iroh, Mainline DHT).
+**Status:** recovery key in `firl-crypto`, rules in `firl-rules` (roadmap 1.5, ADR 0023); played out in the `firl-prototype` simulator; on real phones in `firl-node` and the CLI, found through the Mainline DHT (roadmap 2.5, ADR 0047, proposed); the Android app recovers with words and friends (ADR 0069). The 24 words are removed from the calls (`set_up_recovery`, `recover`, `check_recovery_words`); the old 24-word directory path is still in the core (K225).
+**Modules:** `:app` (catch-up worker), `firl-ffi` (`startWordsRecovery`, `recovery`, `use_directory`, background loop), `firl-cli`, `firl-node`, `firl-crypto` (recovery key), `firl-protocol`, `firl-rules`, `firl-engine` (sessions), `firl-ports` (DeviceSigner, Transport, Directory), `firl-net-iroh` (iroh, Mainline DHT).
 
 ```mermaid
 sequenceDiagram
@@ -11,15 +11,15 @@ sequenceDiagram
     participant D as Directory (Mainline DHT)
     participant C as Bob's phone (contact of old key K)
     participant G as Group members (firl-rules)
-    U->>U: each word checked as typed (check_recovery_words), then all 24 add up
-    U->>F: FirlNode.recover(words)
-    F->>N: Driver::recover(words)
-    N->>N: RecoverySecret::from_words → R · sign RecoveryCert(N, R) with N and R · secret in memory only
-    N->>D: publish moved card {EndpointCert N, DeviceKeys N, RecoveryCert(N, R)} sealed, at slot(R)
+    U->>U: the words are typed and checked against the setup (words_check_fit)
+    U->>F: FirlNode.startWordsRecovery(words)
+    F->>N: words_recovery_begin (the words are kept in memory only)
+    N->>N: friends' shares, each at a meeting, rebuild the secret · words_recovery_move signs KeyRotation(K → N, Words R)
+    N->>D: publish the move in R's words slot (words_move_slot), sealed with a key derived from K and R
     Note over C: K out of reach → directory_round (FirlNode.start loop: 10 s after start, then every minute, also in the catch-up worker)
-    C->>D: lookup slot(R) (R from K's RecoveryCert, got at the meeting)
-    D-->>C: cards (unchecked)
-    C->>C: open, verify: cert signed by registered R, not older than K's, ≤ 30 days
+    C->>D: lookup the words slot of (K, R) (R from K's RecoveryCert, got at the meeting)
+    D-->>C: values (unchecked)
+    C->>C: open and verify the move: signed under R, effective 48 h after first sight, ≤ 30 days old
     C->>D: publish own card at slot(C)
     C->>N: Proofs{MetCert(K, C), RecoveryCert(K, R), RecoveryCert(C, Rc)} (hand-over)
     N->>N: check MetCert pairs K with the caller · sign KeyRotation(K → N, RecoveryKey R)
@@ -35,9 +35,9 @@ sequenceDiagram
 
 ## Steps
 0. Terminal client only. The Android app has no 24-word screens any more; its recovery is ADR 0069 (`recovery-words.md`). The directory works the same for both: `FirlMessenger` starts it when the phone opens (`FirlNode.use_directory`, K142), and `FirlNode.start` runs `Driver::directory_round(false)` 10 s after starting and every minute after, also in the 15-minute catch-up worker (ADR 0041).
-1. The user types the 24 words (the CLI reads them from a file: `restore <file>`). `firl-crypto` checks the checksum and derives the recovery key `R`, the same on every platform. `Node::begin_recovery` signs `RecoveryCert(N, R)` with the new device key and `R`; the secret stays in memory only (a restart forgets it; typing the words again resumes). A recovery cert this phone set up itself (the welcome's words) is replaced: nobody has it yet.
-2. `Driver::recover` publishes the moved card in `R`'s moved slot (`firl_node::directory`, ADR 0047): existing signed records, sealed with a key derived from `R`, so the DHT sees random bytes. It republishes hourly for 30 days.
-3. Contacts got `R` right after the meeting (a touch, over Bluetooth or NFC: `Driver::retry` sends the `RecoveryCert` in a `Packet::Proofs` until they answer, `a_friend_met_by_touch_finds_the_recovered_phone`; the dev code carries it itself) or with proofs. When the old key `K` is out of reach (at most every 6 h; `find` in the CLI at once), `Driver::directory_round` looks up `K`'s moved slot. `Node::on_moved_lookup` keeps only a card whose recovery cert is for another key, signed by the recovery key registered for `K`, not older than `K`'s cert, for a key it doesn't know yet, at most 30 days old and not from the future; forged, replayed and stale cards are refused.
+1. (Words path, ADR 0069.) The user types the words, which the friends' shares rebuild with the owner's chip; `words_recovery_begin` keeps them in memory only (a restart forgets them; typing them again resumes). The recovery key `R` is the one the setup made.
+2. `words_recovery_move` signs `KeyRotation(K → N)` with `Authority::Words(R)` and publishes it in the words slot of `(K, R)` (`firl_node::directory::seal_words_move`), sealed with a key derived from `K` and `R`, so the DHT sees random bytes. The 24-word moved card (ADR 0047, `Kind::Moved`) is no longer written.
+3. (Words path.) Contacts got `R` right after the meeting (a touch, over Bluetooth or NFC: `Driver::retry` sends the `RecoveryCert` in a `Packet::Proofs` until they answer, `a_friend_met_by_touch_finds_the_recovered_phone`; the dev code carries it itself) or with proofs. When the old key `K` is out of reach (at most every 6 h; `find` in the CLI at once), `Driver::directory_round` looks up `K`'s moved slot. `Node::on_moved_lookup` keeps only a card whose recovery cert is for another key, signed by the recovery key registered for `K`, not older than `K`'s cert, for a key it doesn't know yet, at most 30 days old and not from the future; forged, replayed and stale cards are refused.
 4. The contact leaves its own card in its own slot, then sends the hand-over (`Packet::Proofs`) to the card's endpoint. The new phone, while recovering, accepts a stranger's stream for this packet only, and answers only if a MetCert pairs `K` with the caller and `K`'s recovery cert names `R`. It signs `KeyRotation { old: K, new: N, authority: RecoveryKey(R) }` once per old key and answers with it; the caller waits (saved) until its card is found.
 5. `Node::on_handover_answer` checks the rotation, replaces the contact `K` by `N` (same name, unless it was only made from `K`: then from `N`, so the name they send at the next meeting counts; the MetCert with `K` counts for `N` through the move), posts `Body::KeyChange(Rotation)` into every group where `K` is active, pokes the members and sends the Olm Hello (K30). `firl-rules` accepts the rotation only if `R` is `K`'s first registered recovery cert in that group. `K` becomes `Moved` (its messages the rotation hadn't seen are void), and `N` becomes active with the same standing.
 6. The new phone looks up the contact's card slot (`Node::on_card_lookup`): the contact's signed device keys and endpoint make it a contact, and the pairwise session completes. The contact's pokes now get through, and the new phone syncs its groups. The group logs stay locked on the new phone: it gets no old Megolm keys, only keys of sessions started after the move (fresh start; ADR 0024, `a_recovered_phone_starts_fresh`, `a_phone_restored_from_the_words_is_found_and_chats_again`).

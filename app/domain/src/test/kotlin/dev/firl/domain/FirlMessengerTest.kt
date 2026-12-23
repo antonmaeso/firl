@@ -1,5 +1,6 @@
 package dev.firl.domain
 
+import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -44,8 +45,14 @@ private class FakeCodes : DevCodeCalls {
         if (code == "their-code") ANA else throw FirlException.MeetingFailed("not a meeting code")
 }
 
+/** The core's calls no test here makes: each fails with its name. So a call the app doesn't use can leave the core. */
+private fun notUsedHere() = Proxy.newProxyInstance(
+    FirlNodeInterface::class.java.classLoader,
+    arrayOf(FirlNodeInterface::class.java),
+) { _, call, _ -> throw NotImplementedError("${call.name} is not used here") } as FirlNodeInterface
+
 /** A core that answers from fixed data and records what it was asked. */
-internal open class FakeNode : FirlNodeInterface {
+internal open class FakeNode : FirlNodeInterface by notUsedHere() {
     var listener: EventListener? = null
     val sent = mutableListOf<Pair<String, String>>()
     val removed = mutableListOf<String>()
@@ -233,16 +240,6 @@ internal open class FakeNode : FirlNodeInterface {
     }
     override suspend fun askVouches() {
         calls += "ask vouches"
-    }
-    override fun setUpRecovery(): List<String> {
-        if (recovery.state != CoreRecoveryState.NotSetUp) throw FirlException.RecoveryFailed("recovery is already set up")
-        recovery = recovery.copy(state = CoreRecoveryState.SetUp(5uL))
-        return List(24) { "word$it" }
-    }
-    override suspend fun recover(words: String) {
-        refuse?.let { throw it }
-        calls += "recover ${words.split(" ").size} words"
-        recovery = recovery.copy(state = CoreRecoveryState.Recovering(6uL, false))
     }
 }
 
