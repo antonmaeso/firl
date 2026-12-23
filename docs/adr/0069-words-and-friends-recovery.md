@@ -192,6 +192,10 @@ entry, because only a member's key can author one, so the thief alone can't
 use it. The `colluding_member_can_date_its_sighting_back_to_the_floor` test
 pins this limit. Recorded as K220 in known-issues.md.
 
+### Accepted hole: the apply counts only the members it knows (K228)
+
+The user chose on 2026-12-23 to leave this hole and record it (the K220 rule was approved before the hole was known). A dishonest member can apply with one sighting when the apply doesn't cite a later member's Add. Counting concurrent Adds (probe k220-concurrent-probe) closes the late-join case but lets two backdated concurrent Adds undo a finished recovery, so it was not taken. Members who left before the move are left out.
+
 ### Open: an old-key cancel after a finished recovery (K227)
 
 A forged cancel from the old key, dated after the move has already applied,
