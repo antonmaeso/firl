@@ -95,11 +95,34 @@ pub enum Response {
 /// (A real transport such as iroh authenticates `requester` by its key.)
 pub fn respond(replica: &Group, requester: PublicId, req: &Request) -> Response {
     if !replica.is_active(requester) {
-        let proof = replica
-            .exit_proof(requester)
-            .iter()
-            .flat_map(|(a, n)| replica.range(*a, 1, *n))
-            .collect();
+        // PROBE E (not for main): membership entries plus their full causal past (chats included).
+        use firl_protocol::records::Body;
+        let mut set: BTreeMap<(PublicId, u64), Envelope> = BTreeMap::new();
+        let mut queue: Vec<Envelope> = Vec::new();
+        for e in replica.envelopes() {
+            if !matches!(e.body, Body::Chat(_) | Body::Seen) {
+                set.insert((e.author, e.seq), e.clone());
+                queue.push(e.clone());
+            }
+        }
+        for (a, n) in replica.exit_proof(requester) {
+            for e in replica.range(a, 1, n) {
+                if set.insert((e.author, e.seq), e.clone()).is_none() {
+                    queue.push(e);
+                }
+            }
+        }
+        while let Some(e) = queue.pop() {
+            for (da, dn) in e.deps.iter() {
+                for d in replica.range(*da, 1, *dn) {
+                    if !set.contains_key(&(d.author, d.seq)) {
+                        set.insert((d.author, d.seq), d.clone());
+                        queue.push(d);
+                    }
+                }
+            }
+        }
+        let proof: Vec<Envelope> = set.into_values().collect();
         return Response::Denied { proof };
     }
     match req {
@@ -175,11 +198,29 @@ pub fn admit(group: &Group, env: &Envelope, now: u64) -> Result<(), Refused> {
 /// one dishonest member can't make that happen, since its proof is
 /// checked like any message.
 pub fn learn_exit(group: &mut Group, me: PublicId, proof: Vec<Envelope>, now: u64) -> bool {
-    for env in proof {
-        if admit(group, &env, now).is_ok() {
-            let _ = group.insert(env);
+    // PROBE E2: insert in passes until nothing more goes in, so a record
+    // comes after the records it depends on whatever order the proof lists them.
+    let mut todo = proof;
+    loop {
+        let before = todo.len();
+        let mut later = Vec::new();
+        for env in todo {
+            if admit(group, &env, now).is_ok() && group.insert(env.clone()).is_ok() {
+                continue;
+            }
+            later.push(env);
         }
+        if later.is_empty() || later.len() == before {
+            if std::env::var("DBGL").is_ok() && !later.is_empty() {
+                for e in &later {
+                    eprintln!("DBGL stuck author {:?} seq {} deps {:?} admit {:?} insert-ok {}", e.author.0.get(0..2), e.seq, e.deps.iter().map(|(a,n)| (a.0.get(0..2).map(|x| x.to_vec()), *n)).collect::<Vec<_>>(), admit(group, e, now).err(), group.insert(e.clone()).is_ok());
+                }
+            }
+            break;
+        }
+        todo = later;
     }
+    if std::env::var("DBGL").is_ok() { eprintln!("DBGL after learn: pending {} vv {:?}", group.pending_count(), group.version_vector()); }
     group.was_named(me) && !group.is_active(me)
 }
 
