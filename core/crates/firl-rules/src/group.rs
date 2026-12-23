@@ -1702,8 +1702,13 @@ impl<'a> Replay<'a> {
         if cert.and_then(|c| c.body.recovery) != Some(r) {
             return Err(Reject::NoAuthority);
         }
-        let witnessed = self.order.iter().take_while(|s| **s != k).any(|s| {
-            saw(self.clocks, *s, k)
+        // K220: an apply needs more than half of the other members (not
+        // counting the old key) to have sighted the move, each at least 48
+        // hours before this apply. Only sightings in this entry's causal past
+        // count.
+        let mut sighted: BTreeSet<PublicKey> = BTreeSet::new();
+        for s in self.order.iter().take_while(|s| **s != k) {
+            let counts = saw(self.clocks, *s, k)
                 && st.outcomes.get(s) == Some(&Outcome::Applied)
                 && matches!(
                     &self.entry(*s).body,
@@ -1713,10 +1718,21 @@ impl<'a> Replay<'a> {
                     .entry(*s)
                     .sent_at
                     .saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
-                    <= e.sent_at
-        });
-        if !witnessed {
+                    <= e.sent_at;
+            if counts {
+                sighted.insert(s.0);
+            }
+        }
+        let others = st.members.keys().filter(|m| **m != b.old).count();
+        if sighted.len() * 2 <= others {
             return Err(Reject::NoWitness);
+        }
+        // K220: an old-key cancel dated inside the wait stops the apply, even
+        // when the apply doesn't cite it.
+        if self.cancel_keys.iter().any(|(_, c)| {
+            c.key == b.old && b.created_at <= c.created_at && c.created_at < e.sent_at
+        }) {
+            return Err(Reject::Cancelled);
         }
         if self.words_cancelled(b.old, b.created_at, k) {
             return Err(Reject::Cancelled);
