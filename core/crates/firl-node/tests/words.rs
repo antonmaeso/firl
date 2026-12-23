@@ -29,7 +29,7 @@ fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], NodeError> {
 fn friends_enrol_one_at_a_time_and_the_secret_is_erased_at_five() {
     let mut sim = Sim::new();
     for _ in 0..6 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=5 {
         sim.meet(0, i);
@@ -72,7 +72,7 @@ fn friends_enrol_one_at_a_time_and_the_secret_is_erased_at_five() {
 fn wrong_words_do_not_open_the_setup() {
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -108,7 +108,7 @@ fn wrong_words_do_not_open_the_setup() {
 fn only_a_contact_can_be_enrolled() {
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -128,7 +128,7 @@ fn only_a_contact_can_be_enrolled() {
 fn a_friend_stores_only_a_copy_from_a_contact() {
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     assert!(!sim.d(2).node().words_holds(&sim.id(0)));
@@ -143,7 +143,7 @@ fn enrol_five(sim: &mut Sim) -> Vec<String> {
 /// when `n` is less than 5.
 fn enrol_n(sim: &mut Sim, n: usize) -> Vec<String> {
     for _ in 0..6 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=5 {
         sim.meet(0, i);
@@ -491,7 +491,7 @@ fn a_recovery_makes_a_signed_move_from_the_old_key_to_the_new_phone() {
     let words = enrol_five(&mut sim);
     open_help(&mut sim, 1, 5);
     // The new phone is a fresh install: its own key.
-    let (new, _) = sim.phone(false);
+    let new = sim.phone();
     let (r, _) = sim.d(0).node().words_recovery_facts().unwrap();
     let owner = sim.id(0);
     sim.d(new).node().words_recovery_begin(&words).unwrap();
@@ -552,7 +552,7 @@ fn a_friend_makes_its_key_for_a_setup_and_answers_with_it() {
     use firl_protocol::records::{Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -594,7 +594,7 @@ fn a_key_ask_from_a_stranger_or_a_remote_recovery_is_refused() {
     use firl_protocol::records::{Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -634,7 +634,7 @@ fn a_key_ask_from_a_stranger_or_a_remote_recovery_is_refused() {
 fn a_friend_refuses_to_store_a_key_that_is_not_a_2048_bit_odd_modulus() {
     let mut sim = Sim::new();
     for _ in 0..2 {
-        sim.phone(false);
+        sim.phone();
     }
     let owner = sim.id(0);
     let mut even = test_rsa_n();
@@ -657,7 +657,7 @@ fn a_friend_answers_an_rsa_ask_with_its_chip_and_the_owner_unblinds_it() {
     use firl_protocol::records::{ExchangeKind, Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -733,7 +733,7 @@ fn rsa_chip(m: &[u8], n: &[u8]) -> Result<[u8; 256], NodeError> {
 fn an_rsa_enrolment_gives_the_friend_a_share_it_keeps() {
     let mut sim = Sim::new();
     for _ in 0..4 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=3 {
         sim.meet(0, i);
@@ -771,7 +771,7 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
     use firl_protocol::records::Packet;
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=2 {
         sim.meet(0, i);
@@ -804,7 +804,7 @@ fn an_rsa_enrolment_refuses_a_key_that_is_not_a_2048_bit_odd_modulus() {
 /// Enrols five friends under RSA (the Android exchange), with their keys stored.
 fn enrol_five_rsa(sim: &mut Sim) -> Vec<String> {
     for _ in 0..6 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=5 {
         sim.meet(0, i);
@@ -877,7 +877,7 @@ fn three_of_five_rsa_friends_rebuild_the_secret_and_the_check_passes() {
 fn enrol_five_mixed(sim: &mut Sim) -> Vec<String> {
     use firl_protocol::records::ExchangeKind;
     for _ in 0..6 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=5 {
         sim.meet(0, i);
@@ -936,7 +936,7 @@ fn an_enrolment_key_ask_without_a_setup_salt_is_refused() {
     use firl_protocol::records::{Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -966,7 +966,7 @@ fn a_friend_makes_a_new_key_for_each_setup_and_refuses_a_bad_one() {
     use firl_protocol::records::{Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -1050,7 +1050,7 @@ fn a_friend_keeps_a_separate_key_for_each_owner() {
     use firl_protocol::records::Packet;
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 2);
     sim.meet(1, 2);
@@ -1082,7 +1082,7 @@ fn an_owners_old_key_is_deleted_only_once_the_new_share_is_stored() {
     use firl_protocol::records::{ExchangeKind, Packet, WordsShareCopy};
     let mut sim = Sim::new();
     for _ in 0..2 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let owner = sim.id(0);
@@ -1124,7 +1124,7 @@ fn an_owners_old_key_is_deleted_only_once_the_new_share_is_stored() {
 /// `a_recovery_makes_a_signed_move_from_the_old_key_to_the_new_phone`.
 /// Returns the new phone's index and the move.
 fn words_move_to_new_phone(sim: &mut Sim, words: &[String]) -> (usize, KeyRotation) {
-    let (new, _) = sim.phone(false);
+    let new = sim.phone();
     let owner = sim.id(0);
     sim.d(new).node().words_recovery_begin(words).unwrap();
     for i in 1..=3 {
@@ -1543,7 +1543,7 @@ fn a_kept_words_move_is_not_asked_about_again_and_a_backdated_one_shows_its_real
 fn typed_words_are_checked_against_the_setup_and_nothing_is_left_behind() {
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let now = sim.now();
@@ -1588,7 +1588,7 @@ fn a_friend_is_told_once_when_an_enrolment_asks_for_its_key() {
     use firl_protocol::records::{Packet, WordsPurpose};
     let mut sim = Sim::new();
     for _ in 0..3 {
-        sim.phone(false);
+        sim.phone();
     }
     sim.meet(0, 1);
     let mut w = Watcher::new(&mut sim.d(1).node());

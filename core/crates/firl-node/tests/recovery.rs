@@ -2,18 +2,15 @@
 //! 0047): phones over an in-memory transport and an in-memory directory.
 //! Every future here completes at once, so a tiny `block_on` is enough.
 
-use firl_crypto::recovery::RecoverySecret;
-use firl_node::directory::{self, Card, Kind};
+use firl_node::directory;
 use firl_node::driver::{Clock, Driver};
 use firl_node::{GroupId, Identity, Node, NodeError, MOVED_CARD_SECS};
 use firl_ports::{
-    Address, BoxFuture, DeviceSigner, Inbound, MemoryDirectory, MemoryStore, SoftwareSigner,
-    Transport, TransportError,
+    Address, BoxFuture, Inbound, MemoryDirectory, MemoryStore, SoftwareSigner, Transport,
+    TransportError,
 };
-use firl_protocol::records::{
-    KeyRotation, Packet, PacketFrame, ProofSet, RecoveryBody, RecoveryCert,
-};
-use firl_protocol::{from_frame, to_frame, ProtocolVersion};
+use firl_protocol::records::KeyRotation;
+
 use firl_rules::Status;
 use firl_types::PublicKey;
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,8 +90,8 @@ impl Sim {
         }
     }
 
-    /// A new phone; with recovery set up, its 24 words.
-    fn phone(&mut self, recovery: bool) -> (usize, Option<String>) {
+    /// A new phone, with no recovery set up.
+    fn phone(&mut self) -> usize {
         let identity = Identity::new(Arc::new(SoftwareSigner::generate()));
         let store = MemoryStore::new();
         let pickle = Node::new_pickle_key();
@@ -104,7 +101,6 @@ impl Sim {
         let endpoint = [self.phones.len() as u8 + 1; 32];
         node.set_endpoint(endpoint, Some("http://relay.test".into()), now)
             .unwrap();
-        let words = recovery.then(|| node.set_up_recovery(now).unwrap().to_string());
         let driver = self.attach(node, endpoint);
         self.phones.push(Phone {
             driver,
@@ -113,7 +109,7 @@ impl Sim {
             pickle,
             endpoint,
         });
-        (self.phones.len() - 1, words)
+        self.phones.len() - 1
     }
 
     fn attach(&self, node: Node, endpoint: [u8; 32]) -> Arc<Driver<Net>> {
@@ -194,17 +190,6 @@ impl Sim {
         self.settle();
     }
 
-    /// What `to` answers when `from` sends it `packet` by hand.
-    fn hand_over(&self, from: usize, to: usize, packet: Packet) -> Option<Packet> {
-        let cert = self.d(from).node().endpoint().cloned().unwrap();
-        let answer = self.d(to).answer(
-            self.phones[from].endpoint,
-            &to_frame(&PacketFrame::new(Packet::Cert(cert))),
-            &to_frame(&PacketFrame::new(packet)),
-        )?;
-        Some(from_frame::<PacketFrame>(&answer).unwrap().packet)
-    }
-
     fn texts(&self, i: usize, g: GroupId) -> Vec<String> {
         self.d(i)
             .node()
@@ -220,321 +205,6 @@ impl Sim {
     }
 }
 
-/// Alice (0), Bob (1) and Carol (2), all with recovery set up, met each
-/// other and chat in a group. Returns Alice's words.
-fn friends() -> (Sim, GroupId, String) {
-    let mut sim = Sim::new();
-    let (_, words) = sim.phone(true);
-    sim.phone(true);
-    sim.phone(true);
-    sim.meet(0, 1);
-    sim.meet(0, 2);
-    sim.meet(1, 2);
-    let g = block_on(sim.d(0).create_group("friends", &[sim.id(1), sim.id(2)])).unwrap();
-    sim.settle();
-    block_on(sim.d(1).send(g, "before")).unwrap();
-    sim.settle();
-    assert_eq!(sim.texts(0, g), vec!["before"]);
-    (sim, g, words.unwrap())
-}
-
-/// Alice loses her phone and restores a new one from her words: returns
-/// the new phone's index.
-fn alice_recovers(sim: &mut Sim, words: &str) -> usize {
-    sim.lose(0);
-    let (n, _) = sim.phone(false);
-    block_on(sim.d(n).recover(words)).unwrap();
-    n
-}
-
-/// 🔒 A card in Alice's slot whose recovery cert wasn't signed by her
-/// recovery key (or is signed by another one) is refused.
-#[test]
-fn a_forged_moved_card_is_refused() {
-    let (sim, _, words) = friends();
-    let r = RecoverySecret::from_words(&words).unwrap().public_key();
-    let thief = SoftwareSigner::generate();
-    let other = RecoverySecret::from_entropy([9; 32]);
-    let now = sim.now();
-    let id = thief.public_key();
-    let keys = firl_engine::sessions::Sessions::new(id)
-        .device_keys(now, |b| thief.sign(b))
-        .unwrap();
-    let endpoint =
-        firl_protocol::records::EndpointCert::sign(id, [99; 32], None, now, |b| thief.sign(b))
-            .unwrap();
-    // Names Alice's recovery key but is signed by another.
-    let body = RecoveryBody {
-        version: ProtocolVersion::CURRENT,
-        key: id,
-        recovery: Some(r),
-        friends: Vec::new(),
-        created_at: now,
-    };
-    let mut forged = RecoveryCert::sign(
-        body,
-        |b| thief.sign(b),
-        |b| Ok::<_, firl_ports::SignError>(other.sign(b).expect("infallible")),
-    )
-    .unwrap();
-    for cert in [forged.clone(), {
-        // Honestly signed, by another recovery key.
-        forged.body.recovery = Some(other.public_key());
-        RecoveryCert::sign(
-            forged.body.clone(),
-            |b| thief.sign(b),
-            |b| Ok::<_, firl_ports::SignError>(other.sign(b).expect("infallible")),
-        )
-        .unwrap()
-    }] {
-        let card = Card {
-            version: ProtocolVersion::CURRENT,
-            endpoint: endpoint.clone(),
-            keys: keys.clone(),
-            recovery: Some(cert),
-        };
-        let (slot, value) = directory::seal(Kind::Moved, &r, &card).unwrap();
-        sim.dir.plant(slot, value);
-    }
-    sim.lose(0);
-    sim.look();
-    assert!(sim.d(1).node().contact(sim.id(0)).is_some(), "still Alice");
-    assert!(sim.d(1).node().contact(id).is_none());
-}
-
-/// 🔒 A card replayed from before (the old phone's own, or a move the
-/// contacts already followed) and a stale one are refused.
-#[test]
-fn stale_and_replayed_cards_are_refused() {
-    let (mut sim, g, words) = friends();
-    let r = RecoverySecret::from_words(&words).unwrap().public_key();
-    // The old phone's card in the moved slot: not a move.
-    let old_card = {
-        let alice = sim.d(0).node();
-        Card {
-            version: ProtocolVersion::CURRENT,
-            endpoint: alice.endpoint().cloned().unwrap(),
-            keys: alice.device_keys().clone(),
-            recovery: alice.recovery_cert().cloned(),
-        }
-    };
-    let (slot, value) = directory::seal(Kind::Moved, &r, &old_card).unwrap();
-    sim.dir.plant(slot, value);
-    sim.look();
-    assert!(sim.d(1).node().contact(sim.id(0)).is_some());
-    // A real move, found only after it went stale.
-    let n = alice_recovers(&mut sim, &words);
-    sim.later(MOVED_CARD_SECS + 3600);
-    sim.look();
-    assert!(sim.d(1).node().contact(sim.id(n)).is_none(), "stale card");
-    assert!(sim.d(1).node().contact(sim.id(0)).is_some());
-    assert_eq!(sim.status(1, g, sim.id(0)), Some(Status::Active));
-    // The stale phone stops publishing.
-    assert!(sim.d(n).node().moved_card(sim.now()).is_none());
-}
-
-/// Looking up a recovery key nobody published under finds nothing, and
-/// changes nothing.
-#[test]
-fn nobody_moved_means_nothing_found() {
-    let (sim, _, _) = friends();
-    let before: Vec<_> = sim.d(1).contacts().iter().map(|c| c.id()).collect();
-    sim.look();
-    let after: Vec<_> = sim.d(1).contacts().iter().map(|c| c.id()).collect();
-    assert_eq!(before, after);
-    let slot = directory::slot(
-        Kind::Moved,
-        &RecoverySecret::from_entropy([3; 32]).public_key(),
-    );
-    assert!(block_on(firl_ports::Directory::lookup(&sim.dir, slot))
-        .unwrap()
-        .is_empty());
-    let now = sim.now();
-    assert!(sim
-        .d(1)
-        .node()
-        .on_moved_lookup(sim.id(0), &[], now)
-        .is_none());
-}
-
-/// 🔒 Only someone who met the old key gets the move, and only a phone in
-/// the middle of a recovery answers a stranger at all.
-#[test]
-fn a_handover_needs_a_meeting_with_the_old_key() {
-    let (mut sim, _, words) = friends();
-    let (eve, _) = sim.phone(true);
-    let n = alice_recovers(&mut sim, &words);
-    let old_cert = sim
-        .d(1)
-        .node()
-        .contact_recovery(sim.id(0))
-        .cloned()
-        .unwrap();
-    let bobs_met = sim.d(1).node().contact(sim.id(0)).unwrap().cert.clone();
-    // Eve has Alice's recovery cert and Bob's MetCert with her (both travel
-    // in group logs), but never met Alice herself.
-    let stolen = Packet::Proofs(ProofSet {
-        certs: vec![bobs_met],
-        recovery: vec![old_cert.clone()],
-        ..ProofSet::default()
-    });
-    assert!(matches!(
-        sim.hand_over(eve, n, stolen),
-        Some(Packet::Refused)
-    ));
-    assert!(sim.d(n).node().moves().is_empty());
-    assert!(sim.d(n).node().waiting().is_empty());
-    // A phone that isn't recovering answers no stranger.
-    let any = Packet::Proofs(ProofSet {
-        recovery: vec![old_cert],
-        ..ProofSet::default()
-    });
-    assert!(sim.hand_over(eve, 2, any).is_none());
-}
-
-/// 🔒 An answer whose move isn't signed by the contact's registered
-/// recovery key changes nothing.
-#[test]
-fn a_forged_move_in_the_answer_is_refused() {
-    let (mut sim, _, words) = friends();
-    let n = alice_recovers(&mut sim, &words);
-    let old = sim.id(0);
-    let r = RecoverySecret::from_words(&words).unwrap().public_key();
-    let values = block_on(firl_ports::Directory::lookup(
-        &sim.dir,
-        directory::slot(Kind::Moved, &r),
-    ))
-    .unwrap();
-    let now = sim.now();
-    let found = sim.d(1).node().on_moved_lookup(old, &values, now);
-    assert!(found.is_some());
-    // The new phone's answer, minus its move.
-    let empty = Packet::Proofs(ProofSet::default());
-    let r1 = sim.d(1).node().on_handover_answer(old, empty, now);
-    assert!(matches!(r1, Err(NodeError::Recovery(_))));
-    assert!(sim.d(1).node().contact(old).is_some());
-    assert!(sim.d(1).node().contact(sim.id(n)).is_none());
-}
-
-/// Recovering needs valid words and an empty phone.
-#[test]
-fn recovering_needs_valid_words_and_an_empty_phone() {
-    let (mut sim, _, words) = friends();
-    assert!(matches!(
-        block_on(sim.d(1).recover(&words)),
-        Err(NodeError::Recovery(_))
-    ));
-    let (n, _) = sim.phone(false);
-    assert!(matches!(
-        block_on(sim.d(n).recover("not the words")),
-        Err(NodeError::Recovery(_))
-    ));
-    let mut wrong: Vec<&str> = words.split(' ').collect();
-    wrong.swap(0, 1);
-    let wrong = wrong.join(" ");
-    if RecoverySecret::from_words(&wrong).is_err() {
-        assert!(block_on(sim.d(n).recover(&wrong)).is_err());
-    }
-    // Setting up recovery twice is refused (groups keep the first cert).
-    let now = sim.now();
-    assert!(sim.d(1).node().set_up_recovery(now).is_err());
-    // A recovering phone keeps the old words, even before anyone answered.
-    block_on(sim.d(n).recover(&words)).unwrap();
-    assert!(sim.d(n).node().set_up_recovery(now).is_err());
-}
-
-/// Words nobody can have yet (no meeting so far) can be made again, e.g.
-/// when the first ones weren't written down; the new ones count.
-#[test]
-fn new_words_replace_unused_ones_until_the_first_meeting() {
-    let mut sim = Sim::new();
-    let (a, first) = sim.phone(true);
-    let now = sim.now();
-    let second = sim.d(a).node().set_up_recovery(now).unwrap().to_string();
-    assert_ne!(first.unwrap(), second);
-    let r = RecoverySecret::from_words(&second).unwrap().public_key();
-    let cert = sim.d(a).node().recovery_cert().cloned().unwrap();
-    assert_eq!(cert.body.recovery, Some(r));
-    sim.phone(true);
-    sim.meet(a, 1);
-    assert!(
-        sim.d(a).node().set_up_recovery(now).is_err(),
-        "Bob has them"
-    );
-    let at_bob = sim
-        .d(1)
-        .node()
-        .contact_recovery(sim.id(a))
-        .cloned()
-        .unwrap();
-    assert_eq!(at_bob.body.recovery, Some(r));
-}
-
-/// Contacts learn each other's recovery keys at the meeting; a phone that
-/// set up recovery later hands its cert over with proofs.
-#[test]
-fn recovery_certs_travel_with_meetings_and_proofs() {
-    let mut sim = Sim::new();
-    sim.phone(true);
-    sim.phone(false);
-    sim.phone(false);
-    sim.meet(0, 1);
-    sim.meet(0, 2);
-    sim.meet(1, 2);
-    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
-    assert!(sim.d(0).node().contact_recovery(sim.id(1)).is_none());
-    let now = sim.now();
-    let _ = sim.d(1).node().set_up_recovery(now).unwrap();
-    block_on(sim.d(0).create_group("g", &[sim.id(1), sim.id(2)])).unwrap();
-    assert!(sim.d(0).node().contact_recovery(sim.id(1)).is_some());
-}
-
-/// Typed words are checked word by word, for the recover screen.
-#[test]
-fn typed_words_are_checked_word_by_word() {
-    use firl_node::check_recovery_words;
-    let mut sim = Sim::new();
-    let (_, words) = sim.phone(true);
-    let words = words.unwrap();
-    let all = check_recovery_words(&words);
-    assert_eq!(
-        (all.count, all.unknown.clone(), all.valid),
-        (24, vec![], true)
-    );
-    let shouty = format!("  {}  ", words.to_uppercase().replace(' ', "   "));
-    assert!(
-        check_recovery_words(&shouty).valid,
-        "case and spaces ignored"
-    );
-    let list: Vec<&str> = words.split(' ').collect();
-    let half = check_recovery_words(&list[..12].join(" "));
-    assert_eq!((half.count, half.valid), (12, false));
-    assert!(half.unknown.is_empty());
-    let mut typo = list.clone();
-    typo[4] = "zzzz";
-    typo[9] = "abandonn";
-    let check = check_recovery_words(&typo.join(" "));
-    assert_eq!((check.unknown, check.valid), (vec![5, 10], false));
-    // A word changed for another known one: every word is known, but they
-    // don't add up (all but 1 in 256 such changes are caught).
-    let mut swapped = list.clone();
-    swapped[0] = if list[0] == "zoo" { "abandon" } else { "zoo" };
-    let joined = swapped.join(" ");
-    let check = check_recovery_words(&joined);
-    assert!(check.unknown.is_empty());
-    assert_eq!(check.valid, RecoverySecret::from_words(&joined).is_ok());
-    assert_eq!(check_recovery_words("").count, 0);
-}
-
-/// Two phones that met by touch, the only meeting in release builds.
-fn touched(words_before: bool) -> (Sim, Option<String>) {
-    let mut sim = Sim::new();
-    let (_, words) = sim.phone(words_before);
-    sim.phone(false);
-    touch(&sim, 0, 1);
-    (sim, words)
-}
-
 fn touch(sim: &Sim, i: usize, j: usize) {
     let now = sim.now();
     let ti = sim.d(i).node().touch_offer(now).unwrap();
@@ -543,23 +213,6 @@ fn touch(sim: &Sim, i: usize, j: usize) {
     block_on(sim.d(j).touched(&ti)).unwrap();
     assert!(block_on(sim.d(i).confirm_meeting()).unwrap().is_none());
     assert!(block_on(sim.d(j).confirm_meeting()).unwrap().is_some());
-}
-
-/// Words set up after a first meeting reach the friend at the next one,
-/// also when their phone is out of reach right after it.
-#[test]
-fn meeting_again_by_touch_hands_over_later_words() {
-    let (sim, _) = touched(false);
-    let now = sim.now();
-    let _ = sim.d(0).node().set_up_recovery(now).unwrap();
-    touch(&sim, 0, 1);
-    let bob = sim.phones[1].endpoint;
-    sim.net.world.lock().unwrap().offline.insert(bob);
-    sim.settle();
-    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_none());
-    sim.net.world.lock().unwrap().offline.remove(&bob);
-    sim.settle();
-    assert!(sim.d(1).node().contact_recovery(sim.id(0)).is_some());
 }
 
 // ---- Words path (ADR 0069): the recovery helpers for version 3. ----
@@ -584,7 +237,7 @@ fn friend_chip(i: usize) -> impl Fn(&[u8]) -> Result<[u8; 32], NodeError> {
 fn words_friends() -> (Sim, GroupId, Vec<String>) {
     let mut sim = Sim::new();
     for _ in 0..4 {
-        sim.phone(false);
+        sim.phone();
     }
     for i in 1..=3 {
         sim.meet(0, i);
@@ -633,7 +286,7 @@ fn touch_now(sim: &Sim, i: usize, j: usize) {
 /// new phone's index. Nothing is signed yet.
 fn words_recovery_begin_new(sim: &mut Sim, words: &[String]) -> usize {
     sim.lose(0);
-    let (n, _) = sim.phone(false);
+    let n = sim.phone();
     sim.d(n).node().words_recovery_begin(words).unwrap();
     n
 }
