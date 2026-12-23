@@ -803,39 +803,125 @@ fn recovery_certs_travel_with_meetings_words() {
     assert!(sim.d(x).node().contact_recovery(sim.id(0)).is_some());
 }
 
-/// 🔒 Finding (no refusal on the words path): a words recovery started on a
-/// phone that already has an account is not refused, as the 24-word one was
-/// (a phone someone knows isn't new). The phone keeps its own contacts, chats
-/// and messages, and takes on Alice's contacts under its own key, with no
-/// warning. This test pins that: its own account survives, and Alice's
-/// contacts arrive.
+/// 🔒 A words recovery is refused on a phone that already has an account:
+/// a contact, a chat or a group (a recovery starts on a new phone or after an
+/// app reset, ant 22 Dec). Nothing is started, and the account is untouched.
 #[test]
-fn a_words_recovery_on_a_phone_with_an_account_keeps_it() {
-    let (mut sim, g, words) = words_friends();
+fn a_words_recovery_is_refused_on_a_phone_with_an_account() {
+    let (mut sim, _, words) = words_friends();
     let x = sim.phone();
     let eve = sim.phone();
     sim.meet(x, eve);
-    sim.meet(x, 1);
-    let own_group = block_on(sim.d(x).create_group("mine", &[sim.id(1)])).unwrap();
+    let own_group = block_on(sim.d(x).create_group("mine", &[sim.id(eve)])).unwrap();
     sim.settle();
     block_on(sim.d(x).send(own_group, "my own message")).unwrap();
     sim.settle();
-    sim.d(x).node().words_recovery_begin(&words).unwrap();
-    words_recovery_finish(&mut sim, x);
-    sim.later(3 * DAY);
-    sim.look();
-    let eve_known = sim.d(x).node().contact(sim.id(eve)).is_some();
-    let texts = sim.texts(x, own_group);
-    let group_ok = sim.d(x).node().group(own_group).is_some();
-    let alice_gone = sim.d(x).node().contact(sim.id(0)).is_none();
-    let dan_arrived = sim.d(x).node().contact(sim.id(3)).is_some();
-    assert!(eve_known, "own contact kept");
-    assert_eq!(texts, vec!["my own message"], "own messages kept");
-    assert!(group_ok, "own group kept");
+    let err = sim.d(x).node().words_recovery_begin(&words).unwrap_err();
     assert!(
-        alice_gone,
-        "Alice's old key is no longer a contact here (it moved)"
+        matches!(&err, NodeError::Recovery(m) if m.contains("already has contacts")),
+        "a clear error: {err:?}"
     );
-    assert!(dan_arrived, "Alice's friends arrive under this key");
-    let _ = g;
+    assert!(
+        sim.d(x).node().words_recovery_progress().is_none(),
+        "nothing started"
+    );
+    assert_eq!(sim.texts(x, own_group), vec!["my own message"]);
+    assert!(sim.d(x).node().contact(sim.id(eve)).is_some());
+    // A phone with a contact or group, and nothing else, is refused too.
+    assert!(sim.d(x).node().holds_account());
+}
+
+/// A new phone partway through its recovery is not refused: its friends meet
+/// it by touch (so it has contacts), it restarts, and the recovery goes on
+/// with the same words. Its meetings with friends are not blocked either.
+#[test]
+fn a_recovery_under_way_is_not_refused_after_meetings_or_a_restart() {
+    let (mut sim, _, words) = words_friends();
+    let n = words_recovery_begin_new(&mut sim, &words);
+    touch_now(&sim, n, 1);
+    assert!(
+        sim.d(n).node().holds_account(),
+        "the friend is a contact now"
+    );
+    sim.d(n).words_recovery_save(&owner_chip).unwrap();
+    // (the app saves the run after each meeting, sealed under the chip)
+    sim.restart(n);
+    // Typing the words again, after the restart, resumes the saved recovery.
+    sim.d(n).node().words_recovery_begin(&words).unwrap();
+    words_recovery_finish(&mut sim, n);
+    let moved = sim.d(n).node().moves().len();
+    assert!(moved >= 1, "the move was signed after the restart");
+}
+
+/// A wrong word is noticed only after friends have answered. The new phone
+/// cancels, its friends met in between are contacts now, and it starts again
+/// with the right words: it is not refused, because it started once before
+/// (ant's app: "Start over"). The recovery then goes through.
+#[test]
+fn a_start_over_after_wrong_words_is_allowed_with_friends_met() {
+    let (mut sim, _, words) = words_friends();
+    let mut wrong = words.clone();
+    wrong[5] = if words[5] == "abstract" {
+        "absurd".into()
+    } else {
+        "abstract".into()
+    };
+    let n = words_recovery_begin_new(&mut sim, &wrong);
+    let owner = sim.id(0);
+    let now = sim.now();
+    for i in 1..=2 {
+        sim.d(i).node().words_open_help(owner, now + 3600);
+    }
+    for i in 1..=2 {
+        touch_now(&sim, n, i);
+        block_on(sim.d(n).words_meeting_hold()).unwrap();
+        sim.d(n).node().words_meeting_end();
+    }
+    for i in 1..=2 {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            assert!(tries < 10, "ask to friend {i} stalls");
+            touch_now(&sim, n, i);
+            sim.d(i).words_serve(&friend_chip(i)).unwrap();
+            let before = sim.d(n).node().words_recovery_progress().unwrap().found;
+            let p = block_on(sim.d(n).words_meeting_ask()).unwrap();
+            sim.d(n).node().words_meeting_end();
+            if p.found > before {
+                break;
+            }
+        }
+    }
+    assert!(
+        sim.d(n).node().holds_account(),
+        "two friends are contacts now"
+    );
+    assert!(
+        sim.d(n).node().words_recovery_check().is_err(),
+        "wrong words"
+    );
+    sim.d(n).node().words_recovery_cancel();
+    // The start again is allowed: the phone started a recovery before.
+    sim.d(n).node().words_recovery_begin(&words).unwrap();
+    let rot = words_recovery_finish(&mut sim, n);
+    assert_eq!(rot.body.old, owner, "the move is Alice's");
+    assert_eq!(rot.body.new, sim.id(n), "to this phone");
+}
+
+/// Once a recovery has finished, the phone has contacts and the start-over mark
+/// is cleared: a later start on it is refused, as on any phone with an account.
+#[test]
+fn a_finished_recovery_clears_the_start_over_mark() {
+    let (mut sim, _, words) = words_friends();
+    let n = words_recovery_begin_new(&mut sim, &words);
+    words_recovery_finish(&mut sim, n);
+    assert!(
+        sim.d(n).node().holds_account(),
+        "the friends are contacts now"
+    );
+    let err = sim.d(n).node().words_recovery_begin(&words).unwrap_err();
+    assert!(
+        matches!(&err, NodeError::Recovery(m) if m.contains("already has contacts") || m.contains("already under way")),
+        "refused after the recovery: {err:?}"
+    );
 }

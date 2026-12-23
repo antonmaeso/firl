@@ -559,6 +559,12 @@ pub(crate) struct WordsState {
     pub holds: BTreeMap<PublicKey, WordsShareCopy>,
     /// The new phone's recovery under way, sealed (none if not saved).
     pub recover: Option<RecoverSealed>,
+    /// The new phone has started a recovery once (its first accepted start,
+    /// made on a phone with no account). A later start, after a wrong-words
+    /// cancel or a damaged save, is allowed even though friends met since are
+    /// contacts (the app's "Start over", ant 23 Dec). Local only.
+    #[serde(default)]
+    pub recovery_started: bool,
     /// Friend side (RSA, ADR 0069): the RSA public key this phone made for
     /// each owner, with its attestation. Public; no secret is kept here.
     #[serde(default)]
@@ -2018,6 +2024,15 @@ impl Node {
         self.words_rt.hold_older.get(friend)
     }
 
+    /// Does this phone have an account: a contact, a group, a chat waiting
+    /// for its members, or a removed contact (ADR 0069, ant 22 Dec)?
+    pub fn holds_account(&self) -> bool {
+        !self.contacts.is_empty()
+            || !self.groups.is_empty()
+            || !self.waiting.is_empty()
+            || !self.removed.is_empty()
+    }
+
     /// Recovery mode (ADR 0069): starts recovering with the words typed in.
     /// The words come first; the facts (owner, salt, K, R) arrive at each
     /// meeting, and asks go only to friends whose facts agree. One recovery at
@@ -2026,11 +2041,27 @@ impl Node {
         if self.words_rt.recover.is_some() {
             return Err(NodeError::Recovery("a recovery is already under way"));
         }
+        // A recovery starts on a new phone or after an app reset (ant, 22 Dec):
+        // a phone with an account keeps it. A recovery already under way (saved
+        // before a restart) isn't refused, since its friends meet this phone.
+        let started_before = self.words.recovery_started;
+        if self.words.recover.is_none() && !started_before && self.holds_account() {
+            return Err(NodeError::Recovery(
+                "this phone already has contacts, chats or groups: a recovery starts on a new phone or after an app reset",
+            ));
+        }
         if !(words::MIN_WORDS..=words::MAX_WORDS).contains(&words_list.len()) {
             return Err(NodeError::Recovery("words must be 3 to 10"));
         }
         let words = canonical_words(words_list)
             .map_err(|_| NodeError::Recovery("could not read the words"))?;
+        if !started_before {
+            self.words.recovery_started = true;
+            self.commit(Changes {
+                words: true,
+                ..Changes::default()
+            })?;
+        }
         // Starting again erases a saved recovery: it may be from an older
         // version, and the person chose to start over.
         self.words_rt.saved_problem = None;
@@ -2370,6 +2401,9 @@ impl Node {
             recovery: r,
             cancelled: false,
         });
+        // The recovery is done: this phone is the recovered one now, with
+        // contacts, so a later start is refused (the mark is for a start over).
+        self.words.recovery_started = false;
         self.commit(Changes {
             recovery: true,
             words: true,
