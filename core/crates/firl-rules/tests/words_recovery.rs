@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{create_with_recovery, msg, recovery_cert, rotation, Key};
+use common::{create_with_recovery, met, msg, recovery_cert, rotation, Key};
 use firl_protocol::records::{
     Authority, Body, EntryRef, GroupId, KeyChange, KeyChangeCancel, SOCIAL_RECOVERY_DELAY_SECS,
 };
@@ -575,4 +575,97 @@ fn k220_a_cancel_inside_the_wait_beats_an_uncited_apply() {
     );
     assert!(w.group.is_active(w.a.pk));
     assert!(!w.group.is_active(a2.pk));
+}
+
+/// K220, a member who joins during the wait: the new member counts among the
+/// others, so the bar is more than half of three (two sightings). b and c
+/// sight the move, so the apply goes through.
+#[test]
+fn k220_a_member_who_joins_during_the_wait_does_not_block_the_move() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let (a, b, c, d, g) = (w.a.clone(), w.b.clone(), w.c.clone(), Key::new(30), w.g);
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    w.group
+        .insert(msg(
+            &a,
+            g,
+            2,
+            &[],
+            150,
+            Body::Add {
+                member: d.pk,
+                certs: vec![met(&d, &a, 1), met(&d, &b, 1), met(&d, &c, 1)],
+                guardians: vec![],
+                approvals: vec![],
+                recovery: vec![],
+                moves: Vec::new(),
+            },
+        ))
+        .unwrap();
+    post_b_sighting(&mut w, 200).unwrap();
+    post_apply_b(&mut w, 200 + DAY2).unwrap();
+    assert!(w.group.is_active(a2.pk));
+}
+
+/// K220, a member who leaves during the wait still counts as one of the
+/// others. If leaving lowered the bar, a colluding member could leave and let
+/// one other member apply at once. Here b's sighting alone is not enough.
+/// The leaver can no longer sight the move, so in a chat of three this move
+/// cannot finish in that chat (reported as a liveness limit).
+#[test]
+fn k220_a_member_who_leaves_still_counts_for_the_majority() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let (a, c, g) = (w.a.clone(), w.c.clone(), w.g);
+    let _ = post_move(&mut w, mv, 100);
+    w.group
+        .insert(msg(&c, g, 1, &[(&a, 1)], 150, Body::Leave))
+        .unwrap();
+    let seen_by_c = msg(
+        &c,
+        g,
+        2,
+        &[(&a, 1)],
+        200,
+        Body::KeyChange(KeyChange::WordsSeen(of(&w.b.clone(), 1))),
+    );
+    assert!(w.group.insert(seen_by_c).is_err(), "a leaver cannot sight");
+    post_b_sighting(&mut w, 200).unwrap();
+    let r = post_apply_b(&mut w, 200 + DAY2);
+    assert_eq!(r, Err(Reject::NoWitness));
+    assert!(!w.group.is_active(a2.pk));
+}
+
+/// K220, a phone that hears a sighting late (offline during the wait): the
+/// apply that cites it waits on the phone, and the move takes effect only once
+/// the sighting arrives and 48 hours have passed.
+#[test]
+fn k220_a_late_sighting_does_not_apply_the_move_early() {
+    let mut w = world(5);
+    let (mv, a2) = words_move(&w, 100);
+    let (a, b, c, g) = (w.a.clone(), w.b.clone(), w.c.clone(), w.g);
+    let _ = post_move(&mut w, mv, 100);
+    post_seen(&mut w, 200).unwrap();
+    let b_seen = msg(
+        &b,
+        g,
+        2,
+        &[(&a, 1)],
+        200,
+        Body::KeyChange(KeyChange::WordsSeen(of(&b, 1))),
+    );
+    let apply = msg(
+        &b,
+        g,
+        3,
+        &[(&c, 1)],
+        200 + DAY2,
+        Body::KeyChange(KeyChange::WordsApply(of(&b, 1))),
+    );
+    let _ = w.group.insert(apply);
+    assert!(!w.group.is_active(a2.pk));
+    w.group.insert(b_seen).unwrap();
+    assert!(w.group.is_active(a2.pk));
 }
