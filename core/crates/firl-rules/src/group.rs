@@ -1702,8 +1702,13 @@ impl<'a> Replay<'a> {
         if cert.and_then(|c| c.body.recovery) != Some(r) {
             return Err(Reject::NoAuthority);
         }
-        let witnessed = self.order.iter().take_while(|s| **s != k).any(|s| {
-            saw(self.clocks, *s, k)
+        // K220: an apply needs more than half of the other members (not
+        // counting the old key) to have sighted the move, each at least 48
+        // hours before this apply. Only sightings in this entry's causal past
+        // count.
+        let mut sighted: BTreeSet<PublicKey> = BTreeSet::new();
+        for s in self.order.iter().take_while(|s| **s != k) {
+            let counts = saw(self.clocks, *s, k)
                 && st.outcomes.get(s) == Some(&Outcome::Applied)
                 && matches!(
                     &self.entry(*s).body,
@@ -1713,10 +1718,44 @@ impl<'a> Replay<'a> {
                     .entry(*s)
                     .sent_at
                     .saturating_add(SOCIAL_RECOVERY_DELAY_SECS)
-                    <= e.sent_at
-        });
-        if !witnessed {
+                    <= e.sent_at;
+            if counts {
+                sighted.insert(s.0);
+            }
+        }
+        // K220 leavers: a member who had left or been removed before the move
+        // was posted (their exit is in the move's causal past) does not count.
+        // Replay just the move's causal past to see who had gone by then.
+        let mut past = Group::new(self.group);
+        if let Some(mc) = self.clocks.get(&of_key(of)).cloned() {
+            for (a, n) in &mc {
+                if let Some(m) = self.log.get(a) {
+                    for (_, env) in m.range(1..=*n) {
+                        let _ = past.insert(env.clone());
+                    }
+                }
+            }
+        }
+        let gone_before_move: BTreeSet<PublicKey> = st
+            .members
+            .keys()
+            .filter(|m| matches!(past.status(**m), Some(Status::Left) | Some(Status::Removed)))
+            .copied()
+            .collect();
+        let others = st
+            .members
+            .keys()
+            .filter(|m| **m != b.old && !gone_before_move.contains(*m))
+            .count();
+        if sighted.len() * 2 <= others {
             return Err(Reject::NoWitness);
+        }
+        // K220: an old-key cancel dated inside the wait stops the apply, even
+        // when the apply doesn't cite it.
+        if self.cancel_keys.iter().any(|(_, c)| {
+            c.key == b.old && b.created_at <= c.created_at && c.created_at < e.sent_at
+        }) {
+            return Err(Reject::Cancelled);
         }
         if self.words_cancelled(b.old, b.created_at, k) {
             return Err(Reject::Cancelled);

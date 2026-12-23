@@ -10,7 +10,7 @@ pub struct ProtocolVersion(pub u16);
 
 impl ProtocolVersion {
     /// The version this build writes.
-    pub const CURRENT: ProtocolVersion = ProtocolVersion(3);
+    pub const CURRENT: ProtocolVersion = ProtocolVersion(4);
 
     /// The oldest version this build still reads. Apps support the current
     /// version and the previous one, so a breaking change takes two releases.

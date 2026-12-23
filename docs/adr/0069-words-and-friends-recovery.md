@@ -1,6 +1,6 @@
 # ADR 0069: Recovery with words and friends (blinded shares, 48-hour wait)
 
-- **Status:** accepted by the user on 2026-12-22 ("update and implement the feature"). Group wait built on branch words-group-wait (K220); the phone trial is still to do; see below.
+- **Status:** accepted by the user on 2026-12-22 (K220 majority rule approved by the user on 2026-12-23; protocol version 4) ("update and implement the feature"). Group wait built on branch words-group-wait (K220); the phone trial is still to do; see below.
 - **Date:** 2026-12-22
 - **Consensus-critical:** yes (a new authority with a 48-hour wait; protocol version 3)
 - **Design:** https://claude.ai/artifact/Cu6AJFjqrYn1RPGcUQHJFK (the full analysis; this ADR is the decision record)
@@ -161,7 +161,13 @@ backdated. A group must not trust it. The rules now work like this:
   member who is not the old or new key. A `WordsSeen` of `of` by another
   member (not the old or new key) must be in the applier's causal past, sent
   at least 48 hours (`SOCIAL_RECOVERY_DELAY_SECS`) before the applier's
-  `sent_at`. The old key's cancel stops it when it is ordered before the apply.
+  `sent_at`. K220 (approved by the user on 2026-12-23): more than half of the
+  other members (members other than the old key) must have sighted the move
+  this way, so in a three-member chat both other members must sight it, and in
+  a five-member chat three of the four must. The old key's cancel stops it when
+  it is ordered before the apply, and a cancel by the old key dated inside the
+  wait (from the sighting up to the apply) stops it even when the apply does not
+  cite it. The old key cannot sight its own move.
   The cert counted at the move's `created_at` must still name `R`.
 - **Honest phones** (`firl-node` `tick`, and the simulator's `tick`): post their
   own `WordsSeen` for each waiting move, and post `WordsApply` 48 hours after
@@ -173,18 +179,31 @@ backdated. A group must not trust it. The rules now work like this:
   it had a `Words` move, so logs from versions 1 and 2 replay as before. The
   existing replay tests pass unchanged.
 
-### Limit: a colluding member can shorten the wait (accepted)
+### Limit: colluding members can shorten the wait (accepted, reduced by K220)
 
 The rules bound `sent_at` only from below: an entry can't be dated before the
 entries it had seen (its floor, K2, ADR 0027). Nothing bounds it from above
-against the real time. So a member who posts the sighting can set its
-`sent_at` to the floor, which is the move's own claimed time, and the apply
-can follow at once. Only that member's phone can do this, and it needs one
-member of the chat to collude. Honest phones never do it: each sights the
+against the real time. So a member who posts a sighting can set its `sent_at`
+to the floor, which is the move's own claimed time. With the K220 majority
+rule, one such member is no longer enough in a chat of three or more: more than
+half of the other members must collude. (Before K220, one member could do it.) Honest phones never do it: each sights the
 move at its own clock. A thief who has only the words can't post a group
 entry, because only a member's key can author one, so the thief alone can't
 use it. The `colluding_member_can_date_its_sighting_back_to_the_floor` test
 pins this limit. Recorded as K220 in known-issues.md.
+
+### Accepted hole: the apply counts only the members it knows (K228)
+
+The user chose on 2026-12-23 to leave this hole and record it (the K220 rule was approved before the hole was known). A dishonest member can apply with one sighting when the apply doesn't cite a later member's Add. Counting concurrent Adds (probe k220-concurrent-probe) closes the late-join case but lets two backdated concurrent Adds undo a finished recovery, so it was not taken. Members who left before the move are left out.
+
+### Open: an old-key cancel after a finished recovery (K227)
+
+A forged cancel from the old key, dated after the move has already applied,
+is accepted and removes the new key. This is true for the words path and for
+the Friends move already on main (ADR 0063). The rules cannot tell it from a
+real cancel, and no fix found so far depends only on the rules: holding the
+apply until the wait ends everywhere needs a shared time, and requiring the
+old phone's cancel to be cited depends on message order. Not fixed in this ADR.
 
 ### Other options considered
 
