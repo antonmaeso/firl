@@ -68,10 +68,7 @@ pub fn seeds(name: &str) -> Vec<Vec<u8>> {
         "store_load" => store_load(w),
         "meeting" => meeting(),
         "attestation" => attestation(),
-        "words" => vec![
-            b"abandon ability able about above absent".to_vec(),
-            firl_protocol::encode(&firl_protocol::records::Packet::WordsHoldAsk { salt: None }),
-        ],
+        "words" => vec![vec![0; 8], (0..64u8).collect()],
         _ => Vec::new(),
     }
 }

@@ -483,11 +483,13 @@ impl FirlNode {
     /// The state of words-and-friends recovery on this phone. Query, in memory.
     ///
     pub fn words_status(&self) -> WordsStatus {
-        // One guard for both reads: a second `node()` while the match holds the
-        // first would wait for itself for ever.
+        // One guard for both reads: the node's lock isn't re-entrant.
         let (progress, owed) = {
             let node = self.phone.node();
-            (node.words_progress(), node.recovery_cert_owed().len())
+            (
+                node.words_progress(),
+                node.recovery_cert_owed().len() as u32,
+            )
         };
         match progress {
             None => WordsStatus {
@@ -511,7 +513,7 @@ impl FirlNode {
                 friends_enrolled: p.enrolled as u32,
                 friends_needed: u32::from(p.needed),
                 enrolment_ends_at: None,
-                contacts_without_cert: owed as u32,
+                contacts_without_cert: owed,
             },
         }
     }
