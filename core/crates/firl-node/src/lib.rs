@@ -60,6 +60,7 @@ pub use firl_types::PublicKey;
 pub use firl_wake::{PushAddress, ServerPublicKey};
 pub use identity::Identity;
 pub use names::MAX_NAME_CHARS;
+pub use node::WordsWait;
 pub use node::{
     Asked, ChatLine, Contact, Node, NodeError, Outgoing, SyncReport, SyncRun, ACK_DELAY_SECS,
     MAX_MESSAGE_CHARS, MAX_MESSAGE_WORDS,

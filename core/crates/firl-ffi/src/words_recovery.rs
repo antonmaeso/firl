@@ -184,6 +184,22 @@ pub struct WordsStatus {
     pub contacts_without_cert: u32,
 }
 
+/// The words-move wait in a chat, as this phone can tell it (ADR 0069, K220).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WordsChatWait {
+    /// This phone isn't back in the chat yet, so it doesn't know the wait.
+    NotInChat,
+    /// No words move is waiting in the chat.
+    None,
+    /// A move waits, and nobody in the chat has been seen to sight it yet.
+    AwaitingSighting,
+    /// A move waits and can apply at `at` (unix seconds) on this phone.
+    Until {
+        /// Unix seconds.
+        at: u64,
+    },
+}
+
 /// Where a words recovery on a new phone is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum WordsRecoveryState {
@@ -445,6 +461,22 @@ impl FirlNode {
         lock_shape(&self.words_shape).unwrap_or(WordsShape {
             friends_chosen: 5,
             word_count: 6,
+        })
+    }
+
+    /// The words-move wait in a chat, as this phone can tell it (ADR 0069,
+    /// K220). Query, in memory, read only. A phone that isn't back in the
+    /// chat yet gets `NotInChat`, and doesn't know the wait. `AwaitingSighting`
+    /// means nobody in the chat has been seen to sight the move yet: the chat
+    /// waits for someone to come online. `Until` is when this phone can apply
+    /// it, in unix seconds; it can be later on another phone that saw it later.
+    pub fn words_chat_wait(&self, chat_id: String) -> Result<WordsChatWait, FirlError> {
+        let group = self.group(&chat_id)?;
+        Ok(match self.phone.node().group_words_wait(group) {
+            firl_node::WordsWait::NotInGroup => WordsChatWait::NotInChat,
+            firl_node::WordsWait::None => WordsChatWait::None,
+            firl_node::WordsWait::AwaitingSighting => WordsChatWait::AwaitingSighting,
+            firl_node::WordsWait::Until(at) => WordsChatWait::Until { at },
         })
     }
 

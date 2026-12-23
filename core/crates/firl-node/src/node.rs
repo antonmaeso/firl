@@ -1195,6 +1195,37 @@ impl Node {
             .collect()
     }
 
+    /// What this phone can tell about a words move waiting in `group` (ADR
+    /// 0069, K220). Read only: no record or rule changes. A phone that isn't
+    /// back in the group yet knows nothing, and reports `NotInGroup`.
+    pub fn group_words_wait(&self, group: GroupId) -> WordsWait {
+        let me = self.id();
+        let Some(g) = self.groups.get(&group).filter(|g| g.is_active(me)) else {
+            return WordsWait::NotInGroup;
+        };
+        let mut earliest: Option<u64> = None;
+        let mut waiting = false;
+        for w in g.words_awaiting() {
+            if w.old == me || w.new == me || !g.is_active(w.old) || g.status(w.new).is_some() {
+                continue;
+            }
+            if g.cancelled_since(w.old, w.created_at) {
+                continue;
+            }
+            waiting = true;
+            for m in g.membership_heads().keys() {
+                if let Some(seen) = g.words_seen_by(*m, w.of) {
+                    earliest = Some(earliest.map_or(seen, |e| e.min(seen)));
+                }
+            }
+        }
+        match (waiting, earliest) {
+            (false, _) => WordsWait::None,
+            (true, None) => WordsWait::AwaitingSighting,
+            (true, Some(seen)) => WordsWait::Until(seen.saturating_add(SOCIAL_RECOVERY_DELAY_SECS)),
+        }
+    }
+
     /// When [`Node::words_actions`] next has something to post in `group`:
     /// now for a new sighting, 48 hours after this phone's sighting for the
     /// apply, `None` when nothing is owed.
@@ -1537,4 +1568,19 @@ pub(crate) mod tests {
         assert!(!a.group(g).unwrap().is_active(a.id()));
         assert!(a.poke_all(g).pokes.is_empty());
     }
+}
+
+/// A group's words-move wait, as this phone can tell it (ADR 0069, K220).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordsWait {
+    /// This phone isn't an active member of the group, so it knows nothing.
+    NotInGroup,
+    /// No words move is waiting in the group.
+    None,
+    /// A move waits, and no member's sighting of it is known on this phone:
+    /// it waits for someone in the group to come online.
+    AwaitingSighting,
+    /// A move waits; the earliest known sighting lets it apply at this time
+    /// (unix seconds, as the sent times in the group read).
+    Until(u64),
 }
